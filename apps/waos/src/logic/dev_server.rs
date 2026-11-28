@@ -797,7 +797,7 @@ pub(crate) mod tests {
                 test_installs::install_development(&self.packages, manifest, component);
                 return;
             };
-            let code = waos_test_programs::code_of(component);
+            let code = test_installs::compiled_code_of(component);
             installed.put(development_build(manifest, component, code));
         }
 
