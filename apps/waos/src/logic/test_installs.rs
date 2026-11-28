@@ -163,14 +163,28 @@ pub(crate) fn domains_never_run(folder: &Path) -> Domains {
 }
 
 /// The test program at `component` as an app kept in memory, `id` named `name`, published with a
-/// key of the test's own: its version the component and the code folder the build made, so it
-/// runs with nothing installed on disk.
+/// key of the test's own: its version the component and the code folder the build made, compiled
+/// as an install leaves it, so it runs with nothing installed on disk and compiles at no launch.
 pub(crate) fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
-    let code = waos_test_programs::code_of(component);
+    let code = compiled_code_of(component);
     AppInMemory {
         version: Some(InstalledVersion::new(component.into(), code)),
         ..AppInMemory::new(published(id, name))
     }
+}
+
+/// The code folder the build made for the test program at `component`, compiled now by the tests'
+/// compiler where it holds none of its code: an install compiles an app, so a test's launch never
+/// waits on a compile, which takes seconds for a large program on a slow machine.
+pub(crate) fn compiled_code_of(component: &str) -> PathBuf {
+    let code = waos_test_programs::code_of(component);
+    let compiler = test_compiler();
+    if !compiler.is_usable(&code) {
+        compiler
+            .compile(Path::new(component), &code)
+            .expect("a test program compiles");
+    }
+    code
 }
 
 /// The app `id`, named `name`, at 1.0.0, published with a key of the test's own.
