@@ -15,8 +15,8 @@ use std::sync::Arc;
 use futures::FutureExt;
 use waft::ui::{View as _, ViewId};
 use waft_test::TestWindow;
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{
     Answer, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice, Question,
     ShellAudioOutputPicker, ShellMachinePicker,
 };
@@ -222,7 +222,7 @@ fn a_programs_question_about_a_role_says_what_the_role_sees() {
     );
     let mut answered = desktop
         .prompts
-        .ask_for_role(&the_app(&desktop, "Forever"), waos::Role::Inspector);
+        .ask_for_role(&the_app(&desktop, "Forever"), waos_engine::Role::Inspector);
     desktop.settle_until("the question's window", |desktop| {
         desktop.shows("Allow Forever to see what your other programs do?")
     });

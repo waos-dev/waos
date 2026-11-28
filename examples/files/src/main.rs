@@ -6,7 +6,7 @@
 //! opened before.
 //!
 //! It prints each result as `what: result`, an error by its kind. It expects the mounts its test
-//! gives it (`crates/waos/tests/all/files.rs`): its own `/data` and `/cache`, `/mnt/docs`
+//! gives it (`crates/waos-engine/tests/all/files.rs`): its own `/data` and `/cache`, `/mnt/docs`
 //! read-only, holding `readme.txt` and symlinks to it and out of the mount, `/mnt/work`
 //! writable, and `/later`, holding `hello.txt`, added and removed while it runs.
 //!

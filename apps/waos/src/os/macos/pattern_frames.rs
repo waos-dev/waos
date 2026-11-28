@@ -18,7 +18,7 @@ use objc2_io_surface::{
     IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight,
     kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
-use waos::{HardwareBuffer, VideoPicture};
+use waos_engine::{HardwareBuffer, VideoPicture};
 
 /// A frame handed between threads: the simulated camera's, drawn on its own thread and read on a
 /// program's.

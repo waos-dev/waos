@@ -10,11 +10,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use waos::{Mouse, Presence};
 use waos_dev_protocol::{
     ClientConnection, Input, InputAnswer, InputDone, Refusal, RefusalKind, Request, RunEvent,
     WindowId,
 };
+use waos_engine::{Mouse, Presence};
 
 use crate::logic::dev_server::tests::{TestServer, development, next, stdout_of};
 use crate::logic::test_engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};

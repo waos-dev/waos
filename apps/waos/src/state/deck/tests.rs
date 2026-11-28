@@ -12,8 +12,8 @@
 use waft::ui::{SystemBarsBehavior as WaftSystemBarsBehavior, View};
 use waft_cupertino::CupertinoAlertDialog;
 use waft_test::BarsShown;
-use waos::ProgramEnd;
-use waos::bindings::wasdk::platform::views::SystemBarsBehavior;
+use waos_engine::ProgramEnd;
+use waos_engine::bindings::wasdk::platform::views::SystemBarsBehavior;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramCanvas, ProgramPicture};
 

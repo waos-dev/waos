@@ -1,18 +1,18 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use waos::bindings::wasdk::platform::menus::{
+use waos_engine::bindings::wasdk::platform::menus::{
     CheckState, Image, ItemCheck, MenuEntryKind, MenuItem, Provided, ProvidedItem, Shortcut,
     ShortcutModifiers, Submenu,
 };
-use waos::bindings::wasdk::platform::system::Brightness;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::system::Brightness;
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Insets, KeyDevice, KeyKind, NumberFormat, OverlayStyle, PointerButtons, PointerChange,
     PointerDeviceKind, PointerSignalKind, SystemBarsBehavior, TextAffinity, TextCapitalization,
     TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewFocusDirection,
     ViewFocusState,
 };
-use waos::bindings::wasdk::platform::windows::{
+use waos_engine::bindings::wasdk::platform::windows::{
     MacosTitleBar, Point, Size, WindowBackground, WindowLevel,
 };
 
@@ -599,8 +599,8 @@ fn a_quit_and_the_programs_answer_cross() {
     }
 }
 
-fn text_type() -> waos::FileType {
-    waos::FileType {
+fn text_type() -> waos_engine::FileType {
+    waos_engine::FileType {
         label: "Text".to_owned(),
         extensions: vec!["txt".to_owned()],
         mime_types: vec!["text/plain".to_owned()],
@@ -706,7 +706,7 @@ fn a_notification_to_post_crosses_whole_with_its_time_and_the_id_that_answers_it
             rgba: vec![255, 0, 0, 255],
             template: false,
         }),
-        actions: vec![waos::NotificationAction {
+        actions: vec![waos_engine::NotificationAction {
             id: "answer".to_owned(),
             label: "Answer".to_owned(),
             reply_placeholder: Some("Say something".to_owned()),

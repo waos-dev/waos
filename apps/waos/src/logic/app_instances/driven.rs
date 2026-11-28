@@ -4,8 +4,8 @@
 //!
 //! The invariant: an instance is reached by its app's id, the one the app instances list it under.
 
-use waos::{AppInstance, ProgramView};
 use waos_dev_protocol::{Refusal, WindowId};
+use waos_engine::{AppInstance, ProgramView};
 use waos_package::ProgramId;
 
 use super::AppInstances;

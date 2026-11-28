@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use futures::{FutureExt, StreamExt};
 use tokio::sync::watch;
-use waos::{OpenRequest, ProgramEnd, ProgramEnvironment};
+use waos_engine::{OpenRequest, ProgramEnd, ProgramEnvironment};
 use waos_headless::testing::Changes;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};
 use waos_window_messages::{

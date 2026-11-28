@@ -4,7 +4,7 @@
 //! The invariant: every setting an app follows the default for is covered by exactly one kind,
 //! so an app that set its own shows on exactly that kind's page.
 
-use waos::Switch;
+use waos_engine::Switch;
 use waos_services::permissions::Question;
 
 use super::setting_changes::{ShownSettings, Which};

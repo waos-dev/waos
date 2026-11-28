@@ -10,8 +10,8 @@
 //! listening, every request is refused.
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_program_window::WindowRequest;
 
 use super::program_faces::ProgramFaces;
@@ -62,7 +62,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use futures::StreamExt;
-    use waos::{ProgramEnd, ProgramEnvironment, WaOS};
+    use waos_engine::{Engine, ProgramEnd, ProgramEnvironment};
 
     use super::*;
     use crate::logic::test_engine::{self, WITHIN};
@@ -73,7 +73,7 @@ pub(crate) mod tests {
     }
 
     /// Runs survey, which asks for a view as it starts, on `engine`.
-    fn run_survey(engine: &WaOS) -> AppInstance {
+    fn run_survey(engine: &Engine) -> AppInstance {
         let survey = engine
             .load(
                 Path::new(waos_test_programs::SURVEY),

@@ -13,8 +13,8 @@
 
 use std::time::Duration;
 
-use waos::bindings::wasdk::platform::windows::Size;
 use waos_dev_protocol::{Refusal, ResizeAnswer, Resized, ServerConnection, WindowId};
+use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_package::ProgramId;
 
 use super::app_instances::AppInstances;

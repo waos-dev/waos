@@ -2,7 +2,7 @@
 //! asked for it, and what the system's settings say a double-click on a title bar does, as the
 //! program reads it.
 
-use waos::bindings::wasdk::platform::windows::{MacosTitleBar, TitleBarAction};
+use waos_engine::bindings::wasdk::platform::windows::{MacosTitleBar, TitleBarAction};
 
 /// macOS's title bar the program asked for, in Waft's terms.
 pub(crate) fn waft_title_bar(title_bar: MacosTitleBar) -> waft::MacosTitleBar {

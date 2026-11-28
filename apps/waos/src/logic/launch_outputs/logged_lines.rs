@@ -5,8 +5,8 @@
 //! The invariant: a line is one event, whole, however the program's writes split it, and what is
 //! left without a newline when the run ends is an event of its own.
 
-use waos::targets;
 use waos_dev_protocol::OutputStream;
+use waos_engine::targets;
 
 /// The lines of one program's two streams, as they are written.
 pub(super) struct LoggedLines {

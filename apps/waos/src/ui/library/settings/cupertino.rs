@@ -32,8 +32,8 @@ use waft_cupertino::{
     CupertinoNavigationBar, CupertinoPageScaffold, CupertinoSwitch, CupertinoTextField,
     ObstructingPreferredSizeWidgetRef,
 };
-use waos::{FileDialog, SimulatedSound};
 use waos_activity::Activity;
+use waos_engine::{FileDialog, SimulatedSound};
 use waos_package::ProgramId;
 use waos_services::permissions::{
     Answer, DomainRule, FileSystemGrant, NetworkGrant, Question, Role,
@@ -517,7 +517,11 @@ impl Page {
 
     /// Ask, or one of the machines offered, the one set among them, by its id when it is not
     /// offered now.
-    fn machine_answer(&self, set: &ShownAnswerWith, offered: &[waos::MachineChoice]) -> WidgetRef {
+    fn machine_answer(
+        &self,
+        set: &ShownAnswerWith,
+        offered: &[waos_engine::MachineChoice],
+    ) -> WidgetRef {
         let set_id = set.machine.as_ref().map(|machine| machine.id.as_str());
         let mut tiles = vec![self.checked(
             words::ASK,
@@ -539,7 +543,11 @@ impl Page {
 
     /// Ask, or one of the outputs offered, the one set among them, by its id when it is not
     /// connected now.
-    fn output_answer(&self, set: &ShownAnswerWith, offered: &[waos::AudioOutput]) -> WidgetRef {
+    fn output_answer(
+        &self,
+        set: &ShownAnswerWith,
+        offered: &[waos_engine::AudioOutput],
+    ) -> WidgetRef {
         let set_id = set.audio_output.as_ref().map(|output| output.id.as_str());
         let mut tiles = vec![self.checked(
             words::ASK,
@@ -651,7 +659,7 @@ impl Page {
     }
 
     /// The machines the user picked for the program, each with Remove, under the warning.
-    fn machines(&self, machines: &[waos::MachineChoice]) -> WidgetRef {
+    fn machines(&self, machines: &[waos_engine::MachineChoice]) -> WidgetRef {
         let mut tiles: Vec<WidgetRef> = machines
             .iter()
             .map(|machine| {

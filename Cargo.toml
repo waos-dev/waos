@@ -31,7 +31,7 @@ repository = "https://github.com/waos-dev/waos"
 # leaves a dev-dependency on it out of what it publishes, as the engine's on this computer's
 # capabilities, which its tests use.
 [workspace.dependencies]
-waos = { version = "0.8.1", path = "crates/waos" }
+waos-engine = { version = "0.8.1", path = "crates/waos-engine" }
 waos-capabilities = { version = "0.8.1", path = "crates/waos-capabilities" }
 waos-package = { version = "0.8.1", path = "crates/waos-package" }
 waos-dev-protocol = { version = "0.8.1", path = "crates/waos-dev-protocol" }

@@ -22,8 +22,10 @@ use std::time::Duration;
 
 use waft::ui::{self, MediaPlayer, Platform};
 use waft::{App, AsyncApp};
-use waos::bindings::wasdk::media::media_players::SeekTolerance;
-use waos::{AppInstance, MediaPlayerReports, ShellMediaPlayer, ShellMediaPlayers, VideoOutput};
+use waos_engine::bindings::wasdk::media::media_players::SeekTolerance;
+use waos_engine::{
+    AppInstance, MediaPlayerReports, ShellMediaPlayer, ShellMediaPlayers, VideoOutput,
+};
 use waos_program_window::waft_layer;
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
@@ -221,7 +223,7 @@ fn open_player(
 }
 
 /// A player's state that failed for `message`, as the program reads it.
-fn failed(message: &str) -> waos::bindings::wasdk::media::media_players::PlayerState {
+fn failed(message: &str) -> waos_engine::bindings::wasdk::media::media_players::PlayerState {
     program_state(ui::PlayerState::failed(ui::PlayerError {
         kind: ui::PlayerErrorKind::Other,
         message: message.to_owned(),
@@ -331,7 +333,7 @@ mod tests {
         MockCompositor, MockPlayers, MockVideoFrameReaders, PlayerCall, TestPlatform,
         VideoOutputKind,
     };
-    use waos::ProgramEnd;
+    use waos_engine::ProgramEnd;
     use waos_package::ProgramId;
 
     use super::*;

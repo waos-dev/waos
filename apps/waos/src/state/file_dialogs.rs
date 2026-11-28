@@ -16,8 +16,8 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::ui::{Platform, ViewId};
 use waft::{App, Center, Directionality, Entity, IntoWidget, Text, TextDirection};
-use waos::ShellFileDialogs;
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::ShellFileDialogs;
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_package::ProgramId;
 use waos_program_window::{PromptWindows, ShownPrompt, picked_file_paths, picked_folder_path};
 
@@ -103,7 +103,7 @@ impl FileDialogs {
 
 impl DialogCall {
     /// The program and its view the dialog is a sheet on.
-    fn parent_of(&self) -> Option<(waos::AppInstance, u64)> {
+    fn parent_of(&self) -> Option<(waos_engine::AppInstance, u64)> {
         self.parent.map(|view| (self.program.clone(), view))
     }
 }
@@ -113,8 +113,8 @@ impl DialogCall {
 fn parent_view(
     app: &App,
     view_windows: &Entity<ViewWindows>,
-    program: &waos::AppInstance,
-    parent: Option<(waos::AppInstance, u64)>,
+    program: &waos_engine::AppInstance,
+    parent: Option<(waos_engine::AppInstance, u64)>,
 ) -> Option<ViewId> {
     let windows = view_windows.read(app);
     let named = parent.and_then(|(program, view)| {
@@ -132,7 +132,7 @@ fn parent_view(
 fn screen_of_its_own(
     app: &mut App,
     prompt_windows: &PromptWindows,
-    program: &waos::AppInstance,
+    program: &waos_engine::AppInstance,
 ) -> (ShownPrompt, oneshot::Receiver<ViewId>) {
     let Ok(id) = program.name().parse::<ProgramId>() else {
         let (_none, arrived) = oneshot::channel();
@@ -191,7 +191,7 @@ mod tests {
         PickedFolder, SaveOptions as WaftSaveOptions,
     };
     use waft_test::TestPlatform;
-    use waos::OpenOptions;
+    use waos_engine::OpenOptions;
 
     use super::*;
     use crate::logic::placement::WindowsOnRequest;

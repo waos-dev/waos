@@ -7,7 +7,7 @@
 //!
 //! It prints each request as `get host/path: status body`, the `location` a redirect names in
 //! place of its body, or the error WASI answers. It expects its test
-//! (`crates/waos/tests/all/fetch.rs`) to serve `/hello`, `/moved`, `/echo`, `/never` and
+//! (`crates/waos-engine/tests/all/fetch.rs`) to serve `/hello`, `/moved`, `/echo`, `/never` and
 //! `/closed` on this computer, at the port written in `/data/port`.
 //!
 //! ```text

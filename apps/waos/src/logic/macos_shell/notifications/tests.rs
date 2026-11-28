@@ -4,8 +4,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{
     Answer, EngineTime, OpenRequest, ProgramEnvironment, ProgramGrants, ProgramOutput, Question,
     ShellSystemPermissions, SystemPermissionState,
 };

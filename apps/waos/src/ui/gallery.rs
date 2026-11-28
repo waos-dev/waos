@@ -25,7 +25,7 @@ use crate::logic::setting_changes::{DomainsKind, SettingChange, SettingsOf};
 use crate::state::library::test_desktop::{DesktopKind, LibraryDesktop};
 use crate::state::library::test_server::Server;
 use crate::state::library::{AppDetail, LibraryPage, SettingsPage};
-use waos::FileDialog;
+use waos_engine::FileDialog;
 use waos_package::{Category, Index, ListedProgram};
 use waos_services::permissions::{Answer, Question};
 

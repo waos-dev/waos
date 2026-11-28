@@ -52,8 +52,8 @@ mod window_processes;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_services::packages::PackageManager;
 use waos_window_messages::bootstrap_name;
 

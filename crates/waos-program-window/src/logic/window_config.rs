@@ -5,8 +5,8 @@
 //! where the system shows a window's own; on Windows and Linux its identity, the app the taskbar or
 //! the dock takes the window for, and on Linux the activation token of the launch it opens for.
 
-use waos::WindowConfig;
-use waos::bindings::wasdk::platform::windows::{WindowBackground, WindowLevel};
+use waos_engine::WindowConfig;
+use waos_engine::bindings::wasdk::platform::windows::{WindowBackground, WindowLevel};
 
 use crate::link::{ProgramFace, ProgramIdentity};
 use crate::logic::title_bar::waft_title_bar;
@@ -84,7 +84,7 @@ fn background_of(background: WindowBackground) -> waft::WindowBackground {
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::windows::{MacosTitleBar, Point, Size};
+    use waos_engine::bindings::wasdk::platform::windows::{MacosTitleBar, Point, Size};
 
     use super::*;
 

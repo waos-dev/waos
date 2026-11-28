@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
-use waos::Compiler;
+use waos_engine::Compiler;
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, SigningKey};
 use waos_services::packages::{

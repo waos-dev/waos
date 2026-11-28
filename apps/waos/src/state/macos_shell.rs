@@ -28,7 +28,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::CompositionLayer;
 use waft::{App, AppLifecycleListener};
-use waos::{
+use waos_engine::{
     Shell, ShellCameras, ShellContextMenus, ShellFileDialogs, ShellImageCodecs, ShellMenuBar,
     ShellNotifications, ShellSystemPermissions, ViewPlacement, ViewRequest,
 };

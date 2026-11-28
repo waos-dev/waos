@@ -54,9 +54,9 @@ use waft::{
     App, AppLifecycleState, Context, Entity, Subscription, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver, WindowRef,
 };
-use waos::WindowConfig;
-use waos::bindings::wasdk::platform::views::{RequestId, ViewError as ProgramViewError};
-use waos::bindings::wasdk::platform::windows::{TitleBarAction, WindowBackground};
+use waos_engine::WindowConfig;
+use waos_engine::bindings::wasdk::platform::views::{RequestId, ViewError as ProgramViewError};
+use waos_engine::bindings::wasdk::platform::windows::{TitleBarAction, WindowBackground};
 use waos_window_messages::{ViewCall, WindowCall};
 
 use crate::link::{OpenedView, ProgramFace, ProgramLink, ViewLink, WindowRequest};

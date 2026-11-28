@@ -15,7 +15,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::ui::OpenFuture;
 use waft::{App, Context, Entity, WeakEntity};
-use waos::{Switch, SystemPermissionState};
+use waos_engine::{Switch, SystemPermissionState};
 
 use crate::logic::activity::activity_of;
 use crate::logic::permissions::Permission;

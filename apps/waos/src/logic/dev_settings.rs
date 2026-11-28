@@ -333,18 +333,18 @@ fn store_answer(answer: Answer) -> Option<waos_services::permissions::Answer> {
     })
 }
 
-fn store_sound(sound: SimulatedSound) -> Option<waos::SimulatedSound> {
+fn store_sound(sound: SimulatedSound) -> Option<waos_engine::SimulatedSound> {
     Some(match sound {
-        SimulatedSound::Tone => waos::SimulatedSound::Tone,
-        SimulatedSound::Silence => waos::SimulatedSound::Silence,
+        SimulatedSound::Tone => waos_engine::SimulatedSound::Tone,
+        SimulatedSound::Silence => waos_engine::SimulatedSound::Silence,
         SimulatedSound::Unknown => return None,
     })
 }
 
-fn sound_key(sound: waos::SimulatedSound) -> &'static str {
+fn sound_key(sound: waos_engine::SimulatedSound) -> &'static str {
     match sound {
-        waos::SimulatedSound::Tone => SimulatedSound::Tone.key(),
-        waos::SimulatedSound::Silence => SimulatedSound::Silence.key(),
+        waos_engine::SimulatedSound::Tone => SimulatedSound::Tone.key(),
+        waos_engine::SimulatedSound::Silence => SimulatedSound::Silence.key(),
     }
 }
 
@@ -357,12 +357,12 @@ fn answer_key(answer: waos_services::permissions::Answer) -> &'static str {
     }
 }
 
-fn store_dialog(dialog: FileDialog) -> Option<waos::FileDialog> {
+fn store_dialog(dialog: FileDialog) -> Option<waos_engine::FileDialog> {
     Some(match dialog {
-        FileDialog::OpenFile => waos::FileDialog::OpenFile,
-        FileDialog::OpenFiles => waos::FileDialog::OpenFiles,
-        FileDialog::OpenFolder => waos::FileDialog::OpenFolder,
-        FileDialog::SaveFile => waos::FileDialog::SaveFile,
+        FileDialog::OpenFile => waos_engine::FileDialog::OpenFile,
+        FileDialog::OpenFiles => waos_engine::FileDialog::OpenFiles,
+        FileDialog::OpenFolder => waos_engine::FileDialog::OpenFolder,
+        FileDialog::SaveFile => waos_engine::FileDialog::SaveFile,
         FileDialog::Unknown => return None,
     })
 }

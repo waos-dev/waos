@@ -30,7 +30,7 @@ use crate::state::library::{AppDetail, Library};
 use crate::state::shells::this_system::SIMULATED_CAMERA;
 use crate::ui::library::app_store::source_name;
 use crate::ui::library::words;
-use waos::FileDialog;
+use waos_engine::FileDialog;
 
 /// An installed app as the settings' first page lists it.
 #[derive(Clone, Debug)]

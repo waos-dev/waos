@@ -6,8 +6,8 @@
 
 use waft::Brightness;
 use waft::ui::SystemUiOverlayStyle;
-use waos::bindings::wasdk::platform::system::Brightness as ProgramBrightness;
-use waos::bindings::wasdk::platform::views::OverlayStyle;
+use waos_engine::bindings::wasdk::platform::system::Brightness as ProgramBrightness;
+use waos_engine::bindings::wasdk::platform::views::OverlayStyle;
 
 /// `style` laid over `before`: each field `style` says, and `before`'s where it says nothing.
 pub(crate) fn said_over(before: OverlayStyle, style: OverlayStyle) -> OverlayStyle {

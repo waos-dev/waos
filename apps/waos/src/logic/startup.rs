@@ -26,9 +26,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use waos::{
-    AudioDevices, Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell, WaOS,
-    WaOSConfig,
+use waos_engine::{
+    AudioDevices, Compiler, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
+    PlatformState, Shell,
 };
 use waos_local::LocalCapabilities;
 use waos_services::activity::ActivityRecord;
@@ -125,7 +125,7 @@ pub(crate) struct Started {
     /// What each app did, which the engine keeps its days in; a test reads it.
     #[cfg_attr(not(test), expect(dead_code, reason = "a test's alone"))]
     pub(crate) activity: ActivityRecord,
-    pub(crate) engine: Arc<WaOS>,
+    pub(crate) engine: Arc<Engine>,
     pub(crate) environments: Arc<ProgramEnvironments>,
     pub(crate) places: ProgramPlaces,
 }
@@ -159,7 +159,7 @@ pub(crate) fn start<P, S>(
         app_management: &app_management,
     };
     let outside = outside(before, prompted)?;
-    let config = WaOSConfig {
+    let config = EngineConfig {
         freeze: setup.freeze,
         compiler: setup.compiler,
         http_proxy: setup.http_proxy,
@@ -168,7 +168,7 @@ pub(crate) fn start<P, S>(
         audit: Some(Arc::new(domains.activity.clone())),
     };
     let engine =
-        WaOS::new(config, outside.shell, outside.platform).context("starting the engine")?;
+        Engine::new(config, outside.shell, outside.platform).context("starting the engine")?;
     let engine = Arc::new(engine);
     let environments = ProgramEnvironments::new(
         outside.capabilities,

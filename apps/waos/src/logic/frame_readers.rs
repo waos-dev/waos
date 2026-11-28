@@ -18,8 +18,8 @@ use std::time::Instant;
 
 use waft::ui;
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
-use waos::VideoPicture;
-use waos::{ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
+use waos_engine::VideoPicture;
+use waos_engine::{ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
 use crate::os::CrossThreadFrame;

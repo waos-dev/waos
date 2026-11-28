@@ -11,11 +11,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{App, AppLifecycleListener};
-use waos::WaOS;
+use waos_engine::Engine;
 
 /// From now on, `engine` is suspended as the system suspends the app and resumed as it resumes
 /// it.
-pub(crate) fn follow_app_suspension(app: &mut App, engine: Arc<WaOS>) {
+pub(crate) fn follow_app_suspension(app: &mut App, engine: Arc<Engine>) {
     let suspend = {
         let engine = Arc::clone(&engine);
         move |app: &mut App| {

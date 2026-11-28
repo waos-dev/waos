@@ -36,8 +36,8 @@ use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver,
 };
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
 use waos_package::ProgramId;
 use waos_program_window::ShownView;
 

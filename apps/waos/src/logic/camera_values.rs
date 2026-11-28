@@ -8,11 +8,11 @@
 //! a format the program names is one of Waft's as Waft compares them.
 
 use waft::ui;
-use waos::bindings::wasdk::media::cameras::{
+use waos_engine::bindings::wasdk::media::cameras::{
     CameraError, CameraFacing, CameraFormat, CameraInfo, CameraInterruption, CaptureState, Photo,
     VideoRotationAngles,
 };
-use waos::bindings::wasdk::platform::windows::Size;
+use waos_engine::bindings::wasdk::platform::windows::Size;
 
 /// Waft's `camera`, as the program reads it.
 pub(crate) fn program_camera(camera: ui::Camera) -> CameraInfo {

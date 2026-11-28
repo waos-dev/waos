@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use waos::bindings::wasdk::platform::views::RequestId;
+use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_window_messages::{
     ContextMenuId, FileDialogId, FromWindow, PermissionRequestId, PostId, PromptId, PromptReport,
     ToWindow,
@@ -286,7 +286,7 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use waos::bindings::wasdk::platform::views::Cursor;
+    use waos_engine::bindings::wasdk::platform::views::Cursor;
     use waos_window_messages::ViewCall;
 
     use super::*;

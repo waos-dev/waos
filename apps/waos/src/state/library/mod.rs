@@ -61,8 +61,8 @@ use tokio::sync::watch;
 use waft::ui::{self, NotificationActivation, PickedFile};
 use waft::{App, Context, Entity, EventEmitter, OpenRequestedCallback, WeakEntity};
 use waft_single_instance::{LaterLaunches, Launch};
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{OpenRequest, WaOS};
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{Engine, OpenRequest};
 use waos_package::{Category, ListedProgram, ProgramId, ProgramKind};
 use waos_services::packages::{
     Caller, InstallProgress, InstallSessionInfo, InstalledProgram, PackageContent, PackageManager,
@@ -134,7 +134,7 @@ pub(crate) struct Library {
     /// Where each app's views go.
     places: ProgramPlaces,
     /// The engine, which counts today's activity of each app.
-    engine: Arc<WaOS>,
+    engine: Arc<Engine>,
     /// The deck's tabs a program opened from the library may open in, on a phone; none on a
     /// desktop, where a program asks for its windows.
     tabs: Option<Entity<Tabs>>,
@@ -316,7 +316,7 @@ pub(crate) struct LibraryDomains {
     pub(crate) permissions: Permissions,
     pub(crate) environments: Arc<ProgramEnvironments>,
     pub(crate) places: ProgramPlaces,
-    pub(crate) engine: Arc<WaOS>,
+    pub(crate) engine: Arc<Engine>,
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use futures::channel::oneshot;
 use waft::ui::AppExitResponse as WaftExitResponse;
 use waft::{App, Task, WidgetsBinding, WidgetsBindingObserver};
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_window_messages::FromWindow;
 
 use crate::connection::Connection;

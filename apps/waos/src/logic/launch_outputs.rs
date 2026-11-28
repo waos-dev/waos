@@ -22,8 +22,8 @@ use std::task::{Context, Poll};
 
 pub(crate) use frames::Frames;
 use logged_lines::LoggedLines;
-use waos::{OutputStream, ProgramOutput};
 use waos_dev_protocol::{OutputStream as ProtocolStream, RunEnd, RunEvent};
+use waos_engine::{OutputStream, ProgramOutput};
 use waos_package::ProgramId;
 
 /// How much of a program's output is kept while nobody is attached: what the next attach hears
@@ -349,7 +349,7 @@ mod tests {
         use tracing::field::{Field, Visit};
         use tracing::span::{Attributes, Id, Record};
         use tracing::{Event, Level, Metadata, Subscriber};
-        use waos::targets;
+        use waos_engine::targets;
 
         #[derive(Default)]
         pub(super) struct ProgramLog {

@@ -41,11 +41,11 @@ use super::opening;
 use super::{dev_input, dev_resize, dev_screenshot};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
-use waos::bindings::wasdk::platform::windows::Size;
-use waos::{OpenRequest, WaOS};
 use waos_dev_protocol::{
     Hello, Incoming, Listener, Locality, MAJOR, RefusedAnswer, Request, ServerConnection,
 };
+use waos_engine::bindings::wasdk::platform::windows::Size;
+use waos_engine::{Engine, OpenRequest};
 use waos_services::packages::PackageManager;
 use waos_services::permissions::Permissions;
 
@@ -66,7 +66,7 @@ pub(crate) struct ServedDomains {
     pub(crate) permissions: Permissions,
     pub(crate) environments: Arc<ProgramEnvironments>,
     /// The engine, which counts today's activity of each app, for an inspection.
-    pub(crate) engine: Arc<WaOS>,
+    pub(crate) engine: Arc<Engine>,
 }
 
 /// The server, listening until dropped. Dropping it stops every run, waits for the connections
@@ -462,7 +462,7 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use serde::de::DeserializeOwned;
-    use waos::{AppInstance, PlatformState, Shell};
+    use waos_engine::{AppInstance, PlatformState, Shell};
 
     use waos_dev_protocol::{
         Answer, Asked, ClientConnection, Component, DeviceAddress, FileDialog, Fingerprint, Hello,
@@ -1506,7 +1506,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             own.simulated_microphone,
-            waos_services::permissions::Setting::Own(waos::SimulatedSound::Silence)
+            waos_services::permissions::Setting::Own(waos_engine::SimulatedSound::Silence)
         );
     }
 
@@ -1698,7 +1698,7 @@ pub(crate) mod tests {
         let id = development(OPENER);
         let sent = open_command::send_to(&server.socket, &id, vec![file.clone()]).await;
         assert_eq!(sent.unwrap(), Sent::Opened);
-        let named = waos::machine_paths::in_program(&file).expect("a path a program names");
+        let named = waos_engine::machine_paths::in_program(&file).expect("a path a program names");
         let heard = format!("opened file {}: my notes", named.display());
         while !stdout_of(&frames).contains(&heard) {
             frames.push(next(&mut client).await);

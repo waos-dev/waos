@@ -15,7 +15,7 @@ use waft::{
     TextDirection, WidgetRef,
 };
 use waft_winui::{Button, ButtonStyle, TextBlockStyle, ThemeResources};
-use waos::{Answer, AudioOutput, MachineChoice, Question, Role};
+use waos_engine::{Answer, AudioOutput, MachineChoice, Question, Role};
 use waos_package::ProgramId;
 
 use crate::logic::prompts::{Asking, ProgramQuestion, Reply};

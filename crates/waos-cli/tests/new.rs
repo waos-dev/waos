@@ -51,7 +51,7 @@ fn run_waos(folder: &Path, arguments: &[&str]) -> String {
         .current_dir(folder)
         .env("CARGO", env!("CARGO"))
         .env("CARGO_TARGET_DIR", target_directory())
-        // The profile `waos`'s test programs are built with (`crates/waos/tests/programs`), so the
+        // The profile `waos-engine`'s test programs are built with (`crates/waos-engine/tests/programs`), so the
         // SDK and Waft they built are reused, not built again.
         .env("CARGO_PROFILE_DEV_DEBUG", "line-tables-only")
         .output()

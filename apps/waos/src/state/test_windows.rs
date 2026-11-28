@@ -28,7 +28,7 @@ use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockPopupMenus, MockTrayIcons, TestPlatform,
     TestWindows,
 };
-use waos::AppInstance;
+use waos_engine::AppInstance;
 use waos_program_window::WaftCompositor;
 use waos_services::packages::{InstalledAppsInMemory, InstalledAppsStore};
 use waos_services::permissions::Prompts;
@@ -117,9 +117,9 @@ impl Desktop {
             startup::start(setup, prompts, |before, (prompts, prompted)| {
                 let faces = ProgramFaces::new(Arc::clone(before.packages), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
-                let shell = waos::Shell {
+                let shell = waos_engine::Shell {
                     views: Arc::new(placement),
-                    vsync: Arc::clone(&vsync) as Arc<dyn waos::VsyncWaiter>,
+                    vsync: Arc::clone(&vsync) as Arc<dyn waos_engine::VsyncWaiter>,
                     compositor: Some(Arc::new(WaftCompositor::new(
                         Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
                     ))),

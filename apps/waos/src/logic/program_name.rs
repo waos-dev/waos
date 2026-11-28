@@ -1,7 +1,7 @@
 //! A program's name as its user knows it: an installed program's name, which its package gives,
 //! else what it runs as, as a program `waos` sends runs under its id.
 
-use waos::AppInstance;
+use waos_engine::AppInstance;
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 

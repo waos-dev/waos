@@ -57,9 +57,9 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tokio::sync::watch;
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::views::{ViewError, ViewId};
-use waos::{
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::views::{ViewError, ViewId};
+use waos_engine::{
     AppInstance, MenuChosenFuture, ShellContextMenus, ShellMenuBar, ViewPlacement, ViewRequest,
 };
 use waos_package::ProgramId;

@@ -8,19 +8,19 @@ use std::sync::Arc;
 
 use waft::ui;
 use waft::ui::video_decoders as decoders;
-use waos::bindings::wasdk::media::video_decoders::{
+use waos_engine::bindings::wasdk::media::video_decoders::{
     DecodeSupport, DecoderError, DecodingPurpose, VideoDecodeSupport, VideoDecoderOptions,
     VideoStreamDescription,
 };
-use waos::bindings::wasdk::media::video_frames::{
+use waos_engine::bindings::wasdk::media::video_frames::{
     ChromaAlignment, ChromaLocation, Chromaticity, ColorRange, ContentLight, HdrMetadata,
     MasteringDisplay, PixelAspect, PixelRect, VideoColor,
 };
-use waos::bindings::wasdk::media::video_streams::{
+use waos_engine::bindings::wasdk::media::video_streams::{
     ChromaSampling, CodecChoice, CodecKind, EncodedChunk, NalFormat, PictureSize, VideoCodec,
     VideoStreamSetup,
 };
-use waos::{DecodedFrame, GpuId};
+use waos_engine::{DecodedFrame, GpuId};
 
 use super::frame_readers::engine_frame;
 

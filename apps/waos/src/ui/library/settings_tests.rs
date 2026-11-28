@@ -22,7 +22,7 @@ use waft::ui::{Rect, View as _, ViewId};
 use waft::{Icon, IntoWidget};
 use waft_cupertino::{CupertinoIcons, CupertinoNavigationBar, CupertinoSwitch};
 use waft_winui::{FluentSymbol, FontIcon};
-use waos::FileDialog;
+use waos_engine::FileDialog;
 use waos_package::ProgramId;
 use waos_services::permissions::{Answer, DomainRule, GlobalSettings, NetworkGrant, Setting};
 
@@ -761,7 +761,7 @@ fn a_programs_simulated_microphone_records_what_its_page_picks_in_the_launcher_a
         let own = desktop.permissions.app_settings(&triangle()).unwrap();
         assert_eq!(
             own.simulated_microphone,
-            Setting::Own(waos::SimulatedSound::Silence)
+            Setting::Own(waos_engine::SimulatedSound::Silence)
         );
     }
 }
@@ -824,7 +824,7 @@ fn a_program_asking_for_its_network_opens_its_page_and_hears_when_the_user_leave
     });
     let id: ProgramId = PERMISSIONS.parse().unwrap();
     desktop.update(|library, cx| library.open(&id, cx));
-    let asked = words::switch_asked("Permissions", waos::Switch::Network);
+    let asked = words::switch_asked("Permissions", waos_engine::Switch::Network);
     desktop.settle_until("the program's page", |desktop| desktop.shows(&asked));
     assert_eq!(
         desktop.read(|library| library.page().clone()),
@@ -979,8 +979,8 @@ fn a_tap_on_a_switch_or_on_its_row_changes_the_setting_on_the_phone() {
 
 /// A day of Triangle's kept, on which it posted a notification.
 fn triangle_posted_once(desktop: &LibraryDesktop) {
-    use waos::AuditLog;
-    let mut day = waos::AuditDay::starting(std::time::SystemTime::UNIX_EPOCH);
+    use waos_engine::AuditLog;
+    let mut day = waos_engine::AuditDay::starting(std::time::SystemTime::UNIX_EPOCH);
     day.notifications.allowed = 1;
     desktop.activity.keep(triangle().as_str(), &day);
 }
@@ -1025,7 +1025,7 @@ fn a_programs_last_seven_days_are_said_on_its_page_in_the_launcher() {
 
 #[test]
 fn a_programs_record_turned_off_removes_what_was_kept_of_it_on_the_phone() {
-    use waos::AuditLog;
+    use waos_engine::AuditLog;
     let (mut desktop, view) = on_phone();
     installs(
         &mut desktop,
@@ -1033,7 +1033,7 @@ fn a_programs_record_turned_off_removes_what_was_kept_of_it_on_the_phone() {
         "Triangle",
         crate::logic::test_installs::EMPTY_COMPONENT,
     );
-    let day = waos::AuditDay::starting(std::time::SystemTime::UNIX_EPOCH);
+    let day = waos_engine::AuditDay::starting(std::time::SystemTime::UNIX_EPOCH);
     desktop.activity.keep(triangle().as_str(), &day);
     assert_eq!(desktop.activity.days(triangle().as_str()).len(), 1);
     open_app_permission(&mut desktop, view, "Triangle", Permission::ActivityRecord);
@@ -1101,7 +1101,7 @@ mod system_refusals {
 
     use waft::WindowConfig;
     use waft_test::Opened;
-    use waos::SystemPermissionState;
+    use waos_engine::SystemPermissionState;
 
     use super::*;
     use crate::logic::notification_permissions::NotificationPermissions;

@@ -34,7 +34,7 @@ use waft::{
 use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{BarsShown, MockCompositor, TestPlatform, TestView, TestWindow, TestWindows};
 use waft_winui::install_icon_font;
-use waos::{ProgramEnd, ProgramView, ViewPlacement};
+use waos_engine::{ProgramEnd, ProgramView, ViewPlacement};
 use waos_package::{ProgramId, SigningKey};
 use waos_program_window::WindowRestoration;
 

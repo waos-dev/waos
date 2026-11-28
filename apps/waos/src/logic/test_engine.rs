@@ -8,11 +8,11 @@
 
 use std::sync::Arc;
 
-use waos::bindings::wasdk::platform::system::Brightness;
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{
-    AppInstance, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell, ViewPlacement,
-    ViewRequest, VsyncWaiter, WaOS, WaOSConfig,
+use waos_engine::bindings::wasdk::platform::system::Brightness;
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{
+    AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell,
+    ViewPlacement, ViewRequest, VsyncWaiter,
 };
 
 /// How long a test waits for a program or the app to do something before it fails. No wait
@@ -39,11 +39,11 @@ impl ViewPlacement for NoWindows {
 pub(crate) struct NoRefreshes;
 
 impl VsyncWaiter for NoRefreshes {
-    fn next_vsync(&self, _screen: u64, _on_refresh: waos::OnRefresh) {}
+    fn next_vsync(&self, _screen: u64, _on_refresh: waos_engine::OnRefresh) {}
 }
 
 /// An engine placing views with `views`.
-pub(crate) fn engine(views: Arc<dyn ViewPlacement>) -> WaOS {
+pub(crate) fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
     engine_over(shell(views), EngineTime::Real)
 }
 
@@ -76,15 +76,15 @@ pub(crate) fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
 }
 
 /// An engine over `shell`, on `time`, with no screens.
-pub(crate) fn engine_over(shell: Shell, time: EngineTime) -> WaOS {
+pub(crate) fn engine_over(shell: Shell, time: EngineTime) -> Engine {
     engine_of(config(time), shell)
 }
 
 /// A test engine's configuration: on `time`, and nothing else.
-fn config(time: EngineTime) -> WaOSConfig {
-    WaOSConfig {
+fn config(time: EngineTime) -> EngineConfig {
+    EngineConfig {
         freeze: FreezePolicy::default(),
-        compiler: waos::Compiler::new(false).expect("a compiler"),
+        compiler: waos_engine::Compiler::new(false).expect("a compiler"),
         http_proxy: HttpProxy::None,
         time,
         temporary_folders: std::env::temp_dir().join("waos-tests"),
@@ -93,8 +93,8 @@ fn config(time: EngineTime) -> WaOSConfig {
 }
 
 /// An engine of `config` over `shell`, with no screens.
-fn engine_of(config: WaOSConfig, shell: Shell) -> WaOS {
-    WaOS::new(config, shell, no_screens()).expect("an engine")
+fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
+    Engine::new(config, shell, no_screens()).expect("an engine")
 }
 
 /// A machine with no screens, light, of no language or time zone.
@@ -112,9 +112,9 @@ pub(crate) fn no_screens() -> PlatformState {
 /// offscreen buffers).
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub(crate) mod drawing {
-    use waos::bindings::wasdk::platform::system::Brightness;
-    use waos::bindings::wasdk::platform::views::RequestId;
-    use waos::{AppInstance, PlatformState, ProgramView, ViewRequest, WindowConfig};
+    use waos_engine::bindings::wasdk::platform::system::Brightness;
+    use waos_engine::bindings::wasdk::platform::views::RequestId;
+    use waos_engine::{AppInstance, PlatformState, ProgramView, ViewRequest, WindowConfig};
 
     use waos_headless::{Display, HeadlessShell, Refreshes};
 

@@ -12,7 +12,7 @@ use waft::{
     ActionRef, App, CallbackAction, CopySelectionTextIntent, DeleteCharacterIntent, Entity, Intent,
     PasteTextIntent, RedoTextIntent, SelectAllTextIntent, UndoTextIntent,
 };
-use waos::bindings::wasdk::platform::views::EditCommand;
+use waos_engine::bindings::wasdk::platform::views::EditCommand;
 
 use crate::link::ViewLink;
 use crate::state::shown_view::ShownView;

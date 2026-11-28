@@ -19,11 +19,11 @@ use tempfile::TempDir;
 use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
 use waft_test::TestPlatform;
-use waos::{
+use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
+use waos_engine::{
     AppInstance, EngineTime, ManualTime, OutputStream, ProgramOutput, RecordingDevice,
     ShellCompositor, ShellNotifications, ShellRecordingIndicator, ShellVideoFrameReaders,
 };
-use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_package::ProgramId;
 use waos_program_window::WaftCompositor;
 use waos_services::app_storage::AppStorage;
@@ -52,9 +52,9 @@ use crate::logic::test_engine::{self, NoWindows};
 use crate::logic::test_installs;
 
 /// `path` as the engine hands it to the system: its links resolved, named as the system's apps
-/// name it (`waos::machine_paths::plain`).
+/// name it (`waos_engine::machine_paths::plain`).
 pub(crate) fn real_path(path: &Path) -> PathBuf {
-    waos::machine_paths::plain(std::fs::canonicalize(path).expect("resolving a test's path"))
+    waos_engine::machine_paths::plain(std::fs::canonicalize(path).expect("resolving a test's path"))
 }
 
 pub(crate) struct TestSystem {

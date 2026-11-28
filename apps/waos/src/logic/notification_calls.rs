@@ -13,8 +13,8 @@ use std::time::SystemTime;
 use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
-use waos::bindings::wasdk::platform::notifications::NotificationError;
-use waos::{
+use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
+use waos_engine::{
     AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
 };
 

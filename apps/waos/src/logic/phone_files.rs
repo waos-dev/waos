@@ -20,7 +20,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
-use waos::{
+use waos_engine::{
     AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
     SystemPermissionState,
 };

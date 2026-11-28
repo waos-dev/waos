@@ -8,7 +8,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use waos::{AuditDay, DAYS_KEPT};
+use waos_engine::{AuditDay, DAYS_KEPT};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 

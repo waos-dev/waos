@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::SystemPermissionState;
+use waos_engine::SystemPermissionState;
 use waos_package::ProgramId;
 
 /// A reading of macOS's permission for a program's notifications, as its app told it: that macOS

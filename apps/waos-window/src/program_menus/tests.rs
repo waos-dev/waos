@@ -4,7 +4,7 @@ use futures::channel::mpsc;
 use waft::Shell;
 use waft::ui::EmbedderClient;
 use waft_test::{MockMenuBar, MockPopupMenus, TestPlatform};
-use waos::bindings::wasdk::platform::menus::{ItemCheck, MenuEntryKind, MenuItem, Submenu};
+use waos_engine::bindings::wasdk::platform::menus::{ItemCheck, MenuEntryKind, MenuItem, Submenu};
 
 use super::*;
 use crate::connection::tests::{connection, sent};

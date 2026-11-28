@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use waos::{ProgramEnd, ProgramEnvironment};
+use waos_engine::{ProgramEnd, ProgramEnvironment};
 
 use super::*;
 use crate::logic::test_engine::{self, WITHIN};

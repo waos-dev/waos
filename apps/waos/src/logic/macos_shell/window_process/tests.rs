@@ -5,12 +5,12 @@ use waos_headless::testing::Changes;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Placement};
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::views::{
     Insets, KeyDevice, KeyKind, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent,
     PointerSignalKind,
 };
-use waos::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
-use waos::{
+use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
+use waos_engine::{
     EngineTime, OutputStream, Presence, ProgramEnd, ProgramEnvironment, ProgramOutput,
     ShellContextMenus, ShellMenuBar,
 };

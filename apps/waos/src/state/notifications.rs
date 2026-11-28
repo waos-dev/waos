@@ -27,8 +27,8 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt, StreamExt};
 use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
 use waft::{App, AsyncApp};
-use waos::bindings::wasdk::platform::notifications::NotificationError;
-use waos::{AppInstance, Notification, ShellNotifications};
+use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
+use waos_engine::{AppInstance, Notification, ShellNotifications};
 use waos_services::packages::PackageManager;
 
 use crate::logic::notification_calls::{
@@ -263,7 +263,7 @@ mod tests {
 
     use waft::ui::{EmbedderClient, NotificationActivation, PermissionState};
     use waft_test::{MockNotifications, TestPlatform};
-    use waos::{Answer, Question};
+    use waos_engine::{Answer, Question};
     use waos_package::ProgramId;
     use waos_services::permissions::Setting;
 

@@ -190,7 +190,9 @@ mod tests {
     use waft::{AppCell, AppLifecycleState};
     use waft_services::ServicesBinding;
     use waft_test::TestPlatform;
-    use waos::{AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState};
+    use waos_engine::{
+        AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState,
+    };
 
     use super::*;
     use crate::logic::app_instances::{OpenConfiguration, OpenedFor};
@@ -253,7 +255,7 @@ mod tests {
         }
 
         /// The user picks a file on the phone's storage, which the system keeps from WaOS.
-        fn pick_on_the_storage(&self) -> waos::SystemPermissionFuture {
+        fn pick_on_the_storage(&self) -> waos_engine::SystemPermissionFuture {
             let music = SystemPermission::Path(Path::new("/storage/emulated/0/Music"));
             ShellSystemPermissions::request(&self.on_request, music, &self.program)
         }

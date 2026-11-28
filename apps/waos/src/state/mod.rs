@@ -88,7 +88,7 @@ use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
-use waos::{
+use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ShellVideoFrameReaders,
     ViewPlacement, VsyncWaiter,

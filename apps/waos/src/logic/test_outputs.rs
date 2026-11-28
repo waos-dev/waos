@@ -1,9 +1,9 @@
 //! Sound devices of the tests' own, with outputs the test states, in place of this computer's,
 //! so a test reads no device of the machine it runs on: no context is made, no microphone opens.
 
-use waos::{AudioDeviceError, AudioDevices, AudioOutput};
 use waos_capabilities::web_audio_api::context::{AudioContext, AudioContextOptions};
 use waos_capabilities::web_audio_api::media_streams::MediaStream;
+use waos_engine::{AudioDeviceError, AudioDevices, AudioOutput};
 
 /// The outputs a picker offers in the tests.
 pub(crate) const STATED_OUTPUTS: [(&str, &str); 2] =

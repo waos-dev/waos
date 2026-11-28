@@ -24,8 +24,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use waos::bindings::wasdk::platform::views::{Metrics, Placement, RequestId};
-use waos::{HardwareBuffer, ShellCompositionLayer};
+use waos_engine::bindings::wasdk::platform::views::{Metrics, Placement, RequestId};
+use waos_engine::{HardwareBuffer, ShellCompositionLayer};
 use waos_program_window::{Canvas, CanvasLayer};
 use waos_window_messages::ToWindow;
 use waos_window_messages::os::macos::SendRight;

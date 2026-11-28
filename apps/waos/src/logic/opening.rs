@@ -12,10 +12,10 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{AppInstance, OpenRequest};
 #[cfg(desktop)]
 use waos_dev_protocol::{OpenAnswer, Refusal, RefusalKind, ServerConnection};
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 

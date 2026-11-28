@@ -13,13 +13,13 @@
 use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedSender;
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     EditCommand, KeyEvent, Metrics, PointerEvent, RequestId, TextEditingValue, TextInputAction,
     ViewError, ViewFocusEvent,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
-use waos::{HeldModifiers, KeyHandledFuture, Presence, ViewRequest};
+use waos_engine::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
+use waos_engine::{HeldModifiers, KeyHandledFuture, Presence, ViewRequest};
 use waos_window_messages::ViewCall;
 
 use crate::logic::canvas_layer::CanvasLayer;

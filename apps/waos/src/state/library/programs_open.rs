@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use waft::ui::ViewRef;
 use waft::{Context, Entity};
-use waos::AppInstance;
+use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};

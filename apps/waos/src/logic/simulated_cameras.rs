@@ -7,7 +7,7 @@
 //! encodes the frame of the moment as a JPEG through the app's image codecs for a photo. No device
 //! is touched, so the system asks nothing.
 //!
-//! Built on macOS and Android, where the engine takes frames (`waos::VideoFrame`); elsewhere the app
+//! Built on macOS and Android, where the engine takes frames (`waos_engine::VideoFrame`); elsewhere the app
 //! gives no simulated cameras, and the settings page says so (`SIMULATED_CAMERA` in each system's shell, `state::shells`).
 //!
 //! The invariant: a session's thread stops once the engine lets go of the session, and a reader
@@ -19,12 +19,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures::future::{self, pending};
-use waos::bindings::wasdk::media::cameras::{
+use waos_engine::bindings::wasdk::media::cameras::{
     CameraError, CameraFacing, CameraFormat, CameraInfo, CaptureState, Photo,
 };
-use waos::bindings::wasdk::platform::hardware_buffers::{AlphaType, PixelBuffer, PixelFormat};
-use waos::bindings::wasdk::platform::windows::Size;
-use waos::{
+use waos_engine::bindings::wasdk::platform::hardware_buffers::{
+    AlphaType, PixelBuffer, PixelFormat,
+};
+use waos_engine::bindings::wasdk::platform::windows::Size;
+use waos_engine::{
     AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
     CaptureSessionReports, CaptureStartFuture, OpenedCamera, PhotoFuture, ShellCamera,
     ShellCameras, ShellCaptureSession, ShellCompositionLayer, ShellImageCodecs, StartedSession,
@@ -156,7 +158,7 @@ impl ShellCamera for SimulatedCamera {
 
 /// What WaOS feeds the program's `reader` with; why not for a reader a player gave Waft already.
 fn fed_by_waos(
-    reader: &Arc<dyn waos::ShellVideoFrameReader>,
+    reader: &Arc<dyn waos_engine::ShellVideoFrameReader>,
 ) -> Result<Arc<FedFrames>, CameraError> {
     let reader: Arc<dyn std::any::Any + Send + Sync> = Arc::clone(reader) as _;
     reader
@@ -197,7 +199,7 @@ impl Drawing {
         }
     }
 
-    fn drawn(&self, number: u64) -> std::io::Result<waos::VideoPicture> {
+    fn drawn(&self, number: u64) -> std::io::Result<waos_engine::VideoPicture> {
         let (width, height) = (self.width, self.height);
         pattern_frame(width, height, |row_bytes, pixels| {
             test_pattern::draw(number, width, height, row_bytes, pixels);
@@ -205,7 +207,7 @@ impl Drawing {
     }
 
     /// Shows `frame` on the preview, and feeds it to the reader.
-    fn hand_out(&self, frame: waos::VideoPicture) {
+    fn hand_out(&self, frame: waos_engine::VideoPicture) {
         if let Some(preview) = &self.preview
             && let Some(surface) = surface_of(&frame)
         {
@@ -285,7 +287,7 @@ mod tests {
     use std::time::Instant as Now;
 
     use futures::executor::block_on;
-    use waos::ShellVideoFrameReader;
+    use waos_engine::ShellVideoFrameReader;
 
     use super::*;
     use crate::logic::test_pattern::{Corner, read_frame_number};
@@ -337,7 +339,7 @@ mod tests {
     }
 
     /// The next frame `reader` answers, which the pattern draws upright.
-    fn wait_for_frame(reader: &dyn ShellVideoFrameReader) -> waos::VideoPicture {
+    fn wait_for_frame(reader: &dyn ShellVideoFrameReader) -> waos_engine::VideoPicture {
         let deadline = Now::now() + Duration::from_secs(5);
         loop {
             if let Some(frame) = reader.frame_for(Now::now()) {
@@ -349,7 +351,7 @@ mod tests {
         }
     }
 
-    fn frame_number(frame: &waos::VideoPicture) -> u16 {
+    fn frame_number(frame: &waos_engine::VideoPicture) -> u16 {
         crate::os::read_pattern_frame(frame, read_frame_number)
     }
 }

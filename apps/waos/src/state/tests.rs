@@ -28,7 +28,7 @@ use waft::ui::{
     ViewFocusEvent, ViewFocusState,
 };
 use waft_test::{AskedDialog, MockTrayIcons};
-use waos::{AppInstance, ProgramEnd};
+use waos_engine::{AppInstance, ProgramEnd};
 
 use crate::state::test_system::Lines;
 use crate::state::test_windows::Desktop;

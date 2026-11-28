@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use waft::App;
-use waos::{ShellCameras, ShellImageCodecs};
+use waos_engine::{ShellCameras, ShellImageCodecs};
 
 use crate::logic::folders::AppFolders;
 use crate::logic::program_entries::ProgramEntries;

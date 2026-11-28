@@ -47,17 +47,17 @@ use std::time::SystemTime;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::notifications::{Activation, NotificationError};
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::notifications::{Activation, NotificationError};
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     EditCommand, KeyEvent, Metrics, PointerEvent, RequestId, TextEditingValue, TextInputAction,
     ViewError, ViewFocusEvent,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
-use waos::{
+use waos_engine::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
+use waos_engine::{
     FolderOptions, Notification, OpenOptions, OpenRequest, Presence, SaveOptions,
     SystemPermissionState, WindowConfig,
 };

@@ -8,11 +8,11 @@
 //! The invariant: WaOS only carries the call; what an extension is and answers is the program's,
 //! so nothing here reads the JSON it carries.
 
-use waos::{AppInstance, ExtensionError};
 use waos_dev_protocol::{
     ExtensionAnswer, Refusal, RefusalKind, ServerConnection, ServingProgram, ServingPrograms,
     ServingProgramsAnswer,
 };
+use waos_engine::{AppInstance, ExtensionError};
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 

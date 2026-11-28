@@ -9,7 +9,7 @@ description = "What WaOS and a program's window process say to each other, as va
 [dependencies]
 # The program's records as wasmtime generates them from the WIT, which the messages carry as they
 # are, and the engine's own values a window's calls and reports take.
-waos.workspace = true
+waos-engine.workspace = true
 # Which program a window process is, by its id.
 waos-package.workspace = true
 # The values Waft's host gives a view and takes from it, which a prompt's dialog carries as they

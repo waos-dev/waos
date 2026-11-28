@@ -27,7 +27,7 @@ pub const COPIES: [WitCopy; 3] = [
     // The engine's, which `wasmtime::component::bindgen!` makes the host's traits of.
     WitCopy {
         source: "wit",
-        destination: "crates/waos/wit",
+        destination: "crates/waos-engine/wit",
     },
     // The GPU host's `wasdk:gpu`, whose bindings the engine's reuse for that package, so the two
     // are generated from the same WIT.

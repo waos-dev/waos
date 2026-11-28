@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-use waos::ProgramEnd;
 use waos_dev_protocol::{RunEnd, RunEvent};
+use waos_engine::ProgramEnd;
 use waos_package::Manifest;
 use waos_services::packages::{AppInMemory, CodeCompiler};
 

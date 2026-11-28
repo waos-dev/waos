@@ -11,12 +11,12 @@ use std::fmt::{self, Debug};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, OverlayStyle, PixelRect, SystemBarsBehavior, TextEditingValue, TextInputConfiguration,
     ViewFocusDirection, ViewFocusState,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, Size};
+use waos_engine::bindings::wasdk::platform::windows::{Rect, Size};
 
 use crate::records::{
     CursorDef, OverlayStyleDef, PixelRectDef, RectDef, SystemBarsBehaviorDef, TextEditingValueDef,
@@ -107,7 +107,7 @@ impl Debug for TextInputCall {
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::views::{TextAffinity, TextRange, TextSelection};
+    use waos_engine::bindings::wasdk::platform::views::{TextAffinity, TextRange, TextSelection};
 
     use super::*;
 

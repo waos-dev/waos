@@ -7,8 +7,8 @@
 //! the program's order.
 
 use waft::ui::{Matrix4, Mutator, Placement, RRect, Rect};
-use waos::bindings::wasdk::platform::views;
-use waos::bindings::wasdk::platform::windows;
+use waos_engine::bindings::wasdk::platform::views;
+use waos_engine::bindings::wasdk::platform::windows;
 
 /// `placement`, as a program's present gave it, as Waft places a layer.
 pub(crate) fn placement_of(placement: views::Placement) -> Placement {

@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::{OwnedMutexGuard, watch};
-use waos::{AppInstance, ProgramEnd};
 use waos_dev_protocol::RunEnd;
+use waos_engine::{AppInstance, ProgramEnd};
 use waos_package::ProgramId;
 
 use super::RunningInstances;
@@ -187,7 +187,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use waos::ProgramEnvironment;
+    use waos_engine::ProgramEnvironment;
 
     use super::*;
     use crate::logic::test_engine::{self, NoWindows};

@@ -56,8 +56,10 @@ use futures::future::BoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use tokio::sync::watch;
 use tracing::Instrument;
-use waos::{AppInstance, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Role, WaOS};
 use waos_capabilities::InspectedApps;
+use waos_engine::{
+    AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Role,
+};
 use waos_package::{ProgramId, ProgramKind};
 use waos_services::app_storage::AppStorage;
 use waos_services::packages::{PackageChange, PackageManager, StopApp};
@@ -237,7 +239,7 @@ pub(crate) struct AppInstances {
     permissions: Permissions,
     /// Each app's own folders, which an inspector reads of an app that does not run.
     storage: AppStorage,
-    engine: Arc<WaOS>,
+    engine: Arc<Engine>,
     environments: Arc<ProgramEnvironments>,
     places: ProgramPlaces,
     outputs: Arc<LaunchOutputs>,
@@ -255,7 +257,7 @@ impl AppInstances {
     /// `runtime`.
     pub(crate) fn new(
         domains: &Domains,
-        engine: Arc<WaOS>,
+        engine: Arc<Engine>,
         environments: Arc<ProgramEnvironments>,
         places: ProgramPlaces,
         stops: StopRequests,

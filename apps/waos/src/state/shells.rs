@@ -13,7 +13,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use waos::Shell;
+use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
 use waos_services::packages::PackageManager;
 

@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use waft::ui::PointerDeviceKind as HostKind;
 use waft_gestures::PointerEvent as HostEvent;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::views::{
     PointerButtons, PointerChange, PointerDeviceKind, PointerEvent, PointerSignalKind,
 };
 

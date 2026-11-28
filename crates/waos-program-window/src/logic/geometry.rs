@@ -7,8 +7,8 @@
 //! empty texture.
 
 use waft::ui::{ViewMetrics, ViewPadding};
-use waos::bindings::wasdk::platform::views::{Insets, Metrics, PixelRect};
-use waos::bindings::wasdk::platform::windows::{Point, Rect, Size};
+use waos_engine::bindings::wasdk::platform::views::{Insets, Metrics, PixelRect};
+use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
 
 /// A view's metrics as Waft reports them, as the program reads them.
 pub fn metrics_of(metrics: &ViewMetrics) -> Metrics {

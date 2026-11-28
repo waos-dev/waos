@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use waos::bindings::wasdk::platform::views::RequestId;
-use waos::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput, ShellFileDialogs};
+use waos_engine::bindings::wasdk::platform::views::RequestId;
+use waos_engine::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput, ShellFileDialogs};
 use waos_package::ProgramId;
 use waos_window_messages::{FileDialogId, FromWindow, ToWindow};
 

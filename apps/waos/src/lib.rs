@@ -64,7 +64,7 @@ where
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_unset| {
         EnvFilter::new(format!(
             "warn,waos_app=info,waos_program_window=info,{}=info",
-            waos::targets::PROGRAM
+            waos_engine::targets::PROGRAM
         ))
     });
     tracing_subscriber::fmt()

@@ -22,7 +22,7 @@ use futures::channel::oneshot;
 use futures::future::Shared;
 use waft::ui::AppExitResponse;
 use waft::{App, AppLifecycleListener, AsyncApp, Task};
-use waos::{AppInstance, WaOS};
+use waos_engine::{AppInstance, Engine};
 
 use crate::logic::app_instances::AppInstances;
 use crate::logic::dev_server::DevServer;
@@ -34,7 +34,7 @@ pub(crate) fn ask_programs_before_quitting(
     app: &mut App,
     runs: Arc<AppInstances>,
     server: DevServer,
-    engine: Arc<WaOS>,
+    engine: Arc<Engine>,
 ) {
     let stop = Rc::new(ServerStop::new(server, engine));
     AppLifecycleListener::new(app).on_exit_requested(
@@ -72,14 +72,14 @@ fn answer_quit(
 /// days it keeps then.
 struct ServerStop {
     server: RefCell<Option<DevServer>>,
-    engine: Arc<WaOS>,
+    engine: Arc<Engine>,
     /// Told once the server is stopped.
     done: RefCell<Option<oneshot::Sender<()>>>,
     stopped: Shared<oneshot::Receiver<()>>,
 }
 
 impl ServerStop {
-    fn new(server: DevServer, engine: Arc<WaOS>) -> ServerStop {
+    fn new(server: DevServer, engine: Arc<Engine>) -> ServerStop {
         let (done, stopped) = oneshot::channel();
         ServerStop {
             server: RefCell::new(Some(server)),

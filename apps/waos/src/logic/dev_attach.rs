@@ -12,10 +12,10 @@
 use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
-use waos::Watching;
 use waos_dev_protocol::{
     Refusal, RefusalKind, Request, RunEvent, ServerConnection, ServerReadHalf, ServerWriteHalf,
 };
+use waos_engine::Watching;
 use waos_package::ProgramId;
 
 use super::app_instances::AppInstances;

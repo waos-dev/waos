@@ -1,6 +1,6 @@
 //! What the deck says.
 
-use waos::{IncompatibleProgram, ProgramEnd, Role, RoleNotGranted};
+use waos_engine::{IncompatibleProgram, ProgramEnd, Role, RoleNotGranted};
 
 /// What names the home, under its card.
 pub(crate) const HOME: &str = "Home";
@@ -69,7 +69,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use waos::ProgramEnvironment;
+    use waos_engine::ProgramEnvironment;
 
     use super::*;
     use crate::logic::test_engine::{self, NoWindows};

@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use waft::ui::{self, CheckState, IconImage, MenuItemCheck, MenuShortcut, ShortcutModifiers};
-use waos::bindings::wasdk::platform::menus::{
+use waos_engine::bindings::wasdk::platform::menus::{
     self, Image, ItemCheck, MenuEntry, MenuEntryKind, MenuItem, Provided, ProvidedItem, Shortcut,
     Submenu,
 };

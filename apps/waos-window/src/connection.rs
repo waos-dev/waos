@@ -19,10 +19,10 @@ use futures::FutureExt;
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use futures::future::Shared;
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::views::{KeyEvent, RequestId};
-use waos::{KeyHandledFuture, ViewRequest};
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::views::{KeyEvent, RequestId};
+use waos_engine::{KeyHandledFuture, ViewRequest};
 use waos_window_messages::os::macos::SendRight;
 use waos_window_messages::{
     FileDialogId, FromWindow, HostedLayers, KeyId, PROTOCOL, PermissionRequestId, PromptCall,

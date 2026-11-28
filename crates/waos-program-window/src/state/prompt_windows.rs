@@ -23,7 +23,7 @@ use waft::{
     App, Context, Entity, IntoWidget, LinuxWindowConfig, WeakEntity, WidgetRef, WidgetsBinding,
     WidgetsBindingObserver, WindowConfig,
 };
-use waos::AppInstance;
+use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use crate::link::ProgramFace;

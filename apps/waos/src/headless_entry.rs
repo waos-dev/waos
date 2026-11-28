@@ -17,8 +17,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
-use waos::bindings::wasdk::platform::system::{Brightness, Locale};
-use waos::{Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, WaOS};
+use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
+use waos_engine::{Compiler, Engine, EngineTime, FreezePolicy, HttpProxy, PlatformState};
 use waos_headless::{Display, HeadlessShell, Refreshes};
 use waos_local::LocalCapabilities;
 use waos_services::permissions::Prompts;
@@ -105,7 +105,7 @@ struct HeadlessDaemon {
     runs: Arc<AppInstances>,
     server: DevServer,
     stop_prompts: Option<oneshot::Sender<()>>,
-    _engine: Arc<WaOS>,
+    _engine: Arc<Engine>,
 }
 
 impl HeadlessDaemon {

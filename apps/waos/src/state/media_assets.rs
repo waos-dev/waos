@@ -19,11 +19,11 @@ use std::time::Duration;
 use futures::{FutureExt, TryFutureExt};
 use waft::App;
 use waft::ui::{self, Platform, PlatformRef};
-use waos::bindings::wasdk::media::media_players::{
+use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, PlayerError, PlayerErrorKind, SeekTolerance,
 };
-use waos::bindings::wasdk::platform::windows::Size;
-use waos::{AppInstance, MediaAssetFuture, ShellMediaAsset, ShellMediaAssets, VideoFrame};
+use waos_engine::bindings::wasdk::platform::windows::Size;
+use waos_engine::{AppInstance, MediaAssetFuture, ShellMediaAsset, ShellMediaAssets, VideoFrame};
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
 use crate::logic::camera_values::waft_size;
@@ -195,7 +195,7 @@ mod tests {
     use std::time::Duration;
 
     use waft_test::{AssetAnswers, FrameAsked, MockMediaAssets, TestPlatform};
-    use waos::ProgramEnd;
+    use waos_engine::ProgramEnd;
     use waos_package::ProgramId;
 
     use super::*;

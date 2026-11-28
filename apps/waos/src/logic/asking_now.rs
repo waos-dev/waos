@@ -15,10 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{broadcast, watch};
-use waos::AppInstance;
-#[cfg(desktop)]
-use waos::{Question, Switch};
 use waos_dev_protocol::Asked;
+use waos_engine::AppInstance;
+#[cfg(desktop)]
+use waos_engine::{Question, Switch};
 use waos_services::permissions::AskedQuestion;
 #[cfg(desktop)]
 use waos_services::permissions::{AppQuestion, Role};

@@ -29,13 +29,13 @@ use tokio::sync::watch;
 
 use self::clipboard::HeadlessClipboard;
 use self::testing::Changes;
-use waos::bindings::wasdk::platform::screens::{PixelSize, ScreenId};
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::{PixelSize, ScreenId};
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Insets, Metrics, PixelRect, Placement, TextEditingValue, TextInputConfiguration,
     TextInputType, ViewError, ViewFocusDirection, ViewFocusState,
 };
-use waos::bindings::wasdk::platform::windows::{Point, Rect, Size};
-use waos::{
+use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
+use waos_engine::{
     AppInstance, HardwareBuffer, OnRefresh, PlacedView, PlacedWindow, Presence, ProgramView,
     Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
     ShellWindowSizeLimits, ViewPlacement, ViewRequest, VsyncWaiter, WeakProgramView, WindowConfig,

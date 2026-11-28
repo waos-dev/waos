@@ -20,11 +20,11 @@ use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waft::ui;
 use waft::ui::video_decoders as decoders;
-use waos::bindings::wasdk::media::video_decoders::{
+use waos_engine::bindings::wasdk::media::video_decoders::{
     DecoderError, VideoDecoderOptions, VideoStreamDescription,
 };
-use waos::bindings::wasdk::media::video_streams::{EncodedChunk, VideoStreamSetup};
-use waos::{
+use waos_engine::bindings::wasdk::media::video_streams::{EncodedChunk, VideoStreamSetup};
+use waos_engine::{
     DecodedFrame, GpuId, OpenedVideoDecoder, ShellGpus, ShellVideoDecoder, ShellVideoDecoders,
     VideoDecodeSupportFuture, VideoDecoderFuture, VideoDecoderOpenFuture,
 };

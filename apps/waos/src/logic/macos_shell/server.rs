@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{AppInstance, OpenRequest};
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, Received, SendRight};
 use waos_window_messages::{

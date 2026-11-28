@@ -9228,68 +9228,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "waos"
-version = "0.8.1"
-dependencies = [
- "addr2line 0.26.1",
- "anyhow",
- "ash",
- "bytes",
- "futures",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-util",
- "jiff",
- "libc",
- "libloading 0.8.9",
- "ndk",
- "notify",
- "objc2",
- "objc2-core-foundation",
- "objc2-core-video",
- "objc2-io-surface",
- "objc2-metal",
- "rcgen",
- "rustc-demangle",
- "rustix",
- "rustix-linux-procfs",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "symphonia 0.6.1",
- "system-configuration",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tower-service",
- "tracing",
- "url",
- "valo-fontmgr",
- "valo-geometry",
- "valo-text",
- "waos-capabilities",
- "waos-gpu-host",
- "waos-headless",
- "waos-local",
- "waos-local-processes",
- "waos-services",
- "waos-test-programs",
- "waos-wit-serialize",
- "wasmparser 0.261.0",
- "wasmtime",
- "wasmtime-wasi",
- "wasmtime-wasi-http",
- "web-audio-api",
- "wgpu-hal",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "waos-activity"
 version = "0.8.1"
 
@@ -9346,11 +9284,11 @@ dependencies = [
  "waft-test",
  "waft-widgets",
  "waft-winui",
- "waos",
  "waos-activity",
  "waos-capabilities",
  "waos-cli",
  "waos-dev-protocol",
+ "waos-engine",
  "waos-headless",
  "waos-local",
  "waos-package",
@@ -9427,6 +9365,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-engine"
+version = "0.8.1"
+dependencies = [
+ "addr2line 0.26.1",
+ "anyhow",
+ "ash",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "libc",
+ "libloading 0.8.9",
+ "ndk",
+ "notify",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-io-surface",
+ "objc2-metal",
+ "rcgen",
+ "rustc-demangle",
+ "rustix",
+ "rustix-linux-procfs",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "symphonia 0.6.1",
+ "system-configuration",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "tracing",
+ "url",
+ "valo-fontmgr",
+ "valo-geometry",
+ "valo-text",
+ "waos-capabilities",
+ "waos-gpu-host",
+ "waos-headless",
+ "waos-local",
+ "waos-local-processes",
+ "waos-services",
+ "waos-test-programs",
+ "waos-wit-serialize",
+ "wasmparser 0.261.0",
+ "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
+ "web-audio-api",
+ "wgpu-hal",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "waos-gpu-host"
 version = "0.8.1"
 dependencies = [
@@ -9446,7 +9446,7 @@ dependencies = [
  "futures",
  "tokio",
  "url",
- "waos",
+ "waos-engine",
 ]
 
 [[package]]
@@ -9514,7 +9514,7 @@ dependencies = [
  "waft-services",
  "waft-test",
  "waft-widgets",
- "waos",
+ "waos-engine",
  "waos-package",
  "waos-window-messages",
 ]
@@ -9562,7 +9562,7 @@ dependencies = [
  "waft-services",
  "waft-test",
  "waft-widgets",
- "waos",
+ "waos-engine",
  "waos-package",
  "waos-program-window",
  "waos-window-messages",
@@ -9578,7 +9578,7 @@ dependencies = [
  "serde",
  "sha2 0.11.1",
  "waft-embedder",
- "waos",
+ "waos-engine",
  "waos-package",
 ]
 

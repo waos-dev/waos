@@ -17,7 +17,7 @@
 use std::any::Any;
 use std::collections::BTreeSet;
 
-use waos::bindings::wasdk::platform::views::RequestId;
+use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_package::ProgramId;
 
 /// One of a program's windows: the program it shows and the request WaOS made it for, which two

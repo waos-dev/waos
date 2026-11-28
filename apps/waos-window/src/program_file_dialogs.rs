@@ -17,8 +17,8 @@ use std::rc::Rc;
 use futures::future::{AbortHandle, Abortable};
 use waft::ui::ViewId;
 use waft::{App, Entity};
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::views::RequestId;
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_program_window::{
     PickedPaths, ViewWindows, picked_file_paths, picked_folder_path, waft_folder_options,
     waft_open_options, waft_save_options,

@@ -30,8 +30,8 @@ use futures::stream::{self, StreamExt};
 use waft::ui::{ClipboardError as WaftError, ClipboardReadFuture, DataTransferItem, Platform};
 use waft::{App, AsyncApp, ListenableObject, Listener};
 use waft_services::ServicesBinding;
-use waos::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos::{CopiedItem, CopyOptions, ShellClipboard, WaOS};
+use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
+use waos_engine::{CopiedItem, CopyOptions, Engine, ShellClipboard};
 
 use crate::logic::clipboard::{program_error, waft_items, waft_options};
 use crate::logic::clipboard_calls::{
@@ -60,7 +60,7 @@ impl Clipboard {
 
     /// From now on, the engine's calls are carried out through Waft's clipboard, and `engine` is
     /// told what is on it: now, and at each change Waft tells.
-    pub(crate) fn serve(self, app: &mut App, engine: Arc<WaOS>) {
+    pub(crate) fn serve(self, app: &mut App, engine: Arc<Engine>) {
         let calls = self.arriving.map(Arrival::Call);
         let changes = changes_told(app).map(|()| Arrival::Changed);
         let mut arrivals = stream::select(calls, changes);
@@ -115,7 +115,7 @@ impl Served {
     /// Carries out what arrived: a listing and a write answered once done, a read beside this
     /// task, a listing the engine is done with forgotten, and a change Waft tells told to
     /// `engine`.
-    async fn take(&mut self, cx: &mut AsyncApp, engine: &WaOS, arrival: Arrival) {
+    async fn take(&mut self, cx: &mut AsyncApp, engine: &Engine, arrival: Arrival) {
         match arrival {
             Arrival::Call(ClipboardCall::List { listed }) => {
                 let _ = listed.send(self.list(cx).await);

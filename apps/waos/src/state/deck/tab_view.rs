@@ -13,8 +13,8 @@ use std::sync::Arc;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::{Compositor, ViewMetrics, ViewRef};
 use waft::{App, Entity};
-use waos::bindings::wasdk::platform::windows::WindowBackground;
-use waos::{PlacedView, Presence, ProgramView, ShellSystemBars};
+use waos_engine::bindings::wasdk::platform::windows::WindowBackground;
+use waos_engine::{PlacedView, Presence, ProgramView, ShellSystemBars};
 use waos_program_window::{CanvasLayer, CanvasView, ShownView, ViewCalls, ViewLink, metrics_of};
 use waos_window_messages::ViewCall;
 

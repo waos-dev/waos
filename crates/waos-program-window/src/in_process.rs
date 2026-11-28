@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     EditCommand, KeyEvent, Metrics, PointerEvent, RequestId, TextEditingValue, TextInputAction,
     ViewError, ViewFocusEvent,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
-use waos::{
+use waos_engine::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
+use waos_engine::{
     AppInstance, HeldModifiers, KeyHandledFuture, PlacedView, PlacedWindow, Presence, ProgramView,
 };
 

@@ -12,10 +12,10 @@
 
 use std::sync::Arc;
 
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Placement, ViewFocusDirection, ViewFocusState,
 };
-use waos::{HardwareBuffer, ShellCompositionLayer, ShellView};
+use waos_engine::{HardwareBuffer, ShellCompositionLayer, ShellView};
 use waos_window_messages::ViewCall;
 
 use super::view_calls::ViewCalls;

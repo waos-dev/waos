@@ -14,8 +14,10 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use waos::SimulatedSound;
-use waos::{AudioOutput, FileDialog, MachineChoice, file_dialog_answer_refusal, machine_paths};
+use waos_engine::SimulatedSound;
+use waos_engine::{
+    AudioOutput, FileDialog, MachineChoice, file_dialog_answer_refusal, machine_paths,
+};
 use waos_package::ProgramId;
 use waos_services::permissions::{
     Answer, AnswerWith, AppSettings, Domain, DomainRule, FileSystemGrant, GlobalSettings, Mount,
@@ -550,7 +552,7 @@ fn change_mounts(file_system: &mut FileSystemGrant, change: SettingChange) -> Re
 }
 
 /// The mount of the folder `host` at `at`, or at its own path when `at` is empty, as a program
-/// names this computer's path (`waos::machine_paths`: `C:\Users\me` is `/c/Users/me` on
+/// names this computer's path (`waos_engine::machine_paths`: `C:\Users\me` is `/c/Users/me` on
 /// Windows): `host` a path of this computer from its top, `at` a program's.
 fn mount_of(host: &str, at: &str, writable: bool) -> Result<Mount, String> {
     let host = PathBuf::from(host.trim());

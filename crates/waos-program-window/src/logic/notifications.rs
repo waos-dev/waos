@@ -7,8 +7,8 @@
 //! posts several programs' under one name keeps their ids apart, and says whose each is, itself.
 
 use waft::ui::{self, NotificationActivation, NotificationReplies};
-use waos::bindings::wasdk::platform::notifications::Activation;
-use waos::{Notification, NotificationAction};
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::{Notification, NotificationAction};
 
 use super::menu_entries::waft_image;
 
@@ -57,7 +57,7 @@ pub fn activation_of(activation: NotificationActivation) -> Activation {
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::menus::Image;
+    use waos_engine::bindings::wasdk::platform::menus::Image;
 
     use super::*;
 

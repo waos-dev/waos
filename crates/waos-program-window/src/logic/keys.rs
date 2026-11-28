@@ -4,7 +4,7 @@
 
 use waft::ui::KeyEventDeviceType;
 use waft_services::KeyEvent as HostEvent;
-use waos::bindings::wasdk::platform::views::{KeyDevice, KeyEvent, KeyKind};
+use waos_engine::bindings::wasdk::platform::views::{KeyDevice, KeyEvent, KeyKind};
 
 use super::event_time::event_time;
 

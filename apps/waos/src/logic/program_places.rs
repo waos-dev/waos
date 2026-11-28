@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
 
 /// Where a program's views go.
@@ -127,7 +127,7 @@ mod tests {
     use std::path::Path;
 
     use futures::StreamExt;
-    use waos::{ProgramEnd, ProgramEnvironment, WaOS};
+    use waos_engine::{Engine, ProgramEnd, ProgramEnvironment};
 
     use super::*;
     use crate::logic::placement::WindowsOnRequest;
@@ -139,7 +139,7 @@ mod tests {
     const SURVEY: &str = "dev.example.survey";
 
     /// Runs survey, which asks for a view as it starts, as `SURVEY`, on `engine`.
-    fn run_survey(engine: &WaOS) -> AppInstance {
+    fn run_survey(engine: &Engine) -> AppInstance {
         let survey = engine
             .load(
                 Path::new(waos_test_programs::SURVEY),

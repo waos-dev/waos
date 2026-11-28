@@ -13,11 +13,11 @@
 //! The invariant: a program is read only while it runs, through its view's own picture, never a
 //! window of the app's reached around the engine.
 
-use waos::ProgramView;
-use waos::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_dev_protocol::{
     Asked, Refusal, RefusalKind, ScreenshotAnswer, ServerConnection, WindowId, WindowPicture,
 };
+use waos_engine::ProgramView;
+use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_package::ProgramId;
 
 use super::app_instances::{AppInstances, DrivenProgram};
@@ -160,8 +160,8 @@ fn unpremultiplied(channel: u8, alpha: u8) -> u8 {
 mod tests {
     use std::fs;
 
-    use waos::bindings::wasdk::platform::hardware_buffers::{AlphaType, PixelFormat};
     use waos_dev_protocol::{InspectAnswer, RefusalKind, Request, ScreenshotAnswer, WindowId};
+    use waos_engine::bindings::wasdk::platform::hardware_buffers::{AlphaType, PixelFormat};
 
     use super::*;
     use crate::logic::dev_server::tests::TestServer;
@@ -266,8 +266,8 @@ mod tests {
         use std::path::Path;
         use std::time::{Duration, Instant};
 
-        use waos::Presence;
         use waos_dev_protocol::Input;
+        use waos_engine::Presence;
 
         use super::*;
         use crate::logic::test_engine::WITHIN;

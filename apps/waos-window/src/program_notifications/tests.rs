@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use waft::Shell;
 use waft::ui::{AppLifecycleState, EmbedderClient, NotificationActivation, PermissionState};
 use waft_test::{MockNotifications, TestPlatform};
-use waos::NotificationAction;
+use waos_engine::NotificationAction;
 
 use super::*;
 use crate::connection::tests::{connection, sent};
