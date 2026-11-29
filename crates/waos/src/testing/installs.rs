@@ -94,14 +94,15 @@ impl TestCompiler {
     }
 }
 
-/// The turn of the content `sha256`: one compile of it at a time in this process.
-fn turn_of(sha256: &str) -> Arc<Mutex<()>> {
+/// The turn of `key`, a content's SHA-256 or a code folder's path: one compile of it at a time in
+/// this process.
+fn turn_of(key: &str) -> Arc<Mutex<()>> {
     static TURNS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let mut turns = TURNS
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(turns.entry(sha256.to_owned()).or_default())
+    Arc::clone(turns.entry(key.to_owned()).or_default())
 }
 
 /// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`).
@@ -196,13 +197,22 @@ pub fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
 /// waits on a compile, which takes seconds for a large program on a slow machine.
 pub fn compiled_code_of(component: &str) -> PathBuf {
     let code = waos_test_programs::code_of(component);
-    let compiler = test_compiler();
-    if !compiler.is_usable(&code) {
-        compiler
-            .compile(Path::new(component), &code)
-            .expect("a test program compiles");
-    }
+    compile_once(&test_compiler(), Path::new(component), &code).expect("a test program compiles");
     code
+}
+
+/// Compiles the component at `component` into `code` with `compiler`, unless `code` holds usable
+/// code already, one caller at a time per code folder in this process: whoever asks first
+/// compiles, and whoever asks meanwhile waits for that compile and uses its code. Tests on several
+/// threads share a test program's code folder, and a second compile would replace files a test
+/// has mapped, which Windows refuses.
+fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
+    let turn = turn_of(&code.to_string_lossy());
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if !compiler.is_usable(code) {
+        compiler.compile(component, code)?;
+    }
+    Ok(())
 }
 
 /// The app `id`, named `name`, at 1.0.0, published with a key of the test's own.
@@ -321,5 +331,77 @@ pub fn spoil(version: &InstalledVersion) {
         // A link's file is shared with every test that compiled the same content: unlink first.
         fs::remove_file(&file).unwrap();
         fs::write(file, b"spoiled").unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
+    use std::thread;
+
+    use anyhow::Result;
+
+    use super::{CodeCompiler, MarkerCompiler, compile_once};
+
+    /// How many threads ask for one component's code at once.
+    const ASKERS: usize = 8;
+
+    /// The marker compiler, counting its compiles, each of which waits until every asker has
+    /// asked: an asker that compiled too would have done so by then.
+    #[derive(Default)]
+    struct CountingCompiler {
+        compiles: AtomicUsize,
+        asked: Mutex<usize>,
+        all_asked: Condvar,
+    }
+
+    impl CountingCompiler {
+        fn ask(&self) {
+            *self.asked.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+            self.all_asked.notify_all();
+        }
+    }
+
+    impl CodeCompiler for CountingCompiler {
+        fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+            let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            drop(
+                self.all_asked
+                    .wait_while(asked, |asked| *asked < ASKERS)
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+            self.compiles.fetch_add(1, Ordering::SeqCst);
+            MarkerCompiler.compile(component, code)
+        }
+
+        fn is_usable(&self, code: &Path) -> bool {
+            MarkerCompiler.is_usable(code)
+        }
+    }
+
+    #[test]
+    fn many_threads_asking_for_one_components_code_at_once_compile_it_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let code = folder.path().join("code");
+        let compiler = Arc::new(CountingCompiler::default());
+        let start = Arc::new(Barrier::new(ASKERS));
+        let askers: Vec<_> = (0..ASKERS)
+            .map(|_| {
+                let (compiler, start, code) =
+                    (Arc::clone(&compiler), Arc::clone(&start), code.clone());
+                thread::spawn(move || {
+                    start.wait();
+                    compiler.ask();
+                    compile_once(&*compiler, Path::new("app.wasm"), &code).unwrap();
+                })
+            })
+            .collect();
+        for asker in askers {
+            asker.join().unwrap();
+        }
+        assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
+        assert!(compiler.is_usable(&code));
     }
 }
