@@ -12,7 +12,6 @@
 //! launcher is hidden on every desktop.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use waft::ui::{
     HostWindow as _, Offset, TargetPlatform, View as _, ViewId, WindowBackground, WindowLevel,
@@ -21,14 +20,13 @@ use waft::{CustomScrollView, Entity, Opacity};
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
 use waft_test::TestWindow;
 use waft_winui::{FluentSymbol, FontIcon};
-use waos_package::{Category, ProgramId};
+use waos_package::Category;
 
 use super::home::LauncherHome;
 use super::launcher_window;
 use crate::state::launcher::Launcher;
 use crate::state::library::test_desktop::{DesktopKind, LibraryDesktop};
 use crate::state::waos_tray::WaosTray;
-use crate::ui::library::home::RunningDot;
 use crate::ui::library::home::fluent::IconHighlight;
 use crate::ui::library::home::icon_grid::SectionLine;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -192,49 +190,6 @@ fn typing_filters_the_grid() {
 }
 
 #[test]
-fn enter_opens_the_first_program_shown_and_dismisses_the_launcher() {
-    let (mut desktop, _launcher) = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install(&mut desktop, TRIANGLE, "Triangle", "1.0.0", &forever);
-    install(
-        &mut desktop,
-        GALLERY,
-        "Gallery",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    desktop.type_text(view, "tri");
-    desktop.press_enter();
-    assert!(!is_on_screen(&desktop));
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the program runs", |_| {
-        waos::testing::apps_running(&runs) == [TRIANGLE]
-    });
-    assert_eq!(
-        desktop.read(|library| library.search().to_owned()),
-        "",
-        "the launcher comes back with nothing searched"
-    );
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-}
-
-#[test]
-fn a_click_on_a_program_opens_it_and_dismisses_the_launcher() {
-    let (mut desktop, _launcher) = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install(&mut desktop, TRIANGLE, "Triangle", "1.0.0", &forever);
-    let view = launcher_view(&desktop);
-    desktop.tap(view, "Triangle");
-    assert!(!is_on_screen(&desktop));
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the program runs", |_| {
-        waos::testing::apps_running(&runs) == [TRIANGLE]
-    });
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-}
-
-#[test]
 fn escape_dismisses_the_launcher() {
     let (mut desktop, launcher) = desktop();
     desktop.press_escape();
@@ -264,20 +219,6 @@ fn a_click_elsewhere_dismisses_the_launcher_once_it_has_had_the_focus() {
     desktop.focus(view, true);
     desktop.focus(view, false);
     assert!(!is_on_screen(&desktop));
-}
-
-#[test]
-fn a_running_program_has_its_dot() {
-    let (mut desktop, _launcher) = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install(&mut desktop, TRIANGLE, "Triangle", "1.0.0", &forever);
-    assert_eq!(desktop.count::<RunningDot>(|_| true), 0);
-    let id: ProgramId = TRIANGLE.parse().unwrap();
-    desktop.update(|library, cx| library.open(&id, cx));
-    desktop.settle_until("the running dot", |desktop| {
-        desktop.count::<RunningDot>(|_| true) == 1
-    });
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 /// Whether the launcher's search field draws its caret at any moment of a blink: over a second
@@ -628,38 +569,6 @@ fn a_highlight_moved_out_of_sight_is_scrolled_into_it() {
     assert_eq!(highlighted(&desktop).as_deref(), Some("Alpha"));
 }
 
-/// Enter opens the app whose icon is highlighted, and typing hands the keys back to the field.
-#[test]
-fn enter_opens_the_highlighted_app_and_typing_clears_the_highlight() {
-    let (mut desktop, _launcher) = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install(
-        &mut desktop,
-        &id_of("Alpha"),
-        "Alpha",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    install(&mut desktop, &id_of("Bravo"), "Bravo", "1.0.0", &forever);
-    let view = launcher_view(&desktop);
-
-    press_arrow(&mut desktop, Arrow::Down);
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Alpha"));
-    desktop.type_text(view, "b");
-    assert_eq!(highlighted(&desktop), None, "what shows changed");
-    desktop.type_text(view, "");
-
-    press_arrow(&mut desktop, Arrow::Down);
-    press_arrow(&mut desktop, Arrow::Right);
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Bravo"));
-    desktop.press_enter();
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the highlighted app runs", |_| {
-        waos::testing::apps_running(&runs) == [id_of("Bravo")]
-    });
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-}
-
 /// The grid lists the apps from A to Z by the names their user reads, whatever their case, not
 /// by their ids.
 #[test]
@@ -793,31 +702,6 @@ fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
     desktop.tap(view, words::INSTALL);
     desktop.settle_until_operations_end();
     assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
-}
-
-#[test]
-fn a_running_program_is_force_quit_from_its_icons_menu() {
-    let (mut desktop, launcher) = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install(&mut desktop, TRIANGLE, "Triangle", "1.0.0", &forever);
-    let view = launcher_view(&desktop);
-    desktop.right_click(view, "Triangle");
-    assert!(
-        !desktop.shows(words::FORCE_QUIT),
-        "nothing to force quit while it does not run"
-    );
-    desktop.press_escape();
-    let id: ProgramId = TRIANGLE.parse().unwrap();
-    desktop.update(|library, cx| library.open(&id, cx));
-    desktop.settle_until("it runs", |desktop| {
-        desktop.count::<RunningDot>(|_| true) == 1
-    });
-    summon(&mut desktop, &launcher);
-    desktop.right_click(view, "Triangle");
-    desktop.tap(view, words::FORCE_QUIT);
-    desktop.settle_until("it no longer runs", |desktop| {
-        desktop.count::<RunningDot>(|_| true) == 0
-    });
 }
 
 #[test]

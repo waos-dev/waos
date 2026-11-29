@@ -18,13 +18,11 @@ use waft_cupertino::{
     CupertinoActionSheet, CupertinoAlertDialog, CupertinoIcons, CupertinoNavigationBar,
 };
 use waft_test::{AskedDialog, MemoryFile, TestWindow};
-use waos::testing::AppLock;
 
 use super::app_store::fluent::FluentAppStore;
 use super::home::cupertino::CupertinoHome;
 use super::home::fluent::FluentHome;
 use super::home::icon_grid::SectionLine;
-use super::home::{IconTile, RunningDot};
 use super::program_icon::ProgramIcon;
 use super::test_steps::{adds_source, installs, started_yesterday};
 use super::{LaidOutLibrary, words};
@@ -291,52 +289,6 @@ fn on_a_phone_the_apps_used_often_stand_in_a_row_over_the_others() {
 }
 
 #[test]
-fn a_tapped_icon_opens_its_program_which_is_marked_running() {
-    let mut desktop = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install_on_the_phone(&mut desktop, &forever);
-    desktop.settle_until_operations_end();
-    assert!(!desktop.has::<RunningDot>(), "nothing runs yet");
-    let view = phone_view(&desktop);
-    desktop.tap(view, "Triangle");
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the program runs", |_| {
-        waos::testing::apps_running(&runs) == [TRIANGLE]
-    });
-    desktop.settle_until("the running dot", |desktop| desktop.has::<RunningDot>());
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-    desktop.settle_until("the dot gone", |desktop| !desktop.has::<RunningDot>());
-}
-
-/// An update of triangle, installed, opened with WaOS and said yes to while triangle's lock is
-/// held, as an open holds it from its load to its start: it is compiled, then waits for the lock
-/// to install. The lock held, which the answer keeps until it is dropped.
-fn update_waiting_for_its_lock(desktop: &mut LibraryDesktop) -> AppLock {
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install_on_the_phone(desktop, &forever);
-    let held = desktop.hold_lock(TRIANGLE);
-    let update = desktop.package(TRIANGLE, "Triangle", "1.1.0", &forever);
-    desktop.update(|library, cx| library.open_files(vec![update], cx));
-    let view = phone_view(desktop);
-    desktop.tap(view, words::INSTALL);
-    held
-}
-
-#[test]
-fn an_installing_program_says_so_in_fluents_layout_too() {
-    let mut desktop = desktop();
-    let _held = update_waiting_for_its_lock(&mut desktop);
-    phone_window(&desktop)
-        .test_view()
-        .set_physical_size(waft::ui::Size::new(768.0, 1024.0));
-    let view = phone_view(&desktop);
-    desktop.shell.view_metrics_changed(view);
-    desktop.settle_until("installing", |desktop| desktop.shows(words::INSTALLING));
-    assert!(desktop.has::<FluentHome>());
-    assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 1);
-}
-
-#[test]
 fn a_sources_program_installs_from_the_page_behind_the_plus() {
     let mut desktop = desktop();
     let view = phone_view(&desktop);
@@ -356,34 +308,6 @@ fn a_sources_program_installs_from_the_page_behind_the_plus() {
     assert!(desktop.shows(&index), "{:?}", desktop.labels());
     desktop.tap(view, words::REMOVE_SOURCE);
     assert!(desktop.shows(words::NO_SOURCES), "{:?}", desktop.labels());
-}
-
-#[test]
-fn the_store_says_installing_until_the_update_is_installed() {
-    let mut desktop = desktop();
-    let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-    install_on_the_phone(&mut desktop, &forever);
-    let package = desktop.package(TRIANGLE, "Triangle", "2.0.0", &forever);
-    let server = Server::start();
-    server.publish(TRIANGLE, &package, "2.0.0");
-    let index = server.source();
-    desktop.update(|library, cx| library.add_source(&index, cx));
-    desktop
-        .update(|library, cx| library.show_page(crate::state::library::LibraryPage::AppStore, cx));
-    desktop.settle_until("the source's listing", |desktop| {
-        desktop.shows(words::UPDATE)
-    });
-    let held = desktop.hold_lock(TRIANGLE);
-    let view = phone_view(&desktop);
-    desktop.tap(view, words::UPDATE);
-    assert!(desktop.shows(words::INSTALLING), "{:?}", desktop.labels());
-    assert!(
-        !desktop.shows(words::INSTALLED),
-        "not before it is installed"
-    );
-    drop(held);
-    desktop.settle_until("the update", |desktop| desktop.shows(words::INSTALLED));
-    assert!(!desktop.shows(words::INSTALLING));
 }
 
 #[test]

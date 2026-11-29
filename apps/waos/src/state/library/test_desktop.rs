@@ -350,14 +350,6 @@ impl LibraryDesktop {
         waos::testing::installs::installed_version(&self.waos, id)
     }
 
-    /// The lock of the program `id`, held until the answer is dropped, as an open holds it from
-    /// its load to its start: an install or removal of it waits meanwhile.
-    pub(crate) fn hold_lock(&self, id: &str) -> waos::testing::AppLock {
-        let id = id.parse().unwrap();
-        let runtime = self.read(Library::runtime);
-        runtime.block_on(waos::testing::lock(&self.waos, &id))
-    }
-
     /// Frames until the package manager is done with every program, as after an install, its
     /// code compiled, and every removal the library asked for is done.
     pub(crate) fn settle_until_operations_end(&mut self) {

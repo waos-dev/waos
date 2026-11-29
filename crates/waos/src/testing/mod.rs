@@ -18,7 +18,6 @@ use waos_engine::{AuditDay, Compiler, EngineTime, FreezePolicy, HttpProxy, Platf
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 
-pub use crate::services::packages::AppLock;
 use crate::services::permissions::{NoPrompts, Prompts};
 use crate::services::sources::SourceProxy;
 
@@ -178,10 +177,4 @@ pub fn apps_running(waos: &WaOS) -> Vec<String> {
     (waos.apps().running().borrow().keys())
         .map(ToString::to_string)
         .collect()
-}
-
-/// Waits for the lock of `app` in `waos`, which its installs, updates, removals and starts take:
-/// the app stays as it is until the answer is dropped.
-pub async fn lock(waos: &WaOS, app: &ProgramId) -> AppLock {
-    waos.packages.lock(app).await
 }

@@ -13,7 +13,8 @@
 //! 3. An update comes from the same publisher, at a newer version.
 //! 4. Installed means ready to open: an install ends once its code is compiled.
 //! 5. Compiled code is a cache, compiled again whenever it cannot be used.
-//! 6. An app is stopped before it changes, and does not start while it changes ([`AppLock`]).
+//! 6. An app is stopped before it changes, and does not start while it changes
+//!    ([`AppLock`](manager::AppLock)).
 //! 7. Removing takes everything the store keeps with the app.
 //! 8. Every change is announced: [`PackageManager::installed_changes`], the sessions, and each
 //!    removal.
@@ -40,8 +41,6 @@ pub use installed_apps::InstalledApps;
 pub use installed_apps::NothingInstalled;
 #[cfg(any(test, feature = "test-support"))]
 pub use installed_apps_in_memory::{AppInMemory, InstalledAppsInMemory};
-#[cfg(any(test, feature = "test-support"))]
-pub use manager::AppLock;
 #[cfg(test)]
 pub use manager::ByteStream;
 pub use manager::{CodeCompiler, PackageChange, PackageContent, PackageManager, StopApp};
