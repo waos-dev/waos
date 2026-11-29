@@ -16,15 +16,13 @@ impl SystemEntries for NamedFiles {
         entry: &ProgramEntry,
         identities: &Identities,
         _others: &[PathBuf],
-    ) -> io::Result<Written> {
+        written: &mut Written,
+    ) -> io::Result<()> {
         self.writes.fetch_add(1, Ordering::SeqCst);
         let file = self.folder.join(format!("{}.entry", entry.name));
+        written.files.push(file.clone());
         fs::create_dir_all(&self.folder)?;
-        fs::write(&file, identities.waos.to_string_lossy().as_bytes())?;
-        Ok(Written {
-            files: vec![file],
-            settings: Vec::new(),
-        })
+        fs::write(&file, identities.waos.to_string_lossy().as_bytes())
     }
 }
 
@@ -179,11 +177,11 @@ impl SystemEntries for VersionSettings {
         entry: &ProgramEntry,
         _identities: &Identities,
         _others: &[PathBuf],
-    ) -> io::Result<Written> {
-        Ok(Written {
-            files: Vec::new(),
-            settings: vec![RegistrySetting::Key(format!("Classes\\{}", entry.version))],
-        })
+        written: &mut Written,
+    ) -> io::Result<()> {
+        let setting = RegistrySetting::Key(format!("Classes\\{}", entry.version));
+        written.settings.push(setting);
+        Ok(())
     }
 
     fn take_back(&self, settings: &[RegistrySetting]) -> io::Result<()> {
@@ -239,4 +237,42 @@ fn an_entry_opening_other_kinds_of_file_than_its_program_does_now_is_written_aga
         2,
         "the same version, opening a kind of file it did not"
     );
+}
+
+/// Entries that write a program's icon, then fail to write its entry, as a shortcut refused is.
+struct RefusedAfterTheIcon {
+    icons: PathBuf,
+}
+
+impl SystemEntries for RefusedAfterTheIcon {
+    fn write(
+        &self,
+        entry: &ProgramEntry,
+        _identities: &Identities,
+        _others: &[PathBuf],
+        written: &mut Written,
+    ) -> io::Result<()> {
+        let icon = self.icons.join(format!("{}.ico", entry.app_id));
+        written.files.push(icon.clone());
+        fs::create_dir_all(&self.icons)?;
+        fs::write(&icon, b"an icon")?;
+        Err(io::Error::other("the entry is refused"))
+    }
+}
+
+#[test]
+fn what_a_refused_entry_wrote_is_taken_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let icons = folder.path().join("icons");
+    let system = RefusedAfterTheIcon {
+        icons: icons.clone(),
+    };
+    let identities = Identities {
+        waos: PathBuf::from("C:\\WaOS\\waos.exe"),
+        icons: icons.clone(),
+    };
+    let kept = ProgramEntries::open(Box::new(system), identities, folder.path());
+    kept.match_installed(&[entry("dev.example.notes", "Notes", "1.0.0")]);
+    let left: Vec<_> = fs::read_dir(&icons).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
 }

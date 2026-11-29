@@ -36,28 +36,25 @@ impl SystemEntries for DesktopEntries {
         entry: &ProgramEntry,
         identities: &Identities,
         _others: &[PathBuf],
-    ) -> io::Result<Written> {
-        let mut files = Vec::new();
+        written: &mut Written,
+    ) -> io::Result<()> {
         let icon = match &entry.icon {
             Some(png) => {
                 let copy = identities.png_of(&entry.app_id);
+                written.files.push(copy.clone());
                 write_in_place(&copy, png)?;
-                files.push(copy.clone());
                 Some(copy)
             }
             None => None,
         };
         let path = self.applications.join(format!("{}.desktop", entry.app_id));
         let text = desktop_entry(entry, &identities.waos, icon.as_deref());
+        written.files.push(path.clone());
         write_in_place(&path, text.as_bytes())?;
-        files.push(path);
         if !mime_types(entry).is_empty() {
             update_mime_cache(&self.applications);
         }
-        Ok(Written {
-            files,
-            settings: Vec::new(),
-        })
+        Ok(())
     }
 }
 
@@ -286,14 +283,16 @@ mod tests {
             waos: PathBuf::from("/usr/bin/waos"),
             icons: folder.path().join("icons"),
         };
-        let files = entries
+        let mut written = Written::default();
+        entries
             .write(
                 &entry("Notes", Some(Arc::from(&b"a picture"[..]))),
                 &identities,
                 &[],
+                &mut written,
             )
-            .unwrap()
-            .files;
+            .unwrap();
+        let files = written.files;
         let copy = folder
             .path()
             .join("icons/dev.waos.app.dev.example.notes.png");
