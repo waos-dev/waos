@@ -7,9 +7,11 @@
 //! its app makes it outdated ([`PackageChange`]), as Android's activity manager stops a package
 //! the package manager replaces or removes. They freeze an instance that has been out of sight
 //! long enough with nothing keeping it running, by the policy they are handed
-//! ([`FreezePolicy`]), of what the engine reports of it, at each tick of the engine's time, as an
-//! instance starts, and as WaOS is suspended and resumed ([`AppInstances::suspend`]); the engine
-//! carries the freeze out. They know nothing of what is installed, of windows, or of the
+//! ([`FreezePolicy`]), of what the engine reports of it (its sight and what keeps it running), at
+//! each tick of the engine's time and as WaOS is suspended and resumed
+//! ([`AppInstances::suspend`]); one started while WaOS is suspended starts frozen, before its
+//! first instruction, where the policy freezes a paused app at once. The engine carries the
+//! freeze out. They know nothing of what is installed, of windows, or of the
 //! settings. The instances running ([`RunningInstances`]) are told as each starts and
 //! ends, in a watch: the macOS shell keeps each app's window process while its instance runs. An
 //! instance runs under its app's id, which names it in WaOS's log, where its output goes under the
@@ -35,6 +37,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::services::packages::SequenceNumber;
@@ -185,6 +188,9 @@ pub struct AppInstances {
     engine: Arc<Engine>,
     outputs: Arc<LaunchOutputs>,
     freeze: FreezePolicy,
+    /// Whether the system suspended WaOS: an app started meanwhile starts frozen, where the
+    /// policy freezes a paused app at once.
+    suspended: AtomicBool,
     /// The freeze policy applied to every instance, which the engine runs at each tick of its
     /// time for as long as this holds it.
     _freezes_at_each_tick: Arc<Timer>,
@@ -211,6 +217,7 @@ impl AppInstances {
             engine,
             outputs: Arc::default(),
             freeze,
+            suspended: AtomicBool::new(false),
             _freezes_at_each_tick: freezes_at_each_tick,
             runtime,
         }
@@ -253,13 +260,17 @@ impl AppInstances {
         let (instance, held) = if configuration.held {
             let (instance, held) =
                 (self.engine.run_held(program, environment)).map_err(StartError::Failed)?;
+            // Held, it runs no code until it is let go: frozen meanwhile where the policy says.
+            apply_freeze_policy([instance.clone()], &self.freeze);
             (instance, Some(held))
+        } else if self.starts_frozen() {
+            let instance =
+                (self.engine.run_frozen(program, environment)).map_err(StartError::Failed)?;
+            (instance, None)
         } else {
             let instance = (self.engine.run(program, environment)).map_err(StartError::Failed)?;
             (instance, None)
         };
-        // Started while WaOS is suspended, it is frozen as the others are.
-        apply_freeze_policy([instance.clone()], &self.freeze);
         let run = self.list.list(id, instance.clone(), sequence);
         drop(turn);
         self.take_out_once_ended(run, output);
@@ -318,6 +329,7 @@ impl AppInstances {
     /// frozen as the policy says, at once or once its grace period is over. Resolves once none of
     /// their GPU work is in flight.
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        self.suspended.store(true, Ordering::SeqCst);
         let gpu_work_done = self.engine.suspend();
         apply_freeze_policy(self.list.instances(), &self.freeze);
         gpu_work_done
@@ -327,7 +339,14 @@ impl AppInstances {
     /// unless the policy freezes it still, as one hidden long enough.
     pub fn resume(&self) {
         self.engine.resume();
+        self.suspended.store(false, Ordering::SeqCst);
         apply_freeze_policy(self.list.instances(), &self.freeze);
+    }
+
+    /// Whether an app started now starts frozen, before its first instruction: while WaOS is
+    /// suspended, where the policy freezes a paused app at once.
+    fn starts_frozen(&self) -> bool {
+        self.suspended.load(Ordering::SeqCst) && self.freeze.freezes_at_start_while_suspended()
     }
 
     /// Stops every instance and waits until each has ended.
@@ -377,7 +396,7 @@ impl AppInstances {
 /// Freezes each of `instances` that `policy` freezes, and unfreezes every other.
 fn apply_freeze_policy(instances: impl IntoIterator<Item = AppInstance>, policy: &FreezePolicy) {
     for instance in instances {
-        if policy.freezes(&instance.freeze_facts()) {
+        if policy.freezes(&instance.sight(), &instance.freeze_inhibitors()) {
             instance.freeze();
         } else {
             instance.unfreeze();

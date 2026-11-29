@@ -9,7 +9,8 @@
 //! nothing is on screen, and iOS refuses GPU work from a suspended app. Why freezing is worth it,
 //! and what was measured: a frozen app uses no CPU, and gives back the driver's GPU memory about
 //! a second later. When an app is frozen is decided outside the engine, by the app instances'
-//! policy, which reads [`FreezeFacts`].
+//! policy, which reads how the app stands in sight ([`Sight`]) and what keeps it running
+//! (`FreezeInhibitors`).
 //!
 //! The lifecycle publishes the state, and every part of the engine that behaves differently for
 //! an app that is not running reads it there, at its own door: the app's thread, which does not
@@ -34,22 +35,17 @@ pub(crate) enum ExecutionState {
     Frozen,
 }
 
-/// How an app stands now, as whoever decides its freeze reads it: in sight or not and for how
-/// long, and whether anything keeps it running, by the engine's clock.
+/// How an app stands in sight now, as whoever decides its freeze reads it: its lifecycle state,
+/// how long it has held it, and how long it has been out of sight, by the engine's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FreezeFacts {
+pub struct Sight {
     /// Its state, as its views and WaOS's suspension give it.
     pub state: LifecycleState,
     /// How long it has been in `state`.
     pub in_state_for: Duration,
     /// How long it has been hidden or paused, one after the other counted as one stretch; none
-    /// of it while it is in sight.
-    pub out_of_sight_for: Duration,
-    /// Whether anything keeps it running now: sound it plays that is audible, a recording, a
-    /// camera, a request it has yet to answer.
-    pub inhibited: bool,
-    /// How long ago the last thing keeping it running went, for an app that had one.
-    pub uninhibited_for: Option<Duration>,
+    /// while it is in sight.
+    pub out_of_sight_for: Option<Duration>,
 }
 
 /// The execution state of an app in `state`, frozen where `frozen` says, kept running where

@@ -2,7 +2,8 @@
 //! on the engine's time the test moves (`EngineTime::Manual`) rather than real time: an app hidden
 //! past the policy's delay is frozen and runs again once shown, and one shown again before it is
 //! over waits the whole delay once hidden again; WaOS suspended freezes every app at once, or once the grace period is over, and
-//! resumed lets them run; and an app started while WaOS is suspended is frozen as the others are.
+//! resumed lets them run; and an app started while WaOS is suspended runs no instruction until it
+//! resumes.
 //!
 //! The policy is applied at each tick of the engine's time, so a test moves the time past a delay
 //! a tick at a time instead of waiting. Forever says its count every so often: a count said
@@ -224,14 +225,20 @@ async fn with_a_grace_period_a_suspended_app_runs_on_and_is_frozen_once_it_is_ov
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_started_while_waos_is_suspended_is_frozen_until_it_resumes() {
+async fn an_app_started_while_waos_is_suspended_runs_no_instruction_until_it_resumes() {
     let freezing = Freezing::new(FreezePolicy::default());
     tokio::time::timeout(WITHIN, freezing.instances.suspend())
         .await
         .expect("no app runs");
 
     let (instance, output) = freezing.start().await;
+    // Each tick moves the epoch, where code that ran would have its fuel counted, and would be
+    // frozen by the policy.
+    freezing.time.elapse(AFTER_HIDDEN);
     frozen(&instance).await;
+    assert_eq!(instance.stats().fuel_consumed(), 0, "no instruction ran");
+    let said: Vec<_> = std::iter::from_fn(|| output.next().now_or_never().flatten()).collect();
+    assert_eq!(said, [RunEvent::Started], "it said nothing");
 
     freezing.instances.resume();
     counts_on(&output).await;

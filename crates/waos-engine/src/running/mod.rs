@@ -50,7 +50,7 @@ use crate::files::HandedFiles;
 use crate::gpu::{GpuInstance, InFlight, OpenedDevices, ProgramsAdapter};
 use crate::hardware_buffers::UnaskedRead;
 use crate::inspection::ProgramStorage;
-use crate::lifecycle::{ExecutionState, FreezeFacts, Lifecycle, OpenRequest};
+use crate::lifecycle::{ExecutionState, FreezeInhibitors, Lifecycle, OpenRequest, Sight};
 use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
@@ -205,6 +205,8 @@ pub(crate) struct ProgramStart {
     pub(crate) view_layers: Arc<ViewLayers>,
     /// What holds it before its first instruction, for a program started held.
     pub(crate) hold: Option<Hold>,
+    /// Whether it is frozen before its first instruction, where it starts out of sight.
+    pub(crate) frozen: bool,
 }
 
 impl AppInstance {
@@ -265,6 +267,11 @@ impl AppInstance {
         let access = instances::access_of(&start, &program);
         program.attach_access(&access);
         start.programs.add(&program);
+        // Before its thread starts, so none of its code runs: paused already where WaOS is
+        // suspended, it is out of sight.
+        if start.frozen {
+            program.0.lifecycle.freeze();
+        }
         let on_thread = program.clone();
         let thread_name = format!("program {}", start.name);
         let days = start.days.clone().map(|days| (days, start.name.clone()));
@@ -340,10 +347,18 @@ impl AppInstance {
         self.0.lifecycle.unfreeze();
     }
 
-    /// How the program stands now, by the engine's clock: in sight or not and for how long, and
-    /// whether anything keeps it running. What whoever decides its freeze reads.
-    pub fn freeze_facts(&self) -> FreezeFacts {
-        self.0.lifecycle.freeze_facts()
+    /// How the program stands in sight now, by the engine's clock: its lifecycle state, how long
+    /// it has held it, and how long it has been out of sight. What whoever decides its freeze
+    /// reads, with what keeps it running.
+    pub fn sight(&self) -> Sight {
+        self.0.lifecycle.sight()
+    }
+
+    /// What keeps the program running now (sound it plays that is audible, a recording, a
+    /// camera, a request it has yet to answer), and how long ago the last of it went, by the
+    /// engine's clock.
+    pub fn freeze_inhibitors(&self) -> FreezeInhibitors {
+        self.0.lifecycle.freeze_inhibitors()
     }
 
     /// Ends the program, from any thread, its store with it: first it is asked for every form its

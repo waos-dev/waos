@@ -237,10 +237,22 @@ impl Engine {
     /// `/tmp` of its own. It has no view until it asks for one, and every request goes to the
     /// shell's placement.
     pub fn run(&self, program: &Program, environment: ProgramEnvironment) -> Result<AppInstance> {
-        self.start(program, environment, None)
+        self.start(program, environment, None, false)
     }
 
-    /// Starts `program` as [`WaOS::run`] does, but held before its first instruction until the
+    /// Starts `program` as [`run`](Self::run) does, frozen before its first instruction where it
+    /// starts out of sight, as one started while WaOS is suspended does: none of its code runs
+    /// until it is unfrozen, or comes in sight. What whoever decides the apps' freeze starts an
+    /// app with while it freezes the others.
+    pub fn run_frozen(
+        &self,
+        program: &Program,
+        environment: ProgramEnvironment,
+    ) -> Result<AppInstance> {
+        self.start(program, environment, None, true)
+    }
+
+    /// Starts `program` as [`run`](Self::run) does, but held before its first instruction until the
     /// [`HeldProgram`] answered is dropped, so whoever listens to it once [`HeldProgram::linked`]
     /// resolves hears it from its start.
     pub fn run_held(
@@ -249,7 +261,7 @@ impl Engine {
         environment: ProgramEnvironment,
     ) -> Result<(AppInstance, HeldProgram)> {
         let (held, hold) = crate::running::hold();
-        let running = self.start(program, environment, Some(hold))?;
+        let running = self.start(program, environment, Some(hold), false)?;
         Ok((running, held))
     }
 
@@ -258,6 +270,7 @@ impl Engine {
         program: &Program,
         environment: ProgramEnvironment,
         hold: Option<Hold>,
+        frozen: bool,
     ) -> Result<AppInstance> {
         ensure!(
             wasmtime::Engine::same(&self.engine, program.component().engine()),
@@ -292,6 +305,7 @@ impl Engine {
             programs: self.programs.clone(),
             view_layers: Arc::default(),
             hold,
+            frozen,
         };
         AppInstance::start(start, temporary)
     }

@@ -87,13 +87,15 @@ Engine::new(config, device) -> Result<Engine>
 Engine::set_shell(&self, shell)                  // once
 Engine::load(&self, component, code) -> Result<Program>
 Engine::run(&self, program, environment) -> Result<AppInstance>
+Engine::run_frozen(&self, program, environment) -> Result<AppInstance> // frozen before its first instruction, as while WaOS is suspended
 Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
 Engine::at_each_tick(&self, timer)               // runs it every 100 ms of the engine's time, which a test moves
 
 // one running app
 AppInstance::freeze(&self)                       // until unfreeze or in sight; it runs while something keeps it running
 AppInstance::unfreeze(&self)
-AppInstance::freeze_facts(&self)                 // in sight or not and for how long, and whether anything keeps it running
+AppInstance::sight(&self) -> Sight               // its lifecycle state, how long it has held it and been out of sight
+AppInstance::freeze_inhibitors(&self) -> FreezeInhibitors // what keeps it running: its sound, a recording, a request to answer
 AppInstance::stop(&self)
 AppInstance::request_exit(&self) -> AppExitResponse
 AppInstance::wait(&self) -> ExitStatus
@@ -170,7 +172,7 @@ Device {
 Each thing WaOS keeps has one owner, which keeps every rule about it. None is reached from outside.
 
 - **The app instances** start, stop and freeze apps, at most one of each, and only its latest install: a start of an install older than a change they were told of is refused. They know nothing of windows, nor of what is installed. ([app_instances.rs](/crates/waos/src/app_instances.rs))
-- **An app out of sight long enough, with nothing keeping it running, is frozen,** by the policy the app instances are handed: on a phone ten seconds after it is hidden, and three after WaOS is suspended; on a desktop, where no system suspends WaOS, never. ([freeze_policy.rs](/crates/waos/src/app_instances/freeze_policy.rs), [the app's](/apps/waos/src/os/freeze_policy.rs))
+- **An app out of sight long enough, with nothing keeping it running, is frozen,** by the policy the app instances are handed: on a phone ten seconds after it is hidden, and three after WaOS is suspended; on a desktop, where no system suspends WaOS, never. Where the policy gives no grace period, one started while WaOS is suspended is frozen before its first instruction. ([freeze_policy.rs](/crates/waos/src/app_instances/freeze_policy.rs), [the app's](/apps/waos/src/os/freeze_policy.rs))
 - **Packages** own what is installed, and every change to it, each numbered. ([packages](/crates/waos/src/services/packages/mod.rs))
 - **Permissions** own what the user lets each app use, and the questions being asked. ([permissions](/crates/waos/src/services/permissions/mod.rs))
 - **App storage** owns each app's own folders. ([app_storage](/crates/waos/src/services/app_storage/mod.rs))

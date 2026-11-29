@@ -7,7 +7,7 @@
 //! program's store, which stops at an epoch tick while it is frozen. The program reads its state
 //! and the requests from its side. When the program was hidden or shown is read from the engine's
 //! clock (`engine_time`), never the system's, so a test that moves the engine's time moves what
-//! the lifecycle reports of it ([`FreezeFacts`]) with it.
+//! the lifecycle reports of it ([`Sight`]) with it.
 //!
 //! What the engine lets the program do, its execution state, follows from that state, whether it
 //! was frozen, and whatever inhibits its freeze, by the one rule in `execution_state`. A part of
@@ -38,7 +38,7 @@ mod state_of_views;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures::channel::mpsc;
 use tokio::sync::watch;
@@ -48,13 +48,14 @@ use crate::engine_time::EngineClock;
 use crate::news::{Inhibiting, KeptNews};
 use crate::sync::locked;
 pub(crate) use execution_state::ExecutionState;
-pub use execution_state::FreezeFacts;
+pub use execution_state::Sight;
 use execution_state::{execution_state, in_sight};
 use exit::ExitListeners;
 pub use exit::ExitRequest;
 pub(crate) use exit::ExitRequests;
-use freeze_inhibitor::FreezeInhibitors;
-pub(crate) use freeze_inhibitor::{FreezeInhibitor, FreezeInhibitorKind};
+pub(crate) use freeze_inhibitor::FreezeInhibitor;
+use freeze_inhibitor::Inhibitors;
+pub use freeze_inhibitor::{FreezeInhibitorKind, FreezeInhibitors};
 pub use open_requests::OpenRequest;
 use state::CurrentState;
 pub use state_of_views::Presence;
@@ -84,7 +85,7 @@ struct FreezeTracking {
     /// Whether it was frozen, until it is unfrozen or comes in sight: a freeze that takes while
     /// nothing inhibits it.
     frozen: bool,
-    inhibitors: FreezeInhibitors,
+    inhibitors: Inhibitors,
     state: LifecycleState,
     state_since: Instant,
     /// Since when it has been hidden or paused, one after the other counted as one stretch.
@@ -108,7 +109,7 @@ impl Lifecycle {
             open_requests: KeptNews::default(),
             freeze_tracking: Mutex::new(FreezeTracking {
                 frozen: false,
-                inhibitors: FreezeInhibitors::default(),
+                inhibitors: Inhibitors::default(),
                 state: LifecycleState::Resumed,
                 state_since: clock.now(),
                 out_of_sight_since: clock.now(),
@@ -195,22 +196,26 @@ impl Lifecycle {
         self.publish_execution_state_with(|tracking, _| tracking.frozen = false);
     }
 
-    /// How the program stands now, by the engine's clock: what its freeze is decided by.
-    pub(crate) fn freeze_facts(&self) -> FreezeFacts {
+    /// How the program stands in sight now, by the engine's clock: what its freeze is decided by
+    /// beside what keeps it running.
+    pub(crate) fn sight(&self) -> Sight {
         let now = self.0.clock.now();
         let mut tracking = locked(&self.0.freeze_tracking);
         tracking.follow(self.0.state.now(), now);
         let since = |moment: Instant| now.saturating_duration_since(moment);
-        FreezeFacts {
+        Sight {
             state: tracking.state,
             in_state_for: since(tracking.state_since),
-            out_of_sight_for: match in_sight(tracking.state) {
-                true => Duration::ZERO,
-                false => since(tracking.out_of_sight_since),
-            },
-            inhibited: !tracking.inhibitors.is_empty(),
-            uninhibited_for: tracking.inhibitors.last_dropped().map(since),
+            out_of_sight_for: (!in_sight(tracking.state))
+                .then(|| since(tracking.out_of_sight_since)),
         }
+    }
+
+    /// What keeps the program running now, by the engine's clock: what its freeze is decided by
+    /// beside its sight.
+    pub(crate) fn freeze_inhibitors(&self) -> FreezeInhibitors {
+        let now = self.0.clock.now();
+        locked(&self.0.freeze_tracking).inhibitors.at(now)
     }
 
     /// Prevents the program's freeze until what is answered is dropped: a frozen program runs at
@@ -392,10 +397,10 @@ mod tests {
         time.elapse(Duration::from_secs(1));
         lifecycle.waos_resumed();
 
-        let facts = lifecycle.freeze_facts();
-        assert_eq!(facts.state, LifecycleState::Hidden);
-        assert_eq!(facts.in_state_for, Duration::ZERO);
-        assert_eq!(facts.out_of_sight_for, Duration::from_secs(3));
+        let sight = lifecycle.sight();
+        assert_eq!(sight.state, LifecycleState::Hidden);
+        assert_eq!(sight.in_state_for, Duration::ZERO);
+        assert_eq!(sight.out_of_sight_for, Some(Duration::from_secs(3)));
     }
 
     #[test]
@@ -404,7 +409,10 @@ mod tests {
         let mut requests = lifecycle.exit_requests();
         let mut answer = lifecycle.request_exit().boxed();
         assert!(!lifecycle.is_frozen(), "unfrozen to answer");
-        assert!(lifecycle.freeze_facts().inhibited);
+        assert_eq!(
+            lifecycle.freeze_inhibitors().taken,
+            [FreezeInhibitorKind::PendingRequest]
+        );
         assert_eq!((&mut answer).now_or_never(), None);
         requests
             .try_recv()
@@ -413,7 +421,7 @@ mod tests {
         assert_eq!(answer.now_or_never(), Some(AppExitResponse::Cancel));
         assert!(lifecycle.is_frozen(), "answered, and never unfrozen");
         assert_eq!(
-            lifecycle.freeze_facts().uninhibited_for,
+            lifecycle.freeze_inhibitors().since_last_dropped,
             Some(Duration::ZERO)
         );
     }
