@@ -10,10 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_capabilities::{DomainRule, NetworkGrant};
-use waos_engine::{
-    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, Switch,
-};
+use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Question, Switch};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
 };
@@ -32,7 +31,7 @@ const FIRST_STATES: [&str; 7] = [
 #[test]
 fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
@@ -87,14 +86,14 @@ fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
 
     grants.set_clipboard_write(false);
     output.wait_for("clipboard-write changed: denied");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 #[test]
 fn notifications_the_grants_allow_read_denied_once_the_system_asked_after_denies_them() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let program = engine
@@ -134,7 +133,7 @@ fn notifications_the_grants_allow_read_denied_once_the_system_asked_after_denies
 #[test]
 fn a_program_given_no_grants_is_granted_nothing_and_waits_for_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
@@ -157,7 +156,7 @@ fn a_program_given_no_grants_is_granted_nothing_and_waits_for_nothing() {
     output.wait_for("notifications asked: denied");
     output.wait_for("network after its settings: denied");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// How many of `lines` are `line`.

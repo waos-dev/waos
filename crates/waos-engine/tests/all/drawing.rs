@@ -25,15 +25,16 @@ use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Placement, ViewFocusDirection, ViewFocusState,
 };
 use waos_engine::{
-    Engine, EngineConfig, EngineTime, FreezePolicy, HardwareBuffer, ManualTime, Presence,
-    ProgramEnd, ProgramEnvironment, ShellCompositionLayer, ShellView,
+    Engine, EngineConfig, EngineTime, ExitStatus, HardwareBuffer, ManualTime, Presence,
+    ProgramEnvironment, ShellCompositionLayer, ShellView,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     DISPLAY, RecordedOutput, TestShell, WITHIN, config, pixel_of, place_view, printing_to, within,
 };
 
-/// How long a program stays hidden before the engine freezes it, in the freezing tests.
+/// How long the freezing tests move time to see a frozen program do nothing: three ticks.
 const AFTER_HIDDEN: Duration = Duration::from_millis(300);
 
 /// The engine's epoch tick, at which a freeze takes.
@@ -88,7 +89,7 @@ fn assert_colour(what: &str, pixel: [u8; 4], colour: [u8; 4]) {
 #[test]
 fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -123,7 +124,7 @@ fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
         "a drawing view holds three hardware buffers, a fourth while the shell holds all three, not {buffers}"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
     let (placement, arrived) = place_view(Arc::clone(&held_view) as Arc<dyn ShellView>);
     let mut parts = shell.shell();
     parts.views = Box::new(placement);
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             time: EngineTime::Manual(time.clone()),
             ..config()
@@ -189,13 +190,13 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
         "the spares go at the tick a second after the view's last frame"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
 fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -276,8 +277,8 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
 
     witness.stop();
     running.stop();
-    assert!(matches!(within(witness.ended()), ProgramEnd::Stopped));
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(witness.wait()), ExitStatus::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// `examples/occluded` takes its surface's texture at each change of its state: a frame in sight,
@@ -287,7 +288,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
 #[test]
 fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let occluded = engine
         .load(
             Path::new(waos_test_programs::OCCLUDED),
@@ -315,19 +316,15 @@ fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
             == 2
     });
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
-/// An engine freezing a program [`AFTER_HIDDEN`] out of sight, on time the test moves.
-fn freezing_engine() -> (Engine, TestShell, ManualTime) {
+/// An engine on time the test moves.
+fn engine_on_test_time() -> (Engine, TestShell, ManualTime) {
     let time = ManualTime::new();
     let shell = TestShell::new();
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
-            freeze: FreezePolicy {
-                freeze_hidden_after: Some(AFTER_HIDDEN),
-                ..FreezePolicy::default()
-            },
             time: EngineTime::Manual(time.clone()),
             ..config()
         },
@@ -340,7 +337,7 @@ fn freezing_engine() -> (Engine, TestShell, ManualTime) {
 
 #[test]
 fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreeze() {
-    let (engine, shell, time) = freezing_engine();
+    let (engine, shell, time) = engine_on_test_time();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -356,6 +353,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
     assert!(within(view.picture_after_events()), "triangle is drawing");
 
     view.presence_changed(OFF_SCREEN);
+    running.freeze();
     time.elapse(AFTER_HIDDEN);
     within(running.idle());
     let presented = running.stats().frames_presented();
@@ -384,12 +382,12 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
         "unfrozen, the view has a hardware buffer to draw into beside the one on screen, not {unfrozen}"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
 fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
-    let (engine, shell, time) = freezing_engine();
+    let (engine, shell, time) = engine_on_test_time();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -421,7 +419,7 @@ fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
             running.stats().frames_presented() > presented
         });
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// A view that keeps every hardware buffer presented to it until the test releases them: used only

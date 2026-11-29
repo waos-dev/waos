@@ -14,8 +14,9 @@
 //! the interface, its `host` module, is where wasmtime's resources and streams are made. Built so
 //! far, steps 4a to 4c of the design: [`Engine`] loads a program from its code folder and runs it
 //! on a thread of its own, with the views the shell gives it, until it ends or is stopped, when
-//! every GPU object it held goes back with its store, freezing it out of sight by [`FreezePolicy`]
-//! and while the app is suspended; the bindings for views, windows, screens, the system and the
+//! every GPU object it held goes back with its store, freezing it when told
+//! ([`AppInstance::freeze`]) and reporting what its freeze is decided by ([`AppLifecycle`],
+//! [`AppWork`]); the bindings for views, windows, screens, the system and the
 //! lifecycle, the fonts its environment gives it, the permissions its grants give it and ask its
 //! user for, the files its mounts give it, the network its grants allow
 //! and the system's check of a server's certificate, the platform's clipboard, the menus the shell
@@ -53,6 +54,7 @@ mod clipboard;
 mod clock;
 mod code_folder;
 mod compiler;
+mod compositor_config;
 mod device;
 mod engine;
 mod engine_time;
@@ -114,11 +116,11 @@ pub use compiler::Compiler;
 pub use device::Device;
 pub(crate) use engine::BufferKind;
 pub use engine::{Engine, EngineConfig};
-pub use engine_time::{EngineTime, ManualTime};
+pub use engine_time::{EngineClock, EngineTime, Interval, ManualTime};
 pub use file_dialogs::set_answers::refusal as file_dialog_answer_refusal;
 pub use file_dialogs::{FileType, FolderOptions, OpenOptions, SaveOptions};
 pub use files::machine_paths;
-pub use lifecycle::{FreezePolicy, OpenRequest, Presence};
+pub use lifecycle::{AppLifecycle, AppWork, OpenRequest, Presence, Work};
 pub use media_players::MediaPlayerReports;
 pub use menus::TrayIconReports;
 pub use network::HttpProxy;
@@ -126,7 +128,7 @@ pub use notifications::{Notification, NotificationAction};
 pub use program::Program;
 /// What the user lets a program use, as its environment's grants give it and ask its user for.
 pub use roles::RoleNotGranted;
-pub use running::{AppInstance, HeldProgram, IncompatibleProgram, ProgramEnd};
+pub use running::{AppInstance, ExitStatus, HeldProgram, IncompatibleProgram};
 pub use screens::Screen;
 pub use service_extensions::{ExtensionAnswer, ExtensionError, ProgramServiceExtensions};
 pub use shell::{
@@ -157,6 +159,8 @@ pub use waos_capabilities::{
     Answer, AnswerFuture, FileDialog, ProgramGrants, Question, Role, SettingsClosedFuture,
     SimulatedSound, Switch,
 };
+/// What asks the user what an app may use, a part of the shell, and the app it asks about.
+pub use waos_capabilities::{AppInfo, NoPrompts, Prompts};
 /// A program's sound devices, and an output among them as the shell's picker shows it.
 pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.

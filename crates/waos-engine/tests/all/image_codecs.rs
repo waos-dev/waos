@@ -20,8 +20,9 @@ use waos_engine::bindings::wasdk::media::image_codecs::{
     ImagePage, ImagePages, ImagePictures, ImageRotation, Location,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{
     Asked, ImageAnswers, ImageFacts, OpenedFrom, TestImageCodecs,
 };
@@ -33,7 +34,7 @@ const PHOTO: &str = "a photo's bytes";
 #[test]
 fn an_image_says_what_it_is_and_decodes_into_both_memories_and_encodes_again() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let run = Run::start(&engine, "/data/photo.jpg\nbytes /data/photo.jpg\n");
     let photo = "/data/photo.jpg";
@@ -57,8 +58,8 @@ fn an_image_says_what_it_is_and_decodes_into_both_memories_and_encodes_again() {
         run.output.wait_for(&line);
     }
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 
     let asked = shell.image_codecs.asked();
@@ -106,7 +107,7 @@ fn an_image_says_what_it_is_and_decodes_into_both_memories_and_encodes_again() {
 #[test]
 fn an_animation_says_how_often_it_plays_and_decodes_its_frames() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(ImageAnswers {
         decoded_formats: vec!["image/gif".to_owned()],
         opened: Ok(ImageFacts {
@@ -135,7 +136,7 @@ fn an_animation_says_how_often_it_plays_and_decodes_its_frames() {
     );
     run.output
         .wait_for("/data/still.gif: pixels 1x1 rgba8 premultiplied, all red");
-    within(run.running.ended());
+    within(run.running.wait());
 
     let asked = shell.image_codecs.asked();
     assert_eq!(
@@ -158,7 +159,7 @@ fn an_animation_says_how_often_it_plays_and_decodes_its_frames() {
 #[test]
 fn a_document_says_its_pages_and_decodes_its_primary_page() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(ImageAnswers {
         decoded_formats: vec!["image/tiff".to_owned()],
         opened: Ok(ImageFacts {
@@ -179,7 +180,7 @@ fn a_document_says_its_pages_and_decodes_its_primary_page() {
     );
     run.output
         .wait_for("/data/pages.tiff: pixels 3x2 rgba8 premultiplied, all red");
-    within(run.running.ended());
+    within(run.running.wait());
 
     let asked = shell.image_codecs.asked();
     assert_eq!(
@@ -213,13 +214,13 @@ fn page(width: f64, height: f64) -> ImagePage {
 #[test]
 fn a_path_outside_the_programs_files_is_not_found_and_reaches_no_shell() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let run = Run::start(&engine, "/elsewhere/photo.jpg\n");
     run.output.wait_for(
         "/elsewhere/photo.jpg: open failed (not-found: no file at /elsewhere/photo.jpg among the program's)",
     );
-    within(run.running.ended());
+    within(run.running.wait());
     assert_eq!(shell.image_codecs.asked(), [], "nothing reaches the shell");
 }
 
@@ -230,12 +231,12 @@ fn a_shell_without_hardware_codecs_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.image_codecs = Some(Box::new(Arc::clone(&codecs)));
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, "/data/photo.jpg\n");
     run.output.wait_for("hardware codecs: none");
     run.output
         .wait_for("/data/photo.jpg: encoded image/png opens 32x48");
-    within(run.running.ended());
+    within(run.running.wait());
     assert!(
         !run.output
             .lines()
@@ -258,11 +259,11 @@ fn a_shell_without_image_codecs_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.image_codecs = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, "/data/photo.jpg\n");
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["image codecs: none"]);
 }

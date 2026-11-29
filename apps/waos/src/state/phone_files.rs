@@ -11,17 +11,21 @@
 //! answered then starts its commands in the home the user just allowed; and every request taken
 //! is answered once.
 
+use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::channel::oneshot;
 use waft::{App, AppLifecycleListener, Context, Entity, EventEmitter};
-
-use crate::logic::phone_files::{
-    PhoneFilesAccess, PhoneFilesOnRequest, PhoneFilesRequest, SharedStorage, ThisComputerHome,
+use waos_engine::{
+    AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
+    SystemPermissionState,
 };
-use crate::logic::prompts::PhoneFilesOffNotice;
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::prompts::PhoneFilesOffNotice;
+use crate::logic::phone_files::{PhoneFilesAccess, SharedStorage, ThisComputerHome};
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 /// Whether WaOS may reach the phone's files, as last read.
 pub(crate) struct PhoneFiles {
@@ -108,11 +112,94 @@ impl PhoneFiles {
     }
 }
 
-/// What the phone's files are followed with: where the other threads read them, where the
-/// requests for them arrive, and what tells a program's user that they are still off.
+/// One request to let WaOS reach the phone's files, for something `program`'s user gave it.
+pub(crate) struct PhoneFilesRequest {
+    pub(crate) program: AppInstance,
+    /// Where whether WaOS may reach them goes, once the user is back from the system's page.
+    pub(crate) reachable: oneshot::Sender<bool>,
+}
+
+/// The system's permission for the phone's files, as any thread reaches it: each request is
+/// posted to the phone's files on the main thread, which opens the system's page for them and
+/// answers once the user is back. It is the engine's system permissions on Android, whose All
+/// files access guards what a user picks on the phone's storage.
+#[derive(Clone)]
+pub(crate) struct PhoneFilesPermission {
+    phone_files: ThreadBound<AppEntity<PhoneFiles>>,
+    storage: SharedStorage,
+}
+
+impl PhoneFilesPermission {
+    /// Whether WaOS may reach the phone's files now.
+    pub(crate) fn reachable(&self) -> bool {
+        self.storage.reachable()
+    }
+
+    /// Asks the system to let WaOS reach the phone's files, for `program`, and resolves to whether
+    /// it may once its user is back; as it stands where nobody answers.
+    pub(crate) fn request(
+        &self,
+        program: &AppInstance,
+    ) -> impl Future<Output = bool> + Send + use<> {
+        let (reachable, answered) = oneshot::channel();
+        let request = PhoneFilesRequest {
+            program: program.clone(),
+            reachable,
+        };
+        let posted = self.phone_files.post(move |phone_files| {
+            phone_files.update(|phone_files, cx| phone_files.requested(request, cx));
+        });
+        if posted.is_err() {
+            tracing::info!(
+                program = program.name(),
+                "WaOS is quitting: no phone's files"
+            );
+        }
+        let storage = self.storage.clone();
+        async move { answered.await.unwrap_or_else(|_| storage.reachable()) }
+    }
+}
+
+impl ShellSystemPermissions for PhoneFilesPermission {
+    fn state(
+        &self,
+        permission: SystemPermission<'_>,
+        _program: &AppInstance,
+    ) -> SystemPermissionState {
+        match permission {
+            SystemPermission::Path(path) if self.storage.keeps_from(path) => {
+                SystemPermissionState::Denied
+            }
+            SystemPermission::Path(_) | SystemPermission::Notifications => {
+                SystemPermissionState::Allowed
+            }
+        }
+    }
+
+    fn request(
+        &self,
+        permission: SystemPermission<'_>,
+        program: &AppInstance,
+    ) -> SystemPermissionFuture {
+        if self.state(permission, program) == SystemPermissionState::Allowed {
+            return Box::pin(ready(SystemPermissionState::Allowed));
+        }
+        let reachable = self.request(program);
+        Box::pin(async move {
+            if reachable.await {
+                SystemPermissionState::Allowed
+            } else {
+                SystemPermissionState::Denied
+            }
+        })
+    }
+}
+
+/// What the phone's files are followed with: where the other threads read them, the requests for
+/// them posted to the main thread, and what tells a program's user that they are still off.
 pub(crate) struct PhoneFilesFollowed {
     pub(crate) storage: SharedStorage,
-    pub(crate) requests: UnboundedReceiver<PhoneFilesRequest>,
+    pub(crate) requests: ThreadBoundCalls<AppEntity<PhoneFiles>>,
     pub(crate) off_notice: PhoneFilesOffNotice,
 }
 
@@ -121,9 +208,13 @@ pub(crate) struct PhoneFilesFollowed {
 pub(crate) fn phone_files_on_request(
     access: &dyn PhoneFilesAccess,
     off_notice: PhoneFilesOffNotice,
-) -> (PhoneFilesOnRequest, PhoneFilesFollowed) {
+) -> (PhoneFilesPermission, PhoneFilesFollowed) {
     let storage = SharedStorage::at(access.storage());
-    let (on_request, requests) = PhoneFilesOnRequest::new(storage.clone());
+    let (phone_files, requests) = ThreadBound::new();
+    let on_request = PhoneFilesPermission {
+        phone_files,
+        storage: storage.clone(),
+    };
     let followed = PhoneFilesFollowed {
         storage,
         requests,
@@ -162,23 +253,8 @@ pub(crate) fn follow_phone_files(
         }
     };
     AppLifecycleListener::new(app).on_resume(app, Rc::new(read_again));
-    take_requests(app, phone_files.clone(), requests);
+    serve_on_main_thread(app, requests, AppEntity::new(app, phone_files.clone()));
     phone_files
-}
-
-/// One task takes every request for the phone's files, on the main thread.
-fn take_requests(
-    app: &mut App,
-    phone_files: Entity<PhoneFiles>,
-    mut requests: UnboundedReceiver<PhoneFilesRequest>,
-) {
-    app.spawn(async move |cx| {
-        while let Some(request) = requests.next().await {
-            cx.update(|app| {
-                phone_files.update(app, |phone_files, cx| phone_files.requested(request, cx));
-            });
-        }
-    });
 }
 
 #[cfg(test)]
@@ -198,11 +274,34 @@ mod tests {
         AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState,
     };
 
+    use waft::WidgetRef;
+    use waos_package::ProgramId;
+    use waos_program_window::{PromptPlacement, ShownPrompt};
+
     use super::*;
     use crate::logic::phone_files::TestPhone;
-    use crate::logic::prompts::{Asked, Asking, PromptsOnRequest};
+    use crate::logic::prompts::Asking;
     use crate::state::library::work;
+    use crate::state::prompts::WaosPrompts;
+    use crate::state::questions::Questions;
     use crate::state::test_turns::{Turn, turn_until};
+
+    const FOREVER: &str = "dev.example.forever";
+
+    /// Where the test's questions go: nowhere shown, the test reading them from the questions.
+    struct Unshown;
+
+    impl PromptPlacement for Unshown {
+        fn show(
+            &self,
+            _app: &mut App,
+            _id: &ProgramId,
+            _prompt: WidgetRef,
+            _dismissed: Rc<dyn Fn(&mut App)>,
+        ) -> ShownPrompt {
+            ShownPrompt::new(|| {})
+        }
+    }
 
     /// The phone's files, out of WaOS's reach on a phone of the test's own, followed on an app
     /// of Waft's test platform, with an app running whose user picks on the phone's storage; the
@@ -211,8 +310,9 @@ mod tests {
         cell: Rc<AppCell>,
         platform: Rc<TestPlatform>,
         phone: Rc<TestPhone>,
-        on_request: PhoneFilesOnRequest,
-        told: UnboundedReceiver<Asked>,
+        on_request: PhoneFilesPermission,
+        /// What the app's user is asked, where the test reads what they are told.
+        questions: Entity<Questions>,
         program: AppInstance,
         waos: WaOS,
         work: Arc<tokio::runtime::Runtime>,
@@ -222,7 +322,7 @@ mod tests {
     impl PhoneFilesTest {
         fn new() -> PhoneFilesTest {
             let folder = tempfile::tempdir().unwrap();
-            let forever = "dev.example.forever";
+            let forever = FOREVER;
             let app = installs::built_app(waos_test_programs::FOREVER, forever, "Forever");
             let work = work().unwrap();
             let setup = Setup::in_memory(folder.path(), vec![app], work.handle().clone());
@@ -230,25 +330,33 @@ mod tests {
             let configuration = OpenConfiguration::new(OpenedFor::User);
             let opened = work.block_on(
                 started
+                    .handle()
                     .apps()
+                    .unwrap()
                     .open(&forever.parse().unwrap(), configuration),
             );
             let program = opened.expect("it opens").instance().clone();
             let phone = Rc::new(TestPhone::reachable(false));
-            let (prompts, prompted) = PromptsOnRequest::new();
+            let (prompts, prompted) = WaosPrompts::new();
             let (on_request, followed) =
                 phone_files_on_request(phone.as_ref(), prompts.phone_files_off());
             let platform = Rc::new(TestPlatform::new());
             let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
             let access = Rc::clone(&phone) as Rc<dyn PhoneFilesAccess>;
             follow_phone_files(&mut cell.borrow_mut(), access, followed);
+            let questions = Questions::listen(
+                &mut cell.borrow_mut(),
+                prompted.questions,
+                Rc::new(Unshown),
+                started.handle(),
+            );
             cell.checkpoint();
             PhoneFilesTest {
                 cell,
                 platform,
                 phone,
                 on_request,
-                told: prompted.questions,
+                questions,
                 program,
                 waos: started,
                 work,
@@ -270,6 +378,16 @@ mod tests {
             });
         }
 
+        /// Whether the app's user is told now that the phone's files are still off.
+        fn told_they_are_off(&self) -> bool {
+            let app = self.cell.borrow();
+            let asked = self
+                .questions
+                .read(&app)
+                .asked_of(&FOREVER.parse().unwrap());
+            asked.is_some_and(|asked| matches!(asked.asking, Asking::PhoneFilesOff { .. }))
+        }
+
         /// The user leaves WaOS for the system's page and comes back.
         fn come_back(&self) {
             for state in [AppLifecycleState::Paused, AppLifecycleState::Resumed] {
@@ -283,13 +401,13 @@ mod tests {
     impl Drop for PhoneFilesTest {
         fn drop(&mut self) {
             self.work
-                .block_on(waos::testing::stop_every_app(&self.waos));
+                .block_on(waos::testing::stop_every_app(&self.waos.handle()));
         }
     }
 
     #[test]
     fn a_pick_out_of_reach_opens_the_systems_page_and_is_answered_as_the_user_comes_back() {
-        let mut test = PhoneFilesTest::new();
+        let test = PhoneFilesTest::new();
         let mut picked = test.pick_on_the_storage();
         test.turn_until("the system's page opened", || {
             test.phone.pages_opened() == 1
@@ -307,12 +425,12 @@ mod tests {
             picked.as_mut().now_or_never(),
             Some(SystemPermissionState::Allowed)
         );
-        assert!(test.told.try_recv().is_err(), "nothing to tell");
+        assert!(!test.told_they_are_off(), "nothing to tell");
     }
 
     #[test]
     fn a_pick_still_out_of_reach_as_the_user_comes_back_is_denied_once_they_are_told() {
-        let mut test = PhoneFilesTest::new();
+        let test = PhoneFilesTest::new();
         let mut picked = test.pick_on_the_storage();
         test.turn_until("the system's page opened", || {
             test.phone.pages_opened() == 1
@@ -320,17 +438,16 @@ mod tests {
 
         test.come_back();
 
-        let told = test
-            .work
-            .block_on(test.told.next())
-            .expect("told they are off");
-        assert!(matches!(told.asking, Asking::PhoneFilesOff { .. }));
+        test.turn_until("told they are off", || test.told_they_are_off());
         assert_eq!(
             picked.as_mut().now_or_never(),
             None,
             "not before it is read"
         );
-        told.asking.reply(None);
+        let forever: ProgramId = FOREVER.parse().unwrap();
+        (test.questions).update(&mut test.cell.borrow_mut(), |questions, cx| {
+            questions.reply(&forever, None, cx);
+        });
         let mut state = None;
         turn_until(&test.platform, "the pick answered", || {
             test.cell.checkpoint();
@@ -342,6 +459,6 @@ mod tests {
             }
         });
         assert_eq!(state, Some(SystemPermissionState::Denied));
-        assert!(test.told.try_recv().is_err(), "told once");
+        assert!(!test.told_they_are_off(), "told once");
     }
 }

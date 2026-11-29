@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{Refusal, ResizeAnswer, Resized, ServerConnection, WindowId};
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_package::ProgramId;
@@ -29,7 +29,7 @@ const REPORT_WAIT: Duration = Duration::from_secs(2);
 /// `size` logical points, then `Resized` with the size it took, or why it reached none.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     window: Option<WindowId>,
     size: Size,
@@ -48,7 +48,7 @@ pub(crate) async fn answer(
 /// Sizes the window `window` (or the program's first open window) of the program `id` so its
 /// view is `size`; answers the size the view then reports.
 async fn resize(
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     window: Option<WindowId>,
     size: Size,

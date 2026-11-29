@@ -24,7 +24,7 @@ use futures::FutureExt;
 use futures::channel::{mpsc, oneshot};
 
 pub use crate::bindings::wasdk::platform::service_extensions::ExtensionError;
-use crate::lifecycle::{FreezeInhibitorKind, Lifecycle};
+use crate::lifecycle::{Lifecycle, Work};
 use crate::sync::locked;
 
 /// What a call is answered with: the answer's JSON text, or why there is none.
@@ -95,9 +95,7 @@ impl ProgramServiceExtensions {
             params,
             reply,
         };
-        let owed = self
-            .lifecycle
-            .inhibit_freeze(FreezeInhibitorKind::PendingRequest);
+        let owed = self.lifecycle.start_work(Work::PendingRequest);
         let sent = self.send_to_newest(call);
         async move {
             if !sent {

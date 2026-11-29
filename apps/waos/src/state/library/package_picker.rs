@@ -78,3 +78,91 @@ impl Library {
         self.open_documents(documents, cx);
     }
 }
+
+/// The picking rules on a desktop's shell of the tests' own (`state::test_shell`), drawing
+/// nothing, its file dialogs answering each in turn what the test gives.
+#[cfg(test)]
+mod tests {
+    use waft::ui::View as _;
+    use waft_test::AskedDialog;
+
+    use super::*;
+    use crate::logic::command_line::LibraryPlace;
+    use crate::state::library::Question;
+    use crate::state::test_shell::{Environment, TestShell};
+
+    const TRIANGLE: &str = "dev.example.triangle";
+
+    /// macOS's desktop, the library in the launcher, summoned at launch.
+    fn desktop() -> TestShell {
+        TestShell::start(Environment::launcher(LibraryPlace::Launcher))
+    }
+
+    /// The user asks to install from a file, in the launcher's window.
+    fn pick_package(desktop: &mut TestShell) -> ViewId {
+        let view = desktop.windows()[0].test_view().id();
+        desktop.update_library(|library, cx| library.pick_package(Some(view), cx));
+        view
+    }
+
+    #[test]
+    fn a_package_picked_is_asked_about_as_one_opened_with_waos() {
+        let mut desktop = desktop();
+        let package = desktop.package(
+            TRIANGLE,
+            "Triangle",
+            "1.0.0",
+            waos::testing::installs::EMPTY_COMPONENT,
+        );
+        desktop
+            .platform
+            .dialog_answers
+            .borrow_mut()
+            .push_back(package);
+
+        let view = pick_package(&mut desktop);
+
+        let options = OpenOptions {
+            types: vec![package_file_type()],
+            ..OpenOptions::default()
+        };
+        assert_eq!(
+            desktop.platform.file_dialogs.asked(),
+            [AskedDialog::OpenFile(Some(view), options)],
+            "one file of WaOS's packages, over the library's window"
+        );
+        desktop.run_until("the question", |desktop| {
+            desktop.read_library(|library| matches!(library.question(), Some(Question::Install(_))))
+        });
+    }
+
+    #[test]
+    fn a_cancelled_pick_asks_nothing_and_says_nothing() {
+        let mut desktop = desktop();
+
+        pick_package(&mut desktop);
+
+        desktop.read_library(|library| {
+            assert!(!library.is_picking(), "the picker answered");
+            assert!(library.question().is_none());
+            assert_eq!(library.problem(), None);
+        });
+    }
+
+    #[test]
+    fn the_library_is_picking_until_the_picker_answers_a_cancel_too() {
+        let mut desktop = desktop();
+        let library = desktop.library.clone();
+
+        library.update(&mut desktop.shell.app(), |library, cx| {
+            library.pick_package(None, cx);
+        });
+
+        assert!(
+            desktop.read_library(Library::is_picking),
+            "until it answers"
+        );
+        desktop.turn();
+        assert!(!desktop.read_library(Library::is_picking), "cancelled");
+    }
+}

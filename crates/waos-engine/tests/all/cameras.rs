@@ -20,11 +20,12 @@ use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraInterruption, CaptureState};
 use waos_engine::{
-    Answer, AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question,
+    Answer, AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants, Question,
     RecordingDevice,
 };
 
 use crate::test_shell::cameras::{Started, formats, listed};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
 };
@@ -44,7 +45,7 @@ const FORMATS: [&str; 2] = [
 #[test]
 fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until_it_ends() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let grants = TestGrants::new();
     let run = Run::start(&engine, &grants);
     for line in LISTED {
@@ -110,8 +111,8 @@ fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until
         });
     session.report(CaptureState::Ended(CameraError::Unplugged));
     run.output.wait_for("state: ended (unplugged)");
-    let end = within(run.running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(run.running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(session.is_dropped(), "let go as the program returns");
     assert_eq!(
         shell.sound.recording(),
@@ -126,7 +127,7 @@ fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until
 #[test]
 fn a_simulated_answer_opens_the_shells_own_camera_unasked_and_shows_it_simulated() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let grants = answered(Answer::Simulated);
     let run = Run::start(&engine, &grants);
     run.output
@@ -148,7 +149,7 @@ fn a_simulated_answer_opens_the_shells_own_camera_unasked_and_shows_it_simulated
     );
     let session = shell.simulated_cameras.started().remove(0);
     session.report(CaptureState::Ended(CameraError::Unplugged));
-    within(run.running.ended());
+    within(run.running.wait());
 }
 
 #[test]
@@ -156,9 +157,9 @@ fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.simulated_cameras = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &answered(Answer::Simulated));
-    within(run.running.ended());
+    within(run.running.wait());
     assert!(
         !run.output
             .lines()
@@ -173,7 +174,7 @@ fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
 #[test]
 fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, &answered(Answer::Granted));
     run.output.wait_for("state: running");
     let cameras = listed();
@@ -182,31 +183,32 @@ fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
     shell.cameras.set_listed(cameras);
     run.output.wait_for("cameras now: front, desk");
     run.running.stop();
-    within(run.running.ended());
+    within(run.running.wait());
 }
 
 #[test]
 fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, &answered(Answer::Granted));
     run.output.wait_for("state: running");
     within(engine.suspend());
+    run.running.freeze();
     assert!(
         run.running.frozen().now_or_never().is_none(),
-        "paused with its camera running, it is not frozen"
+        "paused and frozen with its camera running, it runs"
     );
     started(&shell).report(CaptureState::Ended(CameraError::Unplugged));
     run.output.wait_for("state: ended (unplugged)");
-    let end = within(run.running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(run.running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     engine.resume();
 }
 
 #[test]
 fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let grants = TestGrants::new();
     let run = Run::start(&engine, &grants);
     grants
@@ -215,7 +217,7 @@ fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
     grants.set_answer(Question::Camera, Answer::Denied);
     grants.answer_waiting(Some(Answer::Denied));
     run.output.wait_for("open front: not allowed");
-    within(run.running.ended());
+    within(run.running.wait());
     assert!(shell.cameras.opened().is_empty());
     assert!(shell.sound.recording().is_empty());
 }
@@ -223,7 +225,7 @@ fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
 #[test]
 fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.cameras.run_elsewhere_in(formats()[0].clone());
     let grants = answered(Answer::Granted);
     let run = Run::start(&engine, &grants);
@@ -232,17 +234,17 @@ fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
     assert_eq!(sizes(&[session.picked.size]), ["640x480"], "the one picked");
     assert!(grants.asked().is_empty(), "answered before, so not asked");
     run.running.stop();
-    within(run.running.ended());
+    within(run.running.wait());
     assert!(session.is_dropped(), "let go as the program is stopped");
 }
 
 #[test]
 fn a_format_the_camera_does_not_list_traps_the_program() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start_with(&engine, &answered(Answer::Granted), &["unlisted"]);
-    let end = within(run.running.ended());
-    let ProgramEnd::Failed(trap) = end else {
+    let end = within(run.running.wait());
+    let ExitStatus::Failed(trap) = end else {
         panic!("starting in an unlisted format traps: {end:?}");
     };
     assert!(
@@ -268,11 +270,11 @@ fn a_shell_without_cameras_or_without_an_indicator_gives_the_program_none() {
         let shell = TestShell::new();
         let (mut parts, mut device) = (shell.shell(), shell.device());
         adjust(&mut parts, &mut device);
-        let engine = Engine::new(config(), parts, device).unwrap();
+        let engine = engine_with_shell(config(), parts, device).unwrap();
         let run = Run::start(&engine, &answered(Answer::Granted));
         assert!(matches!(
-            within(run.running.ended()),
-            ProgramEnd::Returned(Ok(()))
+            within(run.running.wait()),
+            ExitStatus::Returned(Ok(()))
         ));
         assert_eq!(run.output.lines(), ["cameras: none"]);
     }

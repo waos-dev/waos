@@ -45,7 +45,7 @@ use crate::access::{ActiveUseKind, Asked, ProgramAccess, Refusal};
 use crate::bindings::wasdk::platform::audio::{AudioError, MediaDeviceInfo};
 use crate::bindings::wasdk::platform::permissions::State;
 use crate::engine_time::EngineClock;
-use crate::lifecycle::{FreezeInhibitorKind, Lifecycle};
+use crate::lifecycle::{Lifecycle, Work};
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::{Permission, ProgramPermissions, state_of};
 use crate::running::AppInstance;
@@ -96,7 +96,7 @@ impl ProgramAudio {
     ) -> ProgramAudio {
         ProgramAudio {
             devices,
-            lifecycle: program.lifecycle().clone(),
+            lifecycle: program.lifecycle_handle().clone(),
             engine_clock: program.engine_clock().clone(),
             outputs: ProgramOutputs::new(output_picker, access.clone(), program.clone()),
             recordings_shown,
@@ -221,8 +221,7 @@ impl ProgramAudio {
                     source,
                     stream,
                     recording,
-                    self.lifecycle
-                        .inhibit_freeze(FreezeInhibitorKind::AudioCapture),
+                    self.lifecycle.start_work(Work::AudioCapture),
                 )
             })
             .map_err(AudioError::InvalidState))

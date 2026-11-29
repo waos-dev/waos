@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::FutureExt;
-use futures::channel::{mpsc, oneshot};
+use futures::channel::oneshot;
 use waft::Shell;
 use waft::ui::{
     EmbedderClient, FileDialogFuture, FileDialogs, FolderOptions as WaftFolderOptions,
@@ -66,8 +66,7 @@ fn a_dialog_on_its_own_that_the_user_cancels_goes_to_waos_with_no_paths() {
     let (connection, waos) = connection();
     let connection = Rc::new(connection);
     let mut shell = Shell::new(Rc::new(platform), |app| {
-        let (_requests, requested) = mpsc::unbounded();
-        let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+        let view_windows = ViewWindows::<WaosProgram>::listen(app);
         let asked = AskedFileDialog {
             dialog: 8,
             parent: None,
@@ -103,8 +102,7 @@ fn a_dialog_on_a_window_no_longer_shown_opens_on_its_own() {
     let (connection, waos) = connection();
     let connection = Rc::new(connection);
     let mut shell = Shell::new(Rc::new(platform), |app| {
-        let (_requests, requested) = mpsc::unbounded();
-        let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+        let view_windows = ViewWindows::<WaosProgram>::listen(app);
         let asked = AskedFileDialog {
             dialog: 9,
             parent: Some(2),
@@ -139,8 +137,7 @@ fn a_dialog_where_the_host_has_none_is_answered_at_once_with_why() {
     let (connection, waos) = connection();
     let connection = Rc::new(connection);
     let _shell = Shell::new(Rc::new(TestPlatform::new()), |app| {
-        let (_requests, requested) = mpsc::unbounded();
-        let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+        let view_windows = ViewWindows::<WaosProgram>::listen(app);
         let asked = AskedFileDialog {
             dialog: 10,
             parent: None,
@@ -218,8 +215,7 @@ fn closing_a_file_dialog_drops_wafts_dialog_future_without_answering_waos() {
     let open_dialogs = OpenFileDialogs::default();
     let open_dialogs_shell = open_dialogs.clone();
     let mut shell = Shell::new(Rc::new(platform), move |app| {
-        let (_requests, requested) = mpsc::unbounded();
-        let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+        let view_windows = ViewWindows::<WaosProgram>::listen(app);
         let asked = AskedFileDialog {
             dialog: 11,
             parent: None,

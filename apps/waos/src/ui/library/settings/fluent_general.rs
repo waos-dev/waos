@@ -18,6 +18,7 @@ use super::fluent_page::{ListRow, list_block};
 use super::fluent_page::{Start, card_button, card_switch, page, setting_card};
 #[cfg(desktop)]
 use crate::logic::developer_access::PairedComputer;
+use crate::logic::window_manager::LaunchContainer;
 use crate::state::library::Library;
 use crate::ui::library::words;
 
@@ -53,13 +54,14 @@ struct Shown {
 }
 
 impl Shown {
-    /// Where WaOS offers the choice, whether apps show inside WaOS, over what the choice does.
+    /// Where WaOS offers the choice, whether apps open in the deck's tabs, over what the choice
+    /// does.
     fn where_programs_open(&self, app: &App) -> Option<WidgetRef> {
-        let inside = self.library.read(app).programs_inside_waos()?;
+        let in_tabs = self.library.read(app).chosen_container()? == LaunchContainer::Tab;
         let library = self.library.clone();
-        let toggle = card_switch(inside, move |app, inside| {
+        let toggle = card_switch(in_tabs, move |app, in_tabs| {
             library.update(app, |library, cx| {
-                library.show_programs_inside_waos(inside, cx)
+                library.choose_container(LaunchContainer::tab_if(in_tabs), cx)
             });
         });
         Some(self.setting(

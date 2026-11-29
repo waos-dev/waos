@@ -49,7 +49,7 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, Device, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
+    AppInstance, Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, PlacedView,
     Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
     ViewRequest,
 };
@@ -146,6 +146,7 @@ impl TestShell {
     pub fn shell(&self) -> Shell {
         Shell {
             compositor: Some(Box::new(Arc::clone(&self.compositor))),
+            prompts: Box::new(waos_engine::NoPrompts),
             menu_bar: Some(Box::new(Arc::clone(&self.menus))),
             context_menus: Some(Box::new(Arc::clone(&self.menus))),
             tray_icons: Some(Box::new(Arc::clone(&self.menus))),
@@ -197,18 +198,29 @@ pub fn this_computers_fonts() -> Box<dyn FontManager> {
     waos_local::LocalCapabilities::new().fonts()
 }
 
-/// How the tests' engines are set up unless a test says otherwise: freezing by the default policy, no native unwind information, as an app has it, HTTP
+/// How the tests' engines are set up unless a test says otherwise: no native unwind information, as an app has it, HTTP
 /// through no proxy, whatever the machine's settings, real time, and the programs' `/tmp` in a
 /// folder of the tests' own in the system's temporary folder.
 pub fn config() -> EngineConfig {
     EngineConfig {
-        freeze: FreezePolicy::default(),
         compiler: Compiler::new(false).unwrap(),
         http_proxy: HttpProxy::None,
         time: EngineTime::Real,
         temporary_folders: std::env::temp_dir().join("waos-tests"),
         audit: None,
     }
+}
+
+/// An engine of `config` over `device`, handed `shell` as it starts, as an app that embeds one
+/// starts it.
+pub fn engine_with_shell(
+    config: EngineConfig,
+    shell: Shell,
+    device: Device,
+) -> anyhow::Result<Engine> {
+    let engine = Engine::new(config, device)?;
+    engine.set_shell(shell)?;
+    Ok(engine)
 }
 
 // What the tests wait for with `poll_until` (`waos_headless::testing`), since no part announces

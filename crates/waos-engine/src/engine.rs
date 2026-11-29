@@ -1,19 +1,20 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
-//! shell and the device it asks, whose reports of their changes it follows (`reports`); the screens'
-//! refreshes every program's frames wait on; the programs running, for what the app's suspending
-//! and resuming and a screen's refresh do to all of them; and the public API that loads
-//! and runs programs.
+//! device it asks, handed as it starts, and the shell, an empty one until it is handed once after,
+//! with how the apps' pictures reach its compositor (`compositor_config`), whose reports of their
+//! changes it follows (`reports`); the programs running, for what WaOS's suspending and resuming
+//! and a screen's refresh do to all of them; and the public API that loads and runs programs.
 //!
-//! The invariant: code compiled ahead of time loads only into an engine of the same wasmtime and
-//! the same settings. wasmtime checks most of them at every load, but not native unwind
+//! The invariants: a run keeps the shell it started with, and what was chosen from that shell is
+//! set before the shell is, and read after it, so every part a run uses comes from one shell. Code
+//! compiled ahead of time loads only into an engine of the same wasmtime and the same settings. wasmtime checks most of them at every load, but not native unwind
 //! information, so a code folder names each file after the engine's settings too
 //! (`code_folder`): a setting changed here names other files, and each program is compiled again
 //! at its next load.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result, ensure};
 use futures::FutureExt;
@@ -26,24 +27,23 @@ use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::code_folder;
 use crate::compiler::Compiler;
+use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
 use crate::engine_time::{EngineClock, EngineTime};
-use crate::gpu::{self, GpuInstance, ProgramsAdapter};
-use crate::lifecycle::FreezePolicy;
+use crate::gpu::{self, GpuInstance};
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
-use crate::part::{DevicePart, ShellPart};
+use crate::part::DevicePart;
+use crate::part::ShellPart;
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
 use crate::screens::Screens;
-use crate::screenshots::Screenshots;
-use crate::shell::{AcceptedBuffers, GpuId, Shell};
+use crate::shell::{GpuId, Shell};
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::temporary_folders::TemporaryFolders;
 use crate::views::ScreenRefreshes;
-use crate::views::host::Compositor;
 
 /// What programs' pictures are kept in on Linux, chosen once as the engine starts from what the
 /// shell's compositor shows (`os::buffer_kind`). Every other system has GPU memory alone.
@@ -66,16 +66,15 @@ pub(crate) enum BufferKind {
 /// How the engine is set up.
 #[derive(Clone)]
 pub struct EngineConfig {
-    /// When a program out of sight is frozen.
-    pub freeze: FreezePolicy,
     /// What compiles programs' code, which the engine maps: made first, so whatever compiles apps
     /// at their install is handed it before the engine is made.
     pub compiler: Compiler,
     /// Which proxy programs' HTTP goes through: the system's, as an app sends, or none, as the
     /// tests send, so what they reach does not depend on the machine's settings.
     pub http_proxy: HttpProxy,
-    /// What moves the engine's time, which freezes, a view's hide and show and its spare
-    /// hardware buffers are timed by: its own thread every 100 ms, as an app has it, or a test.
+    /// What moves the engine's time, which a view's hide and show, its spare hardware buffers and
+    /// whatever runs at its ticks are timed by: its own thread every 100 ms, as an app has it, or
+    /// a test.
     pub time: EngineTime,
     /// Where each running program's `/tmp` is made, a folder of its own, removed once it ends: a
     /// folder of the app's own among its caches, on the volume of the programs' `/data`, so a file
@@ -92,65 +91,55 @@ pub struct Engine {
     engine: Arc<wasmtime::Engine>,
     compiler: Compiler,
     gpu: GpuInstance,
-    /// What programs' pictures are kept in.
-    hardware_buffers: BufferKind,
-    /// The adapter programs draw on.
-    programs_adapter: ProgramsAdapter,
-    /// The system's compositor as programs reach it, where the shell has one.
-    compositor: Option<Compositor>,
-    /// What draws the screenshots of every program's views, on the same instance.
-    screenshots: Arc<Screenshots>,
-    /// The shell and the device, each kept once and reached through by every program.
-    shell: Arc<Shell>,
-    device: Arc<Device>,
-    screens: Screens,
-    /// The screens' refreshes asked of the shell and not come yet, and the last each had.
+    /// The shell, once it is handed one; before, an empty one (`no_shell`), as on a Linux with no
+    /// desktop. A run keeps the one it started with for its life.
+    shell: OnceLock<Arc<Shell>>,
+    no_shell: Arc<Shell>,
+    /// How the apps' pictures reach the shell's compositor, chosen as the shell is handed, and
+    /// set before it, so a run that has the shell has its configuration; before, none's.
+    compositor: OnceLock<CompositorConfig>,
+    no_compositor: CompositorConfig,
+    /// The screens' refreshes, which every program's frames wait on, asked of the shell once it
+    /// is handed.
     refreshes: ScreenRefreshes,
+    /// The thread following the screens the shell reports, once it is handed.
+    _shell_reports: OnceLock<Reports>,
+    /// The device, kept once and reached through by every program.
+    device: Arc<Device>,
+    /// The screens, none until the shell says which it has.
+    screens: Screens,
     settings: SystemSettings,
     caption_settings: Option<CaptionSettings>,
     clipboard: PlatformClipboard,
-    /// The thread following what the shell and the device report of their changes, which ends
-    /// with the engine.
+    /// The thread following what the device reports of its changes, which ends with the engine.
     _reports: Reports,
     /// Where each program's `/tmp` is made.
     temporary_folders: Arc<TemporaryFolders>,
     /// The days of what each program did, counted in memory and kept by their writer, where the
     /// engine keeps them.
     days: Option<Days>,
-    freeze: FreezePolicy,
     http_proxy: HttpProxy,
-    /// The engine's time, which every program's freeze and hardware buffers read.
+    /// The engine's time, which every program's lifecycle and hardware buffers read.
     clock: EngineClock,
     programs: Programs,
 }
 
 impl Engine {
-    /// An engine over `shell` and `device`. Its time ticks for as long as it lives, as
+    /// An engine over `device`, with no shell until it is handed one ([`set_shell`]): until
+    /// then a program runs as on a Linux with no desktop, every part of the shell it asks for
+    /// none and every view it asks for unsupported. Its time ticks for as long as it lives, as
     /// `config.time` moves it.
-    pub fn new(config: EngineConfig, shell: Shell, device: Device) -> Result<Engine> {
-        let (shell, device) = (Arc::new(shell), Arc::new(device));
+    ///
+    /// [`set_shell`]: Engine::set_shell
+    pub fn new(config: EngineConfig, device: Device) -> Result<Engine> {
+        let device = Arc::new(device);
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
         let programs = Programs::default();
-        let clock = config.time.start(&engine, &programs)?;
+        let clock = config.time.start(&engine)?;
         let gpu = gpu::instance();
-        let accepted = shell
-            .compositor
-            .as_ref()
-            .map(|compositor| compositor.accepted_buffers());
-        tracing::info!(?accepted, "what the shell's compositor shows");
-        let programs_adapter =
-            ProgramsAdapter::new(accepted.as_ref().and_then(AcceptedBuffers::gpu));
-        let hardware_buffers = crate::os::buffer_kind(&gpu, accepted.as_ref(), &programs_adapter);
-        tracing::info!(?hardware_buffers, "what programs' pictures are kept in");
-        let compositor = ShellPart::of(&shell, |shell| shell.compositor.as_deref())
-            .zip(accepted)
-            .map(|(shell, accepted)| {
-                let formats = crate::hardware_buffers::shown_formats(&accepted, hardware_buffers);
-                Compositor::new(shell, formats)
-            });
-        let screens = Screens::new(shell.screens.borrow().clone());
+        let screens = Screens::new(Vec::new());
         let settings = SystemSettings::new(
             *device.brightness.borrow(),
             device.locales.borrow().clone(),
@@ -162,12 +151,11 @@ impl Engine {
             device.clipboard.as_deref()
         }));
         let followers = Followers {
-            screens: screens.clone(),
             settings: settings.clone(),
             caption_settings: caption_settings.clone(),
             clipboard: clipboard.clone(),
         };
-        let reports = reports::follow(&shell, &device, followers)?;
+        let reports = reports::follow_device(&device, followers)?;
         let days = config
             .audit
             .map(Days::new)
@@ -176,30 +164,56 @@ impl Engine {
         Ok(Engine {
             engine,
             compiler,
-            screenshots: Arc::new(Screenshots::new(Arc::clone(&gpu), hardware_buffers)),
+            shell: OnceLock::new(),
+            no_shell: Arc::new(Shell::default()),
+            compositor: OnceLock::new(),
+            no_compositor: CompositorConfig::none(&gpu),
+            refreshes: ScreenRefreshes::new(screens.clone(), programs.clone()),
+            _shell_reports: OnceLock::new(),
             gpu,
-            hardware_buffers,
-            compositor,
-            programs_adapter,
-            refreshes: ScreenRefreshes::new(
-                ShellPart::of(&shell, |shell| Some(&*shell.vsync)).expect("a shell's vsync"),
-                screens.clone(),
-                programs.clone(),
-            ),
             clipboard,
             _reports: reports,
-            shell,
             device,
             screens,
             settings,
             caption_settings,
             temporary_folders,
             days,
-            freeze: config.freeze,
             http_proxy: config.http_proxy,
             clock,
             programs,
         })
+    }
+
+    /// Hands the engine its shell, once: every program started from now on reaches it, and one
+    /// started before runs on with none. The shell may be shared with whoever else answers to it,
+    /// as WaOS's permissions ask the user through its prompts. An error where the engine has a
+    /// shell already, which it keeps.
+    pub fn set_shell(&self, shell: impl Into<Arc<Shell>>) -> Result<()> {
+        let shell = shell.into();
+        let already = || anyhow::anyhow!("the engine has a shell already");
+        ensure!(self.shell.get().is_none(), already());
+        (self.compositor)
+            .set(CompositorConfig::of(&shell, &self.gpu))
+            .map_err(|_| already())?;
+        let reports = reports::follow_shell(&shell, self.screens.clone())?;
+        let _ = self._shell_reports.set(reports);
+        if let Some(vsync) = ShellPart::of(&shell, |shell| Some(&*shell.vsync)) {
+            self.refreshes.told_by(vsync);
+        }
+        // Last, so a run that has the shell has all that was chosen from it.
+        self.shell.set(shell).map_err(|_| already())
+    }
+
+    /// The shell a program started now runs with: the engine's, or an empty one before it has
+    /// one.
+    fn shell(&self) -> &Arc<Shell> {
+        self.shell.get().unwrap_or(&self.no_shell)
+    }
+
+    /// How the pictures of a program on the shell read just before reach its compositor.
+    fn compositor_config(&self) -> &CompositorConfig {
+        self.compositor.get().unwrap_or(&self.no_compositor)
     }
 
     /// The outputs the device's sound devices offer, as a picker shows them; none without sound
@@ -252,10 +266,22 @@ impl Engine {
     /// `/tmp` of its own. It has no view until it asks for one, and every request goes to the
     /// shell's placement.
     pub fn run(&self, program: &Program, environment: ProgramEnvironment) -> Result<AppInstance> {
-        self.start(program, environment, None)
+        self.start(program, environment, None, false)
     }
 
-    /// Starts `program` as [`WaOS::run`] does, but held before its first instruction until the
+    /// Starts `program` as [`run`](Self::run) does, frozen before its first instruction where it
+    /// starts out of sight, as one started while WaOS is suspended does: none of its code runs
+    /// until it is unfrozen, or comes in sight. What whoever decides the apps' freeze starts an
+    /// app with while it freezes the others.
+    pub fn run_frozen(
+        &self,
+        program: &Program,
+        environment: ProgramEnvironment,
+    ) -> Result<AppInstance> {
+        self.start(program, environment, None, true)
+    }
+
+    /// Starts `program` as [`run`](Self::run) does, but held before its first instruction until the
     /// [`HeldProgram`] answered is dropped, so whoever listens to it once [`HeldProgram::linked`]
     /// resolves hears it from its start.
     pub fn run_held(
@@ -264,7 +290,7 @@ impl Engine {
         environment: ProgramEnvironment,
     ) -> Result<(AppInstance, HeldProgram)> {
         let (held, hold) = crate::running::hold();
-        let running = self.start(program, environment, Some(hold))?;
+        let running = self.start(program, environment, Some(hold), false)?;
         Ok((running, held))
     }
 
@@ -273,6 +299,7 @@ impl Engine {
         program: &Program,
         environment: ProgramEnvironment,
         hold: Option<Hold>,
+        frozen: bool,
     ) -> Result<AppInstance> {
         ensure!(
             wasmtime::Engine::same(&self.engine, program.component().engine()),
@@ -280,55 +307,58 @@ impl Engine {
             program.name()
         );
         let temporary = self.temporary_folders.make(program.name());
+        let shell = Arc::clone(self.shell());
+        let compositor = self.compositor_config();
         let start = ProgramStart {
             engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
-            hardware_buffers: self.hardware_buffers,
-            programs_adapter: self.programs_adapter,
-            screenshots: Arc::clone(&self.screenshots),
+            hardware_buffers: compositor.hardware_buffers,
+            programs_adapter: compositor.programs_adapter,
+            screenshots: Arc::clone(&compositor.screenshots),
             component: program.component().clone(),
             name: program.name().to_owned(),
             file: program.file().clone(),
-            shell: Arc::clone(&self.shell),
+            compositor: compositor.compositor(&shell),
+            menus: MenuPlaces::of(&shell),
+            shell,
             device: Arc::clone(&self.device),
-            compositor: self.compositor.clone(),
             screens: self.screens.clone(),
             refreshes: self.refreshes.clone(),
             settings: self.settings.clone(),
             caption_settings: self.caption_settings.clone(),
             clipboard: self.clipboard.clone(),
-            menus: MenuPlaces::of(&self.shell),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),
-            freeze: self.freeze,
             http_proxy: self.http_proxy,
             clock: self.clock.clone(),
             programs: self.programs.clone(),
             view_layers: Arc::default(),
             hold,
+            frozen,
         };
         AppInstance::start(start, temporary)
     }
 
     /// The system suspended WaOS (iOS's `didEnterBackground`, Android's `ProcessLifecycleOwner`
-    /// `ON_STOP`): every program is `paused` and draws nothing from now, runs on for the
-    /// policy's grace period, and is frozen then; one started before WaOS resumes starts so.
-    /// Resolves once no GPU work of any program is in flight, which the shell awaits before it
-    /// lets the system suspend WaOS: iOS refuses GPU work from a suspended app. What tells a
-    /// program has frozen is [`AppInstance::frozen`].
+    /// `ON_STOP`): every program is `paused` and draws nothing from now; one started before WaOS
+    /// resumes starts so. Resolves once no GPU work of any program is in flight, which the shell
+    /// awaits before it lets the system suspend WaOS: iOS refuses GPU work from a suspended app.
+    /// Whoever decides the programs' freeze freezes them ([`AppInstance::freeze`]).
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let gpu_work_done = self.programs.suspend();
-        // A program frozen at once steps out of its code at an epoch tick: this one, rather
-        // than the next tick of the engine's time.
-        self.engine.increment_epoch();
         join_all(gpu_work_done).map(|_: Vec<()>| ())
     }
 
-    /// The system resumed WaOS: every program is back in the state its views give, and unfrozen
-    /// if that shows it.
+    /// The system resumed WaOS: every program is back in the state its views give.
     pub fn resume(&self) {
         self.programs.resume();
+    }
+
+    /// The engine's clock: real time, or the time a test moves (`EngineTime`), which what is
+    /// decided by how long a program has been out of sight waits on.
+    pub fn clock(&self) -> EngineClock {
+        self.clock.clone()
     }
 }
 
@@ -424,7 +454,7 @@ mod tests {
         Cursor, Insets, Metrics, Placement, ViewError, ViewFocusDirection, ViewFocusState,
     };
     use crate::lifecycle::Presence;
-    use crate::running::ProgramEnd;
+    use crate::running::ExitStatus;
     use crate::shell::OnRefresh;
     use crate::shell::{
         HardwareBuffer, PlacedView, ShellCompositionLayer, ShellView, ViewPlacement, ViewRequest,
@@ -517,7 +547,6 @@ mod tests {
     /// An engine over `shell`, which `shell` reports its refreshes to.
     fn engine(shell: &Arc<Refreshing>) -> Arc<Engine> {
         let config = EngineConfig {
-            freeze: FreezePolicy::default(),
             compiler: Compiler::new(false).unwrap(),
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,
@@ -529,6 +558,7 @@ mod tests {
             vsync: Box::new(Arc::clone(shell)),
             screens: tokio::sync::watch::channel(Vec::new()).1,
             compositor: None,
+            prompts: Box::new(crate::NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,
@@ -539,7 +569,11 @@ mod tests {
             notifications: None,
             machine_picker: None,
         };
-        Arc::new(Engine::new(config, shell_parts, Device::default()).expect("an engine"))
+        let engine = Engine::new(config, Device::default()).expect("an engine");
+        engine
+            .set_shell(shell_parts)
+            .expect("the engine's one shell");
+        Arc::new(engine)
     }
 
     /// A view of 1600 by 1000 pixels on `shell`, on its screen, in sight and focused.
@@ -658,7 +692,7 @@ mod tests {
             shell.wait_for_presents(presented + 10);
             let drawing = GpuHoldings::read(&engine, &metal);
             running.stop();
-            assert!(matches!(block_on(running.ended()), ProgramEnd::Stopped));
+            assert!(matches!(block_on(running.wait()), ExitStatus::Stopped));
             let stopped = GpuHoldings::once_back_to(&before, checked, &engine, &metal);
             eprintln!(
                 "triangle, {run} run: Metal allocated {:.1} MiB before it started, {:.1} MiB while it drew, {:.1} MiB once it was stopped",

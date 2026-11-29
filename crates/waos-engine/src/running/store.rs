@@ -19,7 +19,7 @@ use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use super::instances::{ProgramInstances, UserSide};
 use super::limits::Limits;
 use super::worker::WorkerRun;
-use super::{AppInstance, ProgramEnd, ProgramStart};
+use super::{AppInstance, ExitStatus, ProgramStart};
 use crate::access::ProgramAccess;
 use crate::audio::ProgramAudio;
 use crate::audio::host::{AudioCtx, AudioCtxView};
@@ -101,10 +101,10 @@ pub(super) async fn run(
     program: AppInstance,
     access: ProgramAccess,
     clock: Clock,
-) -> ProgramEnd {
+) -> ExitStatus {
     let file = start.file.clone();
     match run_in_store(start, program, access, clock).await {
-        Ok(Ok(returned)) => ProgramEnd::Returned(returned),
+        Ok(Ok(returned)) => ExitStatus::Returned(returned),
         Ok(Err(trap)) | Err(trap) => end_of_error(trap, &file),
     }
 }
@@ -200,11 +200,11 @@ fn worker_end_of_error(entry: &str, error: wasmtime::Error, file: &ComponentFile
 
 /// A program that exited with a code returned, with 0 for success; anything else failed, its
 /// backtrace located in the program's source (`file`).
-fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ProgramEnd {
+fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ExitStatus {
     match error.downcast_ref::<I32Exit>() {
-        Some(I32Exit(0)) => ProgramEnd::Returned(Ok(())),
-        Some(I32Exit(_)) => ProgramEnd::Returned(Err(())),
-        None => ProgramEnd::Failed(Arc::new(source_lines::located(error.into(), file))),
+        Some(I32Exit(0)) => ExitStatus::Returned(Ok(())),
+        Some(I32Exit(_)) => ExitStatus::Returned(Err(())),
+        None => ExitStatus::Failed(Arc::new(source_lines::located(error.into(), file))),
     }
 }
 
@@ -327,7 +327,7 @@ fn store_data(
         },
         access.clone(),
         recordings_shown,
-        program.lifecycle().clone(),
+        program.lifecycle_handle().clone(),
     );
     StoreData {
         handed: mounted,
@@ -384,7 +384,7 @@ fn store_data(
 /// counted into the program's stats and a frozen program stops until its unfreeze.
 pub(super) fn arm(store: &mut Store<StoreData>) -> wasmtime::Result<()> {
     let stats = store.data().program.shared_stats();
-    let lifecycle = store.data().program.lifecycle().clone();
+    let lifecycle = store.data().program.lifecycle_handle().clone();
     store.set_fuel(u64::MAX)?;
     store.fuel_async_yield_interval(Some(YIELD_INTERVAL))?;
     // A tick is where the fuel is read and where a freeze stops the program, not a deadline it
@@ -509,7 +509,7 @@ impl GpuCtxView for StoreData {
             table: &mut self.table,
             adapters: Some(self.program.programs_adapter()),
             device_opener: gpu::device_opener(self.program.hardware_buffers()),
-            submissions: Some(self.program.lifecycle()),
+            submissions: Some(self.program.lifecycle_handle()),
             devices: Some(self.devices.as_ref()),
         }
     }
@@ -624,7 +624,7 @@ impl ClipboardCtxView for StoreData {
             table: &mut self.table,
             clipboard: &self.clipboard,
             files: &mut self.files,
-            lifecycle: self.program.lifecycle(),
+            lifecycle: self.program.lifecycle_handle(),
         }
     }
 }
@@ -830,7 +830,7 @@ impl LifecycleCtxView for StoreData {
     fn lifecycle_ctx(&mut self) -> LifecycleCtx<'_> {
         LifecycleCtx {
             table: &mut self.table,
-            lifecycle: self.program.lifecycle(),
+            lifecycle: self.program.lifecycle_handle(),
             picks: &self.picks,
             hears_requests: self.role == InstanceRole::Main,
         }

@@ -5,16 +5,18 @@ use waos_headless::testing::Changes;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Placement};
+use waos::WaOS;
 use waos::testing::engine::{self, WITHIN};
-use waos::testing::{AppManagementCall, app_management_mailbox};
+use waos::testing::installs;
+use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::bindings::wasdk::platform::views::{
     Insets, KeyDevice, KeyKind, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent,
     PointerSignalKind,
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
 use waos_engine::{
-    EngineTime, OutputStream, Presence, ProgramEnd, ProgramEnvironment, ProgramOutput,
-    ShellContextMenus, ShellMenuBar,
+    EngineTime, ExitStatus, OutputStream, Presence, ProgramEnvironment, ProgramOutput,
+    ShellContextMenus, ShellMenuBar, ViewPlacement,
 };
 use waos_program_window::Canvas;
 use waos_window_messages::os::macos::ReceiveRight;
@@ -22,9 +24,10 @@ use waos_window_messages::{ViewCall, WindowCall};
 
 use super::super::canvases::{CanvasCall, CanvasPlace};
 use super::*;
-use crate::logic::placement::WindowsOnRequest;
-use crate::logic::placement::tests::apps_in;
-use crate::logic::program_faces::ProgramFaces;
+use crate::logic::placement::tests::nothing_installed;
+
+/// The id forever runs under, as an installed app's.
+const FOREVER: &str = "dev.example.forever";
 
 /// The context id the test's main thread gives every canvas.
 const CONTEXT: u32 = 0x5eed;
@@ -40,8 +43,9 @@ pub(crate) struct Served {
     pub(crate) dialog_reports: UnboundedReceiver<DialogReport>,
     /// Whether each of its windows is in sight.
     pub(crate) window_presences: UnboundedReceiver<WindowPresence>,
-    /// The calls it made to app management.
-    pub(crate) app_management_calls: UnboundedReceiver<AppManagementCall>,
+    /// The WaOS it asks, kept while it is served: one with nothing installed, unless the test
+    /// opened its app there.
+    pub(crate) _waos: WaOS,
 }
 
 /// The window process of `program`'s app, as WaOS serves it once it said hello, `program` attached
@@ -61,7 +65,8 @@ pub(crate) fn window_process_keeping(
         .name()
         .parse()
         .expect("an app's instance runs under its id");
-    let served = window_process_of_keeping(app, notification_permissions);
+    let waos = nothing_installed(&std::env::temp_dir(), tokio::runtime::Handle::current());
+    let served = window_process_asking(app, notification_permissions, waos);
     served.process.attach(program);
     served
 }
@@ -70,12 +75,16 @@ pub(crate) fn window_process_keeping(
 /// app attached to it.
 pub(crate) fn window_process_of(app: ProgramId) -> Served {
     let (notification_permissions, _readings) = NotificationPermissions::new();
-    window_process_of_keeping(app, notification_permissions)
+    let waos = nothing_installed(&std::env::temp_dir(), tokio::runtime::Handle::current());
+    window_process_asking(app, notification_permissions, waos)
 }
 
-fn window_process_of_keeping(
+/// The window process of the app `app`, asking `waos`, what it says macOS said of the app's
+/// notifications kept in `notification_permissions`.
+fn window_process_asking(
     app: ProgramId,
     notification_permissions: NotificationPermissions,
+    waos: WaOS,
 ) -> Served {
     let (sent, arriving) = mpsc::unbounded();
     let send = SendToWindow::new(move |message| {
@@ -84,7 +93,6 @@ fn window_process_of_keeping(
     let (canvases, canvas_calls) = CanvasesOnRequest::new();
     let (dialog_reports, reported) = mpsc::unbounded();
     let (window_presences, presence) = mpsc::unbounded();
-    let (app_management, calls) = app_management_mailbox(&std::env::temp_dir());
     let routes = Routes {
         canvases: Arc::new(canvases),
         dialog_reports,
@@ -96,7 +104,7 @@ fn window_process_of_keeping(
         send,
         &routes,
         tokio::runtime::Handle::current(),
-        app_management,
+        waos.handle(),
     );
     Served {
         process,
@@ -104,15 +112,13 @@ fn window_process_of_keeping(
         canvas_calls,
         dialog_reports: reported,
         window_presences: presence,
-        app_management_calls: calls.calls,
+        _waos: waos,
     }
 }
 
 /// Survey, running, and the window it asks for as it starts.
 async fn survey() -> (AppInstance, ViewRequest) {
-    let folder = tempfile::tempdir().unwrap();
-    let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+    let (placement, mut requests) = RequestsTaken::new();
     let engine = engine::engine(Arc::new(placement));
     let survey = engine
         .load(
@@ -128,7 +134,7 @@ async fn survey() -> (AppInstance, ViewRequest) {
         .await
         .expect("survey asks for a window in time")
         .expect("a request");
-    (program, asked.request)
+    (program, asked)
 }
 
 /// A layer of Waft's that shows nothing.
@@ -545,10 +551,10 @@ async fn a_programs_window_opens_in_its_app_and_its_view_lives_there_until_it_cl
         matches!(canvas_calls.next().await, Some(CanvasCall::Remove(_))),
         "the canvas goes with its window"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its last view is gone");
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 /// A window whose canvas is made once the app is gone is never asked of it: its canvas is let go
@@ -569,10 +575,10 @@ async fn a_window_made_once_the_app_is_gone_fails_its_request() {
         matches!(canvas_calls.next().await, Some(CanvasCall::Remove(_))),
         "the canvas is let go"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
     assert!(
         sent.try_recv().is_err(),
         "nothing is asked of an app that is gone"
@@ -595,10 +601,10 @@ async fn a_window_not_yet_open_as_the_app_goes_fails_its_request() {
         panic!("the window is asked of the program's app");
     };
     process.gone();
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
 }
 
 /// The window's new size, with the fence it waits with, as its app reports it.
@@ -875,9 +881,7 @@ impl Printed {
 /// Menus, running with its app's menus, what it prints into `printed`, and the window it asks for
 /// as it starts.
 async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, ViewRequest) {
-    let folder = tempfile::tempdir().unwrap();
-    let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+    let (placement, mut requests) = RequestsTaken::new();
     let mut shell = engine::shell(Arc::new(placement));
     shell.menu_bar = Some(Box::new(app_menus.clone()));
     shell.context_menus = Some(Box::new(app_menus.clone()));
@@ -898,7 +902,7 @@ async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, Vi
         .await
         .expect("menus asks for a window in time")
         .expect("a request");
-    (program, asked.request)
+    (program, asked)
 }
 
 /// Opens the window `request` asks for in the app `process` serves, as the app reports it open;
@@ -1061,14 +1065,25 @@ async fn a_programs_context_menu_opens_in_its_app_and_answers_once_closed_or_onc
 
 #[tokio::test]
 async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_app() {
-    let (app_menus, printed) = (AppMenus::default(), Arc::new(Printed::default()));
-    let (program, _request) = menus(&app_menus, &printed).await;
+    let folder = tempfile::tempdir().unwrap();
+    let forever = installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever");
+    let runtime = tokio::runtime::Handle::current();
+    let setup = waos::testing::Setup::in_memory(folder.path(), vec![forever], runtime);
+    let waos = waos::testing::start_with_no_windows(setup);
+    let id: ProgramId = FOREVER.parse().unwrap();
+    let configuration = waos::OpenConfiguration::new(waos::OpenedFor::User);
+    let opened = (waos.handle().apps().unwrap())
+        .open(&id, configuration)
+        .await;
+    let program = opened.expect("forever opens").instance().clone();
+    let (notification_permissions, _readings) = NotificationPermissions::new();
     let Served {
         process,
         mut sent,
-        mut app_management_calls,
+        _waos: kept,
         ..
-    } = window_process(program.clone());
+    } = window_process_asking(id, notification_permissions, waos);
+    process.attach(program.clone());
 
     process.received(FromWindow::QuitRequested, Vec::new());
     let answered = next_wanted(&mut sent, |message| {
@@ -1079,11 +1094,31 @@ async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_a
         matches!(answered, ToWindow::QuitAnswered(AppExitResponse::Exit)),
         "a program that hears no exit request agrees at once: {answered:?}"
     );
-    let call = tokio::time::timeout(WITHIN, app_management_calls.next())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
-        .expect("app management is called");
-    assert!(
-        matches!(call, Some(AppManagementCall::Stop { app, .. }) if app.as_str() == program.name()),
-        "a program that agreed to end is stopped"
-    );
+        .expect("a program that agreed to end is stopped");
+    assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
+    drop(kept);
+}
+
+/// A placement that hands the test each request a program makes, as WaOS's windows would take it.
+struct RequestsTaken(mpsc::UnboundedSender<ViewRequest>);
+
+impl RequestsTaken {
+    fn new() -> (RequestsTaken, UnboundedReceiver<ViewRequest>) {
+        let (taken, requests) = mpsc::unbounded();
+        (RequestsTaken(taken), requests)
+    }
+}
+
+impl ViewPlacement for RequestsTaken {
+    fn view_requested(
+        &self,
+        _program: &AppInstance,
+        request: ViewRequest,
+    ) -> Result<(), ViewError> {
+        self.0
+            .unbounded_send(request)
+            .map_err(|_| ViewError::Unsupported)
+    }
 }

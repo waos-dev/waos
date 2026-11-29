@@ -17,16 +17,17 @@ use std::thread;
 use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
 use waos_engine::{
-    AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, ProgramOutput, ProgramView,
+    AppInstance, ExitStatus, ProgramEnvironment, ProgramGrants, ProgramOutput, ProgramView,
 };
 
 use crate::reaching::{any, granting};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
 
 #[test]
 fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let (port, _other, flags) = serve();
     let folders = TempDir::new().unwrap();
     let data = folders.path().join("data");
@@ -81,9 +82,9 @@ fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
 /// Closes the window, which ends the program.
 fn end(running: &AppInstance, view: &ProgramView, output: &RecordedOutput) {
     view.close_requested();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:#?}",
         output.lines()
     );

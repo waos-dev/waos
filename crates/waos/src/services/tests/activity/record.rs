@@ -1,78 +1,45 @@
-//! What the activity record keeps: an installed app's last seven days, newest first, while its
-//! user keeps a record of it; and nothing of it once it is removed or its record is turned off.
-//! Each over the real record and Permissions in memory, with the package manager's record played
-//! by the test.
+//! What the activity record keeps: an app's last seven days, newest first, while the rule its
+//! caller hands holds it recorded; and nothing of it once it is forgotten or the rule leaves it
+//! out. Each over the real record in memory, with the rule played by the test: an app installed
+//! whose user keeps a record of it, as WaOS's is.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::services::activity::{ActivityInMemory, ActivityRecord, ActivityStore};
-use crate::services::packages::InstalledApps;
-use crate::services::permissions::{NoPrompts, Permissions, SettingsInMemory};
-use tokio::sync::{mpsc, watch};
-use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Setting, Uses};
+use crate::services::permissions::{Permissions, SettingsInMemory};
+use waos_capabilities::{AuditDay, DAYS_KEPT, Setting, Uses};
 use waos_package::ProgramId;
 
-/// The package manager's record, as a test installs and removes apps.
-#[derive(Default)]
-struct Installed {
-    apps: Mutex<BTreeSet<ProgramId>>,
-    removing: watch::Sender<BTreeSet<ProgramId>>,
-    listeners: Mutex<Vec<mpsc::UnboundedSender<ProgramId>>>,
+/// The rule of the apps recorded, as WaOS's is: those installed, as a test installs and removes
+/// them, whose user keeps a record of them.
+struct Recorded {
+    installed: Mutex<BTreeSet<ProgramId>>,
+    permissions: Permissions,
 }
 
-impl Installed {
-    fn install(&self, app: &ProgramId) {
-        self.apps.lock().unwrap().insert(app.clone());
-    }
-
-    /// `app` is out of the record, and its removal told.
-    fn remove(&self, app: &ProgramId) {
-        self.apps.lock().unwrap().remove(app);
-        for listener in self.listeners.lock().unwrap().iter() {
-            let _ = listener.send(app.clone());
+impl Recorded {
+    fn new() -> Recorded {
+        Recorded {
+            installed: Mutex::default(),
+            permissions: Permissions::open(Arc::new(SettingsInMemory::default())),
         }
     }
-}
 
-impl InstalledApps for Installed {
-    fn name(&self, id: &ProgramId) -> Option<String> {
-        self.apps
-            .lock()
-            .unwrap()
-            .contains(id)
-            .then(|| id.to_string())
+    fn install(&self, app: &ProgramId) {
+        self.installed.lock().unwrap().insert(app.clone());
     }
 
-    fn removing(&self) -> watch::Receiver<BTreeSet<ProgramId>> {
-        self.removing.subscribe()
+    /// `app` is out of the record.
+    fn remove(&self, app: &ProgramId) {
+        self.installed.lock().unwrap().remove(app);
     }
 
-    fn removals(&self) -> mpsc::UnboundedReceiver<ProgramId> {
-        let (sender, removals) = mpsc::unbounded_channel();
-        self.listeners.lock().unwrap().push(sender);
-        removals
+    /// Whether `app` is recorded.
+    fn holds(&self, app: &ProgramId) -> bool {
+        self.installed.lock().unwrap().contains(app) && self.permissions.keeps_record(app)
     }
-}
-
-/// The record over `store`, with Permissions in memory, the apps `installed` holds.
-fn record_over(
-    store: &Arc<ActivityInMemory>,
-    installed: &Arc<Installed>,
-) -> (ActivityRecord, Permissions) {
-    let permissions = Permissions::open(
-        Arc::new(SettingsInMemory::default()),
-        Arc::new(NoPrompts),
-        Arc::clone(installed) as Arc<dyn InstalledApps>,
-    );
-    let record = ActivityRecord::open(
-        Arc::clone(store) as Arc<dyn ActivityStore>,
-        permissions.clone(),
-        Arc::clone(installed) as Arc<dyn InstalledApps>,
-    )
-    .unwrap();
-    (record, permissions)
 }
 
 fn notes() -> ProgramId {
@@ -94,17 +61,19 @@ fn day(days_since_epoch: u64) -> AuditDay {
 }
 
 #[test]
-fn an_apps_last_seven_days_are_kept_newest_first_and_go_with_its_removal() {
-    let (store, installed) = (Arc::default(), Arc::new(Installed::default()));
-    let (record, _permissions) = record_over(&store, &installed);
-    installed.install(&notes());
+fn an_apps_last_seven_days_are_kept_newest_first_and_go_once_it_is_forgotten() {
+    let store = Arc::new(ActivityInMemory::default());
+    let record = ActivityRecord::open(Arc::clone(&store) as Arc<dyn ActivityStore>);
+    let recorded = Recorded::new();
+    let holds = |app: &ProgramId| recorded.holds(app);
+    recorded.install(&notes());
     for days in 20_400..20_410 {
-        record.keep("dev.waos.notes", &day(days));
+        record.keep(&notes(), &day(days), holds);
     }
     let mut today = day(20_409);
     today.pastes = 3;
-    record.keep("dev.waos.notes", &today);
-    let kept = record.days("dev.waos.notes");
+    record.keep(&notes(), &today, holds);
+    let kept = record.days(&notes(), holds);
     assert_eq!(kept.len(), DAYS_KEPT);
     assert_eq!(
         kept[0], today,
@@ -116,78 +85,81 @@ fn an_apps_last_seven_days_are_kept_newest_first_and_go_with_its_removal() {
         DAYS_KEPT,
         "the older ones removed"
     );
-    assert_eq!(record.apps(), [notes()]);
+    assert_eq!(record.apps(holds), [notes()]);
 
-    installed.remove(&notes());
+    recorded.remove(&notes());
     assert!(
-        record.days("dev.waos.notes").is_empty(),
+        record.days(&notes(), holds).is_empty(),
         "nothing of it once removed"
     );
-    assert!(record.apps().is_empty());
-    record.keep("dev.waos.notes", &day(20_410));
-    installed.install(&notes());
+    record.forget(&notes());
+    assert!(store.apps().unwrap().is_empty(), "forgotten");
+    record.keep(&notes(), &day(20_410), holds);
+    recorded.install(&notes());
     assert!(
-        record.days("dev.waos.notes").is_empty(),
+        record.days(&notes(), holds).is_empty(),
         "nothing kept of a run that ended after its removal"
     );
 }
 
 #[test]
-fn what_is_kept_of_an_app_not_installed_goes_as_the_record_opens() {
-    let (store, installed) = (Arc::new(ActivityInMemory::default()), Arc::default());
+fn what_is_kept_of_an_app_the_rule_leaves_out_goes_as_it_is_swept() {
+    let store = Arc::new(ActivityInMemory::default());
     store.keep(&notes(), &day(20_400)).unwrap();
-    let (record, _permissions) = record_over(&store, &installed);
+    let record = ActivityRecord::open(Arc::clone(&store) as Arc<dyn ActivityStore>);
+    let recorded = Recorded::new();
+    let holds = |app: &ProgramId| recorded.holds(app);
+
+    record.forget_unrecorded(holds);
+
     assert!(store.apps().unwrap().is_empty());
-    record.keep("dev.waos.never-installed", &day(20_400));
-    record.keep("../elsewhere", &day(20_400));
+    let never_installed: ProgramId = "dev.waos.neverinstalled".parse().unwrap();
+    record.keep(&never_installed, &day(20_400), holds);
     assert!(
         store.apps().unwrap().is_empty(),
-        "nothing kept of a name no app installed has"
+        "nothing kept of an app not recorded"
     );
 }
 
 #[test]
 fn an_app_whose_record_is_off_has_nothing_kept() {
-    let (store, installed) = (Arc::default(), Arc::new(Installed::default()));
-    let (record, permissions) = record_over(&store, &installed);
-    installed.install(&notes());
-    installed.install(&camera());
-    record.keep("dev.waos.notes", &day(20_400));
-    record.keep("dev.waos.camera", &day(20_400));
-    permissions
-        .change_app_settings(&notes(), |own| own.record = Setting::Own(false))
+    let store = Arc::new(ActivityInMemory::default());
+    let record = ActivityRecord::open(Arc::clone(&store) as Arc<dyn ActivityStore>);
+    let recorded = Recorded::new();
+    let holds = |app: &ProgramId| recorded.holds(app);
+    recorded.install(&notes());
+    recorded.install(&camera());
+    record.keep(&notes(), &day(20_400), holds);
+    record.keep(&camera(), &day(20_400), holds);
+    (recorded.permissions)
+        .change_app_settings(&notes(), |_| false, |own| own.record = Setting::Own(false))
         .unwrap();
     assert!(
-        record.days("dev.waos.notes").is_empty(),
+        record.days(&notes(), holds).is_empty(),
         "none as it is turned off"
     );
-    record.keep("dev.waos.notes", &day(20_401));
-    assert_eq!(record.days("dev.waos.camera").len(), 1, "another's stays");
+    record.keep(&notes(), &day(20_401), holds);
+    assert_eq!(record.days(&camera(), holds).len(), 1, "another's stays");
 
-    let reopened = ActivityRecord::open(
-        Arc::clone(&store) as Arc<dyn ActivityStore>,
-        permissions.clone(),
-        Arc::clone(&installed) as Arc<dyn InstalledApps>,
-    )
-    .unwrap();
+    record.forget_unrecorded(holds);
     assert!(
         store.days(&notes()).unwrap().is_empty(),
         "what was kept of it removed"
     );
 
-    permissions
-        .change_app_settings(&notes(), |own| own.record = Setting::Own(true))
+    (recorded.permissions)
+        .change_app_settings(&notes(), |_| false, |own| own.record = Setting::Own(true))
         .unwrap();
-    permissions
+    (recorded.permissions)
         .change_global_settings(|global| global.record = false)
         .unwrap();
     assert!(
-        reopened.days("dev.waos.camera").is_empty(),
+        record.days(&camera(), holds).is_empty(),
         "off for every app that follows"
     );
-    reopened.keep("dev.waos.notes", &day(20_402));
+    record.keep(&notes(), &day(20_402), holds);
     assert_eq!(
-        reopened.days("dev.waos.notes"),
+        record.days(&notes(), holds),
         [day(20_402)],
         "on by its own setting"
     );

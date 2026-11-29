@@ -22,9 +22,10 @@ use waft_widgets::{View, downcast_widget};
 use crate::logic::app_store::AppStorePlace;
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{DomainsKind, SettingChange, SettingsOf};
-use crate::state::library::test_desktop::{DesktopKind, LibraryDesktop};
+use crate::state::library::test_desktop::LibraryDesktop;
 use crate::state::library::test_server::Server;
 use crate::state::library::{AppDetail, LibraryPage, SettingsPage};
+use waft::ui::TargetPlatform;
 use waos::permissions::{Answer, Question};
 use waos_engine::FileDialog;
 use waos_package::{Category, Index, ListedProgram};
@@ -189,12 +190,7 @@ const SOURCE_FEATURES: [&str; 2] = ["dev.waos.notes", "dev.example.maps"];
 #[test]
 #[ignore = "run on demand, to see the library's pages"]
 fn the_library_in_the_launcher() {
-    // With preferences of its own, as the app has, so WaOS's own settings have a page to draw.
-    let as_the_app = DesktopKind {
-        own_preferences: true,
-        ..DesktopKind::default()
-    };
-    walks_the_library("launcher", in_launcher_of(as_the_app));
+    walks_the_library("launcher", in_launcher_of(TargetPlatform::MacOS));
 }
 
 #[test]
@@ -517,7 +513,7 @@ impl<'a> Scenes<'a> {
     fn picture(&self, desktop: &mut LibraryDesktop) -> Vec<u8> {
         desktop.settle();
         let shown = self.view;
-        let mut app = desktop.shell.app();
+        let mut app = desktop.shell.shell.app();
         let view = find::by_widget_predicate("the library's view", move |_, widget| {
             downcast_widget::<View>(widget).is_some_and(|view| view.view.id() == shown)
         })

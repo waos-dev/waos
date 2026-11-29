@@ -13,7 +13,7 @@
 //! The invariant: a program is read only while it runs, through its view's own picture, never a
 //! window of the app's reached around the engine.
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{
     Asked, Refusal, RefusalKind, ScreenshotAnswer, ServerConnection, WindowId, WindowPicture,
 };
@@ -21,7 +21,7 @@ use waos_engine::ProgramView;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_package::ProgramId;
 
-use super::asking_now::WhatIsAsked;
+use super::asking_now::OpenPrompts;
 use super::dev_refusal;
 use crate::logic::driven::DrivenProgram;
 
@@ -29,8 +29,8 @@ use crate::logic::driven::DrivenProgram;
 /// `window` alone, or why neither was taken.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &WaOS,
-    asking: &WhatIsAsked,
+    waos: &WaOSHandle,
+    asking: &OpenPrompts,
     id: &ProgramId,
     window: Option<WindowId>,
 ) {

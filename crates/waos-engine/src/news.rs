@@ -15,19 +15,19 @@ use std::sync::{Arc, Mutex};
 use futures::channel::mpsc;
 
 use crate::channel::Channel;
-use crate::lifecycle::{FreezeInhibitor, FreezeInhibitorKind, Lifecycle};
+use crate::lifecycle::{Lifecycle, Work, WorkGuard};
 use crate::sync::locked;
 
 /// An item on its way to the program, with what holds the program unfrozen until it has handled
 /// it.
-pub(crate) type Inhibiting<T> = (T, Arc<FreezeInhibitor>);
+pub(crate) type Pending<T> = (T, Arc<WorkGuard>);
 
 /// An item on its way to the program, with what holds the program unfrozen until it has handled it
 /// where the item decides whether the program goes on: a view's going, a request to close one.
-pub(crate) type MaybeInhibiting<T> = (T, Option<Arc<FreezeInhibitor>>);
+pub(crate) type MaybePending<T> = (T, Option<Arc<WorkGuard>>);
 
 /// News: each item told heard by every stream open.
-pub(crate) struct News<T>(Channel<Inhibiting<T>>);
+pub(crate) struct News<T>(Channel<Pending<T>>);
 
 impl<T> Default for News<T> {
     fn default() -> News<T> {
@@ -40,15 +40,13 @@ impl<T: Clone> News<T> {
     /// unfrozen until it has handled it on each.
     pub(crate) fn tell(&self, item: T, lifecycle: &Lifecycle) {
         if self.0.is_heard() {
-            self.0.send((
-                item,
-                Arc::new(lifecycle.inhibit_freeze(FreezeInhibitorKind::PendingRequest)),
-            ));
+            self.0
+                .send((item, Arc::new(lifecycle.start_work(Work::PendingRequest))));
         }
     }
 
     /// What is told from now on, on a stream of its own.
-    pub(crate) fn subscribe(&self) -> mpsc::UnboundedReceiver<Inhibiting<T>> {
+    pub(crate) fn subscribe(&self) -> mpsc::UnboundedReceiver<Pending<T>> {
         self.0.subscribe()
     }
 
@@ -89,10 +87,7 @@ impl<T: Clone> KeptNews<T> {
 
     /// What is told from now on, on a stream of its own, after what waited for it, which unfreezes
     /// the program, whose lifecycle is `lifecycle`, as it would have when told.
-    pub(crate) fn subscribe(
-        &self,
-        lifecycle: &Lifecycle,
-    ) -> mpsc::UnboundedReceiver<Inhibiting<T>> {
+    pub(crate) fn subscribe(&self, lifecycle: &Lifecycle) -> mpsc::UnboundedReceiver<Pending<T>> {
         let mut waiting = locked(&self.waiting);
         let stream = self.news.subscribe();
         for item in waiting.drain(..) {
@@ -127,12 +122,13 @@ mod tests {
     fn kept_news_unfreezes_a_frozen_program_only_once_a_stream_carries_it() {
         let lifecycle = Lifecycle::default();
         lifecycle.waos_suspended();
+        lifecycle.freeze();
         let news = KeptNews::default();
         news.tell("opened", &lifecycle);
         assert!(lifecycle.is_frozen(), "nothing carries it yet");
         let mut stream = news.subscribe(&lifecycle);
         assert!(!lifecycle.is_frozen(), "unfrozen while it is carried");
         drop(stream.try_recv().unwrap());
-        assert!(lifecycle.is_frozen(), "handled, the rule applies again");
+        assert!(lifecycle.is_frozen(), "handled, it is frozen again");
     }
 }

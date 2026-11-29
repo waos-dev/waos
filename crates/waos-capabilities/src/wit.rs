@@ -1808,7 +1808,8 @@ pub mod wasdk {
                 /// The program keeps running, and so does whatever the platform asked with it.
                 Cancel,
             }
-            /// What the user opened with the program.
+            /// What the user opened with the program: files and links, or neither, where the user opened the
+            /// program again while it runs, as macOS's reopen event and Android's `onNewIntent` say.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct OpenRequest {
                 /// Each file's path inside the program, where it is mounted writable: its path on the machine.

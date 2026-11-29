@@ -24,16 +24,17 @@ use waos_capabilities::ProgramFolders;
 #[cfg(target_vendor = "apple")]
 use waos_engine::ProgramOutput;
 use waos_engine::{
-    AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, ProgramView,
+    AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants, ProgramView,
 };
 
 use crate::test_shell::clipboard::CopiedText;
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 #[test]
 fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replaces_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run_until_written(&engine, &shell, &folders, &output);
@@ -66,14 +67,14 @@ fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replac
     output.wait_for("replaced");
     window.close_requested();
     output.wait_for("flushed");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 #[test]
 fn a_paste_fails_when_the_programs_done_says_the_form_was_not_made() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, _window) = run_until_written(&engine, &shell, &folders, &output);
@@ -82,21 +83,21 @@ fn a_paste_fails_when_the_programs_done_says_the_form_was_not_made() {
     assert_eq!(rtf, None, "a part is never the whole");
     output.wait_for("asked for: 0 text/rtf");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
 fn a_program_that_ends_on_its_own_flushes_first_and_its_forms_outlive_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run_until_written(&engine, &shell, &folders, &output);
 
     window.close_requested();
     output.wait_for("flushed");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(
         output.has("asked for: 0 text/html"),
         "{:#?}",
@@ -122,14 +123,14 @@ fn a_program_that_ends_on_its_own_flushes_first_and_its_forms_outlive_it() {
 #[test]
 fn a_program_the_engine_stops_is_first_asked_for_the_forms_it_promised() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, _window) = run_until_written(&engine, &shell, &folders, &output);
 
     running.stop();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Stopped), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
     assert!(
         output.has("asked for: 0 text/html"),
         "{:#?}",
@@ -151,7 +152,7 @@ fn a_program_the_engine_stops_is_first_asked_for_the_forms_it_promised() {
 #[test]
 fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let running = start(&engine, &folders, &output, switches(false));
@@ -161,8 +162,8 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
         .another_application_copies(vec![CopiedText::item("from another app")]);
     output.wait_for("read refused: denied");
     output.wait_for("write refused: denied");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(
         shell.clipboard.written_types().is_empty(),
         "nothing written"
@@ -173,7 +174,7 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
 #[test]
 fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = start_copy_paste(&engine, &output);
     let window = within(shell.headless.view(0))
@@ -191,8 +192,8 @@ fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
     assert_eq!(line.unwrap(), b"copied by copy-paste");
 
     window.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     let html = shell.clipboard.paste(0, "text/html");
     assert_eq!(
         html.as_deref(),
@@ -207,7 +208,7 @@ fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
 #[test]
 fn an_waft_app_hears_another_applications_copy_and_reads_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = start_copy_paste(&engine, &output);
     let window = within(shell.headless.view(0))
@@ -220,8 +221,8 @@ fn an_waft_app_hears_another_applications_copy_and_reads_it() {
         .another_application_copies(vec![CopiedText::item("another copy")]);
     output.wait_for("clipboard changed: another copy");
     window.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 /// Starts the program with its switches on, gives it another application's copy once its window

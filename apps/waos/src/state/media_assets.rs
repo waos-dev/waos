@@ -1,11 +1,11 @@
 //! The programs' media assets, over Waft's reading of media: the engine opens an asset from a
 //! program's thread, or from the thread its link's host was looked up on, and reads it from the
-//! program's; each call is posted to the App's thread (`app_thread_bound`), where the asset is
+//! program's; each call is posted to the main thread (`waos_thread_bound`), where the asset is
 //! opened on Waft's, kept until the program lets it go, and read as asked, its answer sent back
 //! once Waft has read it, in the program's terms, a picture as the platform's own frame. The assets
 //! are the engine's shell's only where Waft's platform reads media.
 //!
-//! The invariant: an asset's calls reach the App's thread in the order made, its opening first and
+//! The invariant: an asset's calls reach the main thread in the order made, its opening first and
 //! its removal last, posted as the engine lets go of it; and every read is answered once, with what
 //! Waft read, with a failure where the asset is not open there, or at once as WaOS quits, so no
 //! program waits for an answer that cannot come.
@@ -25,26 +25,28 @@ use waos_engine::bindings::wasdk::media::media_players::{
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{AppInstance, DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
 
-use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
 use crate::logic::camera_values::waft_size;
 use crate::logic::frame_readers::engine_frame;
 use crate::logic::player_states::{program_error, program_metadata, program_track, waft_tolerance};
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each asset a program opens, which its calls carry.
 type AssetKey = u64;
 
 /// Waft's reading of media, served to the engine as its shell's.
 pub(crate) struct MediaAssets {
-    shell: Arc<AssetsOnRequest>,
-    calls: AppThreadCalls<OpenAssets>,
+    shell: Arc<WaftMediaAssets>,
+    calls: ThreadBoundCalls<OpenAssets>,
 }
 
 impl MediaAssets {
     /// Waft's reading of media on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<MediaAssets> {
         platform.media_assets()?;
-        let (assets, calls) = AppThreadBound::new();
-        let shell = AssetsOnRequest {
+        let (assets, calls) = ThreadBound::new();
+        let shell = WaftMediaAssets {
             assets,
             last_asset: AtomicU64::default(),
         };
@@ -54,7 +56,7 @@ impl MediaAssets {
         })
     }
 
-    /// The assets as the engine's shell has them: each call is posted to the App's thread, where
+    /// The assets as the engine's shell has them: each call is posted to the main thread, where
     /// [`serve`](Self::serve) runs it.
     pub(crate) fn shell(&self) -> Box<dyn DeviceMediaAssets> {
         Box::new(Arc::clone(&self.shell))
@@ -66,17 +68,17 @@ impl MediaAssets {
             platform: app.platform(),
             open: HashMap::new(),
         };
-        self.calls.serve(app, open);
+        serve_on_main_thread(app, self.calls, open);
     }
 }
 
-/// The app's media assets, as the engine reaches them: every call is posted to the App's thread.
-struct AssetsOnRequest {
-    assets: AppThreadBound<OpenAssets>,
+/// The app's media assets, as the engine reaches them: every call is posted to the main thread.
+struct WaftMediaAssets {
+    assets: ThreadBound<OpenAssets>,
     last_asset: AtomicU64,
 }
 
-impl DeviceMediaAssets for AssetsOnRequest {
+impl DeviceMediaAssets for WaftMediaAssets {
     fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
         tracing::info!(
             program = program.name(),
@@ -86,29 +88,29 @@ impl DeviceMediaAssets for AssetsOnRequest {
         let key = self.last_asset.fetch_add(1, Ordering::Relaxed) + 1;
         let url = url.to_owned();
         let _ = self.assets.post(move |assets| assets.open(key, &url));
-        Box::new(AssetOnRequest {
+        Box::new(WaftMediaAsset {
             key,
             assets: self.assets.clone(),
         })
     }
 }
 
-/// One asset, as the engine holds it: its reads are posted to the App's thread, and its removal
+/// One asset, as the engine holds it: its reads are posted to the main thread, and its removal
 /// as it drops.
-struct AssetOnRequest {
+struct WaftMediaAsset {
     key: AssetKey,
-    assets: AppThreadBound<OpenAssets>,
+    assets: ThreadBound<OpenAssets>,
 }
 
-impl AssetOnRequest {
-    /// Asks `read` of Waft's asset on the App's thread, and answers what it read, in the program's
+impl WaftMediaAsset {
+    /// Asks `read` of Waft's asset on the main thread, and answers what it read, in the program's
     /// terms.
     fn read<A: Send + 'static, F: Future<Output = Result<A, ui::PlayerError>> + 'static>(
         &self,
         read: impl FnOnce(&dyn ui::MediaAsset) -> F + Send + 'static,
     ) -> MediaAssetFuture<A> {
         let key = self.key;
-        let answered = self.assets.ask(move |assets| {
+        let answered = self.assets.call_then(move |assets| {
             let reading = assets.open.get(&key).map(|waft| read(waft.as_ref()));
             async move {
                 match reading {
@@ -121,7 +123,7 @@ impl AssetOnRequest {
     }
 }
 
-impl DeviceMediaAsset for AssetOnRequest {
+impl DeviceMediaAsset for WaftMediaAsset {
     fn duration(&self) -> MediaAssetFuture<Option<Duration>> {
         self.read(|waft| waft.duration())
     }
@@ -156,7 +158,7 @@ impl DeviceMediaAsset for AssetOnRequest {
     }
 }
 
-impl Drop for AssetOnRequest {
+impl Drop for WaftMediaAsset {
     fn drop(&mut self) {
         let key = self.key;
         let _ = self.assets.post(move |assets| {
@@ -165,7 +167,7 @@ impl Drop for AssetOnRequest {
     }
 }
 
-/// Waft's assets the programs opened, by the app's key for each, on the App's thread.
+/// Waft's assets the programs opened, by the app's key for each, on the main thread.
 struct OpenAssets {
     platform: PlatformRef,
     open: HashMap<AssetKey, Box<dyn ui::MediaAsset>>,
@@ -195,7 +197,7 @@ mod tests {
     use std::time::Duration;
 
     use waft_test::{AssetAnswers, FrameAsked, MockMediaAssets, TestPlatform};
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use super::*;
@@ -257,8 +259,8 @@ mod tests {
                 max_size: Some(ui::Size::new(160.0, 160.0)),
             }]
         );
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
         system.run_tasks_until("Waft's asset is let go", || opened.is_dropped());
     }
 

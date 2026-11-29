@@ -6,6 +6,7 @@
 //! on time that stands still, with no windows and nobody to ask. The test plays the host: it
 //! runs the app's tasks, and reports through Waft's client what the system does.
 
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::test_turns::{Turn, turn_until, wake_once};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -14,18 +15,17 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use waft::ui::Dispatcher;
 
-use futures::channel::mpsc::UnboundedReceiver;
 use tempfile::TempDir;
 use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
 use waft_test::TestPlatform;
 use waos::{
-    OpenConfiguration, OpenPlace, OpenedFor, WaOS,
+    OpenConfiguration, OpenedFor, WaOS, WaOSHandle,
     testing::InstalledInMemory,
     testing::Setup,
     testing::engine::{self, NoWindows},
     testing::installs,
-    testing::start_asking_nobody,
+    testing::start,
 };
 use waos_capabilities::ProgramFolders;
 use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
@@ -39,18 +39,15 @@ use waos_program_window::WaftCompositor;
 
 use super::cameras::Cameras;
 use super::image_codecs::ImageCodecs;
-use super::library::{
-    Library, ProgramsOpen, WantsToBeSeen, open_library, take_notification_clicks, work,
-};
+use super::library::{Library, WantsToBeSeen, open_library, take_notification_clicks, work};
 use super::media_assets::MediaAssets;
 use super::media_players::MediaPlayers;
 use super::notifications::Notifications;
 use super::opener::Opener;
 use super::shells::this_system;
 use super::video_decoders::VideoDecoders;
-use crate::logic::frame_readers::ReadersOnRequest;
+use crate::logic::frame_readers::FrameReaders;
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::recording_indicator::{RecordingChanged, RecordingIndicatorOnRequest};
 
 /// `path` as the engine hands it to the system: its links resolved, named as the system's apps
 /// name it (`waos_engine::machine_paths::plain`).
@@ -65,7 +62,9 @@ pub(crate) struct TestSystem {
     /// The app's notifications as the engine reaches them, for a test to call as the engine does.
     pub(crate) notifications: Option<Arc<dyn ShellNotifications>>,
     /// WaOS, which the app was started over.
-    pub(crate) waos: Arc<WaOS>,
+    pub(crate) waos: WaOSHandle,
+    /// WaOS, which the system keeps and lets go of as it ends.
+    _owner: WaOS,
     /// Where each app's own folders are.
     app_folders: PathBuf,
     /// The installed apps, which the test fills with the apps its build made.
@@ -75,9 +74,8 @@ pub(crate) struct TestSystem {
     pub(crate) library: Entity<Library>,
     /// How many times the library asked to be seen.
     asked_to_be_seen: Rc<Cell<usize>>,
-    /// What the app's indicator of who records was told, as it arrives, and what arrived so far.
-    recording_changes: RefCell<UnboundedReceiver<RecordingChanged>>,
-    recording_told: RefCell<Vec<(String, RecordingDevice, bool)>>,
+    /// What the engine's indicator of who records was told, in order.
+    recording_told: Arc<ToldRecordings>,
     _seen: Subscription,
     /// The engine's time, which stands still, so no program freezes for being out of sight.
     _time: ManualTime,
@@ -102,12 +100,12 @@ impl TestSystem {
         let image_codecs = ImageCodecs::of(&platform);
         let video_decoders = VideoDecoders::of(&platform);
         let cameras = Cameras::of(&platform);
-        let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+        let recording_told = Arc::new(ToldRecordings::default());
         let mut shell = engine::shell(Arc::new(NoWindows));
         shell.notifications = (shell_notifications.clone())
             .map(|notifications| Box::new(notifications) as Box<dyn ShellNotifications>);
         shell.recording_indicator =
-            Some(Box::new(recording_indicator) as Box<dyn ShellRecordingIndicator>);
+            Some(Box::new(Arc::clone(&recording_told)) as Box<dyn ShellRecordingIndicator>);
         let photo_codecs = (image_codecs.as_ref())
             .map(|codecs| Arc::<dyn DeviceImageCodecs>::from(codecs.shell()));
         let device = Device {
@@ -120,7 +118,7 @@ impl TestSystem {
             cameras: cameras.as_ref().map(Cameras::shell),
             video_frame_readers: platform
                 .video_frame_readers()
-                .map(|_| Box::new(ReadersOnRequest) as Box<dyn DeviceVideoFrameReaders>),
+                .map(|_| Box::new(FrameReaders) as Box<dyn DeviceVideoFrameReaders>),
             ..Device::default()
         };
         shell.compositor = platform.compositor().map(|compositor| {
@@ -133,18 +131,19 @@ impl TestSystem {
         let mut setup = Setup::for_tests(folder.path(), installed.stores(), runtime.clone());
         let app_folders = setup.config.app_folders.clone();
         setup.config.time = EngineTime::Manual(time.clone());
-        let waos = Arc::new(start_asking_nobody(setup, device, |_app_management| shell));
+        let owner = start(setup, device);
+        owner.set_shell(shell).expect("WaOS's one shell");
+        let waos = owner.handle();
         let started = Rc::new(RefCell::new(None));
-        let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
+        let (kept, served) = (Rc::clone(&started), waos.clone());
         let platform = Rc::new(platform);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            super::app_suspension::follow_app_suspension(app, Arc::clone(&served));
-            app.set_singleton(Arc::clone(&served));
+            super::app_suspension::follow_app_suspension(app, served.clone());
             if let Some(opener) = opener {
                 opener.serve(app);
             }
             let posted_as_programs =
-                notifications.map(|notifications| notifications.serve(app, Arc::clone(&served)));
+                notifications.map(|notifications| notifications.serve(app, served.clone()));
             if let Some(video_decoders) = video_decoders {
                 video_decoders.serve(app);
             }
@@ -160,7 +159,15 @@ impl TestSystem {
             if let Some(cameras) = cameras {
                 cameras.serve(app);
             }
-            let library = open_library(app, served, copies, ProgramsOpen::InWindows, None, work);
+            let library = open_library(
+                app,
+                served,
+                copies,
+                PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
+                None,
+                work,
+            )
+            .expect("WaOS runs");
             take_notification_clicks(app, &library, posted_as_programs);
             *kept.borrow_mut() = Some(library);
         });
@@ -177,13 +184,13 @@ impl TestSystem {
             platform,
             notifications: shell_notifications,
             waos,
+            _owner: owner,
             app_folders,
             installed,
             runtime,
             library,
             asked_to_be_seen,
-            recording_changes: RefCell::new(recording_changes),
-            recording_told: RefCell::default(),
+            recording_told,
             _seen: seen,
             _time: time,
             _folder: folder,
@@ -201,7 +208,7 @@ impl TestSystem {
     /// folders, what it writes to its standard output heard into `output`, as an attach hears it.
     pub(crate) fn run_as(&self, component: &str, id: &str, output: &Arc<Lines>) -> AppInstance {
         let app: ProgramId = id.parse().expect("an id");
-        if self.waos.packages().get(&app).is_none() {
+        if self.waos.packages().unwrap().get(&app).is_none() {
             self.install(component, id, id);
         }
         let host = self.platform.dispatcher();
@@ -228,16 +235,7 @@ impl TestSystem {
     /// What the app's indicator of who records was told so far, in order: which program, with
     /// what, and whether it records.
     pub(crate) fn recording_told(&self) -> Vec<(String, RecordingDevice, bool)> {
-        let mut changes = self.recording_changes.borrow_mut();
-        let mut told = self.recording_told.borrow_mut();
-        while let Ok(change) = changes.try_recv() {
-            told.push((
-                change.program.name().to_owned(),
-                change.device,
-                change.recording,
-            ));
-        }
-        told.clone()
+        self.recording_told.0.lock().unwrap().clone()
     }
 
     /// Runs the app's tasks as they wake until `done`, failing after `WITHIN`.
@@ -266,7 +264,7 @@ impl Drop for TestSystem {
 /// it writes to its standard output heard into `output`, as an attach hears it, and `host` woken
 /// as it writes and once it ends.
 pub(crate) fn run_heard(
-    waos: &WaOS,
+    waos: &WaOSHandle,
     runtime: &tokio::runtime::Handle,
     app: &ProgramId,
     output: &Arc<Lines>,
@@ -274,14 +272,15 @@ pub(crate) fn run_heard(
 ) -> AppInstance {
     let configuration = OpenConfiguration {
         replaces_running: true,
-        place: OpenPlace::AsItWas,
         ..OpenConfiguration::new(OpenedFor::Development)
     };
     let opened = runtime
-        .block_on(waos.apps().open(app, configuration))
+        .block_on(waos.apps().unwrap().open(app, configuration))
         .expect("the app opens");
     let running = opened.instance().clone();
-    let attached = (waos.apps().output(app)).expect("its output").attach();
+    let attached = (waos.apps().unwrap().output(app))
+        .expect("its output")
+        .attach();
     output.wake(Arc::clone(&host));
     let heard = Arc::clone(output);
     runtime.spawn(async move {
@@ -296,7 +295,7 @@ pub(crate) fn run_heard(
             }
         }
     });
-    wake_once(running.ended(), host);
+    wake_once(running.wait(), host);
     running
 }
 
@@ -362,5 +361,17 @@ impl ProgramOutput for Lines {
             self.write(bytes);
         }
         std::task::Poll::Ready(bytes.len())
+    }
+}
+
+/// An indicator of who records that keeps what it is told, in order: which program, with what,
+/// and whether it records.
+#[derive(Default)]
+struct ToldRecordings(Mutex<Vec<(String, RecordingDevice, bool)>>);
+
+impl ShellRecordingIndicator for ToldRecordings {
+    fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
+        let told = (program.name().to_owned(), device, recording);
+        self.0.lock().unwrap().push(told);
     }
 }

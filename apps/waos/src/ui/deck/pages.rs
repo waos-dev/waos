@@ -93,6 +93,10 @@ impl PageShown {
                 let name = program.map_or("", |program| program.name.as_str());
                 PageShown::Ended(shown.clone(), words::ended(name, end))
             }
+            TabStage::NotOpened(error) => {
+                let name = program.map_or("", |program| program.name.as_str());
+                PageShown::Ended(None, words::not_opened(name, error))
+            }
         }
     }
 }

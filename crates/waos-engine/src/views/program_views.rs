@@ -27,8 +27,8 @@ use crate::bindings::wasdk::platform::views::{RequestFailure, RequestId, ViewErr
 use crate::channel::Channel;
 use crate::clipboard::PlatformClipboard;
 use crate::clock::Clock;
-use crate::lifecycle::{FreezeInhibitorKind, Lifecycle};
-use crate::news::MaybeInhibiting;
+use crate::lifecycle::{Lifecycle, Work};
+use crate::news::MaybePending;
 use crate::screenshots::Screenshots;
 use crate::shell::PlacedView;
 use crate::sync::locked;
@@ -65,7 +65,7 @@ pub(super) struct ViewsState {
     requests: Mutex<HashMap<RequestId, Requested>>,
     /// What changes among the views, a view's going holding the program unfrozen until it has
     /// handled it on each stream.
-    changes: Channel<MaybeInhibiting<ViewChange>>,
+    changes: Channel<MaybePending<ViewChange>>,
     /// Whether one of the views has the input focus.
     focused: watch::Sender<bool>,
     /// The layers the views hold, which the program's store keeps; gone once the program has
@@ -149,7 +149,7 @@ impl ProgramViews {
     /// What changes among the views from now on, on a stream of its own, a view's going with what
     /// holds the program unfrozen until it has handled it, since it decides whether the program
     /// goes on.
-    pub(crate) fn changes(&self) -> mpsc::UnboundedReceiver<MaybeInhibiting<ViewChange>> {
+    pub(crate) fn changes(&self) -> mpsc::UnboundedReceiver<MaybePending<ViewChange>> {
         self.0.changes.subscribe()
     }
 
@@ -205,13 +205,11 @@ impl ProgramViews {
         let mut views = locked(&self.0.views);
         let index = views.iter().position(|view| view.id() == id)?;
         let removed = views.remove(index);
-        let unfreeze = self.0.changes.is_heard().then(|| {
-            Arc::new(
-                self.0
-                    .lifecycle
-                    .inhibit_freeze(FreezeInhibitorKind::PendingRequest),
-            )
-        });
+        let unfreeze = self
+            .0
+            .changes
+            .is_heard()
+            .then(|| Arc::new(self.0.lifecycle.start_work(Work::PendingRequest)));
         self.0.changes.send((ViewChange::Removed(id), unfreeze));
         Some(removed)
     }

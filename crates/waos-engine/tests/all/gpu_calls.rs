@@ -9,14 +9,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, ProgramEnd};
+use waos_engine::ExitStatus;
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
 #[test]
 fn a_program_calling_the_gpu_itself_is_answered_as_wgpu_answers() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::GPU_CALLS),
@@ -25,9 +26,9 @@ fn a_program_calling_the_gpu_itself_is_answered_as_wgpu_answers() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );

@@ -3,7 +3,7 @@
 //! apps open is the user's choice; its file dialogs open over a screen, its notifications are
 //! posted under WaOS's name, and WaOS's simulated camera is there. Each installed app has its
 //! launcher shortcut, on the home screen and on WaOS's icon's menu (`logic::program_shortcuts`),
-//! which the library keeps matching what is installed and opens through app management when the
+//! which the library keeps matching what is installed and opens through WaOS when the
 //! user taps one, for as long as WaOS runs.
 //!
 //! The invariant an editor could break: the shell hands the shortcuts up as it is made, and
@@ -18,7 +18,7 @@ use waos_engine::{DeviceCameras, DeviceImageCodecs};
 use crate::logic::folders::AppFolders;
 use crate::logic::program_identities::Identities;
 use crate::logic::simulated_cameras::SimulatedCameras;
-use crate::state::shells::{BuiltShell, SharedParts};
+use crate::state::shells::{SharedParts, SystemShell};
 
 /// Whether WaOS's simulated camera is there: yes.
 pub(crate) const SIMULATED_CAMERA: bool = true;
@@ -29,10 +29,10 @@ pub(crate) const APPS_OPEN_AS_CHOSEN: bool = true;
 
 /// WaOS's shell on Android: `shared`'s, with the apps' prompts in WaOS's own windows, and the
 /// launcher shortcuts of `app`'s platform, where Waft's Android host gives them.
-pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
-    BuiltShell {
+pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
+    SystemShell {
         shortcuts: crate::os::system_shortcuts(app.platform().as_ref()),
-        ..BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
+        ..SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
     }
 }
 

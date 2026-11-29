@@ -1,5 +1,5 @@
 //! The programs' cameras, over Waft's: the engine lists, opens, starts and takes photos from a
-//! program's thread; each call is posted to the App's thread (`app_thread_bound`), where it is
+//! program's thread; each call is posted to the main thread (`waos_thread_bound`), where it is
 //! carried out on Waft's cameras and answered once Waft has: the list, its next change as it
 //! comes, a camera named by its id among those Waft lists opened and kept with its formats, a
 //! session started on one in the Waft format the program named, its preview on Waft's layer behind
@@ -11,7 +11,7 @@
 //! platform has them.
 //!
 //! The invariant: a camera's or a session's removal is posted as the engine lets go of it, or as
-//! its opening's or start's answer is dropped unheard, so the App's thread holds nothing the
+//! its opening's or start's answer is dropped unheard, so the main thread holds nothing the
 //! engine no longer does; and every call that asks for an answer is answered once Waft has, or at
 //! once as WaOS quits, so no program waits for a camera that cannot come, but for a wait for the
 //! list's next change, which no change then ends.
@@ -34,12 +34,14 @@ use waos_engine::{
 };
 use waos_program_window::waft_layer;
 
-use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
 use crate::logic::camera_values::{
     program_angles, program_camera, program_error, program_format, program_photo, program_state,
     waft_format, waft_size,
 };
-use crate::logic::frame_readers::ReaderOnRequest;
+use crate::logic::frame_readers::FrameReader;
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each camera and each session a program opens or starts, which its calls
 /// carry.
@@ -47,16 +49,16 @@ type CameraKey = u64;
 
 /// Waft's cameras, served to the engine as its shell's.
 pub(crate) struct Cameras {
-    shell: Arc<CamerasOnRequest>,
-    calls: AppThreadCalls<OpenCameras>,
+    shell: Arc<WaftCameras>,
+    calls: ThreadBoundCalls<OpenCameras>,
 }
 
 impl Cameras {
     /// Waft's cameras on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Cameras> {
         platform.cameras()?;
-        let (cameras, calls) = AppThreadBound::new();
-        let shell = CamerasOnRequest {
+        let (cameras, calls) = ThreadBound::new();
+        let shell = WaftCameras {
             cameras,
             last_key: Arc::default(),
         };
@@ -66,7 +68,7 @@ impl Cameras {
         })
     }
 
-    /// The cameras as the engine's shell has them: each call is posted to the App's thread, where
+    /// The cameras as the engine's shell has them: each call is posted to the main thread, where
     /// [`serve`](Self::serve) runs it.
     pub(crate) fn shell(&self) -> Box<dyn DeviceCameras> {
         Box::new(Arc::clone(&self.shell))
@@ -79,34 +81,34 @@ impl Cameras {
             app: app.to_async(),
             held: Rc::default(),
         };
-        self.calls.serve(app, cameras);
+        serve_on_main_thread(app, self.calls, cameras);
     }
 }
 
-/// The app's cameras, as the engine reaches them: every call is posted to the App's thread, with
+/// The app's cameras, as the engine reaches them: every call is posted to the main thread, with
 /// the keys it carries.
 #[derive(Clone)]
-struct CamerasOnRequest {
-    cameras: AppThreadBound<OpenCameras>,
+struct WaftCameras {
+    cameras: ThreadBound<OpenCameras>,
     last_key: Arc<AtomicU64>,
 }
 
-impl CamerasOnRequest {
+impl WaftCameras {
     fn next_key(&self) -> CameraKey {
         self.last_key.fetch_add(1, Ordering::Relaxed) + 1
     }
 }
 
-impl DeviceCameras for CamerasOnRequest {
+impl DeviceCameras for WaftCameras {
     /// None once WaOS quits.
     fn list(&self) -> CameraListFuture {
-        let listed = self.cameras.ask(|cameras| cameras.list());
+        let listed = self.cameras.call_then(|cameras| cameras.list());
         Box::pin(listed.map(Result::unwrap_or_default))
     }
 
     /// Never once WaOS quits, when no change can be heard.
     fn changed(&self) -> CameraChangeFuture {
-        let heard = self.cameras.ask(|cameras| cameras.changed());
+        let heard = self.cameras.call_then(|cameras| cameras.changed());
         Box::pin(async move {
             if heard.await.is_err() {
                 pending::<()>().await;
@@ -121,19 +123,19 @@ impl DeviceCameras for CamerasOnRequest {
         let handle = self.clone();
         let opened = self
             .cameras
-            .ask(move |cameras| cameras.open(camera, id, handle));
+            .call_then(move |cameras| cameras.open(camera, id, handle));
         Box::pin(opened.map(|opened| opened.unwrap_or_else(|_| Err(quitting()))))
     }
 }
 
-/// One camera, as the engine holds it: its starts are posted to the App's thread, and its removal
+/// One camera, as the engine holds it: its starts are posted to the main thread, and its removal
 /// as it drops.
-struct CameraOnRequest {
+struct WaftCamera {
     camera: CameraKey,
-    cameras: CamerasOnRequest,
+    cameras: WaftCameras,
 }
 
-impl DeviceCamera for CameraOnRequest {
+impl DeviceCamera for WaftCamera {
     fn start(
         &self,
         format: CameraFormat,
@@ -151,12 +153,12 @@ impl DeviceCamera for CameraOnRequest {
         let started = self
             .cameras
             .cameras
-            .ask(move |cameras| cameras.start(starting, handle));
+            .call_then(move |cameras| cameras.start(starting, handle));
         Box::pin(started.map(|started| started.unwrap_or_else(|_| Err(quitting()))))
     }
 }
 
-impl Drop for CameraOnRequest {
+impl Drop for WaftCamera {
     fn drop(&mut self) {
         let camera = self.camera;
         let _ = self.cameras.cameras.post(move |cameras| {
@@ -165,22 +167,24 @@ impl Drop for CameraOnRequest {
     }
 }
 
-/// One session, as the engine holds it: its photos are posted to the App's thread, and its
+/// One session, as the engine holds it: its photos are posted to the main thread, and its
 /// removal as it drops.
-struct SessionOnRequest {
+struct WaftSession {
     session: CameraKey,
-    cameras: AppThreadBound<OpenCameras>,
+    cameras: ThreadBound<OpenCameras>,
 }
 
-impl DeviceCaptureSession for SessionOnRequest {
+impl DeviceCaptureSession for WaftSession {
     fn take_photo(&self) -> PhotoFuture {
         let session = self.session;
-        let taken = self.cameras.ask(move |cameras| cameras.take_photo(session));
+        let taken = self
+            .cameras
+            .call_then(move |cameras| cameras.take_photo(session));
         Box::pin(taken.map(|taken| taken.unwrap_or_else(|_| Err(quitting()))))
     }
 }
 
-impl Drop for SessionOnRequest {
+impl Drop for WaftSession {
     fn drop(&mut self) {
         let session = self.session;
         let _ = self.cameras.post(move |cameras| {
@@ -189,12 +193,12 @@ impl Drop for SessionOnRequest {
     }
 }
 
-/// What a session feeds, as the App's thread gives it to Waft's camera.
+/// What a session feeds, as the main thread gives it to Waft's camera.
 struct SessionOutputs {
     /// Waft's layer behind the program's.
     preview: Option<Arc<dyn CompositionLayer>>,
     /// The program's reader, Waft's once a camera or a player is given it.
-    frames: Option<Arc<ReaderOnRequest>>,
+    frames: Option<Arc<FrameReader>>,
     photos: Option<ui::Size>,
     /// Whether the frames are to come turned and mirrored as they show.
     upright_frames: bool,
@@ -210,7 +214,7 @@ struct Starting {
     reports: CaptureSessionReports,
 }
 
-/// Waft's cameras on the App's thread, with what the programs opened and started on them; shared
+/// Waft's cameras on the main thread, with what the programs opened and started on them; shared
 /// with the openings and starts, which keep a camera or a session once Waft has it.
 struct OpenCameras {
     platform: PlatformRef,
@@ -257,7 +261,7 @@ impl OpenCameras {
         &self,
         camera: CameraKey,
         id: String,
-        cameras: CamerasOnRequest,
+        cameras: WaftCameras,
     ) -> impl Future<Output = Result<OpenedCamera, CameraError>> + use<> {
         let platform = Rc::clone(&self.platform);
         let held = Rc::clone(&self.held);
@@ -275,7 +279,7 @@ impl OpenCameras {
                 .cameras
                 .insert(camera, OpenCamera { device, formats });
             Ok(OpenedCamera {
-                camera: Box::new(CameraOnRequest { camera, cameras }),
+                camera: Box::new(WaftCamera { camera, cameras }),
                 formats: answer,
             })
         }
@@ -288,7 +292,7 @@ impl OpenCameras {
     fn start(
         &self,
         starting: Starting,
-        cameras: AppThreadBound<OpenCameras>,
+        cameras: ThreadBound<OpenCameras>,
     ) -> impl Future<Output = Result<StartedSession, CameraError>> + use<> {
         let Starting {
             camera,
@@ -312,7 +316,7 @@ impl OpenCameras {
             let format = program_format(&started.format());
             held.borrow_mut().sessions.insert(session, started);
             Ok(StartedSession {
-                session: Box::new(SessionOnRequest { session, cameras }),
+                session: Box::new(WaftSession { session, cameras }),
                 format,
             })
         }
@@ -368,7 +372,7 @@ fn start_on(
     Ok(open.device.start(format, waft_outputs(platform, outputs)))
 }
 
-/// `outputs` as the App's thread gives them to Waft's camera: Waft's layer behind the program's,
+/// `outputs` as the main thread gives them to Waft's camera: Waft's layer behind the program's,
 /// and the program's reader; none, said so, for a layer Waft's compositor did not make or a reader
 /// the app's readers did not, which would show nothing.
 fn session_outputs(outputs: CameraOutputs) -> SessionOutputs {
@@ -438,7 +442,7 @@ fn report_changes(app: &mut App, session: &Rc<dyn CaptureSession>, reports: Capt
     });
 }
 
-/// What a call answers once the App's thread no longer takes calls.
+/// What a call answers once the main thread no longer takes calls.
 fn quitting() -> CameraError {
     CameraError::Failed("WaOS is quitting".to_owned())
 }
@@ -449,7 +453,7 @@ mod tests {
 
     use waft_test::{MockCameras, MockCompositor, MockVideoFrameReaders, TestPlatform};
     use waos::permissions::Setting;
-    use waos_engine::{Answer, ProgramEnd, Question, RecordingDevice};
+    use waos_engine::{Answer, ExitStatus, Question, RecordingDevice};
     use waos_package::ProgramId;
 
     use super::*;
@@ -498,7 +502,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.waos.settings().change(&id, |own| {
+        let answered = system.waos.settings().unwrap().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Granted));
         });
@@ -553,8 +557,8 @@ mod tests {
         system.run_tasks_until("the program hears it ended", || {
             lines.has("state: ended (unplugged)")
         });
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
         system.run_tasks_until("Waft's session is let go", || session.is_dropped());
         assert_eq!(
             system.recording_told(),
@@ -589,7 +593,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.waos.settings().change(&id, |own| {
+        let answered = system.waos.settings().unwrap().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Simulated));
         });
@@ -625,7 +629,7 @@ mod tests {
             [(CAMERAS.to_owned(), RecordingDevice::SimulatedCamera, true)]
         );
         running.stop();
-        futures::executor::block_on(running.ended());
+        futures::executor::block_on(running.wait());
     }
 
     #[test]

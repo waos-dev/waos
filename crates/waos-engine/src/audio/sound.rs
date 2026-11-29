@@ -11,8 +11,8 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::engine_time::{EngineClock, Timer};
-use crate::lifecycle::{FreezeInhibitor, FreezeInhibitorKind, Lifecycle};
+use crate::engine_time::{EngineClock, TickListener};
+use crate::lifecycle::{Lifecycle, Work, WorkGuard};
 use crate::sync::locked;
 
 /// One context's sound, as its program's freeze weighs it.
@@ -23,7 +23,7 @@ pub(super) struct ContextSound {
     state: Mutex<SoundState>,
     /// What reads the sound at each tick of the engine's time; the engine's clock holds it only
     /// while the sound is held.
-    _read_at_each_tick: Arc<Timer>,
+    _reading: Arc<TickListener>,
 }
 
 struct SoundState {
@@ -31,7 +31,7 @@ struct SoundState {
     /// When each source scheduled and not ended starts, on the context's clock.
     starts: Vec<f64>,
     /// Held while the context is audible.
-    freeze_inhibitor: Option<FreezeInhibitor>,
+    work: Option<WorkGuard>,
 }
 
 impl SoundState {
@@ -52,7 +52,7 @@ impl ContextSound {
     ) -> Arc<ContextSound> {
         let sound = Arc::new_cyclic(|sound: &Weak<ContextSound>| {
             let read_sound = Weak::clone(sound);
-            let read_at_each_tick: Arc<Timer> = Arc::new(move |_| {
+            let reading: Arc<TickListener> = Arc::new(move |_| {
                 if let Some(sound) = read_sound.upgrade() {
                     sound.read();
                 }
@@ -63,12 +63,12 @@ impl ContextSound {
                 state: Mutex::new(SoundState {
                     running: true,
                     starts: Vec::new(),
-                    freeze_inhibitor: None,
+                    work: None,
                 }),
-                _read_at_each_tick: read_at_each_tick,
+                _reading: reading,
             }
         });
-        engine_clock.at_each_tick(&sound._read_at_each_tick);
+        engine_clock.add_tick_listener(&sound._reading);
         sound
     }
 
@@ -103,15 +103,12 @@ impl ContextSound {
             let mut state = locked(&self.state);
             change(&mut state);
             if state.audible((self.clock)()) {
-                if state.freeze_inhibitor.is_none() {
-                    state.freeze_inhibitor = Some(
-                        self.lifecycle
-                            .inhibit_freeze(FreezeInhibitorKind::AudioPlayback),
-                    );
+                if state.work.is_none() {
+                    state.work = Some(self.lifecycle.start_work(Work::AudioPlayback));
                 }
                 None
             } else {
-                state.freeze_inhibitor.take()
+                state.work.take()
             }
         };
         drop(released);
@@ -141,10 +138,8 @@ pub(super) mod tests {
     use crate::engine::engine_config;
     use crate::engine_time::{EngineTime, ManualTime};
     use crate::epoch::TICK;
-    use crate::lifecycle::FreezePolicy;
-    use crate::running::Programs;
 
-    /// A program out of sight, frozen at once, on the engine's time a test moves.
+    /// A program out of sight, frozen, on the engine's time a test moves.
     pub(in crate::audio) struct PausedProgram {
         pub(in crate::audio) time: ManualTime,
         pub(in crate::audio) clock: EngineClock,
@@ -158,10 +153,11 @@ pub(super) mod tests {
             let time = ManualTime::new();
             let engine = Arc::new(wasmtime::Engine::new(&engine_config(false)).unwrap());
             let clock = EngineTime::Manual(time.clone())
-                .start(&engine, &Programs::default())
+                .start(&engine)
                 .expect("one engine for this time");
-            let lifecycle = Lifecycle::new(FreezePolicy::default(), clock.clone());
+            let lifecycle = Lifecycle::new(clock.clone());
             lifecycle.waos_suspended();
+            lifecycle.freeze();
             PausedProgram {
                 time,
                 clock,

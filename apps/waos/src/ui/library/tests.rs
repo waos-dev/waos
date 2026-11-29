@@ -3,13 +3,12 @@
 //! installed with a button to get programs; a page slides in over the home and out again, or goes
 //! back with a swipe from the left edge; the apps used often stand in a row over the others; a long
 //! name spans its tile; a package picked from a file in Fluent's layout is asked about; a window
-//! made as wide as a tablet's takes Fluent's; and a library gone lets go of WaOS.
+//! made as wide as a tablet's takes Fluent's.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
+use waft::Offset;
 use waft::ui::{EmbedderClient as _, OpenOptions, View as _, ViewId};
-use waft::{IntoWidget, Offset};
 use waft_cupertino::{CupertinoAlertDialog, CupertinoNavigationBar};
 use waft_test::{AskedDialog, TestWindow};
 
@@ -18,27 +17,17 @@ use super::home::cupertino::CupertinoHome;
 use super::home::fluent::FluentHome;
 use super::home::icon_grid::SectionLine;
 use super::program_icon::ProgramIcon;
-use super::test_steps::{installs, started_yesterday};
-use super::{LaidOutLibrary, words};
+use super::test_steps::{installs, library_in_a_phones_window, started_yesterday};
+use super::words;
 use crate::logic::opened_package::package_file_type;
 use crate::state::library::LibraryPage;
 use crate::state::library::test_desktop::LibraryDesktop;
-use crate::state::phone_window::{PHONE_SCREEN, in_phone_window};
+use crate::state::phone_window::PHONE_SCREEN;
 
 const TRIANGLE: &str = "dev.example.triangle";
 
-/// The desktop with the library in a window of a phone's size, as WaOS starts it for
-/// `waos phone`.
 fn desktop() -> LibraryDesktop {
-    let (desktop, ()) = LibraryDesktop::new(|app, library, recordings, _view_windows| {
-        let page = LaidOutLibrary {
-            library: library.clone(),
-            recordings: recordings.clone(),
-            questions_here: true,
-        };
-        (Some(in_phone_window(app, page.into_widget())), ())
-    });
-    desktop
+    library_in_a_phones_window()
 }
 
 fn phone_window(desktop: &LibraryDesktop) -> Rc<TestWindow> {
@@ -148,7 +137,7 @@ fn a_window_made_as_wide_as_a_tablets_takes_fluents_layout() {
         .test_view()
         .set_physical_size(waft::ui::Size::new(768.0, 1024.0));
     let view = phone_view(&desktop);
-    desktop.shell.view_metrics_changed(view);
+    desktop.shell.shell.view_metrics_changed(view);
     desktop.settle();
     assert!(desktop.has::<FluentHome>(), "{:?}", desktop.labels());
     assert!(!desktop.has::<CupertinoNavigationBar>());
@@ -233,7 +222,7 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
         .test_view()
         .set_physical_size(waft::ui::Size::new(768.0, 1024.0));
     let view = phone_view(&desktop);
-    desktop.shell.view_metrics_changed(view);
+    desktop.shell.shell.view_metrics_changed(view);
     let package = desktop.package(
         TRIANGLE,
         "Triangle",
@@ -248,14 +237,4 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
     assert_eq!(dialogs.asked(), [package_dialog(view)]);
     assert!(desktop.shows("Install Triangle?"), "{:?}", desktop.labels());
     assert!(!desktop.has::<CupertinoAlertDialog>(), "Fluent's dialog");
-}
-
-/// What the library leaves running holds no WaOS: a task of its own that held it would keep every
-/// app of a WaOS gone running.
-#[test]
-fn a_library_gone_lets_go_of_waos() {
-    let desktop = desktop();
-    let waos = Arc::downgrade(&desktop.waos);
-    drop(desktop);
-    assert_eq!(waos.strong_count(), 0, "WaOS outlives its library");
 }

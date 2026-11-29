@@ -41,6 +41,7 @@ waos-activity = { version = "0.8.1", path = "crates/waos-activity" }
 waos = { path = "crates/waos" }
 waos-program-window = { path = "crates/waos-program-window" }
 waos-headless = { path = "crates/waos-headless" }
+waos-thread-bound = { path = "crates/waos-thread-bound" }
 waos-window-messages = { path = "crates/waos-window-messages" }
 waos-local = { path = "capabilities/local" }
 waos-local-processes = { path = "capabilities/local-processes" }

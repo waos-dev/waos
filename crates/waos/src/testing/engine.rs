@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
+    AppInstance, Device, Engine, EngineConfig, EngineTime, HttpProxy, NoPrompts, Shell,
     ViewPlacement, ViewRequest, VsyncWaiter,
 };
 
@@ -47,13 +47,14 @@ pub fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
 }
 
 /// The shell of an engine for the app's tests: `views` places its views, its screens never
-/// refresh, and it has nothing else.
+/// refresh, nobody is there to ask, and it has nothing else.
 pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
         views: Box::new(views),
         vsync: Box::new(NoRefreshes),
         screens: tokio::sync::watch::channel(Vec::new()).1,
         compositor: None,
+        prompts: Box::new(NoPrompts),
         system_permissions: None,
         menu_bar: None,
         context_menus: None,
@@ -74,7 +75,6 @@ pub fn engine_over(shell: Shell, time: EngineTime) -> Engine {
 /// A test engine's configuration: on `time`, and nothing else.
 fn config(time: EngineTime) -> EngineConfig {
     EngineConfig {
-        freeze: FreezePolicy::default(),
         compiler: waos_engine::Compiler::new(false).expect("a compiler"),
         http_proxy: HttpProxy::None,
         time,
@@ -85,7 +85,9 @@ fn config(time: EngineTime) -> EngineConfig {
 
 /// An engine of `config` over `shell`, on a machine with nothing but its defaults.
 fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
-    Engine::new(config, shell, Device::default()).expect("an engine")
+    let engine = Engine::new(config, Device::default()).expect("an engine");
+    engine.set_shell(shell).expect("the engine's one shell");
+    engine
 }
 
 /// A shell whose programs' windows draw, where the engine makes hardware buffers (or Linux

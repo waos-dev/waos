@@ -25,8 +25,8 @@ use crate::bindings::wasdk::platform::views::{
     KeyEvent, PointerChange, PointerEvent, PointerSignalKind, ViewEvent,
 };
 use crate::clipboard::{CopyRequest, Paste};
-use crate::lifecycle::{FreezeInhibitor, FreezeInhibitorKind, Lifecycle};
-use crate::news::MaybeInhibiting;
+use crate::lifecycle::{Lifecycle, Work, WorkGuard};
+use crate::news::MaybePending;
 use crate::sync::locked;
 
 use super::key_reply::KeyReply;
@@ -51,7 +51,7 @@ pub(super) struct EventQueue(Arc<Mutex<Queued>>);
 
 #[derive(Default)]
 struct Queued {
-    events: VecDeque<MaybeInhibiting<QueuedEvent>>,
+    events: VecDeque<MaybePending<QueuedEvent>>,
     /// The program's task, waiting for the next event.
     reader: Option<Waker>,
     /// Whether the stream was handed out: a view has one reader.
@@ -59,7 +59,7 @@ struct Queued {
     /// The view is gone: what is queued is read, and then the stream ends.
     ended: bool,
     /// What holds the program unfrozen from the view's going until it drops the stream.
-    end_inhibitor: Option<Arc<FreezeInhibitor>>,
+    end_work: Option<Arc<WorkGuard>>,
     /// How many events were queued, and how many of them the program read.
     queued: u64,
     read: u64,
@@ -69,7 +69,7 @@ struct Queued {
 /// handles it; and once they end, what holds it unfrozen until it drops them.
 pub(crate) struct ViewEvents {
     queue: EventQueue,
-    end_inhibitor: Option<Arc<FreezeInhibitor>>,
+    end_work: Option<Arc<WorkGuard>>,
 }
 
 impl EventQueue {
@@ -93,7 +93,7 @@ impl EventQueue {
         if queued.ended {
             return;
         }
-        let unfreeze = inhibitor_if_read(&queued, lifecycle);
+        let unfreeze = work_if_read(&queued, lifecycle);
         queued.events.push_back((event, unfreeze));
         queued.queued += 1;
         wake(&mut queued);
@@ -117,7 +117,7 @@ impl EventQueue {
         if queued.ended {
             return;
         }
-        queued.end_inhibitor = inhibitor_if_read(&queued, lifecycle);
+        queued.end_work = work_if_read(&queued, lifecycle);
         queued.ended = true;
         wake(&mut queued);
     }
@@ -130,26 +130,26 @@ impl EventQueue {
         }
         Some(ViewEvents {
             queue: self.clone(),
-            end_inhibitor: None,
+            end_work: None,
         })
     }
 }
 
 /// What holds the program, whose lifecycle is `lifecycle`, unfrozen for an item of `queued`'s, where
 /// its stream was taken, so someone will read it.
-fn inhibitor_if_read(queued: &Queued, lifecycle: &Lifecycle) -> Option<Arc<FreezeInhibitor>> {
+fn work_if_read(queued: &Queued, lifecycle: &Lifecycle) -> Option<Arc<WorkGuard>> {
     queued
         .taken
-        .then(|| Arc::new(lifecycle.inhibit_freeze(FreezeInhibitorKind::PendingRequest)))
+        .then(|| Arc::new(lifecycle.start_work(Work::PendingRequest)))
 }
 
 impl Stream for ViewEvents {
-    type Item = MaybeInhibiting<QueuedEvent>;
+    type Item = MaybePending<QueuedEvent>;
 
     fn poll_next(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-    ) -> Poll<Option<MaybeInhibiting<QueuedEvent>>> {
+    ) -> Poll<Option<MaybePending<QueuedEvent>>> {
         let this = self.get_mut();
         let mut queued = locked(&this.queue.0);
         if let Some(event) = queued.events.pop_front() {
@@ -158,8 +158,8 @@ impl Stream for ViewEvents {
         }
         if queued.ended {
             // Held until the stream is dropped: the program decides what its view's going means.
-            if let Some(end_inhibitor) = queued.end_inhibitor.take() {
-                this.end_inhibitor = Some(end_inhibitor);
+            if let Some(end_work) = queued.end_work.take() {
+                this.end_work = Some(end_work);
             }
             return Poll::Ready(None);
         }
@@ -177,10 +177,7 @@ fn wake(queued: &mut Queued) {
 /// Merges `event` into the last event queued when both say where something is now, not what
 /// happened: a change of geometry after a change of geometry, a pointer's move after its move.
 /// Answers whether it did.
-fn merged_into_last(
-    events: &mut VecDeque<MaybeInhibiting<QueuedEvent>>,
-    event: &QueuedEvent,
-) -> bool {
+fn merged_into_last(events: &mut VecDeque<MaybePending<QueuedEvent>>, event: &QueuedEvent) -> bool {
     let (Some((QueuedEvent::Plain(last), None)), QueuedEvent::Plain(event)) =
         (events.back_mut(), event)
     else {
@@ -285,7 +282,7 @@ pub(super) mod tests {
 
     /// Everything `events` will have, once its view is gone, as the program hears it.
     pub(in crate::views) fn heard(mut events: ViewEvents) -> Vec<Heard> {
-        let events: Vec<MaybeInhibiting<QueuedEvent>> =
+        let events: Vec<MaybePending<QueuedEvent>> =
             block_on(async { events.by_ref().collect().await });
         events
             .into_iter()
@@ -420,10 +417,11 @@ pub(super) mod tests {
         assert!(queue.take().is_none());
     }
 
-    /// A program's lifecycle, frozen as the app suspends.
+    /// A program's lifecycle, frozen while the app is suspended.
     fn frozen() -> Lifecycle {
         let lifecycle = Lifecycle::default();
         lifecycle.waos_suspended();
+        lifecycle.freeze();
         assert!(lifecycle.is_frozen());
         lifecycle
     }

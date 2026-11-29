@@ -1,64 +1,47 @@
-//! The apps an inspector sees on this computer, which the app instances hand the instance of an
-//! app that asks for the inspector role: every app installed, by the package manager's
-//! manifests; and every one running, by the app instances, one not installed by its id alone. Each
-//! change to them as it happens, an install or a removal as the package manager announces it,
-//! whoever made it, a start or an end as the app instances list it; each one's icon, read as it is
-//! asked for; an app started held (`held_starts`), or ended, on the runtime the inspector was
-//! started on, so it outlives the inspector that asked; and what an app that does not run sees of
-//! the files, by the folders app storage keeps and its permissions.
+//! The apps an inspector sees on this computer, which WaOS's open hands the instance of an app
+//! that asks for the inspector role, as it reaches WaOS: through a handle, as the shell does. Every
+//! app installed, by the package manager's manifests; every one running, by the app instances, one
+//! not installed by its id alone; each change to them as it happens, an install or a removal as
+//! the package manager announces it, whoever made it, a start or an end as the app instances list
+//! it; each one's icon, read as it is asked for; an app opened held, as `wasdk:inspect` asks, in
+//! place of its instance running and answered once it is linked, or ended, on the runtime the
+//! inspector was started on, so it outlives the inspector that asked; and what an app that does
+//! not run sees of the files, by the folders app storage keeps and its permissions. Once WaOS has
+//! shut down, an inspector sees nothing.
 //!
-//! The invariant: an app is named by its id, as the app instances name the instance they run, so
-//! what an inspector reads of a running one the engine finds under that name.
+//! The invariants: an app is named by its id, as the app instances name the instance they run, so
+//! what an inspector reads of a running one the engine finds under that name; and an app is opened
+//! held only by the id of one installed, so an inspector starts nothing WaOS does not already know
+//! as that app.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
-use crate::services::app_storage::AppStorage;
-use crate::services::packages::{InstalledProgram, PackageManager};
-use crate::services::permissions::Permissions;
-use futures::future::BoxFuture;
+use crate::services::packages::InstalledProgram;
+use anyhow::Context as _;
+use futures::future::{BoxFuture, ready};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
 use waos_package::ProgramId;
 
-use crate::app_instances::{AppInstances, RunningInstances};
-use crate::held_starts::HeldStarts;
+use crate::WaOSHandle;
+use crate::app_instances::{OpenConfiguration, OpenedFor, RunningInstances};
 
 /// What this computer is called to an inspector, as its machine is to a program.
 const THIS_COMPUTER: &str = "This computer";
 
 /// The apps on this computer, as an inspector sees them.
 pub struct AppsOnThisComputer {
-    storage: AppStorage,
-    permissions: Permissions,
-    packages: Arc<PackageManager>,
-    runs: Arc<AppInstances>,
-    /// What starts an app held.
-    starts: HeldStarts,
+    waos: WaOSHandle,
     /// The runtime a start or an end runs on, which outlives the inspector that asked.
     runtime: tokio::runtime::Handle,
 }
 
 impl AppsOnThisComputer {
-    /// The apps `starts`' package manager installs and those its app instances run, each with its
-    /// own folders in `storage` and what `permissions` let it use, opened held by `starts` and
-    /// ended on `runtime`.
-    pub fn new(
-        storage: AppStorage,
-        permissions: Permissions,
-        starts: HeldStarts,
-        runtime: tokio::runtime::Handle,
-    ) -> AppsOnThisComputer {
-        AppsOnThisComputer {
-            storage,
-            permissions,
-            packages: Arc::clone(&starts.packages),
-            runs: Arc::clone(&starts.instances),
-            starts,
-            runtime,
-        }
+    /// The apps of the WaOS `waos` names, opened held and ended on `runtime`.
+    pub fn new(waos: WaOSHandle, runtime: tokio::runtime::Handle) -> AppsOnThisComputer {
+        AppsOnThisComputer { waos, runtime }
     }
 }
 
@@ -68,8 +51,10 @@ impl InspectedApps for AppsOnThisComputer {
     }
 
     fn apps(&self) -> BoxFuture<'static, Vec<Program>> {
-        let packages = Arc::clone(&self.packages);
-        let running = ids_running(&self.runs.running().borrow());
+        let (Ok(packages), Ok(apps)) = (self.waos.packages(), self.waos.apps()) else {
+            return ready(Vec::new()).boxed();
+        };
+        let running = ids_running(&apps.running().borrow());
         async move {
             // The installed apps are read from their files.
             let installed = tokio::task::spawn_blocking(move || packages.installed())
@@ -81,12 +66,14 @@ impl InspectedApps for AppsOnThisComputer {
     }
 
     fn app_changes(&self) -> BoxStream<'static, ProgramChange> {
-        stream::select(installs_changes(&self.packages), runs_changes(&self.runs)).boxed()
+        stream::select(installs_changes(&self.waos), runs_changes(&self.waos)).boxed()
     }
 
     fn start_held(&self, id: &str) -> BoxFuture<'static, Result<AppHold, StartError>> {
-        let (starts, id) = (self.starts.clone(), id.to_owned());
-        let starting = self.runtime.spawn(async move { starts.start(&id).await });
+        let (waos, id) = (self.waos.clone(), id.to_owned());
+        let starting = self
+            .runtime
+            .spawn(async move { start_held(&waos, &id).await });
         async move {
             starting
                 .await
@@ -96,13 +83,12 @@ impl InspectedApps for AppsOnThisComputer {
     }
 
     fn end(&self, id: &str) -> BoxFuture<'static, ()> {
-        let Ok(id) = id.parse::<ProgramId>() else {
-            return futures::future::ready(()).boxed();
+        let (Ok(id), Ok(apps)) = (id.parse::<ProgramId>(), self.waos.apps()) else {
+            return ready(()).boxed();
         };
-        let runs = Arc::clone(&self.runs);
         let ending = self.runtime.spawn(async move {
             tracing::info!(%id, "ended from an inspector");
-            runs.stop(&id).await;
+            apps.stop(&id).await;
         });
         async move {
             // A cut short end has nothing more to wait for.
@@ -112,10 +98,10 @@ impl InspectedApps for AppsOnThisComputer {
     }
 
     fn icon(&self, id: &str) -> BoxFuture<'static, Option<Vec<u8>>> {
-        let packages = Arc::clone(&self.packages);
-        let id: Option<ProgramId> = id.parse().ok();
+        let (Ok(id), Ok(packages)) = (id.parse::<ProgramId>(), self.waos.packages()) else {
+            return ready(None).boxed();
+        };
         async move {
-            let id = id?;
             // The package manager may read the icon from its file.
             tokio::task::spawn_blocking(move || packages.icon(&id))
                 .await
@@ -128,16 +114,37 @@ impl InspectedApps for AppsOnThisComputer {
 
     fn files(&self, id: &str) -> Option<AppFiles> {
         let id: ProgramId = id.parse().ok()?;
-        // An app that does not run is known by the folder app storage keeps of it, installed or
-        // run in development before.
-        if !self.storage.keeps_folders_of(&id) {
-            return None;
-        }
-        Some(AppFiles {
-            folders: self.storage.folders(&id).ok(),
-            grants: Some(self.permissions.of(&id)),
-        })
+        self.waos.apps().ok()?.files_of(&id)
     }
+}
+
+/// Opens the app `id` of `waos` held, in place of its instance running, and answers what holds it
+/// once it is linked, so the inspector can listen to it from its first instruction.
+async fn start_held(waos: &WaOSHandle, id: &str) -> Result<AppHold, StartError> {
+    let id: ProgramId = id.parse().map_err(|_| StartError::Unknown)?;
+    tracing::info!(%id, "an inspector asks to start it held");
+    let shut_down = |_| StartError::Failed("WaOS has shut down".to_owned());
+    if waos.packages().map_err(shut_down)?.get(&id).is_none() {
+        return Err(StartError::Unknown);
+    }
+    let configuration = OpenConfiguration {
+        replaces_running: true,
+        held: true,
+        ..OpenConfiguration::new(OpenedFor::Development)
+    };
+    let opened = waos
+        .apps()
+        .map_err(shut_down)?
+        .open(&id, configuration)
+        .await;
+    let held = (opened.map_err(anyhow::Error::from))
+        .and_then(|opened| opened.held().context("a held open holds the app"));
+    let mut held = held.map_err(|error| {
+        tracing::info!(%id, "a held start refused: {error:#}");
+        StartError::Failed(format!("{error:#}"))
+    })?;
+    held.linked().await;
+    Ok(AppHold::new(held))
 }
 
 /// Every program installed; then each one running not installed, by its id alone.
@@ -165,21 +172,24 @@ fn run_in_development(id: String, running: bool) -> Program {
     }
 }
 
-/// Each install and removal from now on, as the package manager announces them: what is new and
-/// what is gone since the change before, read from the package manager's files.
-fn installs_changes(packages: &Arc<PackageManager>) -> BoxStream<'static, ProgramChange> {
-    let mut changes = packages.installed_changes();
+/// Each install and removal in `waos` from now on, as the package manager announces them: what is
+/// new and what is gone since the change before, read from the package manager's files.
+fn installs_changes(waos: &WaOSHandle) -> BoxStream<'static, ProgramChange> {
+    let Ok(packages) = waos.packages() else {
+        return stream::empty().boxed();
+    };
+    let mut changes = packages.changes();
     // Seen before what is installed is read, so a change between the two is heard.
     changes.borrow_and_update();
     let before = ids_of(&packages.installed());
-    let packages = Arc::clone(packages);
+    let waos = waos.clone();
     stream::unfold(
-        (changes, before, packages),
-        |(mut changes, before, packages)| async move {
+        (changes, before, waos),
+        |(mut changes, before, waos)| async move {
             changes.changed().await.ok()?;
             changes.borrow_and_update();
-            let reading = Arc::clone(&packages);
-            let installed = tokio::task::spawn_blocking(move || reading.installed())
+            let packages = waos.packages().ok()?;
+            let installed = tokio::task::spawn_blocking(move || packages.installed())
                 .await
                 .unwrap_or_default();
             let now = ids_of(&installed);
@@ -191,16 +201,19 @@ fn installs_changes(packages: &Arc<PackageManager>) -> BoxStream<'static, Progra
                 .difference(&now)
                 .map(|id| ProgramChange::Removed(id.to_string()));
             let told: Vec<ProgramChange> = added.chain(removed).collect();
-            Some((stream::iter(told), (changes, now, packages)))
+            Some((stream::iter(told), (changes, now, waos)))
         },
     )
     .flatten()
     .boxed()
 }
 
-/// Each start and end of a run from now on, as the runs list them.
-fn runs_changes(runs: &AppInstances) -> BoxStream<'static, ProgramChange> {
-    let running = runs.running();
+/// Each start and end of a run in `waos` from now on, as the app instances list them.
+fn runs_changes(waos: &WaOSHandle) -> BoxStream<'static, ProgramChange> {
+    let Ok(apps) = waos.apps() else {
+        return stream::empty().boxed();
+    };
+    let running = apps.running();
     let before = ids_running(&running.borrow());
     stream::unfold((running, before), |(mut running, before)| async move {
         running.changed().await.ok()?;
@@ -240,6 +253,7 @@ fn ids_of(installed: &[InstalledProgram]) -> BTreeSet<ProgramId> {
 
 #[cfg(test)]
 mod tests {
+    use waos_engine::TraceKind;
     use waos_package::SigningKey;
 
     use super::*;
@@ -249,20 +263,15 @@ mod tests {
     use crate::testing::packages::write_package;
     use crate::testing::start_with_no_windows;
 
-    /// What an inspector sees of a test's WaOS in `folder`, with nothing running.
-    fn programs_of(folder: &std::path::Path) -> (WaOS, AppsOnThisComputer) {
-        let setup = Setup::in_memory(folder, Vec::new(), tokio::runtime::Handle::current());
+    /// What an inspector sees of a test's WaOS in `folder`, with `apps` installed and nothing
+    /// running.
+    fn programs_of(
+        folder: &std::path::Path,
+        apps: Vec<crate::packages::AppInMemory>,
+    ) -> (WaOS, AppsOnThisComputer) {
+        let setup = Setup::in_memory(folder, apps, tokio::runtime::Handle::current());
         let started = start_with_no_windows(setup);
-        let starts = HeldStarts {
-            instances: Arc::clone(&started.app_instances),
-            packages: Arc::clone(&started.packages),
-        };
-        let programs = AppsOnThisComputer::new(
-            started.storage.clone(),
-            started.permissions.clone(),
-            starts,
-            tokio::runtime::Handle::current(),
-        );
+        let programs = AppsOnThisComputer::new(started.handle(), tokio::runtime::Handle::current());
         (started, programs)
     }
 
@@ -270,7 +279,7 @@ mod tests {
     async fn an_inspector_sees_each_program_installed_with_its_icon_and_hears_an_install_whoever_makes_it()
      {
         let folder = tempfile::tempdir().unwrap();
-        let (started, programs) = programs_of(folder.path());
+        let (started, programs) = programs_of(folder.path(), Vec::new());
         assert!(programs.apps().await.is_empty());
         let mut changes = programs.app_changes();
         let key = SigningKey::generate();
@@ -284,7 +293,7 @@ mod tests {
         );
         // Through the package manager alone, as a headless WaOS's dev server installs, with no
         // library to pass the change on.
-        installs::install_package(&started, &package);
+        installs::install_package(&started.handle(), &package);
         let notes = Program {
             id: "dev.example.notes".to_owned(),
             name: "Notes".to_owned(),
@@ -304,7 +313,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_app_that_does_not_run_has_its_own_folders_and_its_permissions() {
         let folder = tempfile::tempdir().unwrap();
-        let (started, programs) = programs_of(folder.path());
+        let (started, programs) = programs_of(folder.path(), Vec::new());
         let key = SigningKey::generate();
         let package = write_package(
             folder.path(),
@@ -314,14 +323,53 @@ mod tests {
             installs::EMPTY_COMPONENT,
             &key,
         );
-        installs::install_package(&started, &package);
+        installs::install_package(&started.handle(), &package);
         let id: ProgramId = "dev.example.notes".parse().unwrap();
-        let folders = started.storage.folders(&id).unwrap();
+        let folders = started.services().storage.folders(&id).unwrap();
 
         let files = programs.files("dev.example.notes").expect("its files");
         assert_eq!(files.folders, Some(folders), "app storage's folders of it");
         assert!(files.grants.is_some(), "and what its user lets it use");
         assert!(programs.files("dev.example.gone").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_inspector_starts_an_installed_app_held_in_place_of_the_one_running_and_ends_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let id: ProgramId = "dev.example.forever".parse().unwrap();
+        let forever = installs::built_app(waos_test_programs::FOREVER, id.as_str(), "Forever");
+        let (started, programs) = programs_of(folder.path(), vec![forever]);
+        let runs = started.handle().apps().unwrap();
+
+        let held = programs.start_held(id.as_str()).await.unwrap();
+        let program = runs.instance(&id).expect("among the runs");
+        let mut output = program.trace(TraceKind::Output).expect("linked");
+        drop(held);
+        let first = output.next().await.expect("its first write");
+        let json = serde_json::to_value(&first).unwrap();
+        let bytes: Vec<u8> = serde_json::from_value(json["bytes"].clone()).unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes), "count 1048576\n");
+
+        let again = programs.start_held(id.as_str()).await.unwrap();
+        assert!(
+            matches!(program.wait().await, waos_engine::ExitStatus::Stopped),
+            "the run before is stopped first"
+        );
+        let started_again = runs.instance(&id).expect("the new run");
+        drop(again);
+        assert!(
+            matches!(
+                programs.start_held("dev.example.neversent").await,
+                Err(StartError::Unknown)
+            ),
+            "an id not installed"
+        );
+        programs.end(id.as_str()).await;
+        assert!(
+            matches!(started_again.wait().await, waos_engine::ExitStatus::Stopped),
+            "ended by an inspector"
+        );
+        assert!(runs.instance(&id).is_none(), "and out of the runs");
     }
 
     #[test]

@@ -7,8 +7,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ExitStatus, ProgramEnvironment, ProgramOutput};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
 
 #[test]
@@ -17,7 +18,7 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     shell
         .time_zone
         .send_replace(Some("America/New_York".into()));
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_TIME),
@@ -38,6 +39,6 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     output.wait_for("utc: 5, offset -5 h");
 
     view.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }

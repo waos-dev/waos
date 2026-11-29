@@ -1,8 +1,8 @@
-//! When this system's apps are frozen: the engine's freeze policy, as each system treats an app
+//! When this system's apps are frozen: the app instances' freeze policy, as each system treats an app
 //! that left the screen. A phone's system suspends an app seconds after it leaves the screen, so
 //! WaOS does the same to its own apps there; a desktop leaves a hidden window at work.
 
-use waos_engine::FreezePolicy;
+use waos::FreezePolicy;
 
 /// A phone: an app hidden inside WaOS is frozen ten seconds later, as Android freezes one that
 /// left the screen, and one WaOS was suspended with has three seconds, under the five iOS gives

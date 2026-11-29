@@ -9,9 +9,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use waos_engine::ExitStatus;
 use waos_engine::bindings::wasdk::media::video_streams::{NalFormat, VideoStreamSetup};
-use waos_engine::{Engine, ProgramEnd};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::video_decoders::DecoderCall;
 use crate::test_shell::{RecordedOutput, TestShell, config, poll_until, printing_to, within};
 
@@ -21,7 +22,7 @@ const KEY_FRAME_DUE: &str = r#"Err(DecoderError::BadData("the decoder takes a ke
 #[test]
 fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why_it_ended() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::VIDEO_DECODERS),
@@ -63,9 +64,9 @@ fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why
     );
     decoder.lose();
 
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );
@@ -107,7 +108,7 @@ fn a_shell_without_video_decoders_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.gpus = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::VIDEO_DECODERS),
@@ -117,8 +118,8 @@ fn a_shell_without_video_decoders_gives_the_program_none() {
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(output.lines(), ["video decoders: none"]);
 }

@@ -1,12 +1,15 @@
-//! The opens under way, by app, each with its stage, as their watchers hear them: an open is told
-//! from its beginning until it is dropped, and two opens of one app at once, as two taps make, are
-//! one under way until both are done.
+//! The opens under way, by app, each with its stage, as their watchers hear them: WaOS's open
+//! tells its own from its beginning until it is dropped, and two opens of one app at once, as two
+//! taps make, are one under way until both are done.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
 use waos_package::ProgramId;
+
+/// The opens under way, by app, each with its stage.
+pub type Opening = BTreeMap<ProgramId, OpenStage>;
 
 /// Where an open under way is, in the words Android shows its user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +22,7 @@ pub enum OpenStage {
 }
 
 /// The opens under way, by app, as their watchers hear them.
-pub(super) struct Opens {
+pub(crate) struct Opens {
     stages: watch::Sender<BTreeMap<ProgramId, OpenStage>>,
     /// How many opens of each app are under way: two taps open one app twice, the second waiting
     /// for the first.
@@ -27,14 +30,14 @@ pub(super) struct Opens {
 }
 
 /// An open of one app, told to the watchers of the opens from its beginning until it is dropped.
-pub(super) struct Open {
+pub(crate) struct Open {
     opens: Arc<Opens>,
     id: ProgramId,
 }
 
 impl Opens {
     /// No open under way, the opens told to `stages` from now on.
-    pub(super) fn new(stages: watch::Sender<BTreeMap<ProgramId, OpenStage>>) -> Opens {
+    pub(crate) fn new(stages: watch::Sender<BTreeMap<ProgramId, OpenStage>>) -> Opens {
         Opens {
             stages,
             counts: Mutex::default(),
@@ -42,7 +45,7 @@ impl Opens {
     }
 
     /// The opens under way now, each with its stage, and each change of them from now on.
-    pub(super) fn stages(&self) -> watch::Receiver<BTreeMap<ProgramId, OpenStage>> {
+    pub(crate) fn stages(&self) -> watch::Receiver<BTreeMap<ProgramId, OpenStage>> {
         self.stages.subscribe()
     }
 
@@ -60,7 +63,7 @@ impl Opens {
 
 impl Open {
     /// An open of `id`, under way from now on.
-    pub(super) fn begin(opens: &Arc<Opens>, id: &ProgramId) -> Open {
+    pub(crate) fn begin(opens: &Arc<Opens>, id: &ProgramId) -> Open {
         let mut counts = opens.counts.lock().unwrap_or_else(PoisonError::into_inner);
         let count = counts.entry(id.clone()).or_default();
         *count += 1;
@@ -76,13 +79,13 @@ impl Open {
     }
 
     /// The open is at `stage` from now on.
-    pub(super) fn set(&self, stage: OpenStage) {
+    pub(crate) fn set(&self, stage: OpenStage) {
         self.opens.set(&self.id, stage);
     }
 
     /// What sets the open at `stage` when called, from any thread, as a load calls it as its
     /// compile begins.
-    pub(super) fn set_later(&self, stage: OpenStage) -> impl FnOnce() + Send + 'static {
+    pub(crate) fn set_later(&self, stage: OpenStage) -> impl FnOnce() + Send + 'static {
         let (opens, id) = (Arc::clone(&self.opens), self.id.clone());
         move || opens.set(&id, stage)
     }

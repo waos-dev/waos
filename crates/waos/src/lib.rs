@@ -1,46 +1,47 @@
 //! WaOS, the whole, as Android's `SystemServer` starts the system: the services opened over the
 //! stores it is handed, in the order each needs the others, each handed what it needs as it is
-//! made; the engine started over the shell it is handed, keeping its days in the activity record;
-//! and the one owner of what runs, the app instances (`app_instances`). The mailbox the package
-//! manager stops an app's instance through is made first, so neither end needs the other, and the
-//! mailbox the shell reaches app management through (`app_management`) once the package manager is
-//! open, since app management lists what is installed; the app instances answer both.
+//! made; the engine started over the device it is handed, keeping its days through WaOS's audit
+//! log (`waos_activity`), in the activity record of the apps recorded; and the one owner of what
+//! runs, the app instances (`app_instances`), over the engine. The shell comes after, as a desktop starts once the system runs: it is made with a handle of
+//! WaOS in hand and registers ([`WaOS::set_shell`]); the engine places views with it and the
+//! permissions ask the user through its prompts.
 //!
-//! Whatever is outside WaOS (the shell, the library, the dev server) asks `WaOS` alone, and its
-//! calls come in groups, one per domain (`WaOS::apps`, `packages`, `sources`, `settings`,
-//! `activity`), each a borrow of `WaOS` holding that domain's calls: a rule that spans services
-//! lives in a call, and no service is handed out. The services' words the calls use are the
-//! public modules [`packages`], [`permissions`] and [`sources`], which hold types alone.
+//! Its host keeps the one [`WaOS`], and everyone else a [`WaOSHandle`]: the shell's parts, the
+//! library, the dev server. A handle's calls come in groups, one per domain (`apps`, `packages`,
+//! `sources`, `settings`, `activity`), each holding the services for that call and that domain's
+//! calls: a rule that spans services lives in a call, which asks each in order, and no service
+//! is handed out. No service calls another: each is made over its own store, so dependencies go
+//! one way, from WaOS's calls down to the services and the engine. The services'
+//! words the calls use are the public modules [`packages`], [`permissions`] and [`sources`],
+//! which hold types alone.
 //!
 //! What differs between one WaOS and another is passed in: where each service keeps what it owns
-//! ([`Stores`]); where the apps' own folders are, where their views usually go, and how WaOS
-//! compiles, reaches the network and keeps time ([`Config`]); what asks the user; the shell,
-//! which a caller builds from app management alone; and the device. Tests pass the tests' compiler, their prompts and their shells
-//! (`testing`).
+//! ([`Stores`]); where the apps' own folders are, and how WaOS compiles, reaches the network and
+//! keeps time ([`Config`]); the device; and the shell. Tests pass the tests' compiler, their
+//! prompts and their shells (`testing`).
 //!
-//! WaOS ends in order ([`WaOS::shut_down`]): the app instances refuse every open from then on,
-//! whichever way it comes, and stop every app and wait for it; the tasks answering app
-//! management's calls and the package manager's stops end, each call from then on answered at
-//! once; and every app's day is kept. The tasks answering the two mailboxes hold the
-//! app instances, which hold the engine, whose shell holds the mailboxes' other ends, so `WaOS`
-//! owns those tasks and ends them, at its shut-down or when it is dropped.
+//! WaOS ends in order ([`WaOS::shut_down`]): every call through a handle answers [`ShutDown`]
+//! from then on; the app instances stop every app and wait for it; every app's day is kept; and
+//! the services, the engine and the shell are let go of.
 //!
-//! The invariant: each service is made once, here, from the others it needs, so none is handed
-//! another after it is made; the package manager is made before the engine, since the shell reads
-//! what it installs, and so the compiler it is handed is made before the engine; and the app
-//! instances are made last, from the package manager, Permissions and the engine.
+//! The invariant: nothing WaOS's services hold keeps WaOS: a part of the shell holds a handle,
+//! which owns the services only while WaOS runs, so the ring a shell and its WaOS make ends at
+//! the shut-down, or as the owner is dropped. Each service is made once, here, over its own store
+//! and handed no other service; the package manager is made before the engine, so the compiler
+//! it is handed is made before the engine; WaOS's audit log is made over the services it reads
+//! before the engine, which keeps its days through it; and the app instances are made last, over
+//! the engine.
 
 mod app_instances;
-mod app_management;
 mod environments;
-mod held_starts;
 mod inspected_apps;
 mod launch_outputs;
-mod places;
+mod opens;
 mod quitting;
 #[cfg(test)]
 mod roles_tests;
 mod services;
+mod shell_prompts;
 #[cfg(test)]
 mod shut_down_tests;
 mod stores;
@@ -52,27 +53,27 @@ mod waos_packages;
 mod waos_settings;
 mod waos_sources;
 
+use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
+
+use tokio::sync::watch;
 
 use crate::services::activity::ActivityRecord;
 use crate::services::app_storage::AppStorage;
-use crate::services::packages::{CodeCompiler, InstalledApps, PackageManager};
-use crate::services::permissions::{Permissions, Prompts};
+use crate::services::packages::{CodeCompiler, PackageManager};
+use crate::services::permissions::Permissions;
 use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
 use waos_capabilities::Machines;
-use waos_engine::{
-    Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
-};
+use waos_engine::{Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, Shell};
 
 pub use app_instances::{
-    OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor, RunningInstances,
+    FreezePolicy, OpenConfiguration, OpenError, Opened, OpenedFor, RunningInstances,
 };
-pub use app_management::{AppManagement, Opening};
 pub use launch_outputs::{Frames, LaunchOutput};
-pub use places::{AppPlace, AppPlaces};
+pub use opens::{OpenStage, Opening};
 pub use stores::Stores;
 pub use waos_activity::WaOSActivity;
 pub use waos_apps::WaOSApps;
@@ -80,8 +81,10 @@ pub use waos_packages::WaOSPackages;
 pub use waos_settings::WaOSSettings;
 pub use waos_sources::WaOSSources;
 
-use app_instances::{AppInstances, MailboxTasks, StopMailbox, stop_mailbox};
+use app_instances::AppInstances;
 use environments::AppEnvironments;
+use opens::Opens;
+use waos_activity::WaOSAuditLog;
 
 /// What is installed, in the words WaOS's calls about packages use.
 pub mod packages {
@@ -97,7 +100,7 @@ pub mod packages {
 /// the user.
 pub mod permissions {
     pub use crate::services::permissions::{
-        Answer, AnswerFuture, AnswerWith, App, AppQuestion, AppSettings, AskedQuestion, Domain,
+        Answer, AnswerFuture, AnswerWith, AppInfo, AppQuestion, AppSettings, AskedQuestion, Domain,
         DomainError, DomainRule, FileDialog, FileSystemGrant, GlobalSettings, Mount, NetworkGrant,
         NoPrompts, PerQuestion, Prompts, Question, Role, Setting, SettingsClosedFuture,
         SettingsError, SimulatedSound, Switch,
@@ -109,8 +112,8 @@ pub mod sources {
     pub use crate::services::sources::{Source, SourceError, SourceListError, SourceProxy, Url};
 }
 
-/// Where a WaOS keeps the apps' folders, where their views usually go, how it compiles, reaches
-/// the network and keeps time, and the sources it comes with.
+/// Where a WaOS keeps the apps' folders, how it compiles, reaches the network and keeps time, and
+/// the sources it comes with.
 pub struct Config {
     /// The directory app storage keeps each app's own data and cache folders in, in a folder of
     /// its own, made the first time the app runs (`AppStorage`).
@@ -129,25 +132,69 @@ pub struct Config {
     pub first_sources: Vec<Source>,
     /// How the apps' HTTP reaches the network.
     pub http_proxy: HttpProxy,
-    /// When an app out of sight is frozen.
+    /// When the app instances freeze an app out of sight.
     pub freeze: FreezePolicy,
     /// What moves the engine's time.
     pub time: EngineTime,
-    /// Where each app's views go, the usual place among it, which the shell reads too.
-    pub places: AppPlaces,
-    /// Where WaOS's own tasks run: the app instances' answers to the package manager's stops and to
-    /// app management, and their waits for each instance's end.
+    /// Where WaOS's own tasks run: the opens, the installs and the app instances' waits for each
+    /// instance's end.
     pub runtime: tokio::runtime::Handle,
     /// The providers of the machines each app's user may pick for it, each of one kind.
     pub machines: Vec<Arc<dyn Machines>>,
 }
 
-/// WaOS, started: its services, the engine, and what runs. The one value whoever started it
-/// keeps for as long as WaOS runs, handing each part to what uses it.
+/// WaOS, started: the one owner of its services, its engine and what runs, which its host (the
+/// app's singleton, a test's fixture) keeps for as long as its process or the test runs, and shuts
+/// down at the end, as a tokio `Runtime` is kept by whoever made it. Everyone else holds a
+/// [`WaOSHandle`]. Not `Clone`, so only its host can shut it down; dropped, it lets go of
+/// everything as a shut-down does, without waiting for the apps.
 pub struct WaOS {
-    /// The tasks answering app management's calls and the package manager's stops.
-    mailbox_tasks: MailboxTasks,
+    inner: Arc<Inner>,
+}
+
+/// A reference to a WaOS, as a client holds it: cheap to clone, used from any thread, each call
+/// going straight to the service on the caller's thread. It does not keep WaOS running: once its
+/// host shuts WaOS down, each call answers [`ShutDown`], as a closed `sqlx::Pool` answers
+/// `PoolClosed`. The shell's parts, the library, the deck and the dev server hold one.
+#[derive(Clone)]
+pub struct WaOSHandle {
+    inner: Arc<Inner>,
+}
+
+/// What a WaOS and its handles share: its services while it runs, none once it has shut down; and
+/// whether it has ended, which every shut-down waits for.
+struct Inner {
+    services: RwLock<Option<Arc<Services>>>,
+    ended: watch::Sender<bool>,
+}
+
+/// Tells every shut-down of a WaOS that it has ended, once dropped: as the shut-down's work ends,
+/// however it ends.
+struct EndNotice(Arc<Inner>);
+
+impl Drop for EndNotice {
+    fn drop(&mut self) {
+        self.0.ended.send_replace(true);
+    }
+}
+
+/// Why a call through a [`WaOSHandle`] did nothing: the WaOS it names has shut down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShutDown;
+
+impl fmt::Display for ShutDown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WaOS has shut down")
+    }
+}
+
+impl std::error::Error for ShutDown {}
+
+/// WaOS's services, its engine and what runs, while it runs.
+pub(crate) struct Services {
     app_instances: Arc<AppInstances>,
+    /// The opens under way, each with its stage.
+    opens: Arc<Opens>,
     packages: Arc<PackageManager>,
     permissions: Permissions,
     sources: Sources,
@@ -155,49 +202,43 @@ pub struct WaOS {
     storage: AppStorage,
     /// What each app did, which a removal forgets.
     activity: ActivityRecord,
+    /// The engine's audit log, which keeps an app's days only while it is recorded.
+    audit_log: Arc<WaOSAuditLog>,
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
-    places: AppPlaces,
     /// Where WaOS's own tasks run, its shut-down among them.
     runtime: tokio::runtime::Handle,
 }
 
 impl WaOS {
-    /// Starts WaOS as `config` says: the services over `stores`, asking the user through
-    /// `prompts`; the shell `shell` builds from app management, with what it keeps; the engine over
-    /// that shell and `device`; and the app instances. Answers WaOS, and what `shell` kept.
-    pub fn start<S>(
-        config: Config,
-        stores: Stores,
-        prompts: Arc<dyn Prompts>,
-        shell: impl FnOnce(&Arc<dyn AppManagement>) -> Result<(Shell, S)>,
-        device: Device,
-    ) -> Result<(WaOS, S)> {
-        let (stops, stop_requests) = stop_mailbox();
+    /// Starts WaOS as `config` says, as an operating system boots before its desktop: the
+    /// services over `stores`, the engine over `device`, and the app instances. It has no shell
+    /// until it is handed one ([`set_shell`](Self::set_shell)): until then an app runs as on a
+    /// Linux with no desktop, and a question to the user is answered by nobody.
+    pub fn start(config: Config, stores: Stores, device: Device) -> Result<WaOS> {
         let domains = open_domains(
             stores,
             &config.app_folders,
             config.install_compiler,
-            stops,
             config.source_proxy,
-            prompts,
         )?;
         if let Err(error) = domains.sources.start_with(&config.first_sources) {
             tracing::warn!("the sources WaOS comes with are not added: {error}");
         }
-        let (app_management, app_management_calls) =
-            app_management::mailbox(Arc::clone(&domains.packages));
-        let app_management = app_management as Arc<dyn AppManagement>;
-        let (shell, kept) = shell(&app_management)?;
+        let audit_log = Arc::new(WaOSAuditLog::new(
+            domains.activity.clone(),
+            Arc::clone(&domains.packages),
+            domains.permissions.clone(),
+        ));
+        audit_log.forget_unrecorded();
         let engine_config = EngineConfig {
-            freeze: config.freeze,
             compiler: config.compiler,
             http_proxy: config.http_proxy,
             time: config.time,
             temporary_folders: config.temporary_folders,
-            audit: Some(Arc::new(domains.activity.clone())),
+            audit: Some(Arc::clone(&audit_log) as Arc<dyn waos_capabilities::AuditLog>),
         };
-        let engine = Engine::new(engine_config, shell, device).context("starting the engine")?;
+        let engine = Engine::new(engine_config, device).context("starting the engine")?;
         let engine = Arc::new(engine);
         let environments = AppEnvironments::new(
             config.machines,
@@ -205,15 +246,11 @@ impl WaOS {
             domains.permissions.clone(),
             domains.storage.clone(),
         );
-        let (app_instances, mailbox_tasks) = AppInstances::new(
-            &domains,
+        let app_instances = Arc::new(AppInstances::new(
             Arc::clone(&engine),
-            Arc::clone(&environments),
-            config.places.clone(),
-            stop_requests,
-            app_management_calls,
+            config.freeze,
             config.runtime.clone(),
-        );
+        ));
         let Domains {
             packages,
             permissions,
@@ -221,102 +258,193 @@ impl WaOS {
             storage,
             activity,
         } = domains;
-        let waos = WaOS {
-            mailbox_tasks,
+        let services = Services {
             app_instances,
+            opens: Arc::new(Opens::new(watch::Sender::default())),
             packages,
             permissions,
             sources,
             storage,
             activity,
+            audit_log,
             engine,
             environments,
-            places: config.places,
             runtime: config.runtime,
         };
-        Ok((waos, kept))
+        let inner = Inner {
+            services: RwLock::new(Some(Arc::new(services))),
+            ended: watch::Sender::new(false),
+        };
+        Ok(WaOS {
+            inner: Arc::new(inner),
+        })
     }
 
-    /// What runs: opening an app, stopping one, and what runs and opens.
-    pub fn apps(&self) -> WaOSApps<'_> {
-        WaOSApps { waos: self }
-    }
-
-    /// What is installed, and every change of it.
-    pub fn packages(&self) -> WaOSPackages<'_> {
-        WaOSPackages { waos: self }
-    }
-
-    /// The sources the user added, and what each lists.
-    pub fn sources(&self) -> WaOSSources<'_> {
-        WaOSSources { waos: self }
-    }
-
-    /// What the user lets each app use, and the questions being asked.
-    pub fn settings(&self) -> WaOSSettings<'_> {
-        WaOSSettings { waos: self }
-    }
-
-    /// What each app did.
-    pub fn activity(&self) -> WaOSActivity<'_> {
-        WaOSActivity { waos: self }
-    }
-
-    /// Where each app's views go.
-    pub fn places(&self) -> &AppPlaces {
-        &self.places
-    }
-
-    /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day
-    /// is kept, and every app is frozen at once. Resolves once the days are kept and the work the
-    /// apps gave the GPU is done.
-    pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static {
-        let gpu_work_done = self.engine.suspend();
-        let engine = Arc::clone(&self.engine);
-        // Writes files.
-        let kept = self.runtime.spawn_blocking(move || engine.keep_every_day());
-        async move {
-            gpu_work_done.await;
-            // A runtime shutting down has nobody left to keep days for.
-            let _ = kept.await;
+    /// A reference to this WaOS, for a client to hold.
+    pub fn handle(&self) -> WaOSHandle {
+        WaOSHandle {
+            inner: Arc::clone(&self.inner),
         }
     }
 
-    /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again.
-    pub fn resume(&self) {
-        self.engine.resume();
+    /// Registers `shell` as WaOS's desktop, once, at its start with nothing open, as SystemUI
+    /// registers with Android's system server: the engine places apps' views with it and the
+    /// permissions ask the user through its prompts. The shell may hold this WaOS's handles; the
+    /// shut-down lets go of it. An error where WaOS has a shell already.
+    pub fn set_shell(&self, shell: Shell) -> Result<()> {
+        let services = self.inner.services()?;
+        let shell = Arc::new(shell);
+        let prompts = shell_prompts::ShellPrompts(Arc::clone(&shell));
+        services.permissions.set_prompts(Arc::new(prompts))?;
+        services.engine.set_shell(shell)
     }
 
-    /// Ends WaOS in order, once awaited: the app instances refuse every open from then on and stop
-    /// every app and wait for it, the tasks answering app management and the package manager's
-    /// stops end, and every app's day is kept. Resolves once all that is done, on WaOS's
-    /// own runtime whoever awaits it; dropped unawaited, it does nothing. As a quit agreed to, or
-    /// a daemon ending, does before its process ends.
-    pub fn shut_down(&self) -> impl Future<Output = ()> + Send + 'static {
-        let tasks = self.mailbox_tasks.clone();
-        let (instances, engine) = (Arc::clone(&self.app_instances), Arc::clone(&self.engine));
-        let runtime = self.runtime.clone();
-        async move {
-            let ending = runtime.spawn(async move {
-                instances.shut_down().await;
-                tasks.app_management.end().await;
-                tasks.stops.end().await;
+    /// Ends WaOS in order, from the call, on WaOS's own runtime: from then on every call through
+    /// a handle answers [`ShutDown`]; the app instances refuse every open and stop every app and
+    /// wait for it; every app's day is kept; and WaOS lets go of its shell, its engine and its
+    /// services, in the reverse of their start. Resolves once all that is done, whoever awaits it.
+    /// Called again, it finds nothing to end, and resolves once the first call's end is done, as
+    /// sqlx's `Pool::close` does. As a quit agreed to, or a daemon ending, does before its process
+    /// ends.
+    pub fn shut_down(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let mut ended = self.inner.ended.subscribe();
+        if let Some(services) = self.inner.take() {
+            let notice = EndNotice(Arc::clone(&self.inner));
+            services.runtime.clone().spawn(async move {
+                services.app_instances.shut_down().await;
+                services.permissions.clear_prompts();
+                let engine = Arc::clone(&services.engine);
                 // Writes files.
                 let kept = tokio::task::spawn_blocking(move || engine.keep_every_day());
                 // A runtime shutting down has nobody left to keep days for.
                 let _ = kept.await;
+                drop(services);
+                drop(notice);
             });
-            // A runtime shutting down has ended the shut-down with everything else.
-            let _ = ending.await;
+        }
+        async move {
+            // A WaOS gone has nothing left to end.
+            let _ = ended.wait_for(|ended| *ended).await;
         }
     }
 }
 
-/// A WaOS dropped without its shut-down ends the tasks answering its mailboxes, which would
-/// otherwise keep the app instances, the engine and its shell for as long as the runtime runs.
+/// What a test of WaOS's own reads of it while it runs.
+#[cfg(test)]
+impl WaOS {
+    fn services(&self) -> Arc<Services> {
+        self.inner.services().expect("WaOS runs")
+    }
+}
+
+/// A WaOS dropped without its shut-down lets go of its services, its engine and its shell all the
+/// same, so a forgotten shut-down keeps nothing alive; its apps end with the engine.
 impl Drop for WaOS {
     fn drop(&mut self) {
-        self.mailbox_tasks.cancel();
+        if let Some(services) = self.inner.take() {
+            drop(services);
+            self.inner.ended.send_replace(true);
+        }
+    }
+}
+
+impl Inner {
+    /// The services, for one call; [`ShutDown`] once WaOS has shut down.
+    fn services(&self) -> Result<Arc<Services>, ShutDown> {
+        let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
+        services.clone().ok_or(ShutDown)
+    }
+
+    /// The services, taken out, so every call from now on answers [`ShutDown`].
+    fn take(&self) -> Option<Arc<Services>> {
+        let mut services = self
+            .services
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        services.take()
+    }
+}
+
+/// The services, gone however they go, let go of the shell: the permissions' prompts, which the
+/// engine's audit log may hold through the permissions a moment after the engine is gone.
+impl Drop for Services {
+    fn drop(&mut self) {
+        self.permissions.clear_prompts();
+    }
+}
+
+impl WaOSHandle {
+    /// What runs: opening an app, stopping one, and what runs and opens.
+    pub fn apps(&self) -> Result<WaOSApps, ShutDown> {
+        Ok(WaOSApps {
+            waos: self.inner.services()?,
+            handle: self.clone(),
+        })
+    }
+
+    /// What is installed, and every change of it.
+    pub fn packages(&self) -> Result<WaOSPackages, ShutDown> {
+        Ok(WaOSPackages {
+            waos: self.inner.services()?,
+        })
+    }
+
+    /// The sources the user added, and what each lists.
+    pub fn sources(&self) -> Result<WaOSSources, ShutDown> {
+        Ok(WaOSSources {
+            waos: self.inner.services()?,
+        })
+    }
+
+    /// What the user lets each app use, and the questions being asked.
+    pub fn settings(&self) -> Result<WaOSSettings, ShutDown> {
+        Ok(WaOSSettings {
+            waos: self.inner.services()?,
+        })
+    }
+
+    /// What each app did.
+    pub fn activity(&self) -> Result<WaOSActivity, ShutDown> {
+        Ok(WaOSActivity {
+            waos: self.inner.services()?,
+        })
+    }
+
+    /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day
+    /// is kept, and every app is frozen, at once or once the policy's grace period is over.
+    /// Resolves once the days are kept and the work the apps gave the GPU is done; at once where
+    /// WaOS has shut down.
+    pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let services = self.inner.services().ok();
+        let suspended = services.map(|services| {
+            let gpu_work_done = services.app_instances.suspend();
+            let engine = Arc::clone(&services.engine);
+            // Writes files.
+            let kept = services
+                .runtime
+                .spawn_blocking(move || engine.keep_every_day());
+            (gpu_work_done, kept)
+        });
+        async move {
+            if let Some((gpu_work_done, kept)) = suspended {
+                gpu_work_done.await;
+                // A runtime shutting down has nobody left to keep days for.
+                let _ = kept.await;
+            }
+        }
+    }
+
+    /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again, unless
+    /// the policy freezes it still, as one hidden long enough.
+    pub fn resume(&self) {
+        if let Ok(services) = self.inner.services() {
+            services.app_instances.resume();
+        }
+    }
+
+    /// WaOS's services, for one call; [`ShutDown`] once WaOS has shut down.
+    pub(crate) fn services(&self) -> Result<Arc<Services>, ShutDown> {
+        self.inner.services()
     }
 }
 
@@ -332,36 +460,20 @@ pub(crate) struct Domains {
 }
 
 /// The services over `stores`, opened in the order each needs the other: the package manager,
-/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions, asking the
-/// user through `prompts` and following the package manager's record; the sources, read through
-/// `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
-/// recording as Permissions say, of the apps the package manager holds. The first steps of
+/// compiling with `compiler`; Permissions; the
+/// sources, read through `proxy`; app storage, making the apps' own folders in `app_folders`; and
+/// the activity record. The first steps of
 /// [`WaOS::start`], which a test that never runs an app takes alone.
 pub(crate) fn open_domains(
     stores: Stores,
     app_folders: &Path,
     compiler: Arc<dyn CodeCompiler>,
-    stops: StopMailbox,
     proxy: SourceProxy,
-    prompts: Arc<dyn Prompts>,
 ) -> Result<Domains> {
-    let packages = Arc::new(PackageManager::new(
-        stores.installed_apps,
-        compiler,
-        Arc::new(stops),
-    ));
-    let permissions = Permissions::open(
-        stores.settings,
-        prompts,
-        Arc::clone(&packages) as Arc<dyn InstalledApps>,
-    );
+    let packages = Arc::new(PackageManager::new(stores.installed_apps, compiler));
+    let permissions = Permissions::open(stores.settings);
     let sources = Sources::open(stores.sources, proxy).context("opening the sources")?;
-    let activity = ActivityRecord::open(
-        stores.activity,
-        permissions.clone(),
-        Arc::clone(&packages) as Arc<dyn InstalledApps>,
-    )
-    .context("opening the activity record")?;
+    let activity = ActivityRecord::open(stores.activity);
     Ok(Domains {
         packages,
         permissions,

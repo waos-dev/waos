@@ -18,10 +18,11 @@ use std::time::Duration;
 
 use waos_capabilities::{Mount, ProgramFolders};
 use waos_engine::{
-    Answer, AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, OpenRequest,
-    ProgramEnd, ProgramEnvironment, ProgramGrants,
+    Answer, AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, OpenRequest,
+    ProgramEnvironment, ProgramGrants,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::opener::Opened;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
@@ -33,7 +34,7 @@ const TICK: Duration = Duration::from_millis(100);
 #[test]
 fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.opener.without_app_for("nothing-opens:this");
     let scratch = tempfile::tempdir().unwrap();
     let own = own_folders(scratch.path());
@@ -69,7 +70,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     );
     output.wait_for("listening for open requests");
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 
     let note =
         waos_engine::machine_paths::plain(fs::canonicalize(&own.data).unwrap()).join("note.txt");
@@ -100,7 +101,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
 #[test]
 fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = printing_to(&output);
     let program = engine
@@ -112,7 +113,7 @@ fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking(
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("listening for open requests");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     for line in [
         "open https://example.com/: ok",
         "open zoommtg://zoom.us/join: denied",
@@ -127,7 +128,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.opener = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = printing_to(&output);
     let program = engine
@@ -139,7 +140,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("listening for open requests");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     assert_eq!(
         output.lines(),
         ["opener: none", "listening for open requests"]
@@ -149,7 +150,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
 #[test]
 fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mounted_writable() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
@@ -184,20 +185,18 @@ fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mou
         "handed back to be kept as a pick is, where the program names it"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
 fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
     let time = ManualTime::new();
-    let only_when_suspended = FreezePolicy::default();
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: only_when_suspended,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let grants = TestGrants::new();
     for (scheme, answer) in SCHEMES {
@@ -208,6 +207,7 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
     output.wait_for("listening for open requests");
 
     within(engine.suspend());
+    running.freeze();
     within(running.frozen());
     // A tick past the moment it last ran: woken without a unfreeze, it would stop at its next epoch
     // check, before it could say what it heard.
@@ -221,7 +221,7 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
 
     engine.resume();
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// Runs `examples/opener` with its own folders beneath `scratch`, `grants` and its output into

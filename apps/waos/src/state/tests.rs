@@ -1,5 +1,5 @@
 //! The apps' windows and the system services they reach through Waft, on a desktop of the tests'
-//! own over WaOS's one startup kept in memory (`state::test_windows`), each app opened through the
+//! own over WaOS's one startup kept in memory (`state::test_shell`), each app opened through the
 //! app instances from its build.
 //!
 //! Survey asks for a view, sees it arrive with what it starts with, keeps its window between the
@@ -15,6 +15,10 @@
 //! hears what Waft reports of it, opens a menu at it, and goes with the program, or fails with why
 //! Waft's tray refused it; a key it leaves is offered to the menu bar, and one it handles is not;
 //! and the file dialogs program's picks are mounted.
+//!
+//! What reaches an app through its window's widget, which a frame builds (the close request, a
+//! key, an edit command, the clipboard's events at the window, the window covered), is played with
+//! the frames drawn (`TestShell::run_drawing_until`); the rest draws none.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,21 +33,21 @@ use waft::ui::{
 };
 use waft_test::{AskedDialog, MockTrayIcons};
 use waos::permissions::Setting;
-use waos_engine::{AppInstance, ProgramEnd};
+use waos_engine::{AppInstance, ExitStatus};
 
+use crate::state::test_shell::{Environment, TestShell};
 use crate::state::test_system::Lines;
-use crate::state::test_windows::Desktop;
 
-fn has_ended(program: &AppInstance) -> Option<ProgramEnd> {
-    program.ended().now_or_never()
+fn has_ended(program: &AppInstance) -> Option<ExitStatus> {
+    program.wait().now_or_never()
 }
 
 #[test]
 fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_window() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let survey = desktop.run(waos_test_programs::SURVEY, &output);
-    desktop.pump_until("survey's view arriving", |_| {
+    desktop.run_drawing_until("survey's view arriving", |_| {
         output.has(
             "view 1: 900x600 at 1x, on screen Some(1), in a window: true, for request 1 \
              with Some(\"opened at start\")",
@@ -51,7 +55,7 @@ fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_windo
     });
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
     assert_eq!(window.config().title, "Survey");
-    desktop.pump_until("survey's size limits reaching its window", |_| {
+    desktop.run_drawing_until("survey's size limits reaching its window", |_| {
         window.max_size().is_some()
     });
     assert_eq!(window.min_size(), Some(waft::Size::new(320.0, 240.0)));
@@ -62,15 +66,15 @@ fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_windo
         .test_view()
         .set_physical_size(waft::ui::Size::new(400.0, 300.0));
     desktop.shell.view_metrics_changed(view);
-    desktop.pump_until("survey hearing the resize", |_| {
+    desktop.run_drawing_until("survey hearing the resize", |_| {
         output.has("view 1: now 400x300")
     });
 
     desktop.shell.view_close_requested(view);
-    desktop.pump_until("survey closing its window", |_| window.closes() == 1);
-    desktop.pump_until("survey's end heard", |_| output.ended().is_some());
+    desktop.run_drawing_until("survey closing its window", |_| window.closes() == 1);
+    desktop.run_drawing_until("survey's end heard", |_| output.ended().is_some());
     let end = has_ended(&survey).unwrap();
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(output.has("view 1: asked to close"), "{:#?}", output.all());
     assert!(output.has("view 1 removed"), "{:#?}", output.all());
     assert_eq!(desktop.windows_made(), 1);
@@ -78,7 +82,7 @@ fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_windo
 
 #[test]
 fn a_launch_for_a_program_with_no_window_yet_gives_its_next_window_the_launchs_token() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let survey = desktop.run(waos_test_programs::SURVEY, &output);
     let token = "gnome-shell/Survey/2313-3_TIME121955272";
@@ -86,7 +90,7 @@ fn a_launch_for_a_program_with_no_window_yet_gives_its_next_window_the_launchs_t
     windows.update(&mut desktop.shell.app(), |windows, cx| {
         windows.bring_forward_for_launch(survey.name(), Some(token.to_owned()), cx);
     });
-    desktop.pump_until("survey's window", |desktop| desktop.windows_made() == 1);
+    desktop.run_until("survey's window", |desktop| desktop.windows_made() == 1);
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
     assert_eq!(
         window.config().linux.activation_token.as_deref(),
@@ -101,10 +105,10 @@ fn a_launch_for_a_program_with_no_window_yet_gives_its_next_window_the_launchs_t
 
 #[test]
 fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occluded() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let survey = desktop.run(waos_test_programs::SURVEY, &output);
-    desktop.pump_until("survey's view arriving", |_| {
+    desktop.run_drawing_until("survey's view arriving", |_| {
         output
             .all()
             .iter()
@@ -144,7 +148,7 @@ fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occ
                 desktop.shell.window_changed(view);
             }
         }
-        desktop.pump_until(heard, |_| {
+        desktop.run_drawing_until(heard, |_| {
             output.all()[before..].iter().any(|line| line == heard)
         });
     }
@@ -163,21 +167,24 @@ enum Step {
 #[cfg(target_vendor = "apple")]
 #[test]
 fn a_program_draws_on_its_surface_and_its_window_closes_when_it_ends() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment {
+        refreshes: true,
+        ..Environment::desktop()
+    });
     let output = Arc::new(Lines::default());
     let triangle = desktop.run(waos_test_programs::TRIANGLE, &output);
-    desktop.pump_until("triangle presenting ten frames", |desktop| {
+    desktop.run_until("triangle presenting ten frames", |desktop| {
         desktop.platform.compositor.presents() >= 10
     });
     triangle.stop();
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
-    desktop.pump_until("triangle's window closing", |_| window.closes() == 1);
-    assert!(matches!(has_ended(&triangle), Some(ProgramEnd::Stopped)));
+    desktop.run_until("triangle's window closing", |_| window.closes() == 1);
+    assert!(matches!(has_ended(&triangle), Some(ExitStatus::Stopped)));
 }
 
 #[test]
 fn a_program_reads_another_apps_copy_and_its_own_copy_is_pasted_from_waft_until_replaced() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     std::fs::create_dir_all(desktop.folder.path().join("pasted"))
         .expect("the pasted files' folder");
     let output = Arc::new(Lines::default());
@@ -187,15 +194,15 @@ fn a_program_reads_another_apps_copy_and_its_own_copy_is_pasted_from_waft_until_
         "Clipboard",
         &output,
     );
-    desktop.pump_until("its window", |_| output.has("a window"));
+    desktop.run_drawing_until("its window", |_| output.has("a window"));
     desktop.focus_first_window();
     desktop.copied_elsewhere("copied elsewhere");
-    desktop.pump_until("the other app's copy read", |_| {
+    desktop.run_drawing_until("the other app's copy read", |_| {
         output.has("read: copied elsewhere")
     });
-    desktop.pump_until("its own copy", |_| output.has("written"));
+    desktop.run_drawing_until("its own copy", |_| output.has("written"));
 
-    let clipboard = desktop.clipboard.clone();
+    let clipboard = desktop.platform.clipboard.clone();
     assert_eq!(clipboard.clipboard_data().as_deref(), Some("copied text"));
     let options = clipboard.options();
     assert!(options.sensitive && !options.this_device_only);
@@ -219,20 +226,20 @@ fn a_program_reads_another_apps_copy_and_its_own_copy_is_pasted_from_waft_until_
     assert_eq!(names, ["note.txt", "picture.png"]);
 
     desktop.copied_elsewhere("another copy");
-    desktop.pump_until("its copy replaced", |_| output.has("replaced"));
+    desktop.run_drawing_until("its copy replaced", |_| output.has("replaced"));
     let window = desktop.platform.windows.made()[0].test_view().id();
     desktop.shell.view_close_requested(window);
-    desktop.pump_until("its end heard", |_| output.ended().is_some());
+    desktop.run_drawing_until("its end heard", |_| output.ended().is_some());
     assert!(output.has("flushed"));
     assert!(matches!(
         has_ended(&program),
-        Some(ProgramEnd::Returned(Ok(())))
+        Some(ExitStatus::Returned(Ok(())))
     ));
 }
 
 #[test]
 fn waos_own_bar_stays_while_a_programs_window_is_in_front_and_edits_commands_reach_the_program() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let bar = desktop.platform.menu_bar.clone();
     assert_eq!(
         titles(&bar.menus()),
@@ -241,31 +248,32 @@ fn waos_own_bar_stays_while_a_programs_window_is_in_front_and_edits_commands_rea
     );
     let output = Arc::new(Lines::default());
     let program = desktop.run(waos_test_programs::MENUS, &output);
-    desktop.pump_until("its window", |_| output.has("menu bar: none"));
+    desktop.run_drawing_until("its window", |_| output.has("menu bar: none"));
     desktop.focus_first_window();
-    desktop.pump();
+    desktop.draw();
 
     let view = desktop.platform.windows.made()[0].test_view().id();
     let request = CopyRequest::new(|_items, _options| Box::pin(std::future::ready(Ok(()))));
     desktop
         .shell
         .clipboard_event(view, ClipboardEvent::Copy(request));
-    desktop.pump_until("the user's copy", |_| output.has("copy: written"));
+    desktop.run_drawing_until("the user's copy", |_| output.has("copy: written"));
     desktop
         .shell
         .clipboard_event(view, ClipboardEvent::Paste(Vec::new()));
-    desktop.pump_until("the user's paste", |_| output.has("paste: copied by menus"));
+    desktop.run_drawing_until("the user's paste", |_| output.has("paste: copied by menus"));
     desktop
+        .platform
         .clipboard
         .set_clipboard_data(Some("copied unheard".to_owned()));
     desktop
         .shell
         .clipboard_event(view, ClipboardEvent::Paste(Vec::new()));
-    desktop.pump_until("a paste of a copy Waft told nothing of", |_| {
+    desktop.run_drawing_until("a paste of a copy Waft told nothing of", |_| {
         output.has("paste: copied unheard")
     });
     desktop.shell.edit_command(view, EditCommand::SelectAll);
-    desktop.pump_until("select all", |_| output.has("edit: EditCommand::SelectAll"));
+    desktop.run_drawing_until("select all", |_| output.has("edit: EditCommand::SelectAll"));
 
     assert_eq!(
         (titles(&bar.menus()), bar.sets()),
@@ -280,15 +288,15 @@ fn waos_own_bar_stays_while_a_programs_window_is_in_front_and_edits_commands_rea
 
 #[test]
 fn a_programs_context_menu_and_tray_icon_go_through_wafts() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let program = desktop.run(waos_test_programs::MENUS, &output);
-    desktop.pump_until("its tray icon", |_| output.has("tray icon: added"));
+    desktop.run_drawing_until("its tray icon", |_| output.has("tray icon: added"));
     desktop.focus_first_window();
-    desktop.pump();
+    desktop.draw();
 
     desktop.shell.key_data(key_down('m'));
-    desktop.pump_until("the context menu's choice", |_| {
+    desktop.run_drawing_until("the context menu's choice", |_| {
         output.has("context menu chose: Some(40)")
     });
     let shown = desktop.platform.popup_menus.shown();
@@ -299,7 +307,7 @@ fn a_programs_context_menu_and_tray_icon_go_through_wafts() {
     );
 
     let tray = desktop.platform.tray.clone();
-    desktop.pump_until("the icon's attached menu", |_| {
+    desktop.run_drawing_until("the icon's attached menu", |_| {
         tray.icons()
             .first()
             .is_some_and(|icon| !icon.attached_menu.is_empty())
@@ -310,40 +318,40 @@ fn a_programs_context_menu_and_tray_icon_go_through_wafts() {
     desktop
         .shell
         .tray_icon_event(icon.id, TrayIconEvent::Activated { position: at });
-    desktop.pump_until("the click", |_| output.has("tray: activated at 1,2"));
+    desktop.run_drawing_until("the click", |_| output.has("tray: activated at 1,2"));
     desktop
         .shell
         .tray_icon_event(icon.id, TrayIconEvent::MenuSelected(30));
-    desktop.pump_until("the attached menu's choice", |_| {
+    desktop.run_drawing_until("the attached menu's choice", |_| {
         output.has("attached menu chose: 30")
     });
     desktop.shell.tray_icon_event(
         icon.id,
         TrayIconEvent::ContextMenuRequested { position: at },
     );
-    desktop.pump_until("the menu at the icon", |_| {
+    desktop.run_drawing_until("the menu at the icon", |_| {
         output.has("menu at icon chose: Some(40)")
     });
 
     program.stop();
-    desktop.pump_until("the icon removed", |_| tray.icons().is_empty());
+    desktop.run_drawing_until("the icon removed", |_| tray.icons().is_empty());
 }
 
 #[test]
 fn a_key_the_program_leaves_is_offered_to_the_menu_bar_and_one_it_handles_is_not() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let program = desktop.run(waos_test_programs::MENUS, &output);
-    desktop.pump_until("its window", |_| output.has("menu bar: none"));
+    desktop.run_drawing_until("its window", |_| output.has("menu bar: none"));
     desktop.focus_first_window();
-    desktop.pump();
+    desktop.draw();
 
     for key in ['a', 'b'] {
         desktop.shell.key_data(key_down(key));
     }
     let bar = desktop.platform.menu_bar.clone();
     let offered = || -> Vec<u64> { bar.offered().iter().map(|key| key.logical).collect() };
-    desktop.pump_until("A handled, and B left and offered", |_| {
+    desktop.run_drawing_until("A handled, and B left and offered", |_| {
         output.has("key a: handled")
             && output.has("key b: left")
             && offered().contains(&u64::from('b'))
@@ -354,23 +362,29 @@ fn a_key_the_program_leaves_is_offered_to_the_menu_bar_and_one_it_handles_is_not
 
 #[test]
 fn a_programs_tray_icon_offers_the_menus_wafts_icon_offers() {
-    let mut desktop = Desktop::with_tray(MockTrayIcons::without_attached_menus);
+    let mut desktop = TestShell::start(Environment {
+        tray: MockTrayIcons::without_attached_menus,
+        ..Environment::desktop()
+    });
     let output = Arc::new(Lines::default());
     let program = desktop.run(waos_test_programs::MENUS, &output);
-    desktop.pump_until("its tray icon", |_| output.has("tray icon: added"));
+    desktop.run_until("its tray icon", |_| output.has("tray icon: added"));
     assert!(output.has("tray icon menus: attached no, at icon yes"));
     let tray = desktop.platform.tray.clone();
-    desktop.pump();
+    desktop.turn();
     assert_eq!(tray.icons()[0].attached_menu, [], "no attached menu set");
     program.stop();
 }
 
 #[test]
 fn a_tray_icon_wafts_tray_refuses_fails_with_why() {
-    let mut desktop = Desktop::with_tray(|tray| tray.refusing("no tray here"));
+    let mut desktop = TestShell::start(Environment {
+        tray: |tray| tray.refusing("no tray here"),
+        ..Environment::desktop()
+    });
     let output = Arc::new(Lines::default());
     let program = desktop.run(waos_test_programs::MENUS, &output);
-    desktop.pump_until("its tray icon refused", |_| {
+    desktop.run_until("its tray icon refused", |_| {
         output.has("tray icon: failed (no tray here)")
     });
     assert!(desktop.platform.tray.icons().is_empty());
@@ -379,7 +393,7 @@ fn a_tray_icon_wafts_tray_refuses_fails_with_why() {
 
 #[test]
 fn a_programs_file_dialogs_go_through_wafts_and_their_picks_are_mounted() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let picks = std::fs::canonicalize(&desktop.folder)
         .unwrap()
         .join("picks");
@@ -398,7 +412,7 @@ fn a_programs_file_dialogs_go_through_wafts_and_their_picks_are_mounted() {
         "File dialogs",
         &output,
     );
-    desktop.pump_until("its end heard", |_| output.ended().is_some());
+    desktop.run_until("its end heard", |_| output.ended().is_some());
     for line in [
         "read file written to: no",
         "changed: yes",
@@ -415,7 +429,12 @@ fn a_programs_file_dialogs_go_through_wafts_and_their_picks_are_mounted() {
         &asked[2],
         AskedDialog::SaveFile(None, options) if options.suggested_name.as_deref() == Some("saved.txt")
     ));
-    let own = desktop.waos.settings().of(&id.parse().unwrap()).unwrap();
+    let own = desktop
+        .waos
+        .settings()
+        .unwrap()
+        .of(&id.parse().unwrap())
+        .unwrap();
     let Setting::Own(kept) = own.file_system else {
         panic!("a pick is the program's own: {:?}", own.file_system);
     };

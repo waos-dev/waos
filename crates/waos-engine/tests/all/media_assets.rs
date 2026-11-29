@@ -20,9 +20,10 @@ use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, MediaTrackKind, PlayerError, PlayerErrorKind,
 };
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::media_assets::{AssetAnswers, FrameAsked};
 use crate::test_shell::video_frames::{FRAME_HEIGHT, FRAME_WIDTH};
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -30,7 +31,7 @@ use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_
 #[test]
 fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.media_assets.answer_with(answers());
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     run.output.wait_for("/data/clip.mp4: length 60s");
@@ -41,8 +42,8 @@ fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
         "/data/clip.mp4: picture {FRAME_WIDTH}x{FRAME_HEIGHT}"
     ));
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 
     let opened = shell.media_assets.opened();
@@ -70,7 +71,7 @@ fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
 #[test]
 fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shell() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.media_assets.answer_with(AssetAnswers {
         duration: Ok(None),
         picture: Err(PlayerError {
@@ -101,7 +102,7 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
     run.output.wait_for("http://localhost/a.mp4: length none");
     run.output
         .wait_for("http://localhost/a.mp4: picture failed (decode: a damaged frame)");
-    within(run.running.ended());
+    within(run.running.wait());
     let opened = shell.media_assets.opened();
     assert_eq!(opened.len(), 1, "nothing refused reaches the shell");
     assert_eq!(opened[0].url, "http://localhost/a.mp4");
@@ -117,11 +118,11 @@ fn a_shell_without_a_reading_of_media_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.media_assets = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["media assets: none"]);
 }

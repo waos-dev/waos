@@ -5,12 +5,11 @@
 //! (`logic::package_copies`); and the settings, global and each program's, with the page the
 //! library is on (`settings`), and what the user searches the installed programs for. Every layout
 //! of the library shows this one state. A click on a program's notification reaches the program
-//! through it, as a program opened from it does. A program opened from it opens where WaOS's
-//! programs open (`programs_open`): in windows it asks for, on a desktop and on Android each a task
-//! of its own, or in a tab of the deck (`state::deck`), the home's tab where the home is open,
-//! which gives it its view as it starts; a program running opens where it runs, its windows coming
-//! forward. On Android the user chooses between tasks and tabs, which holds for programs opened
-//! after, and the installed programs have shortcuts on the home screen and on WaOS's icon's menu
+//! through it, as a program opened from it does. A program opened from it is opened by WaOS, as
+//! every launcher opens one, and shows where the shell puts its views (`logic::window_manager`);
+//! a program running is told it is opened again, and its windows come forward, or its tab. On
+//! Android the user chooses between tasks and tabs (`launch_container`), which holds for programs
+//! opened after, and the installed programs have shortcuts on the home screen and on WaOS's icon's menu
 //! (`shortcuts`), and the global settings say whether WaOS may reach the phone's files
 //! (`phone_files`).
 //!
@@ -20,23 +19,23 @@
 //! manager (`waos::packages`), as Android's launcher asks its package manager: an install
 //! is done once its code is compiled, and a program removed or updated while it runs ends first,
 //! its tab closing and its windows with it, as a system ends an app it uninstalls or updates, and
-//! opened by app management (`waos::AppManagement`). What the package manager is doing to an app,
+//! opened by WaOS. What the package manager is doing to an app,
 //! whoever asked (an install in flight, its session begun at the tap, downloading or installing,
 //! or a removal), and a start optimizing it, compiling its code again, are shown on its tile and
-//! its page, read from the package manager and app management alone. What was asked last and failed is the library's problem,
+//! its page, read from the package manager and WaOS alone. What was asked last and failed is the library's problem,
 //! until the next thing asked succeeds or the user dismisses it.
 //!
 //! The invariant: the library changes what is installed only through the package manager, and
 //! reads what is installed again after every change, with each program's icon, so what it shows
 //! is what is installed; a source's listing is read against the installed programs whenever either
-//! changes; which apps run, and the opens under way, are app management's own, and what is being
+//! changes; which apps run, and the opens under way, are WaOS's own, and what is being
 //! done to which app the package manager's, each as it last changed.
 
 #[cfg(desktop)]
 mod developer_access;
+mod launch_container;
 mod package_picker;
 mod phone_files;
-mod programs_open;
 mod settings;
 mod shortcuts;
 #[cfg(test)]
@@ -46,7 +45,7 @@ pub(crate) mod test_server;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -64,12 +63,12 @@ use waft_single_instance::{LaterLaunches, Launch};
 use waos::packages::{InstallProgress, InstallSessionInfo, InstalledProgram};
 use waos::sources::{Source, Url};
 use waos::{
-    AppPlace, AppPlaces, OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor,
-    WaOS, WaOSPackages,
+    OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, Opening, RunningInstances,
+    ShutDown, WaOSHandle, WaOSPackages,
 };
 use waos_engine::OpenRequest;
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
-use waos_package::{Category, ListedProgram, ProgramId, ProgramKind};
+use waos_package::{Category, ListedProgram, ProgramId};
 
 use crate::logic::app_store::{
     AppStorePlace, CatalogApp, ListedSource, catalog, featured, updates,
@@ -88,13 +87,13 @@ use crate::logic::program_faces::program_face;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::setting_changes::Offered;
 use crate::logic::system_notifications::program_activation;
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::deck::tabs::Tabs;
 use crate::state::phone_files::PhoneFiles;
 #[cfg(desktop)]
 pub(crate) use developer_access::offer_developer_access;
 pub(crate) use package_picker::picks_packages;
 pub(crate) use phone_files::show_phone_files;
-pub(crate) use programs_open::ProgramsOpen;
 pub(crate) use settings::{
     AppDetail, DeniedBySystem, LeftSettings, LibraryPage, SettingsPage, SwitchAsked,
     follow_notification_permissions, open_settings_when_asked,
@@ -119,14 +118,13 @@ pub(crate) enum PackageOperation {
 
 pub(crate) struct Library {
     /// What is installed, what runs, the sources and what the user lets each app use.
-    waos: Arc<WaOS>,
-    /// Where each app's views go.
-    places: AppPlaces,
-    /// The deck's tabs a program opened from the library may open in, on a phone; none on a
-    /// desktop, where a program asks for its windows.
+    waos: WaOSHandle,
+    /// Where each app's views go, the shell's, which the library's settings tell what the user
+    /// chose.
+    policy: PlacementPolicy,
+    /// The deck's tabs, whose closing stops a program, on a phone; none on a desktop, where a
+    /// program closes its own windows.
     tabs: Option<Entity<Tabs>>,
-    /// Where the programs opened from the library open.
-    programs_open: ProgramsOpen,
     /// WaOS's own preferences, where it keeps them.
     preferences: Option<KeptPreferences>,
     /// Where the store reads sources and installs from them, and programs load: reqwest needs
@@ -150,7 +148,7 @@ pub(crate) struct Library {
     #[cfg(test)]
     works: usize,
     /// The opens under way, with their stage.
-    starting: watch::Receiver<BTreeMap<ProgramId, OpenStage>>,
+    opening: watch::Receiver<Opening>,
     /// What the user is asked now, and then the packages opened with WaOS waiting their turn.
     questions: Vec<Question>,
     /// Why what was asked last failed.
@@ -250,15 +248,14 @@ pub(crate) struct ProgramOpened {
 
 impl EventEmitter<WantsToBeSeen> for Library {}
 
-/// The program `id`, about to start on Android as a task of its own, wants its first window opened
-/// now, showing it as `face` says, which arrives as a program's first window the platform gives and
-/// starts the program with it reserved.
-pub(crate) struct FirstWindowWanted {
+/// WaOS answered the open of the program `id` the user asked for: it runs, or `answer`'s error
+/// says why not; for the shell, which shows it where it showed the open.
+pub(crate) struct OpenAnswered {
     pub(crate) id: ProgramId,
-    pub(crate) face: ProgramFace,
+    pub(crate) answer: Result<(), Arc<anyhow::Error>>,
 }
 
-impl EventEmitter<FirstWindowWanted> for Library {}
+impl EventEmitter<OpenAnswered> for Library {}
 
 /// The user changed WaOS's own preferences, which hold from now on.
 pub(crate) struct PreferencesChosen;
@@ -295,55 +292,78 @@ pub(crate) fn work() -> Result<Arc<Runtime>> {
     Ok(Arc::new(work))
 }
 
-/// The library over `waos`, opening apps where `programs_open` says, copying the packages handed
-/// without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
-/// keeps them, on `work`, made by [`work`].
+/// The library over `waos`, telling `policy`, the shell's, the container the user chooses,
+/// copying the packages handed without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
+/// keeps them, on `work`, made by [`work`]; none where WaOS has shut down already.
 pub(crate) fn open_library(
     app: &mut App,
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
     package_copies: PackageCopies,
-    programs_open: ProgramsOpen,
+    policy: PlacementPolicy,
     preferences: Option<PreferencesFile>,
     work: Arc<Runtime>,
-) -> Entity<Library> {
-    let preferences = preferences.map(KeptPreferences::of);
-    app.new_entity(|cx| Library::new(waos, package_copies, programs_open, preferences, work, cx))
+) -> Result<Entity<Library>, ShutDown> {
+    let config = LibraryConfig {
+        package_copies,
+        policy,
+        preferences: preferences.map(KeptPreferences::of),
+        work,
+    };
+    let packages = waos.packages()?;
+    let apps = waos.apps()?;
+    let (running, opening) = (apps.running(), apps.opening());
+    let made =
+        |cx: &mut Context<Library>| Library::new(waos, &packages, running, opening, config, cx);
+    Ok(app.new_entity(made))
+}
+
+/// How the library opens: where it copies packages, the shell's placement policy, WaOS's own preferences and
+/// where it works.
+struct LibraryConfig {
+    package_copies: PackageCopies,
+    policy: PlacementPolicy,
+    preferences: Option<KeptPreferences>,
+    work: Arc<Runtime>,
 }
 
 impl Library {
-    /// The library over `waos`, opening apps where `programs_open` says, with WaOS's own
-    /// `preferences`, and reading and installing on `work`; what each source lists is read now.
+    /// The library over `waos`, opened as `config` says, following `packages`, the apps
+    /// `running` and the opens under way (`opening`); what each source lists is read now. It
+    /// holds only the handle of WaOS, so it keeps no WaOS that has shut down.
     fn new(
-        waos: Arc<WaOS>,
-        package_copies: PackageCopies,
-        programs_open: ProgramsOpen,
-        preferences: Option<KeptPreferences>,
-        work: Arc<Runtime>,
+        waos: WaOSHandle,
+        packages: &WaOSPackages,
+        running: watch::Receiver<RunningInstances>,
+        opening: watch::Receiver<Opening>,
+        config: LibraryConfig,
         cx: &mut Context<Library>,
     ) -> Library {
-        let packages = waos.packages();
+        let LibraryConfig {
+            package_copies,
+            policy,
+            preferences,
+            work,
+        } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
         let sessions = packages.installing();
         let removing = packages.removing();
-        let starting = waos.apps().opening();
         let mut library = Library {
-            icons: icons_of(&packages, &installed),
+            icons: icons_of(packages, &installed),
             installed,
             installed_at,
             running: BTreeSet::new(),
             listings: Vec::new(),
-            places: waos.places().clone(),
-            waos: Arc::clone(&waos),
+            policy,
+            waos,
             tabs: None,
-            programs_open,
             preferences,
             work,
             sessions,
             removing,
             #[cfg(test)]
             works: 0,
-            starting,
+            opening: opening.clone(),
             questions: Vec::new(),
             problem: None,
             package_copies,
@@ -368,19 +388,19 @@ impl Library {
             developer_access: None,
         };
         library.read_sources(cx);
-        library.follow_running(cx);
-        library.follow_sessions(cx);
-        library.follow_starts(cx);
-        library.follow_installed(cx);
+        library.follow_running(running, cx);
+        library.follow_sessions(packages, cx);
+        library.follow_opens(opening, cx);
+        library.follow_installed(packages, cx);
         library.often_used = library.most_started_lately();
         library
     }
 
     /// Reads again what is installed each time another part of WaOS changes it, as the dev server
     /// installs what `waos install` sends, from now on.
-    fn follow_installed(&mut self, cx: &mut Context<Library>) {
+    fn follow_installed(&mut self, packages: &WaOSPackages, cx: &mut Context<Library>) {
         follow(
-            self.waos.packages().changes(),
+            packages.changes(),
             |library, changes, cx| library.read_installed_at(changes, cx),
             cx,
         );
@@ -395,8 +415,11 @@ impl Library {
     }
 
     /// Keeps which programs run as the runs' list changes, from now on.
-    fn follow_running(&mut self, cx: &mut Context<Library>) {
-        let mut instances = self.waos.apps().running();
+    fn follow_running(
+        &mut self,
+        mut instances: watch::Receiver<RunningInstances>,
+        cx: &mut Context<Library>,
+    ) {
         self.running = instances.borrow_and_update().keys().cloned().collect();
         follow(
             instances,
@@ -410,18 +433,17 @@ impl Library {
 
     /// Shows the installs in flight and the removals under way each time they change, from now
     /// on; they are read from the package manager as the library is shown.
-    fn follow_sessions(&mut self, cx: &mut Context<Library>) {
-        let sessions = self.waos.packages().installing();
+    fn follow_sessions(&mut self, packages: &WaOSPackages, cx: &mut Context<Library>) {
+        let sessions = packages.installing();
         follow(sessions, |_library, _sessions, cx| cx.notify(), cx);
-        let removing = self.waos.packages().removing();
+        let removing = packages.removing();
         follow(removing, |_library, _removing, cx| cx.notify(), cx);
     }
 
     /// Shows the opens under way and their stage each time they change, from now on; they are
     /// read from the app instances as the library is shown.
-    fn follow_starts(&mut self, cx: &mut Context<Library>) {
-        let starting = self.waos.apps().opening();
-        follow(starting, |_library, _starting, cx| cx.notify(), cx);
+    fn follow_opens(&mut self, opening: watch::Receiver<Opening>, cx: &mut Context<Library>) {
+        follow(opening, |_library, _opening, cx| cx.notify(), cx);
     }
 
     /// From now on a program opened from the library may open in a tab of `tabs`, as on a phone,
@@ -641,7 +663,9 @@ impl Library {
             .iter()
             .map(|app| {
                 let id = app.manifest.id();
-                let days = self.waos.activity().days_of(id);
+                let days = (self.waos.activity().ok())
+                    .map(|activity| activity.days_of(id))
+                    .unwrap_or_default();
                 (id.clone(), starts_lately(&days, now))
             })
             .collect();
@@ -692,13 +716,13 @@ impl Library {
     /// Where a start of the app `id` under way is: optimizing its code or starting it; none while
     /// no start of it is under way.
     pub(crate) fn start_stage(&self, id: &ProgramId) -> Option<OpenStage> {
-        self.starting.borrow().get(id).copied()
+        self.opening.borrow().get(id).copied()
     }
 
     /// Whether the library closes the programs it opened: where they open in tabs; not where they
     /// open in windows, which are a program's own to close.
     pub(crate) fn closes_programs(&self) -> bool {
-        self.tabs.is_some() && self.programs_open_in_tabs()
+        self.tabs.is_some() && self.policy.container() == LaunchContainer::Tab
     }
 
     /// Closes the program `id`'s tab, which stops it without asking, as a phone's switcher ends an
@@ -712,8 +736,12 @@ impl Library {
     /// Stops the program `id` where it stands, without asking it: what ends a program that does
     /// not answer a quit. Nothing where it does not run.
     pub(crate) fn force_quit(&self, id: &ProgramId) {
-        let (waos, id) = (Arc::clone(&self.waos), id.clone());
-        let stopping = async move { waos.apps().stop(&id).await };
+        let (waos, id) = (self.waos.clone(), id.clone());
+        let stopping = async move {
+            if let Ok(apps) = waos.apps() {
+                apps.stop(&id).await;
+            }
+        };
         // The run is ended whether or not the task's handle is kept.
         drop(self.work.spawn(stopping));
     }
@@ -737,19 +765,18 @@ impl Library {
         cx.notify();
     }
 
-    /// Opens the installed program `id`, as `waos launch` runs a program, from its component in
-    /// the store, where programs open: in a tab of its own, or in windows it asks for; one running
-    /// already is left as it is, where it runs. Its windows come forward, or its tab, and one that
+    /// Opens the installed program `id` for the user, as every launcher does, through WaOS: it
+    /// starts, or the one running is told it is opened again; its windows come forward, or its
+    /// tab, and it goes first among the recent programs. Where it shows is the shell's. One that
     /// cannot be opened is the library's problem, and asks to be seen.
     pub(crate) fn open(&mut self, id: &ProgramId, cx: &mut Context<Library>) {
-        self.open_bringing_forward(id, None, cx);
+        self.open_for_launch(id, None, cx);
     }
 
-    /// Opens the installed program `id` as a launch of WaOS asked, as a pin of the program does, or
-    /// brings it forward where it runs, its window taking the focus with the launch's
-    /// `activation_token` where it brought one. A program not installed, as one whose pin outlived
-    /// it, is the library's problem, and asks to be seen.
-    pub(crate) fn show_program(
+    /// [`open`](Self::open), as a launch of WaOS asked, as a pin of the program does: its window
+    /// takes the focus with the launch's `activation_token` where it brought one. A program not
+    /// installed, as one whose pin outlived it, is the library's problem, and asks to be seen.
+    pub(crate) fn open_for_launch(
         &mut self,
         id: &ProgramId,
         activation_token: Option<String>,
@@ -758,59 +785,29 @@ impl Library {
         tracing::info!(
             %id,
             activation_token = activation_token.is_some(),
-            "a launch asked for the program"
+            "the user opens the program"
         );
-        if self.waos.packages().get(id).is_none() {
-            cx.emit(WantsToBeSeen);
-        }
-        self.open_bringing_forward(id, activation_token, cx);
-    }
-
-    /// [`open`](Self::open), its windows coming forward with `activation_token`.
-    fn open_bringing_forward(
-        &mut self,
-        id: &ProgramId,
-        activation_token: Option<String>,
-        cx: &mut Context<Library>,
-    ) {
-        if self.waos.packages().get(id).is_none() {
+        if self.installed_now(id).is_none() {
             self.failed(
                 format!("{id} is not installed, or its files cannot be read"),
                 cx,
             );
+            cx.emit(WantsToBeSeen);
             return;
         }
         self.opened(id, activation_token, cx);
-        if let Some(tabs) = self.tabs.clone()
-            && self.place_to_open(id) == AppPlace::Tab
-        {
-            self.open_in_tab(tabs, id, cx);
-            return;
-        }
-        let is_an_app = self
-            .waos
-            .packages()
-            .get(id)
-            .is_none_or(|installed| installed.manifest.kind() == ProgramKind::App);
-        if self.programs_open == ProgramsOpen::AsChosen && is_an_app && !self.is_running(id) {
-            let face = self.face_of(id);
-            cx.emit(FirstWindowWanted {
-                id: id.clone(),
-                face,
-            });
-            return;
-        }
-        let configuration = OpenConfiguration {
-            place: OpenPlace::Named(AppPlace::Windows),
-            ..OpenConfiguration::new(OpenedFor::User)
-        };
-        let opening = self.open_now(id, configuration);
+        let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
+        let id = id.clone();
         self.work_then(
-            async move {
-                opening.await.map(drop)?;
-                Ok(())
+            async move { opening.await.map(drop).map_err(anyhow::Error::from) },
+            move |library, opened, cx| {
+                let answer = opened.map_err(Arc::new);
+                let said = answer
+                    .as_ref()
+                    .map_err(|error| anyhow::anyhow!("{error:#}"));
+                library.program_opened(said.copied(), cx);
+                cx.emit(OpenAnswered { id, answer });
             },
-            Library::program_opened,
             cx,
         );
     }
@@ -821,42 +818,24 @@ impl Library {
         id: &ProgramId,
         configuration: OpenConfiguration,
     ) -> impl Future<Output = Result<Opened, OpenError>> + Send + 'static {
-        let (waos, id) = (Arc::clone(&self.waos), id.clone());
-        async move { waos.apps().open(&id, configuration).await }
+        let (waos, id) = (self.waos.clone(), id.clone());
+        async move { waos.apps()?.open(&id, configuration).await }
     }
 
     /// The program `id` as its windows show it: its name and its icon.
     pub(super) fn face_of(&self, id: &ProgramId) -> ProgramFace {
-        let packages = self.waos.packages();
-        program_face(id.as_str(), |id| packages.get(id), |id| packages.icon(id))
+        let packages = self.waos.packages().ok();
+        program_face(
+            id.as_str(),
+            |id| packages.as_ref()?.get(id),
+            |id| packages.as_ref()?.icon(id),
+        )
     }
 
-    /// Opens the program `id` in a tab of `tabs`, whose screen its first request takes; where it
-    /// has a tab already, that tab comes into sight.
-    fn open_in_tab(&mut self, tabs: Entity<Tabs>, id: &ProgramId, cx: &mut Context<Library>) {
-        match tabs.update(cx, |tabs, cx| tabs.open(id, cx)) {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(why) => return self.failed(format!("{id} could not be opened: {why}"), cx),
-        }
-        let configuration = OpenConfiguration {
-            place: OpenPlace::Named(AppPlace::Tab),
-            ..OpenConfiguration::new(OpenedFor::User)
-        };
-        let opening = self.open_now(id, configuration);
-        let id = id.clone();
-        self.work_then(
-            opening,
-            move |library, opened, cx| {
-                let (started, opened) = match opened {
-                    Ok(started) => (Some(started), Ok(())),
-                    Err(error) => (None, Err(error.into())),
-                };
-                tabs.update(cx, |tabs, cx| tabs.started(&id, started, cx));
-                library.program_opened(opened, cx);
-            },
-            cx,
-        );
+    /// The program installed under `id` now, as WaOS has it; none where it is not, or WaOS has
+    /// shut down.
+    fn installed_now(&self, id: &ProgramId) -> Option<InstalledProgram> {
+        self.waos.packages().ok()?.get(id)
     }
 
     /// Opens `request`'s files with the program `id`, as `waos open` asks when it starts WaOS:
@@ -868,7 +847,7 @@ impl Library {
         cx: &mut Context<Library>,
     ) {
         self.opened(id, None, cx);
-        let (waos, id) = (Arc::clone(&self.waos), id.clone());
+        let (waos, id) = (self.waos.clone(), id.clone());
         self.work_then(
             async move { opening::open_with(&waos, &id, request).await },
             Library::program_opened,
@@ -887,7 +866,7 @@ impl Library {
         cx: &mut Context<Library>,
     ) {
         self.opened(id, None, cx);
-        let (waos, id) = (Arc::clone(&self.waos), id.clone());
+        let (waos, id) = (self.waos.clone(), id.clone());
         self.work_then(
             async move { opening::notification_activated(&waos, &id, activation).await },
             Library::program_opened,
@@ -942,8 +921,15 @@ impl Library {
             Ok(source) => source,
             Err(error) => return self.failed(format!("{error}"), cx),
         };
-        if let Err(error) = self.waos.sources().add(source.clone()) {
-            return self.failed(format!("{error}"), cx);
+        let added = (self.waos.sources())
+            .map_err(|error| error.to_string())
+            .and_then(|sources| {
+                sources
+                    .add(source.clone())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = added {
+            return self.failed(error, cx);
         }
         self.succeeded(cx);
         self.read_sources(cx);
@@ -951,7 +937,10 @@ impl Library {
 
     /// Removes `source`, and what it listed with it.
     pub(crate) fn remove_source(&mut self, source: &Source, cx: &mut Context<Library>) {
-        match self.waos.sources().remove(source) {
+        let Ok(sources) = self.waos.sources() else {
+            return;
+        };
+        match sources.remove(source) {
             Ok(()) => {
                 self.listings.retain(|listing| &listing.source != source);
                 if self.app_store_source.as_ref() == Some(source) {
@@ -965,7 +954,10 @@ impl Library {
 
     /// Reads again what every source lists: the sources the store keeps, each from its index.
     pub(crate) fn read_sources(&mut self, cx: &mut Context<Library>) {
-        let sources = self.waos.sources().list();
+        let Ok(sources) = self.waos.sources() else {
+            return;
+        };
+        let sources = sources.list();
         self.listings = sources
             .iter()
             .map(|source| SourceListing {
@@ -977,9 +969,14 @@ impl Library {
             })
             .collect();
         for source in sources {
-            let (waos, read) = (Arc::clone(&self.waos), source.clone());
+            let (waos, read) = (self.waos.clone(), source.clone());
             self.work_then(
-                async move { waos.sources().read(&read).await },
+                async move {
+                    match waos.sources() {
+                        Ok(sources) => sources.read(&read).await.map_err(|error| error.to_string()),
+                        Err(shut_down) => Err(shut_down.to_string()),
+                    }
+                },
                 move |library, index, cx| {
                     let read = match index {
                         Ok(index) => SourceListing {
@@ -990,7 +987,7 @@ impl Library {
                             source: source.clone(),
                         },
                         Err(error) => SourceListing {
-                            listing: Listing::Failed(format!("{error}")),
+                            listing: Listing::Failed(error),
                             name: None,
                             icon: None,
                             featured: Vec::new(),
@@ -1017,7 +1014,11 @@ impl Library {
         if self.operation(&program.id).is_some() {
             return;
         }
-        let installed = self.waos.packages().install_listed(source, program);
+        let packages = match self.waos.packages() {
+            Ok(packages) => packages,
+            Err(shut_down) => return self.failed(shut_down.to_string(), cx),
+        };
+        let installed = packages.install_listed(source, program);
         let installing = async move { Ok(installed.await?) };
         self.install(&program.id, installing, None, cx);
     }
@@ -1154,7 +1155,11 @@ impl Library {
         tracing::info!(file = %package.file().display(), "the user said to install");
         let id = package.manifest().id().clone();
         let copy = package.file().to_path_buf();
-        let installed = self.waos.packages().install_file(&id, &copy);
+        let packages = match self.waos.packages() {
+            Ok(packages) => packages,
+            Err(shut_down) => return self.failed(shut_down.to_string(), cx),
+        };
+        let installed = packages.install_file(&id, &copy);
         let installing = async move { Ok(installed.await?) };
         self.install(&id, installing, Some(copy), cx);
     }
@@ -1163,8 +1168,12 @@ impl Library {
     /// windows with it, as a system ends an app it uninstalls.
     fn remove(&mut self, id: &ProgramId, cx: &mut Context<Library>) {
         self.close(id, cx);
+        let packages = match self.waos.packages() {
+            Ok(packages) => packages,
+            Err(shut_down) => return self.failed(shut_down.to_string(), cx),
+        };
         self.work_then(
-            self.waos.packages().remove(id),
+            packages.remove(id),
             move |library, removed, cx| {
                 match removed {
                     Ok(()) => library.succeeded(cx),
@@ -1234,15 +1243,20 @@ impl Library {
         if self.pictures.contains_key(&url) {
             return;
         }
-        let (waos, from) = (Arc::clone(&self.waos), source.clone());
+        let (waos, from) = (self.waos.clone(), source.clone());
         self.work_then(
-            async move { waos.sources().picture(&from, &picture).await },
+            async move {
+                let sources = waos.sources().ok()?;
+                Some(sources.picture(&from, &picture).await)
+            },
             move |library, read, cx| match read {
-                Ok(bytes) => {
+                Some(Ok(bytes)) => {
                     library.pictures.insert(url, Arc::from(bytes));
                     cx.notify();
                 }
-                Err(error) => tracing::info!(%error, "a source's picture is not shown"),
+                Some(Err(error)) => tracing::info!(%error, "a source's picture is not shown"),
+                // WaOS has shut down: nothing is shown any more.
+                None => {}
             },
             cx,
         );
@@ -1250,7 +1264,9 @@ impl Library {
 
     /// The store changed what is installed: read it again, and what each listing offers.
     fn installed_changed(&mut self, cx: &mut Context<Library>) {
-        let packages = self.waos.packages();
+        let Ok(packages) = self.waos.packages() else {
+            return;
+        };
         self.installed_at = *packages.changes().borrow();
         self.installed = packages.installed();
         self.icons = icons_of(&packages, &self.installed);
@@ -1285,7 +1301,7 @@ impl Library {
     /// Whether WaOS is kept in the Dock or the taskbar; none where WaOS is no desktop's launcher,
     /// as where programs do not open in windows of their own, or keeps no preferences.
     pub(crate) fn kept_in_dock(&self) -> Option<bool> {
-        if self.programs_open != ProgramsOpen::InWindows {
+        if self.policy.system_container() != Some(LaunchContainer::Window) {
             return None;
         }
         let preferences = self.preferences.as_ref()?;
@@ -1318,16 +1334,6 @@ impl Library {
             }
             Err(error) => self.failed(format!("{error:#}"), cx),
         }
-    }
-
-    /// No first window opened for the program `id`, which is not started: the library's problem.
-    pub(crate) fn first_window_refused(
-        &mut self,
-        id: &ProgramId,
-        why: &str,
-        cx: &mut Context<Library>,
-    ) {
-        self.failed(format!("{id} could not be opened: {why}"), cx);
     }
 
     fn failed(&mut self, why: String, cx: &mut Context<Library>) {
@@ -1446,7 +1452,7 @@ fn carry_out_launch(app: &mut App, launch: Launch, library: &WeakEntity<Library>
         Ok(Command::ShowProgram { id }) => {
             if let Some(library) = library.upgrade() {
                 let token = launch.activation_token;
-                library.update(app, |library, cx| library.show_program(&id, token, cx));
+                library.update(app, |library, cx| library.open_for_launch(&id, token, cx));
             }
         }
         Ok(Command::Show(_)) => app.open_requested(ui::OpenRequest::default()),
@@ -1553,7 +1559,7 @@ pub(super) fn follow<T: Clone + Send + Sync + 'static>(
 /// The icon of each of `installed`, as `packages` keeps it; one that cannot be read is left out,
 /// as the package manager says.
 fn icons_of(
-    packages: &WaOSPackages<'_>,
+    packages: &WaOSPackages,
     installed: &[InstalledProgram],
 ) -> HashMap<ProgramId, Arc<[u8]>> {
     installed

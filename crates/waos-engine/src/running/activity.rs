@@ -255,13 +255,14 @@ mod tests {
         assert_eq!(polls.load(Ordering::SeqCst), 1, "running, it is polled");
 
         lifecycle.waos_suspended();
+        lifecycle.freeze();
         assert!(Pin::new(&mut run).poll(&mut context).is_pending());
         assert!(Pin::new(&mut run).poll(&mut context).is_pending());
         assert_eq!(polls.load(Ordering::SeqCst), 1, "frozen, it is not");
         assert_eq!(activity.idle().now_or_never(), Some(()));
         assert_eq!(wakes.0.load(Ordering::SeqCst), 0, "nothing wakes it yet");
 
-        lifecycle.waos_resumed();
+        lifecycle.unfreeze();
         assert_eq!(
             wakes.0.load(Ordering::SeqCst),
             1,

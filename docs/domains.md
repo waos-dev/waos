@@ -7,21 +7,25 @@ WaOS is built as an operating system is: a runtime that runs apps, services that
 The whole: the services and the engine, started in order. As an operating system and its system calls. ([lib.rs](/crates/waos/src/lib.rs))
 
 - **Everything outside asks `WaOS`, and nothing inside it:** the shell, the library, the dev server. Its calls are the things they do; a rule that spans services lives here.
+- **No service calls another:** each is made over its own store, and a call of `WaOS` asks them in order, handing each what is another's (the version to run, an app's name). *Why:* two services that call each other need a lock order nobody sees: an open came to start the old version during an install. ([lib.rs](/crates/waos/src/lib.rs))
 - **Called by** the shell and the dev server. **Calls** its services and the engine.
+- **One owner keeps `WaOS` and shuts it down: the app's singleton, on every system, for the life of the process,** whose quit shuts it down once every app agrees; a test's fixture keeps its own. Everyone else holds a `WaOSHandle`, on any thread, which keeps no WaOS running: after the shut-down each call answers `ShutDown`. *Why:* a part that held WaOS itself kept a whole WaOS alive. ([quitting.rs](/apps/waos/src/state/quitting.rs))
 
 ```rust
 WaOS::start(config, stores, device) -> Result<WaOS>
 WaOS::set_shell(&self, shell)                    // once
-WaOS::suspend(&self)                             // the system suspends WaOS
-WaOS::resume(&self)
-WaOS::request_exit(&self) -> AppExitResponse     // asks every app whether WaOS may quit
-WaOS::shut_down(&self)
+WaOS::handle(&self) -> WaOSHandle
+WaOS::shut_down(&self)                           // once or more: each resolves once WaOS has ended
 
-WaOS::apps(&self) -> WaOSApps
-WaOS::packages(&self) -> WaOSPackages
-WaOS::sources(&self) -> WaOSSources
-WaOS::settings(&self) -> WaOSSettings
-WaOS::activity(&self) -> WaOSActivity
+WaOSHandle::suspend(&self)                       // the system suspends WaOS
+WaOSHandle::resume(&self)
+WaOSHandle::request_exit(&self) -> AppExitResponse // asks every app whether WaOS may quit
+
+WaOSHandle::apps(&self) -> Result<WaOSApps, ShutDown>
+WaOSHandle::packages(&self) -> Result<WaOSPackages, ShutDown>
+WaOSHandle::sources(&self) -> Result<WaOSSources, ShutDown>
+WaOSHandle::settings(&self) -> Result<WaOSSettings, ShutDown>
+WaOSHandle::activity(&self) -> Result<WaOSActivity, ShutDown>
 ```
 
 Each group holds the calls of one domain. A call is a plain verb, and does not repeat its group's noun.
@@ -70,25 +74,28 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it; the shell's parts made there reach WaOS through that `AppManagement`. The shell reads where each app's views go from `WaOS::places`. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 
 Serves an app and the interface, and nothing else: it compiles, loads, runs and stops an app's code in its sandbox, passes each call of the interface to the part of the shell or the device that answers it, and freezes or stops an app when told. As a kernel and an app's runtime. ([engine.rs](/crates/waos-engine/src/engine.rs), [running](/crates/waos-engine/src/running/mod.rs))
 
 - **It decides nothing about what runs,** and knows no other app, nor what is installed. An app that embeds one WaOS app needs the engine alone.
-- **Called by** `WaOS`, or by an app that embeds it. **Calls** the shell and the device.
+- **Called by** `WaOS`, or by an app that embeds it. **Calls** the shell, the device, and the audit log `WaOS` hands it.
 
 ```rust
 Engine::new(config, device) -> Result<Engine>
 Engine::set_shell(&self, shell)                  // once
 Engine::load(&self, component, code) -> Result<Program>
 Engine::run(&self, program, environment) -> Result<AppInstance>
+Engine::run_frozen(&self, program, environment) -> Result<AppInstance> // frozen before its first instruction, as while WaOS is suspended
 Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
+Engine::clock(&self) -> EngineClock             // real time or a test's; clock.interval(period).tick() waits in it
 
 // one running app
-AppInstance::freeze(&self)
+AppInstance::freeze(&self)                       // until unfreeze or in sight; it runs while something keeps it running
 AppInstance::unfreeze(&self)
+AppInstance::lifecycle(&self) -> AppLifecycle   // its lifecycle state, how long it has held it and been out of sight
+AppInstance::work(&self) -> AppWork             // what keeps it running: its sound, a recording, a camera, a request to answer
 AppInstance::stop(&self)
 AppInstance::request_exit(&self) -> AppExitResponse
 AppInstance::wait(&self) -> ExitStatus
@@ -97,14 +104,14 @@ AppInstance::notification_activated(&self, activation)
 AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
 ```
 
-- *Today:* the engine is made with its shell (`Engine::new(config, shell, device)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
+- *Today:* the engine suspends and resumes every app, and answers an app's days.
 
 ## The shell
 
 The desktop or mobile environment WaOS is told: the window manager and the system's UI, as WindowServer, the Dock and Notification Center are, or Android's window manager and SystemUI. ([shell](/crates/waos-engine/src/shell/mod.rs))
 
 - **Each part is an interface.** The system WaOS runs on fulfils it, or a WaOS app holding that role does.
-- **With no shell, apps run as on a Linux with no desktop:** a part an app asks for is none, and a request for a view is `unsupported`.
+- **With no shell, apps run as on a Linux with no desktop:** a part an app asks for is none, and a request for a view is `unsupported`. The engine holds `Shell::default()`, such a shell, until it is handed one. ([shell](/crates/waos-engine/src/shell/mod.rs))
 - **The launcher is part of the shell, and WaOS never calls it:** the library, a click on the Dock, a shortcut. It calls `WaOS`.
 - **Where an app shows is the shell's alone:** a window, a task, a tab.
 - **Called by** the engine, and by permissions for its questions. **Calls** `WaOS`.
@@ -129,8 +136,6 @@ Shell {
     system_permissions: Option<Box<dyn ShellSystemPermissions>>,
 }
 ```
-
-- *Today:* the questions are handed apart from it. The library decides where an app shows before it opens it.
 
 ## The device
 
@@ -166,13 +171,13 @@ Device {
 
 Each thing WaOS keeps has one owner, which keeps every rule about it. None is reached from outside.
 
-- **The app instances** start, stop and freeze apps, at most one of each. They know nothing of windows. ([app_instances.rs](/crates/waos/src/app_instances.rs))
-  - *Today:* the engine decides the freeze.
-- **Packages** own what is installed, and every change to it. ([packages](/crates/waos/src/services/packages/mod.rs))
+- **The app instances** start, stop and freeze apps, at most one of each, and only its latest install: a start of an install older than a change they were told of is refused. They know nothing of windows, nor of what is installed. ([app_instances.rs](/crates/waos/src/app_instances.rs))
+- **An app out of sight long enough, with nothing keeping it running, is frozen,** by the policy the app instances are handed: on a phone ten seconds after it is hidden, and three after WaOS is suspended; on a desktop, where no system suspends WaOS, never. Where the policy gives no grace period, one started while WaOS is suspended is frozen before its first instruction. ([freeze_policy.rs](/crates/waos/src/app_instances/freeze_policy.rs), [the app's](/apps/waos/src/os/freeze_policy.rs))
+- **Packages** own what is installed, and every change to it, each numbered. ([packages](/crates/waos/src/services/packages/mod.rs))
 - **Permissions** own what the user lets each app use, and the questions being asked. ([permissions](/crates/waos/src/services/permissions/mod.rs))
 - **App storage** owns each app's own folders. ([app_storage](/crates/waos/src/services/app_storage/mod.rs))
-- **The activity record** owns what each app did. ([activity](/crates/waos/src/services/activity/mod.rs))
+- **The activity record** owns what each app did; whose days are kept (an app installed, and recorded) is `WaOS`'s rule, handed to it with each call. ([activity](/crates/waos/src/services/activity/mod.rs))
   - *Today:* the engine counts the day and hands it over.
 - **Sources** own the app listings and their downloads. ([sources](/crates/waos/src/services/sources/mod.rs))
 - **Inspection and an app's entries in the system** own nothing: they follow. ([inspection.rs](/crates/waos-capabilities/src/inspection.rs))
-- **Removing an app** takes everything that is its. ([waos_packages.rs](/crates/waos/src/waos_packages.rs))
+- **Installing an app** stops the version that runs, once the new one is in place. **Removing an app** stops it, asks each owner to forget it (its own folders, its settings, its days), and takes it out of the record last, so a removal cut short leaves it installed, to remove again; nothing starts it in between. ([waos_packages.rs](/crates/waos/src/waos_packages.rs))

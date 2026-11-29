@@ -36,8 +36,8 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
 use waos_engine::{
-    AppInstance, HardwareBuffer, OnRefresh, PlacedView, PlacedWindow, Presence, ProgramView,
-    Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
+    AppInstance, HardwareBuffer, NoPrompts, OnRefresh, PlacedView, PlacedWindow, Presence,
+    ProgramView, Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
     ShellWindowSizeLimits, ViewPlacement, ViewRequest, VsyncWaiter, WeakProgramView, WindowConfig,
 };
 
@@ -65,7 +65,7 @@ pub enum Refreshes {
 
 /// The windowing parts of the engine's shell, over a screen with no display.
 pub struct HeadlessShell {
-    views: Arc<GivenViews>,
+    views: Arc<HeadlessPlacement>,
     refresher: Arc<Refresher>,
 }
 
@@ -77,9 +77,9 @@ impl HeadlessShell {
             Refreshes::Every(interval) => interval,
         };
         HeadlessShell {
-            views: Arc::new(GivenViews {
+            views: Arc::new(HeadlessPlacement {
                 display,
-                given: Mutex::default(),
+                placed: Mutex::default(),
                 count: watch::Sender::new(0),
                 changes: Arc::default(),
             }),
@@ -92,14 +92,15 @@ impl HeadlessShell {
         self.views.display.screen()
     }
 
-    /// The engine's shell: this shell's placement, refreshes and screen, with every other part
-    /// none, for its maker to plug in.
+    /// The engine's shell: this shell's placement, refreshes and screen, nobody to ask, and every
+    /// other part none, for its maker to plug in.
     pub fn shell(&self) -> Shell {
         Shell {
             views: Box::new(Arc::clone(&self.views)),
             vsync: Box::new(Arc::clone(&self.refresher)),
             screens: watch::channel(vec![self.screen()]).1,
             compositor: None,
+            prompts: Box::new(NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,
@@ -120,7 +121,7 @@ impl HeadlessShell {
 
     /// Every view the shell gave that is still open, the first given first.
     pub fn views(&self) -> Vec<Arc<HeadlessView>> {
-        locked(&self.views.given)
+        locked(&self.views.placed)
             .iter()
             .filter_map(Weak::upgrade)
             .collect()
@@ -137,7 +138,7 @@ impl HeadlessShell {
         async move {
             // The sender lives as long as `views`, held here.
             let _ = count.wait_for(|count| *count > index).await;
-            locked(&views.given).get(index).and_then(Weak::upgrade)
+            locked(&views.placed).get(index).and_then(Weak::upgrade)
         }
     }
 
@@ -412,17 +413,17 @@ impl Display {
     }
 }
 
-/// Each request given a view at once, filling the display, focused and in sight; and every view
-/// given, reached weakly, in order.
-struct GivenViews {
+/// The headless shell's placement: each request given a view at once, filling the display,
+/// focused and in sight; and every view placed, reached weakly, in order.
+struct HeadlessPlacement {
     display: Display,
-    given: Mutex<Vec<Weak<HeadlessView>>>,
-    /// How many views were given.
+    placed: Mutex<Vec<Weak<HeadlessView>>>,
+    /// How many views were placed.
     count: watch::Sender<usize>,
     changes: Arc<Changes>,
 }
 
-impl GivenViews {
+impl HeadlessPlacement {
     fn add_view(&self, program: &AppInstance, request: ViewRequest) -> ProgramView {
         let display = self.display;
         let window = display.windows.then(|| {
@@ -482,14 +483,14 @@ impl GivenViews {
         if let Some(window) = &window {
             let _ = window.view.set(view.downgrade());
         }
-        locked(&self.given).push(Arc::downgrade(&given));
+        locked(&self.placed).push(Arc::downgrade(&given));
         self.count.send_modify(|count| *count += 1);
         self.changes.announce();
         view
     }
 }
 
-impl ViewPlacement for GivenViews {
+impl ViewPlacement for HeadlessPlacement {
     fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
         self.add_view(program, request);
         Ok(())

@@ -98,7 +98,7 @@ impl ProgramLink for WaosProgram {
         self.connection.name()
     }
 
-    fn ended(&self) -> impl Future<Output = ()> + 'static {
+    fn wait(&self) -> impl Future<Output = ()> + 'static {
         self.connection.ended()
     }
 

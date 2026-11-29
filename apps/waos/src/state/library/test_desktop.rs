@@ -1,62 +1,29 @@
-//! A desktop of the tests' own for WaOS's windows: Waft's test platform making a window for each
-//! request at once, on one screen whose Dock keeps 70 points along its bottom, with no pointer
-//! over it, Waft's test font, an opener, a
-//! tray that keeps its icons, file dialogs that answer what the test gives, and composition layers
-//! that show nothing; and the
-//! app as it starts, over a store in a folder of the test's own: the library, the programs'
-//! windows, the questions they put to their user and the programs recording, on an engine whose
-//! screens never refresh, which keeps the programs' days in the activity record, as the app's does. The test plays the host: it reports each window made, draws the frames
-//! asked for, a twentieth of a second apart, runs the app's tasks, and taps and types as a user
-//! does.
+//! A desktop of the tests' own that draws, for the tests of what the library shows: a desktop's
+//! shell (`state::test_shell`) with the library where the test's environment puts it, which
+//! draws the frames asked for, a twentieth of a second apart, and taps and types as a user does.
+//! What a test reads is what a user would see: the labels on screen, and the widgets beside them.
+//! A test of the shell's state draws nothing, on a `TestShell` alone.
 
-use crate::state::test_turns::{Turn, turn_until};
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
-use tempfile::TempDir;
-use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Placement};
 use waft::ui::{
-    Contact, Dispatcher, EmbedderClient, Frame, KeyData, KeyEventDeviceType, KeyEventType, Offset,
-    Platform, PlatformRef, PointerDeviceKind, PointerReport, Rect, ReportedChange, RequestId,
-    Screen, ScreenId, Screens, TargetPlatform, TextAffinity, TextEditingValue, TextSelection,
-    TrayIconEvent, TrayIconId, View as _, ViewError, ViewFocusDirection, ViewFocusEvent,
-    ViewFocusState, ViewId, ViewRef, WindowConfig,
+    Contact, EmbedderClient, KeyData, KeyEventDeviceType, KeyEventType, Offset, PointerDeviceKind,
+    PointerReport, Rect, ReportedChange, TextAffinity, TextEditingValue, TextSelection, ViewId,
 };
 use waft::{
-    AnyElement, App, Curves, Entity, ScrollPositionAlignmentPolicy, Scrollable, Shell, State as _,
-    Text, WidgetsBinding, downcast_widget, run_widget,
+    AnyElement, App, Curves, ScrollPositionAlignmentPolicy, Scrollable, State as _, Text,
+    WidgetsBinding, downcast_widget,
 };
-use waft_cupertino::install_cupertino_icon_font;
 use waft_rendering::RenderEditable;
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
-use waft_test::{
-    MockFileDialogs, MockOpener, MockTrayIcons, ShownTrayIcon, TestPlatform, TestWindow,
-    TestWindows,
-};
-use waft_winui::install_icon_font;
-use waos::{
-    WaOS,
-    testing::Setup,
-    testing::engine,
-    testing::packages::{write_package, write_package_showing},
-};
-use waos_package::{Category, Manifest, SigningKey};
+use waft_test::{MockFileDialogs, TestWindow};
+use waos::testing::packages::write_package_showing;
+use waos_package::{Category, Manifest};
 
-use super::{Library, ProgramsOpen, open_library, open_settings_when_asked, work};
-use crate::logic::package_copies::PackageCopies;
-use crate::logic::placement::WindowsOnRequest;
-use crate::logic::preferences::PreferencesFile;
-use crate::logic::program_faces::ProgramFaces;
-use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
-use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
-use crate::logic::test_outputs::StatedOutputs;
-use crate::state::ViewWindows;
-use crate::state::questions::{self, Questions};
-use crate::state::recordings::Recordings;
-use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
-use waos::permissions::Prompts;
+use super::Library;
+use crate::state::test_shell::{Environment, Store, TestShell};
+use crate::state::test_turns::{Turn, turn_until};
 
 /// How far apart the frames are drawn.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
@@ -68,170 +35,26 @@ const SETTLING_FRAMES: usize = 20;
 /// `scrollUntilVisible`'s default `maxScrolls`.
 const MOST_SCROLLS: usize = 50;
 
-/// The desktop's one screen.
-pub(crate) const SCREEN: ScreenId = ScreenId(1);
-
-/// The screen's frame, with a menu bar 33 points deep and a Dock keeping 70 along its bottom.
-pub(crate) const SCREEN_FRAME: Rect = Rect::from_ltwh(0.0, 0.0, 1728.0, 1117.0);
-pub(crate) const VISIBLE_FRAME: Rect = Rect::from_ltrb(0.0, 33.0, 1728.0, 1047.0);
-
 pub(crate) struct LibraryDesktop {
-    pub(crate) shell: Shell,
-    platform: Rc<LibraryPlatform>,
-    pub(crate) library: Entity<Library>,
-    /// WaOS, which the app was started over.
-    pub(crate) waos: Arc<WaOS>,
-    /// What the engine asks the user through, for a test to ask as a program does.
-    pub(crate) prompts: Arc<PromptsOnRequest>,
-    /// What the engine shows its picker of outputs through, for a test to pick as a program does.
-    pub(crate) output_picker: Arc<OutputPickerOnRequest>,
-    /// What the engine shows its picker of machines through, for a test to pick as a program does.
-    pub(crate) machine_picker: Arc<MachinePickerOnRequest>,
-    pub(crate) folder: TempDir,
-    key: SigningKey,
-    /// How many of the windows made the app has heard of.
-    reported_made: usize,
+    pub(crate) shell: TestShell,
     /// Whether the mouse was added, as a host adds it before its first event.
     mouse_added: bool,
-    /// The time of the frame drawn last.
-    elapsed: Duration,
 }
-
-/// What a desktop of the tests' own is: the system it plays, and whether WaOS keeps its own
-/// preferences there, in the test's folder.
-#[derive(Clone)]
-pub(crate) struct DesktopKind {
-    pub(crate) system: TargetPlatform,
-    pub(crate) own_preferences: bool,
-}
-
-impl Default for DesktopKind {
-    /// macOS, with no preferences of WaOS's own.
-    fn default() -> DesktopKind {
-        DesktopKind {
-            system: TargetPlatform::MacOS,
-            own_preferences: false,
-        }
-    }
-}
-
-/// What a test shows the library in: the window made of the library and the programs recording,
-/// where it makes one, and what it answers besides.
-pub(crate) type ShowLibrary<T> = dyn FnOnce(
-    &mut App,
-    &Entity<Library>,
-    &Entity<Recordings>,
-    &Entity<ViewWindows>,
-) -> (Option<LibraryWindow>, T);
 
 impl LibraryDesktop {
-    /// The desktop, macOS's, with the library and the programs recording in the window `show`
-    /// makes of them, where it makes one, with the programs' windows, and with what `show` answers
-    /// besides.
-    pub(crate) fn new<T: 'static>(
-        show: impl FnOnce(
-            &mut App,
-            &Entity<Library>,
-            &Entity<Recordings>,
-            &Entity<ViewWindows>,
-        ) -> (Option<LibraryWindow>, T)
-        + 'static,
-    ) -> (LibraryDesktop, T) {
-        LibraryDesktop::of(DesktopKind::default(), Box::new(show))
-    }
-
-    /// The desktop `kind` says, with the library shown as `show` shows it.
-    pub(crate) fn of<T: 'static>(
-        kind: DesktopKind,
-        show: Box<ShowLibrary<T>>,
-    ) -> (LibraryDesktop, T) {
-        let folder = tempfile::tempdir().unwrap();
-        let preferences = kind
-            .own_preferences
-            .then(|| PreferencesFile::at(folder.path().join("preferences.toml")));
-        let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
-        let work = work().unwrap();
-        let setup = Setup::on_files(folder.path(), work.handle().clone());
-        let (prompts, prompted) = PromptsOnRequest::new();
-        let prompts = Arc::new(prompts);
-        let (waos, (requests, app_management)) = WaOS::start(
-            setup.config,
-            setup.stores,
-            Arc::clone(&prompts) as Arc<dyn Prompts>,
-            |app_management| {
-                let faces = ProgramFaces::new(Arc::clone(app_management), None);
-                let (placement, requests) = WindowsOnRequest::new(faces);
-                Ok((
-                    engine::shell(Arc::new(placement)),
-                    (requests, Arc::clone(app_management)),
-                ))
-            },
-            waos_engine::Device {
-                audio: Some(Box::new(StatedOutputs)),
-                fonts: Some(waos_local::LocalCapabilities::new().fonts()),
-                ..waos_engine::Device::default()
-            },
-        )
-        .expect("WaOS starts");
-        let waos = Arc::new(waos);
-        let asking = crate::logic::asking_now::AskingNow::new();
-        let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
-        let machine_picker = Arc::new(prompts.machine_picker(asking, None));
-        let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
-        let platform = Rc::new(LibraryPlatform::new(kind.system));
-        let started = Rc::new(RefCell::new(None));
-        let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
-        let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(Arc::clone(&served));
-            let view_windows = ViewWindows::listen(app, requests);
-            let prompt_windows = questions::prompt_windows(
-                app,
-                view_windows.clone(),
-                ProgramFaces::new(app_management, None),
-            );
-            Questions::listen(
-                app,
-                prompted.questions,
-                prompt_windows.clone(),
-                Arc::clone(&served),
-            );
-            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&served));
-            let library = open_library(
-                app,
-                served,
-                copies,
-                ProgramsOpen::InWindows,
-                preferences,
-                work,
-            );
-            open_settings_when_asked(app, &library, prompted.settings);
-            let (library_window, shown) = show(app, &library, &recordings, &view_windows);
-            let program_windows = program_windows(&view_windows, &prompt_windows);
-            run_widget(
-                app,
-                every_window(library_window, program_windows, prompt_windows, None),
-            );
-            install_icon_font(app);
-            install_cupertino_icon_font(app);
-            *kept.borrow_mut() = Some((library, shown));
-        });
-        let (library, shown) = started.borrow_mut().take().expect("the app started");
+    /// The desktop `environment` says, keeping what WaOS installs on files, as the app does, so
+    /// an app installed from a package runs; its first frames drawn.
+    pub(crate) fn start(environment: Environment) -> LibraryDesktop {
+        let environment = Environment {
+            store: Store::OnFiles,
+            ..environment
+        };
         let mut desktop = LibraryDesktop {
-            shell,
-            platform,
-            library,
-            waos,
-            prompts,
-            output_picker,
-            machine_picker,
-            folder,
-            key: SigningKey::generate(),
-            reported_made: 0,
+            shell: TestShell::start(environment),
             mouse_added: false,
-            elapsed: Duration::ZERO,
         };
         desktop.settle();
-        (desktop, shown)
+        desktop
     }
 
     /// A package of `id` at `version`, named `name`, made of `component`, signed with the test's
@@ -243,9 +66,7 @@ impl LibraryDesktop {
         version: &str,
         component: &[u8],
     ) -> std::path::PathBuf {
-        let packages = self.folder.path().join("packages");
-        std::fs::create_dir_all(&packages).unwrap();
-        write_package(&packages, id, name, version, component, &self.key)
+        self.shell.package(id, name, version, component)
     }
 
     /// A package of `id` named `name` at 1.0.0, filed under `category`, whose icon is the PNG
@@ -257,7 +78,7 @@ impl LibraryDesktop {
         category: Option<Category>,
         icon: &[u8],
     ) -> std::path::PathBuf {
-        let packages = self.folder.path().join("packages");
+        let packages = self.shell.folder.path().join("packages");
         std::fs::create_dir_all(&packages).unwrap();
         let manifest = Manifest::new(id.parse().unwrap(), name, "1.0.0".parse().unwrap())
             .unwrap()
@@ -267,19 +88,18 @@ impl LibraryDesktop {
             &manifest,
             waos::testing::installs::EMPTY_COMPONENT,
             icon,
-            &self.key,
+            &self.shell.key,
         )
     }
 
     /// `act` on the library, then the frames it asks for.
     pub(crate) fn update(&mut self, act: impl FnOnce(&mut Library, &mut waft::Context<Library>)) {
-        self.library.update(&mut self.shell.app(), act);
-        self.shell.cell().checkpoint();
+        self.shell.update_library(act);
         self.settle();
     }
 
     pub(crate) fn read<R>(&self, read: impl FnOnce(&Library) -> R) -> R {
-        read(self.library.read(&self.shell.app()))
+        read(self.shell.library.read(&self.shell.shell.app()))
     }
 
     /// Installs the test program at `component` as `id`, named `name`, at 1.0.0, from a package,
@@ -287,7 +107,7 @@ impl LibraryDesktop {
     pub(crate) fn install_compiled(&mut self, id: &str, name: &str, component: &str) {
         let bytes = std::fs::read(component).unwrap();
         let package = self.package(id, name, "1.0.0", &bytes);
-        waos::testing::installs::install_package(&self.waos, &package);
+        waos::testing::installs::install_package(&self.shell.waos, &package);
         let installed: waos_package::ProgramId = id.parse().unwrap();
         self.settle_until("the library shows the program", |desktop| {
             desktop.read(|library| library.installed_program(&installed).is_some())
@@ -304,45 +124,17 @@ impl LibraryDesktop {
 
     /// The windows made so far, in the order they were asked for.
     pub(crate) fn windows(&self) -> Vec<Rc<TestWindow>> {
-        self.platform.windows.made()
-    }
-
-    /// The icons in the system's tray now, in the order added.
-    pub(crate) fn tray_icons(&self) -> Vec<ShownTrayIcon> {
-        self.platform.tray.icons()
-    }
-
-    /// The tray icon `icon` was clicked, as the host reports it.
-    pub(crate) fn click_tray_icon(&mut self, icon: TrayIconId) {
-        let at = Offset::new(1000.0, 10.0);
-        self.shell
-            .tray_icon_event(icon, TrayIconEvent::Activated { position: at });
-        self.settle();
+        self.shell.windows()
     }
 
     /// The system's file dialogs, which cancel each dialog until the test gives an answer.
     pub(crate) fn file_dialogs(&self) -> MockFileDialogs {
-        self.platform.file_dialogs.clone()
+        self.shell.platform.file_dialogs.clone()
     }
 
     /// The window of `view` gained or lost the focus, as the host reports it.
     pub(crate) fn focus(&mut self, view: ViewId, focused: bool) {
-        let state = if focused {
-            ViewFocusState::Focused
-        } else {
-            ViewFocusState::Unfocused
-        };
-        self.shell.view_focus_changed(ViewFocusEvent {
-            view_id: view,
-            state,
-            direction: ViewFocusDirection::Undefined,
-        });
-        self.settle();
-    }
-
-    /// The user asked to close the window of `view`, as with the system's close command.
-    pub(crate) fn request_close(&mut self, view: ViewId) {
-        self.shell.view_close_requested(view);
+        self.shell.focus(view, focused);
         self.settle();
     }
 
@@ -354,8 +146,8 @@ impl LibraryDesktop {
     /// The key `physical`, meaning `logical`, pressed and released.
     pub(crate) fn press(&mut self, physical: PhysicalKeyboardKey, logical: LogicalKeyboardKey) {
         for event_type in [KeyEventType::Down, KeyEventType::Up] {
-            self.shell.key_data(KeyData {
-                time_stamp: self.elapsed,
+            self.shell.shell.key_data(KeyData {
+                time_stamp: self.shell.elapsed,
                 event_type,
                 device_type: KeyEventDeviceType::Keyboard,
                 physical: physical.usb_hid_usage,
@@ -383,7 +175,7 @@ impl LibraryDesktop {
                 text.chars().count() as i32,
                 TextAffinity::Downstream,
             ));
-        self.shell.text_input_editing_value(view, typed);
+        self.shell.shell.text_input_editing_value(view, typed);
     }
 
     /// Taps the label `text` shows in the window of `view`, with the mouse.
@@ -411,9 +203,9 @@ impl LibraryDesktop {
     pub(crate) fn swipe(&mut self, view: ViewId, from: Offset, to: Offset) {
         const MOVES: usize = 10;
         let touch = |desktop: &mut LibraryDesktop, at: Offset, change| {
-            desktop.shell.pointer_reports(vec![PointerReport {
+            desktop.shell.shell.pointer_reports(vec![PointerReport {
                 view_id: view,
-                time_stamp: desktop.elapsed,
+                time_stamp: desktop.shell.elapsed,
                 device: 2,
                 kind: PointerDeviceKind::Touch,
                 position: [at.dx(), at.dy()],
@@ -454,9 +246,9 @@ impl LibraryDesktop {
     pub(crate) fn long_press(&mut self, view: ViewId, text: &str) {
         let at = self.label_at(text);
         let touch = |desktop: &mut LibraryDesktop, change| {
-            desktop.shell.pointer_reports(vec![PointerReport {
+            desktop.shell.shell.pointer_reports(vec![PointerReport {
                 view_id: view,
-                time_stamp: desktop.elapsed,
+                time_stamp: desktop.shell.elapsed,
                 device: 2,
                 kind: PointerDeviceKind::Touch,
                 position: [at.dx(), at.dy()],
@@ -496,9 +288,9 @@ impl LibraryDesktop {
             changes.insert(0, ReportedChange::Add);
         }
         for change in changes {
-            self.shell.pointer_reports(vec![PointerReport {
+            self.shell.shell.pointer_reports(vec![PointerReport {
                 view_id: view,
-                time_stamp: self.elapsed,
+                time_stamp: self.shell.elapsed,
                 device: 1,
                 kind: PointerDeviceKind::Mouse,
                 position: [at.dx(), at.dy()],
@@ -511,9 +303,9 @@ impl LibraryDesktop {
 
     /// Moves the mouse to `at`, in the window of `view`, with no button down.
     pub(crate) fn hover_at(&mut self, view: ViewId, at: Offset) {
-        self.shell.pointer_reports(vec![PointerReport {
+        self.shell.shell.pointer_reports(vec![PointerReport {
             view_id: view,
-            time_stamp: self.elapsed,
+            time_stamp: self.shell.elapsed,
             device: 1,
             kind: PointerDeviceKind::Mouse,
             position: [at.dx(), at.dy()],
@@ -537,9 +329,9 @@ impl LibraryDesktop {
             changes.insert(0, ReportedChange::Add);
         }
         for change in changes {
-            self.shell.pointer_reports(vec![PointerReport {
+            self.shell.shell.pointer_reports(vec![PointerReport {
                 view_id: view,
-                time_stamp: self.elapsed,
+                time_stamp: self.shell.elapsed,
                 device: 1,
                 kind: PointerDeviceKind::Mouse,
                 position: [at.dx(), at.dy()],
@@ -581,7 +373,7 @@ impl LibraryDesktop {
             ScrollPositionAlignmentPolicy::KeepVisibleAtStart
         };
         let brought = Scrollable::ensure_visible(
-            &mut self.shell.app(),
+            &mut self.shell.shell.app(),
             label,
             0.0,
             Duration::ZERO,
@@ -597,7 +389,7 @@ impl LibraryDesktop {
         let Some(label) = self.label_element(text) else {
             return false;
         };
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         let Some(scrollable) = Scrollable::maybe_of(&mut app, label, None) else {
             return true;
         };
@@ -611,7 +403,7 @@ impl LibraryDesktop {
 
     /// Whether a widget of type `W` is on screen.
     pub(crate) fn has<W: 'static>(&self) -> bool {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app)
             .into_iter()
             .any(|element| downcast_widget::<W>(element.widget(&app).as_ref()).is_some())
@@ -619,7 +411,7 @@ impl LibraryDesktop {
 
     /// How many widgets of type `W` that `which` picks are on screen.
     pub(crate) fn count<W: 'static>(&self, which: impl Fn(&W) -> bool) -> usize {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app)
             .into_iter()
             .filter(|element| {
@@ -635,7 +427,7 @@ impl LibraryDesktop {
 
     /// Where the first widget of type `W` that `which` picks is, in its view.
     pub(crate) fn bounds_of<W: 'static>(&self, which: &impl Fn(&W) -> bool) -> Option<Rect> {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         let element = onstage_elements(&mut app).into_iter().find(|element| {
             downcast_widget::<W>(element.widget(&app).as_ref()).is_some_and(which)
         })?;
@@ -671,7 +463,7 @@ impl LibraryDesktop {
 
     /// Where the middle of each label showing `text` is, in its view.
     pub(crate) fn every(&self, text: &str) -> Vec<Offset> {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app)
             .into_iter()
             .filter(|element| label_of(&app, *element).as_deref() == Some(text))
@@ -688,7 +480,7 @@ impl LibraryDesktop {
     /// it is.
     fn beside<W: Clone + 'static>(&self, text: &str) -> Option<(W, Rect)> {
         let middle = self.find(text)?.dy();
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app).into_iter().find_map(|element| {
             let widget = downcast_widget::<W>(element.widget(&app).as_ref())?.clone();
             let bounds = bounds(&app, element)?;
@@ -699,7 +491,7 @@ impl LibraryDesktop {
     /// Whether the text field on screen draws its caret now: what its renderer is told, which
     /// follows the caret's blink.
     pub(crate) fn draws_a_caret(&self) -> bool {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app).into_iter().any(|element| {
             element
                 .render_object(&app)
@@ -715,7 +507,7 @@ impl LibraryDesktop {
 
     /// Every label shown, for a failure to say what there is.
     pub(crate) fn labels(&self) -> Vec<String> {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app)
             .into_iter()
             .filter_map(|element| label_of(&app, element))
@@ -724,7 +516,7 @@ impl LibraryDesktop {
 
     /// The label showing `text`, built, on screen or in what a list builds around it.
     fn label_element(&self, text: &str) -> Option<AnyElement> {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         onstage_elements(&mut app)
             .into_iter()
             .find(|element| label_of(&app, *element).as_deref() == Some(text))
@@ -733,7 +525,7 @@ impl LibraryDesktop {
     /// Where the middle of the label showing `text` is, in its view.
     pub(crate) fn find(&self, text: &str) -> Option<Offset> {
         let element = self.label_element(text)?;
-        let app = self.shell.app();
+        let app = self.shell.shell.app();
         let label = element.render_object(&app)?.as_box()?;
         let size = label.size(&app);
         Some(label.local_to_global(
@@ -750,17 +542,18 @@ impl LibraryDesktop {
         }
     }
 
-    /// Turns of the host's loop until `done`, failing after `WITHIN`, and then until settled:
-    /// a turn follows at once while the app has a frame, a window or a timer to turn for, and
+    /// Plays the host, drawing, until `done`, failing after `WITHIN`, and then until settled: a
+    /// turn follows at once while the app has a frame, a window or a timer to turn for, and
     /// otherwise once a task wakes the app.
+    #[track_caller]
     pub(crate) fn settle_until(&mut self, what: &str, done: impl Fn(&LibraryDesktop) -> bool) {
-        let platform = Rc::clone(&self.platform);
+        let platform = Rc::clone(&self.shell.platform);
         turn_until(&platform.inner, what, || {
             self.pump();
             if done(self) {
                 Turn::Done
-            } else if self.has_turns_to_take() {
-                Turn::FrameAsked
+            } else if self.shell.has_turns_to_draw() {
+                Turn::Ready
             } else {
                 Turn::Idle
             }
@@ -768,39 +561,12 @@ impl LibraryDesktop {
         self.settle();
     }
 
-    /// Whether the host's loop has something to turn for without a wake: a frame asked for, a
-    /// window made that the app has not heard of, or a timer waiting on the desktop's clock.
-    fn has_turns_to_take(&self) -> bool {
-        !self.platform.inner.frame_requests().is_empty()
-            || self.platform.windows.made().len() > self.reported_made
-            || self
-                .platform
-                .inner
-                .wakes()
-                .last()
-                .is_some_and(Option::is_some)
-    }
-
-    /// One turn of the host's loop: the windows made are reported, the frames asked for drawn,
-    /// and the app's tasks run.
+    /// One turn of the host's loop: the app's tasks run, and the frames asked for are drawn a
+    /// frame's time later.
     fn pump(&mut self) {
-        let made = self.platform.windows.made();
-        for window in &made[self.reported_made..] {
-            self.shell.view_added(window.test_view().id());
-        }
-        self.reported_made = made.len();
-        self.elapsed += FRAME_INTERVAL;
-        let views = self.platform.inner.take_frame_requests();
-        if !views.is_empty() {
-            self.shell.frame(
-                &views,
-                Frame {
-                    elapsed: self.elapsed,
-                    vsync: None,
-                },
-            );
-        }
-        self.shell.wake(self.elapsed);
+        self.shell.turn();
+        self.shell.elapsed += FRAME_INTERVAL;
+        self.shell.draw();
     }
 }
 
@@ -833,161 +599,4 @@ pub(crate) fn label_of(app: &App, element: AnyElement) -> Option<String> {
     downcast_widget::<Text>(element.widget(app).as_ref())?
         .data
         .clone()
-}
-
-/// Waft's test platform, with windows made on request on its one screen, the screen's Dock and
-/// no pointer, Waft's test font, an opener and file dialogs.
-struct LibraryPlatform {
-    inner: TestPlatform,
-    windows: Rc<TestWindows>,
-    tray: MockTrayIcons,
-    file_dialogs: MockFileDialogs,
-}
-
-impl LibraryPlatform {
-    fn new(system: TargetPlatform) -> LibraryPlatform {
-        let windows = Rc::new(TestWindows::new().on_screen(SCREEN));
-        let tray = MockTrayIcons::new();
-        let file_dialogs = MockFileDialogs::new();
-        LibraryPlatform {
-            inner: TestPlatform::new()
-                .on(system)
-                .with_windows(Rc::clone(&windows))
-                .with_gpu()
-                .with_opener(Rc::new(MockOpener::new()))
-                .with_tray_icons(Rc::new(tray.clone()))
-                .with_file_dialogs(Rc::new(file_dialogs.clone())),
-            windows,
-            tray,
-            file_dialogs,
-        }
-    }
-}
-
-impl Platform for LibraryPlatform {
-    fn target_platform(&self) -> TargetPlatform {
-        self.inner.target_platform()
-    }
-
-    fn request_frame(&self, view: ViewId) {
-        self.inner.request_frame(view);
-    }
-
-    fn now(&self) -> waft::ui::Instant {
-        self.inner.now()
-    }
-
-    fn dispatcher(&self) -> Arc<dyn Dispatcher> {
-        self.inner.dispatcher()
-    }
-
-    fn views(&self) -> Vec<ViewRef> {
-        self.inner.views()
-    }
-
-    fn view(&self, id: ViewId) -> Option<ViewRef> {
-        self.inner.view(id)
-    }
-
-    fn request_view(
-        &self,
-        config: WindowConfig,
-        initial_data: Option<String>,
-    ) -> Result<RequestId, ViewError> {
-        self.inner.request_view(config, initial_data)
-    }
-
-    fn compositor(&self) -> Option<Arc<dyn Compositor>> {
-        Some(Arc::new(NoComposition))
-    }
-
-    fn font_source(&self) -> Option<Box<dyn waft::ui::FontSource>> {
-        self.inner.font_source()
-    }
-
-    fn open_image_codec(&self, bytes: Arc<[u8]>) -> waft::ui::ImageCodecFuture {
-        self.inner.open_image_codec(bytes)
-    }
-
-    fn import_pixels(&self, pixels: waft::ui::valo::PixelBuffer) -> Option<waft::ui::Image> {
-        self.inner.import_pixels(pixels)
-    }
-
-    fn picture_to_image_sync(
-        &self,
-        picture: &waft::ui::Picture,
-        width: u32,
-        height: u32,
-    ) -> Option<waft::ui::Image> {
-        self.inner.picture_to_image_sync(picture, width, height)
-    }
-
-    fn read_image_pixels(
-        &self,
-        image: &waft::ui::Image,
-    ) -> waft::ui::image_codecs::ImageFuture<waft::ui::valo::PixelBuffer> {
-        self.inner.read_image_pixels(image)
-    }
-
-    fn tray_icons(&self) -> Option<&dyn waft::ui::TrayIcons> {
-        self.inner.tray_icons()
-    }
-
-    fn opener(&self) -> Option<&dyn waft::ui::Opener> {
-        self.inner.opener()
-    }
-
-    fn file_dialogs(&self) -> Option<&dyn waft::ui::FileDialogs> {
-        self.inner.file_dialogs()
-    }
-
-    fn screens(&self) -> Option<&dyn Screens> {
-        Some(self)
-    }
-}
-
-impl Screens for LibraryPlatform {
-    fn screens(&self) -> Vec<Screen> {
-        vec![Screen {
-            id: SCREEN,
-            name: "Test Display".to_owned(),
-            frame: SCREEN_FRAME,
-            visible_frame: VISIBLE_FRAME,
-            scale: 1.0,
-            refresh_rate: Some(60.0),
-        }]
-    }
-
-    fn pointer_location(&self) -> Option<Offset> {
-        None
-    }
-}
-
-/// Composition layers that show nothing: each hardware buffer is let go of as it is presented.
-struct NoComposition;
-
-impl Compositor for NoComposition {
-    fn make_layer(&self, _opaque: bool) -> Arc<dyn CompositionLayer> {
-        Arc::new(NoComposition)
-    }
-
-    fn accepted_buffers(&self) -> waft::ui::AcceptedBuffers {
-        waft::ui::AcceptedBuffers::default()
-    }
-}
-
-impl CompositionLayer for NoComposition {
-    fn present(
-        &self,
-        buffer: Arc<dyn HardwareBuffer>,
-        _children: Vec<(Arc<dyn CompositionLayer>, Placement)>,
-        released: Box<dyn FnOnce() + Send + Sync>,
-    ) {
-        drop(buffer);
-        released();
-    }
-
-    fn current_picture(&self) -> Option<LayerPicture> {
-        None
-    }
 }

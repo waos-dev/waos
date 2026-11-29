@@ -18,9 +18,10 @@ use std::sync::Arc;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::HardwareBufferFormat;
 use waos_engine::bindings::wasdk::platform::views::{Mutator, Placement};
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
-use waos_engine::{Engine, ProgramEnvironment, ShellCompositor};
+use waos_engine::{ProgramEnvironment, ShellCompositor};
 
 use crate::test_shell::composition::{self, PresentedLayer};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::video_frames::{HeldFrame, frame_sized};
 use crate::test_shell::{
     RecordedOutput, TestShell, config, pixel_of, poll_until, printing_to, within,
@@ -33,7 +34,7 @@ const BADGE: usize = 1;
 #[test]
 fn a_present_hands_the_shell_the_layers_the_view_holds_in_order_with_their_placements() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -67,7 +68,7 @@ fn a_present_hands_the_shell_the_layers_the_view_holds_in_order_with_their_place
         "the engine holds each layer while the program does"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
     // One for the compositor's list, one for `made`.
     poll_until("the engine holds no layer of the ended program", || {
         made.iter().all(|layer| Arc::strong_count(layer) <= 2)
@@ -95,7 +96,7 @@ fn a_program_hears_the_formats_the_shells_compositor_takes_that_the_engine_makes
         ["bgra8"],
         "the test shell's compositor takes BGRA, which Apple's systems make"
     );
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -108,7 +109,7 @@ fn a_program_hears_the_formats_the_shells_compositor_takes_that_the_engine_makes
         .expect("the program runs");
     output.wait_for(&format!("layers made, shown in {}", taken.join(", ")));
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// A video's frame, as its bytes lie: orange.
@@ -118,7 +119,7 @@ const CLEAR: [u8; 4] = [0, 0, 0, 0];
 #[test]
 fn a_screenshot_shows_a_frame_on_a_layer_whole_where_the_last_picture_places_the_layer() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -177,7 +178,7 @@ fn a_screenshot_shows_a_frame_on_a_layer_whole_where_the_last_picture_places_the
         "beside it, at its turned shape"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -185,7 +186,7 @@ fn under_a_shell_without_a_compositor_a_program_gets_none_and_presents_no_layers
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.compositor = None;
-    let engine = Engine::new(config(), parts, shell.device()).unwrap();
+    let engine = engine_with_shell(config(), parts, shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -203,7 +204,7 @@ fn under_a_shell_without_a_compositor_a_program_gets_none_and_presents_no_layers
     assert!(shell.compositor.layers_made().is_empty());
     assert!(shown.layers().is_empty());
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// `layers` as text: the generated records have no `PartialEq` (the bindings' docs), so they

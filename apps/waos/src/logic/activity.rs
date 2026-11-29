@@ -7,7 +7,7 @@ use waos_engine::AuditDay;
 use waos_package::ProgramId;
 
 /// What the program `id` did over the days `record` keeps of it.
-pub(crate) fn activity_of(record: &WaOSActivity<'_>, id: &ProgramId) -> Activity {
+pub(crate) fn activity_of(record: &WaOSActivity, id: &ProgramId) -> Activity {
     let mut activity = Activity::default();
     for day in record.days_of(id) {
         add_day(&mut activity, &day);

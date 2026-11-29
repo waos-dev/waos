@@ -11,21 +11,20 @@
 //! against what is installed, each installed program's shortcut on Android's home screen and WaOS's
 //! icon's menu, made to match what is installed (`program_shortcuts`), and a settings
 //! page and what the user changes on it (`setting_changes`); when the desktop's launcher shows and
-//! goes (`launcher_rules`), and where it shows (`launcher_placement`); where the programs' prompts go (`prompts`), their questions
+//! goes (`launcher_rules`), and where it shows (`launcher_placement`); what the programs ask their users, and the replies (`prompts`), their questions
 //! and the picker of their sound's output among them, with a program's name as its user knows it
 //! (`program_name`), and whether WaOS may reach the phone's files, which a pick of This computer
-//! asks for on Android (`phone_files`), and where the engine's indicator of who records goes (`recording_indicator`);
+//! asks for on Android (`phone_files`);
 //! their clipboard calls (`clipboard_calls`), with what goes between their clipboard and Waft's
-//! (`clipboard`); their menu calls (`menu_calls`), and WaOS's own menu bar (`menu_bar`); their
-//! notifications (`notification_calls`), as the system shows them
-//! (`system_notifications`); their players' state and
+//! (`clipboard`); WaOS's own menu bar (`menu_bar`); their
+//! notifications as the system shows them (`system_notifications`); their players' state and
 //! metadata (`player_states`) and its cues (`cues`) as the program reads them, and their frame
 //! readers, Waft's once a player is given one (`frame_readers`); an image's values as the program
 //! reads them (`image_values`), a
 //! camera's values as the program reads them (`camera_values`); the machine's facts as Waft reports
 //! them, in the engine's terms; where a program's view request goes, and the screens' refreshes
 //! over Waft's vsync waiter, from whichever thread the engine calls them on, the refusal of every
-//! request of a program in a tab of the deck (`program_places`), the box a tab's page takes
+//! request of a program in a tab of the deck (`window_manager`), the box a tab's page takes
 //! (`tab_page`), the deck's tabs as a list, with the rules of what a tab is (`tab_list`), and where the deck draws
 //! each tab, on its strip of pages, in its overview's grid and between them (`deck_geometry`); whether
 //! a quit may go ahead; and, on macOS, the device numbers of the pointer reports a prompt's dialog in a program's
@@ -77,7 +76,6 @@ pub(crate) mod dev_settings;
 pub(crate) mod developer_access;
 #[cfg(desktop)]
 pub(crate) mod driven;
-pub(crate) mod file_dialog_calls;
 pub(crate) mod folders;
 #[cfg(target_os = "macos")]
 pub(crate) mod forwarded_pointers;
@@ -94,11 +92,9 @@ pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
 pub(crate) mod menu_bar;
-pub(crate) mod menu_calls;
 #[cfg(desktop)]
 pub(crate) mod network_addresses;
 pub(crate) mod noted_file_dialogs;
-pub(crate) mod notification_calls;
 #[cfg_attr(
     not(target_os = "macos"),
     allow(
@@ -132,16 +128,15 @@ pub(crate) mod program_entries;
 pub(crate) mod program_faces;
 pub(crate) mod program_identities;
 pub(crate) mod program_name;
-pub(crate) mod program_places;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
-pub(crate) mod recording_indicator;
 pub(crate) mod setting_changes;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod simulated_cameras;
 pub(crate) mod system_notifications;
 pub(crate) mod tab_list;
 pub(crate) mod tab_page;
+pub(crate) mod tab_stages;
 #[cfg(test)]
 pub(crate) mod test_outputs;
 #[cfg(any(target_os = "macos", target_os = "android"))]
@@ -152,3 +147,4 @@ pub(crate) mod video_decoder_calls;
 pub(crate) mod video_decoder_thread;
 pub(crate) mod video_values;
 pub(crate) mod vsync_waiter;
+pub(crate) mod window_manager;

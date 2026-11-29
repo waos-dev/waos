@@ -20,46 +20,51 @@ use std::collections::HashMap;
 use std::future::{Future, ready};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::SystemTime;
 
+use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use futures::{FutureExt, StreamExt};
+use futures::future::{LocalBoxFuture, Shared};
+use waft::App;
 use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
-use waft::{App, AsyncApp};
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
-use waos_engine::{AppInstance, Notification, ShellNotifications};
-
-use crate::logic::notification_calls::{
-    NotificationCall, NotificationRequest, NotificationsOnRequest, Offered,
+use waos_engine::{
+    AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
 };
+
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
 use crate::logic::program_identities::installed_app_id;
 use crate::logic::program_name::program_name;
 use crate::logic::system_notifications::{Titled, system_id, system_notification};
+use waos_program_window::serve_on_main_thread;
 
 /// Waft's notifications, served to the engine as its shell's.
 pub(crate) struct Notifications {
-    calls: NotificationsOnRequest,
-    arriving: UnboundedReceiver<NotificationCall>,
+    shell: WaftNotifications,
+    calls: ThreadBoundCalls<OpenNotifications>,
 }
 
 impl Notifications {
     /// Waft's notifications on `platform`, to serve to the engine; none where it has none.
+    /// Whether the system takes replies and schedules is read now: a system's notifications offer
+    /// the same for as long as WaOS runs.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Notifications> {
         let notifications = platform.notifications()?;
-        let offered = Offered {
+        let (open, calls) = ThreadBound::new();
+        let shell = WaftNotifications {
+            open,
             replies: notifications.replies().is_some(),
             scheduling: notifications.scheduling().is_some(),
         };
-        let (calls, arriving) = NotificationsOnRequest::new(offered);
-        Some(Notifications { calls, arriving })
+        Some(Notifications { shell, calls })
     }
 
-    /// The notifications as the engine's shell has them: each call goes to the main thread, where
-    /// [`serve`](Self::serve) carries it out.
+    /// The notifications as the engine's shell has them: each call is posted to the main thread,
+    /// where [`serve`](Self::serve) carries it out.
     pub(crate) fn shell(&self) -> Box<dyn ShellNotifications> {
-        Box::new(self.calls.clone())
+        Box::new(self.shell.clone())
     }
 
     /// From now on, each call of a program's is carried out through Waft's notifications, the
@@ -68,33 +73,87 @@ impl Notifications {
     pub(crate) fn serve(
         self,
         app: &mut App,
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
     ) -> UnboundedReceiver<NotificationActivation> {
         let (clicks, arriving_clicks) = mpsc::unbounded();
-        let mut serving = Serving {
+        let open = OpenNotifications {
             platform: app.platform(),
             waos,
-            permission_asked: false,
+            permission: None,
             as_programs: HashMap::new(),
             clicks,
         };
-        let mut arriving = self.arriving;
-        app.spawn(async move |cx| {
-            while let Some(call) = arriving.next().await {
-                serving.carry_out(call, cx).await;
-            }
-        });
+        serve_on_main_thread(app, self.calls, open);
         arriving_clicks
     }
 }
 
-/// What carries out the programs' calls, in the order they come.
-struct Serving {
+/// Waft's notifications, as the engine reaches them from a program's thread: each post, schedule
+/// and removal is posted to the main thread, with the program it is of, and a post answered once
+/// the system has it; at once, failed, where WaOS is quitting.
+#[derive(Clone)]
+struct WaftNotifications {
+    open: ThreadBound<OpenNotifications>,
+    replies: bool,
+    scheduling: bool,
+}
+
+impl WaftNotifications {
+    /// Shows `program`'s `notification` now, or at `at`, and answers whether the system has it.
+    fn show(
+        &self,
+        program: &AppInstance,
+        notification: &Notification,
+        at: Option<SystemTime>,
+    ) -> NotificationFuture {
+        let (program, notification) = (program.clone(), notification.clone());
+        let shown = (self.open).call_then(move |open| open.show(&program, &notification, at));
+        Box::pin(shown.map(|shown| shown.unwrap_or_else(|_| Err(quitting()))))
+    }
+}
+
+impl ShellNotifications for WaftNotifications {
+    fn post(&self, program: &AppInstance, notification: &Notification) -> NotificationFuture {
+        self.show(program, notification, None)
+    }
+
+    fn remove(&self, program: &AppInstance, id: &str) {
+        let (program, id) = (program.clone(), id.to_owned());
+        let removed = self.open.post(move |open| open.remove(&program, &id));
+        if removed.is_err() {
+            tracing::info!("WaOS is quitting: a notification is left as it is");
+        }
+    }
+
+    fn offers_replies(&self) -> bool {
+        self.replies
+    }
+
+    fn scheduling(&self) -> Option<&dyn ShellNotificationScheduling> {
+        self.scheduling
+            .then_some(self as &dyn ShellNotificationScheduling)
+    }
+}
+
+impl ShellNotificationScheduling for WaftNotifications {
+    fn schedule(
+        &self,
+        program: &AppInstance,
+        notification: &Notification,
+        at: SystemTime,
+    ) -> NotificationFuture {
+        self.show(program, notification, Some(at))
+    }
+}
+
+/// The system's notifications as the programs' are posted to them, on the main thread.
+struct OpenNotifications {
     platform: PlatformRef,
     /// Where an installed program's name is read.
-    waos: Arc<WaOS>,
-    /// Whether the system was asked for WaOS's permission.
-    permission_asked: bool,
+    waos: WaOSHandle,
+    /// The system's answer to WaOS's permission, asked before the first notification is shown,
+    /// which every showing waits for.
+    permission: Option<Shared<LocalBoxFuture<'static, ()>>>,
     /// The notifications posted as each program, by its identity, made at its first; none for a
     /// program the system lets WaOS post as no other.
     as_programs: HashMap<String, Option<Rc<dyn ui::Notifications>>>,
@@ -105,88 +164,89 @@ struct Serving {
 /// What showing a notification answers the program.
 type Shown = Pin<Box<dyn Future<Output = Result<(), NotificationError>>>>;
 
-impl Serving {
-    /// Carries out `call`; a post is answered once the system has it, while later calls go on.
-    async fn carry_out(&mut self, call: NotificationCall, cx: &mut AsyncApp) {
-        let NotificationCall { program, request } = call;
-        match request {
-            NotificationRequest::Post {
-                notification,
-                at,
-                posted,
-            } => {
-                self.ask_permission_once().await;
-                let shown = self.show(&program, &notification, at);
-                cx.update(|app| {
-                    app.spawn(async move |_cx| {
-                        // A program that ended meanwhile hears nothing.
-                        let _ = posted.send(shown.await);
-                    })
-                });
-            }
-            NotificationRequest::Remove { id } => {
-                let own = self.posted_as(&program);
-                let notifications = own.as_deref().or_else(|| self.platform.notifications());
-                if let Some(notifications) = notifications {
-                    notifications.remove(&system_id(program.name(), &id));
-                }
-            }
+/// The notifications a program's goes to: those posted as it, or WaOS's own, titled after it.
+enum Target {
+    AsProgram(Rc<dyn ui::Notifications>),
+    Waos(PlatformRef),
+}
+
+impl Target {
+    fn notifications(&self) -> Option<&dyn ui::Notifications> {
+        match self {
+            Target::AsProgram(own) => Some(own.as_ref()),
+            Target::Waos(platform) => platform.notifications(),
         }
     }
+}
 
-    /// Asks the system for WaOS's permission to show notifications, the first time only, where
-    /// the system keeps one.
-    async fn ask_permission_once(&mut self) {
-        if self.permission_asked {
-            return;
-        }
-        self.permission_asked = true;
-        let asked = self
-            .platform
-            .notifications()
-            .and_then(|notifications| notifications.permission())
-            .map(|permission| permission.request());
-        if let Some(asked) = asked {
-            let state = asked.await;
-            tracing::info!(?state, "the system's permission for WaOS's notifications");
-        }
-    }
-
-    /// Shows `program`'s `notification` through the system's notifications, now or at `at`.
+impl OpenNotifications {
+    /// Shows `program`'s `notification` through the system's notifications, now or at `at`, once
+    /// the system has answered WaOS's permission.
     fn show(
         &mut self,
         program: &AppInstance,
         notification: &Notification,
         at: Option<SystemTime>,
     ) -> Shown {
+        let permission = self.permission();
+        let (target, titled) = match self.posted_as(program) {
+            Some(own) => (Target::AsProgram(own), Titled::Own),
+            None => (Target::Waos(self.platform.clone()), Titled::AfterTheProgram),
+        };
+        let name = program_name(program, |id| self.waos.packages().ok()?.get(id));
+        let (id, notification) = (program.name().to_owned(), notification.clone());
+        Box::pin(async move {
+            permission.await;
+            let Some(notifications) = target.notifications() else {
+                return failed("the system has no notifications").await;
+            };
+            let shown =
+                system_notification(&id, &name, titled, &notification, notifications.replies());
+            let posting = match (at, notifications.scheduling()) {
+                (None, _) => notifications.post(&shown),
+                (Some(at), Some(scheduling)) => scheduling.schedule(&shown, at),
+                (Some(_), None) => return failed("the system schedules no notification").await,
+            };
+            posting.await.map_err(program_error)
+        })
+    }
+
+    /// Takes `program`'s notification `id` away, shown or scheduled, through the identity it was
+    /// posted under.
+    fn remove(&mut self, program: &AppInstance, id: &str) {
         let own = self.posted_as(program);
-        let (notifications, titled) = match own.as_deref() {
-            Some(own) => (own, Titled::Own),
-            None => match self.platform.notifications() {
-                Some(waos) => (waos, Titled::AfterTheProgram),
-                None => return failed("the system has no notifications"),
-            },
-        };
-        let name = program_name(program, |id| self.waos.packages().get(id));
-        let shown = system_notification(
-            program.name(),
-            &name,
-            titled,
-            notification,
-            notifications.replies(),
-        );
-        let posting = match (at, notifications.scheduling()) {
-            (None, _) => notifications.post(&shown),
-            (Some(at), Some(scheduling)) => scheduling.schedule(&shown, at),
-            (Some(_), None) => return failed("the system schedules no notification"),
-        };
-        Box::pin(posting.map(|posted| posted.map_err(program_error)))
+        let notifications = own.as_deref().or_else(|| self.platform.notifications());
+        if let Some(notifications) = notifications {
+            notifications.remove(&system_id(program.name(), id));
+        }
+    }
+
+    /// The system's answer to WaOS's permission to show notifications, asked the first time only,
+    /// where the system keeps one.
+    fn permission(&mut self) -> Shared<LocalBoxFuture<'static, ()>> {
+        let platform = &self.platform;
+        let asking = self.permission.get_or_insert_with(|| {
+            let asked = platform
+                .notifications()
+                .and_then(|notifications| notifications.permission())
+                .map(|permission| permission.request());
+            async move {
+                if let Some(asked) = asked {
+                    let state = asked.await;
+                    tracing::info!(?state, "the system's permission for WaOS's notifications");
+                }
+            }
+            .boxed_local()
+            .shared()
+        });
+        asking.clone()
     }
 
     /// The notifications `program`'s are posted as it through, where it is installed and the
     /// system lets WaOS post as it; none where they are WaOS's, titled after the program.
     fn posted_as(&mut self, program: &AppInstance) -> Option<Rc<dyn ui::Notifications>> {
-        let (_, app_id) = installed_app_id(program.name(), |id| self.waos.packages().get(id))?;
+        let (_, app_id) =
+            installed_app_id(program.name(), |id| self.waos.packages().ok()?.get(id))?;
         self.notifications_as(&app_id)
     }
 
@@ -244,6 +304,10 @@ fn failed(why: &str) -> Shown {
     Box::pin(ready(Err(NotificationError::Failed(why.to_owned()))))
 }
 
+fn quitting() -> NotificationError {
+    NotificationError::Failed("WaOS is quitting".to_owned())
+}
+
 /// Why the system did not show a notification, as the program hears it: the system refusing WaOS
 /// is a failure, since `denied` is the program's own permission's.
 fn program_error(error: ui::NotificationError) -> NotificationError {
@@ -283,7 +347,7 @@ mod tests {
             "Notifications",
         );
         let id: ProgramId = NOTIFICATIONS.parse().unwrap();
-        let granted = system.waos.settings().change(&id, |own| {
+        let granted = system.waos.settings().unwrap().change(&id, |own| {
             own.answers
                 .set(Question::Notifications, Setting::Own(Answer::Granted));
         });

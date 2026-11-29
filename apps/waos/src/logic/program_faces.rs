@@ -11,7 +11,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use waft::ui::IconImage;
-use waos::AppManagement;
+use waos::WaOSHandle;
 use waos::packages::InstalledProgram;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramFace, ProgramIdentity};
@@ -19,31 +19,33 @@ use waos_program_window::{ProgramFace, ProgramIdentity};
 use super::program_identities::{Identities, installed_app_id};
 use super::program_name::name_of;
 
-/// The faces of the programs, as app management has them installed, with their identities where the system's
-/// windows take them.
+/// The faces of the programs, as WaOS has them installed, with their identities where the
+/// system's windows take them.
 #[derive(Clone)]
 pub(crate) struct ProgramFaces {
-    apps: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
     /// What the programs' identities are made of; none where a window is no app of its own.
     identities: Option<Identities>,
 }
 
 impl ProgramFaces {
-    /// The faces of the programs `apps` has installed, with identities made of
-    /// `identities`, where there are any.
-    pub(crate) fn new(
-        apps: Arc<dyn AppManagement>,
-        identities: Option<Identities>,
-    ) -> ProgramFaces {
-        ProgramFaces { apps, identities }
+    /// The faces of the programs `waos` has installed, with identities made of `identities`,
+    /// where there are any.
+    pub(crate) fn new(waos: WaOSHandle, identities: Option<Identities>) -> ProgramFaces {
+        ProgramFaces { waos, identities }
+    }
+
+    /// The app installed under `id`; none where it is not, or WaOS has shut down.
+    fn installed(&self, id: &ProgramId) -> Option<InstalledProgram> {
+        self.waos.packages().ok()?.get(id)
     }
 
     /// The face of the program that runs as `runs_as`, with its identity where it is installed.
     pub(crate) fn face(&self, runs_as: &str) -> ProgramFace {
         let face = program_face(
             runs_as,
-            |id| self.apps.installed_app(id),
-            |id| self.apps.icon(id),
+            |id| self.installed(id),
+            |id| self.waos.packages().ok()?.icon(id),
         );
         ProgramFace {
             identity: self.identity_of(runs_as, &face.name),
@@ -55,7 +57,7 @@ impl ProgramFaces {
     /// for a program not installed.
     fn identity_of(&self, runs_as: &str, name: &str) -> Option<ProgramIdentity> {
         let identities = self.identities.as_ref()?;
-        let (id, app_id) = installed_app_id(runs_as, |id| self.apps.installed_app(id))?;
+        let (id, app_id) = installed_app_id(runs_as, |id| self.installed(id))?;
         Some(identities.identity_of(&id, app_id, name))
     }
 }

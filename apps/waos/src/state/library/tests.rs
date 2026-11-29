@@ -11,7 +11,7 @@
 //! makes shows, named as one. On Android, the programs' shortcuts follow what is installed.
 
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use tempfile::TempDir;
 use waft::ui::PlatformRef;
@@ -19,13 +19,13 @@ use waft::{AppCell, Subscription};
 use waft_test::TestPlatform;
 use waos::packages::AppInMemory;
 use waos::{
-    WaOS,
+    WaOS, WaOSHandle,
     testing::Setup,
     testing::installs,
     testing::packages::{write_package, write_package_of},
     testing::start_with_no_windows,
 };
-use waos_package::{Manifest, SigningKey};
+use waos_package::{Manifest, ProgramKind, SigningKey};
 
 use super::test_server::Server;
 use super::*;
@@ -33,6 +33,7 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::test_turns::{Turn, turn_until};
 use waos_headless::testing::poll_until;
 
@@ -46,7 +47,9 @@ struct TestLibrary {
     /// The platform the app runs on, which tells the test when a task wakes the app.
     platform: Rc<TestPlatform>,
     library: Entity<Library>,
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
+    /// WaOS, which the test keeps and lets go of as it ends.
+    _owner: WaOS,
     folder: TempDir,
     key: SigningKey,
     /// How many times the library asked to be seen.
@@ -62,14 +65,14 @@ impl TestLibrary {
 
     /// The library with the apps `apps` makes in the test's folder installed.
     fn with(apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>) -> TestLibrary {
-        TestLibrary::opening(ProgramsOpen::InWindows, |_| None, apps)
+        TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps)
     }
 
-    /// The library, opening programs as `programs_open` says, with the preferences file
-    /// `preferences` names in the test's folder, if any, and the apps `apps` makes there
-    /// installed.
+    /// The library, opening apps in `system_container`, or where the user chooses where it is
+    /// none, with the preferences file `preferences` names in the test's folder, if any, and the
+    /// apps `apps` makes there installed.
     fn opening(
-        programs_open: ProgramsOpen,
+        system_container: Option<LaunchContainer>,
         preferences: impl FnOnce(&std::path::Path) -> Option<PreferencesFile>,
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
     ) -> TestLibrary {
@@ -79,18 +82,21 @@ impl TestLibrary {
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let started = Arc::new(start_with_no_windows(setup));
+        let owner = start_with_no_windows(setup);
+        let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
+        let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
+        let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
         let library = open_library(
             &mut cell.borrow_mut(),
-            Arc::clone(&started),
+            started.clone(),
             copies,
-            programs_open,
+            policy,
             preferences,
             work,
-        );
-        cell.borrow_mut().set_singleton(Arc::clone(&started));
+        )
+        .expect("WaOS runs");
         let asked_to_be_seen = Rc::new(Mutex::new(0));
         let counted = Rc::clone(&asked_to_be_seen);
         let seen = cell
@@ -104,6 +110,7 @@ impl TestLibrary {
             platform,
             library,
             waos: started,
+            _owner: owner,
             folder,
             key: SigningKey::generate(),
             asked_to_be_seen,
@@ -479,7 +486,7 @@ fn a_removed_source_takes_its_listing_with_it() {
 fn a_launch_for_a_program_no_longer_installed_says_so() {
     let library = TestLibrary::new();
     let gone: ProgramId = "dev.example.gone".parse().unwrap();
-    library.update(|library, cx| library.show_program(&gone, None, cx));
+    library.update(|library, cx| library.open_for_launch(&gone, None, cx));
     assert_eq!(
         library.read(|library| library.problem().map(str::to_owned)),
         Some("dev.example.gone is not installed, or its files cannot be read".to_owned())
@@ -950,17 +957,17 @@ fn a_program_only_among_the_recent_ones_is_offered_the_home_screen_when_installe
 }
 
 #[test]
-fn choosing_programs_inside_waos_points_the_shortcuts_at_waos() {
+fn choosing_tabs_points_the_shortcuts_at_waos() {
     let preferences =
         |folder: &std::path::Path| Some(PreferencesFile::at(folder.join("preferences.toml")));
-    let library = TestLibrary::opening(ProgramsOpen::AsChosen, preferences, |_| Vec::new());
+    let library = TestLibrary::opening(None, preferences, |_| Vec::new());
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
         waos::testing::installs::EMPTY_COMPONENT,
     ));
     let shortcuts = library.keeping_shortcuts(true, &[TRIANGLE]);
-    library.update(|library, cx| library.show_programs_inside_waos(true, cx));
+    library.update(|library, cx| library.choose_container(LaunchContainer::Tab, cx));
     library.wait_until("the shortcut pointed at WaOS", |_| {
         shortcuts
             .updates

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use waos::testing::engine::{self, WITHIN};
-use waos_engine::{ProgramEnd, ProgramEnvironment};
+use waos_engine::{ExitStatus, ProgramEnvironment};
 
 use super::*;
 
@@ -18,8 +18,8 @@ async fn where_there_can_be_no_apps_a_window_asked_for_fails_and_none_is_shown()
     let program = engine
         .run(&survey, ProgramEnvironment::default())
         .expect("survey runs");
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its window is refused");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
 }

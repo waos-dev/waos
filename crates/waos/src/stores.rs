@@ -177,9 +177,16 @@ mod tests {
 
         let waos = start_with_no_windows(setup);
 
-        assert!(waos.packages().installed().is_empty(), "nothing installed");
-        assert_eq!(waos.sources().list(), [first], "the sources it comes with");
-        let global = waos.settings().global().unwrap();
+        assert!(
+            waos.handle().packages().unwrap().installed().is_empty(),
+            "nothing installed"
+        );
+        assert_eq!(
+            waos.handle().sources().unwrap().list(),
+            [first],
+            "the sources it comes with"
+        );
+        let global = waos.handle().settings().unwrap().global().unwrap();
         assert!(global.clipboard_read, "the global settings as they start");
         let now = contents_under(&store);
         let kept: BTreeMap<_, _> = (now.into_iter())
@@ -199,13 +206,10 @@ mod tests {
 
         let id = FOREVER.parse().unwrap();
         let configuration = OpenConfiguration::new(OpenedFor::User);
-        started
-            .app_instances
-            .open(&id, configuration)
-            .await
-            .expect("it opens");
+        let apps = started.handle().apps().unwrap();
+        apps.open(&id, configuration).await.expect("it opens");
 
-        assert!(started.app_instances.instance(&id).is_some(), "it runs");
+        assert!(apps.instance(&id).is_some(), "it runs");
         assert_eq!(files_under(&app_folders), Vec::<PathBuf>::new());
     }
 }

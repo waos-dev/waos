@@ -1,5 +1,6 @@
 //! Where the programs' clipboard calls go: each to the main thread, where Waft's clipboard is
-//! (`state::clipboard`). The engine calls from a program's thread and is answered later, through
+//! (`state::clipboard`), on a channel of its own rather than a `ThreadBound`, since its calls are
+//! carried out one after another across their awaits (`state::clipboard` says why). The engine calls from a program's thread and is answered later, through
 //! the future it was given: a listing with what is on the clipboard, a write with what is on it
 //! after, a read with the item's content, and a wait for another app's copy once it comes.
 //!
@@ -61,15 +62,15 @@ pub(crate) struct ListedPlace {
 /// The app's clipboard, as the engine reaches it: every call goes to the main thread. Every clone
 /// sends to the same.
 #[derive(Clone)]
-pub(crate) struct ClipboardOnRequest {
+pub(crate) struct WaftClipboard {
     calls: UnboundedSender<ClipboardCall>,
 }
 
-impl ClipboardOnRequest {
+impl WaftClipboard {
     /// The clipboard, and where its calls arrive on the main thread.
-    pub(crate) fn new() -> (ClipboardOnRequest, UnboundedReceiver<ClipboardCall>) {
+    pub(crate) fn new() -> (WaftClipboard, UnboundedReceiver<ClipboardCall>) {
         let (calls, arriving) = mpsc::unbounded();
-        (ClipboardOnRequest { calls }, arriving)
+        (WaftClipboard { calls }, arriving)
     }
 
     /// The items of the main thread's listing `listing`, each offered in its `types`, as the
@@ -80,7 +81,7 @@ impl ClipboardOnRequest {
             calls: self.calls.clone(),
         });
         let items = types.into_iter().enumerate().map(|(index, types)| {
-            Arc::new(ListedOnRequest {
+            Arc::new(ListedItem {
                 index,
                 types,
                 listing: Arc::clone(&kept),
@@ -90,7 +91,7 @@ impl ClipboardOnRequest {
     }
 }
 
-impl DeviceClipboard for ClipboardOnRequest {
+impl DeviceClipboard for WaftClipboard {
     /// Asked of the main thread as this is called; nothing once WaOS is quitting.
     fn items(&self) -> ClipboardItemsFuture {
         let (listed, answered) = oneshot::channel();
@@ -145,13 +146,13 @@ impl Drop for KeptListing {
 }
 
 /// One item as the main thread listed it: its read goes there.
-struct ListedOnRequest {
+struct ListedItem {
     index: usize,
     types: Vec<String>,
     listing: Arc<KeptListing>,
 }
 
-impl DeviceClipboardItem for ListedOnRequest {
+impl DeviceClipboardItem for ListedItem {
     fn types(&self) -> &[String] {
         &self.types
     }
@@ -191,7 +192,7 @@ mod tests {
 
     #[test]
     fn a_listing_is_asked_of_the_main_thread_as_it_is_called_for() {
-        let (clipboard, mut calls) = ClipboardOnRequest::new();
+        let (clipboard, mut calls) = WaftClipboard::new();
         let items = clipboard.items();
         let Some(ClipboardCall::List { listed }) = block_on(calls.next()) else {
             panic!("the call arrived before its answer was awaited");
@@ -202,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_write_reaches_the_main_thread_and_is_answered_with_what_it_lists() {
-        let (clipboard, mut calls) = ClipboardOnRequest::new();
+        let (clipboard, mut calls) = WaftClipboard::new();
         let written = clipboard.write(Vec::new(), CopyOptions::default());
         let Some(ClipboardCall::Write { listed, .. }) = block_on(calls.next()) else {
             panic!("a write arrives");
@@ -214,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_read_names_its_item_and_type_on_the_main_thread() {
-        let (clipboard, mut calls) = ClipboardOnRequest::new();
+        let (clipboard, mut calls) = WaftClipboard::new();
         let types = vec![Vec::new(); 4];
         let read = clipboard.listed(1, types)[3].read("text/html");
         let Some(ClipboardCall::Read {
@@ -236,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_listing_is_forgotten_once_the_last_of_its_items_is_dropped() {
-        let (clipboard, mut calls) = ClipboardOnRequest::new();
+        let (clipboard, mut calls) = WaftClipboard::new();
         let mut items = clipboard.listed(7, vec![Vec::new(); 2]);
         items.pop();
         assert!(calls.try_recv().is_err(), "one item of it is still held");
@@ -250,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_call_the_main_thread_drops_or_never_takes_fails() {
-        let (clipboard, calls) = ClipboardOnRequest::new();
+        let (clipboard, calls) = WaftClipboard::new();
         let items = clipboard.listed(1, offered_as_text());
         let read = items[0].read("text/plain");
         drop(calls);

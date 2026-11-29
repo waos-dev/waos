@@ -1,12 +1,22 @@
 //! What is installed ([`WaOSPackages`]): the apps, their icons and each change of them; installing
 //! a package from a file, what a source lists, or a developer's build; removing an app; and the
 //! installs and removals under way. Each install runs on WaOS's own runtime, whoever asks.
+//!
+//! Installing and removing an app are use cases over several owners, each asked in order, as a
+//! system ends an app it updates or uninstalls: an install puts the new version in place, then
+//! has the app instances stop the version that runs, which ends `Replaced`, and answers its
+//! session after; a removal begins (its installs cancelled, the app's lock held, the change
+//! numbered), has the app instances stop the app and refuse to start it, has app storage and
+//! Permissions forget it, takes it out of the record last, so a removal cut short leaves it
+//! installed, to remove again, then forgets its days. Each change carries the package manager's
+//! number to the app instances, which is how no start of an older version lands after it.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::app_instances::PackageChange;
 use crate::services::packages::{
     Caller, DevelopmentBuild, InstallError, InstallSession, InstallSessionInfo, InstalledProgram,
     Origin, PackageContent, RemoveError,
@@ -18,14 +28,14 @@ use futures::future::{Either, ready};
 use tokio::sync::watch;
 use waos_package::{ListedProgram, Manifest, ProgramId};
 
-use crate::WaOS;
+use crate::Services;
 
 /// WaOS's calls about what is installed.
-pub struct WaOSPackages<'a> {
-    pub(crate) waos: &'a WaOS,
+pub struct WaOSPackages {
+    pub(crate) waos: Arc<Services>,
 }
 
-impl WaOSPackages<'_> {
+impl WaOSPackages {
     /// Every installed app, by id.
     pub fn installed(&self) -> Vec<InstalledProgram> {
         self.waos.packages.installed()
@@ -189,10 +199,13 @@ impl WaOSPackages<'_> {
             return Either::Left(ready(Err(RemoveError::NotInstalled(app.clone()))));
         }
         let removal = self.waos.packages.begin_removal(app);
+        let instances = Arc::clone(&self.waos.app_instances);
         let (storage, permissions) = (self.waos.storage.clone(), self.waos.permissions.clone());
         let (activity, app) = (self.waos.activity.clone(), app.clone());
         Either::Right(async move {
             let removal = removal.await?;
+            let removed = PackageChange::Removed(removal.sequence());
+            instances.stop_for_change(&app, removed).await;
             let forgotten = app.clone();
             blocking(move || {
                 storage.forget(&forgotten)?;
@@ -218,8 +231,30 @@ impl WaOSPackages<'_> {
 
     /// Begins installing `content` for `caller`, its work on WaOS's own runtime.
     fn install(&self, content: PackageContent, caller: Caller) -> InstallSession {
-        let _entered = self.waos.runtime.enter();
-        self.waos.packages.install(content, caller)
+        let (session, installing) = self.begin_install(content, caller);
+        self.waos.runtime.spawn(installing);
+        session
+    }
+
+    /// Begins installing `content` for `caller`: answers the session, among
+    /// [`installing`](Self::installing) at once, and the install, which runs once awaited and
+    /// answers the session once it has ended.
+    pub(crate) fn begin_install(
+        &self,
+        content: PackageContent,
+        caller: Caller,
+    ) -> (InstallSession, impl Future<Output = ()> + Send + 'static) {
+        let (session, request) = self.waos.packages.install(&content, caller);
+        let instances = Arc::clone(&self.waos.app_instances);
+        let installing = async move {
+            let installed = request.install(content).await;
+            if let Ok(installed) = &installed {
+                let replaced = PackageChange::Replaced(installed.sequence);
+                instances.stop_for_change(request.app(), replaced).await;
+            }
+            request.answer(installed.map(|installed| installed.program));
+        };
+        (session, installing)
     }
 }
 

@@ -1,12 +1,15 @@
 //! The package manager: the record of what is installed, and the one place it changes.
 //!
 //! The invariants a later editor will break:
-//! - Everything that changes an app, or compiles its installed code, holds the app's lock
-//!   ([`AppLock`], as Chrome's web-app commands take one on an app), and the app is stopped
-//!   ([`StopApp`]) under it before it changes. So an open during an update opens the new version,
-//!   two opens share one compile, and a removal never lands between an open's load and its start.
-//!   A session's receiving, checking and compiling take no lock, since nothing installed changes
-//!   then: an open of the old version is not held back for a minute's download.
+//! - Everything that changes an app, or loads or compiles its installed code, holds the app's
+//!   lock ([`AppLock`], as Chrome's web-app commands take one on an app), so two loads share one
+//!   compile and no change lands inside a load. A session's receiving, checking and compiling take
+//!   no lock, since nothing installed changes then: an open of the old version is not held back
+//!   for a minute's download.
+//! - Each change of an app takes the next [`SequenceNumber`] under the app's lock, as it lands (an
+//!   install's commit) or as it begins (a removal), and a load answers the number with the version
+//!   it read under the same lock: whoever runs apps can tell a load older than a change from one
+//!   after it. The package manager stops no app; WaOS's install and removal do.
 //! - A session checks its update again under the lock, against what was installed meanwhile, and
 //!   is cancelled until it takes the lock: once it has, it installs. A removal cancels its app's
 //!   sessions and waits for them to end before it takes the lock, so no session installs the app
@@ -19,13 +22,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
-use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use tempfile::NamedTempFile;
-use tokio::sync::{OwnedMutexGuard, mpsc, oneshot, watch};
+use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 use waos_package::{Manifest, Package, PackageError, ProgramId, PublisherKey};
 
 use crate::services::packages::error::{FolderError, InstallError, RemoveError};
@@ -97,19 +99,33 @@ pub trait CodeCompiler: Send + Sync {
     fn is_usable(&self, code: &Path) -> bool;
 }
 
-/// Why an app is stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackageChange {
-    /// Another version of it, or another build, is installed in its place.
-    Install,
-    /// It is removed.
-    Removal,
+/// The number of a change of what is installed, as Android's `PackageManager.getChangedPackages`
+/// numbers them: each change of an app, an install committed or a removal begun, takes the next,
+/// so of two changes of one app the later has the greater. An app unchanged since the package
+/// manager opened has the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SequenceNumber(u64);
+
+#[cfg(test)]
+impl SequenceNumber {
+    /// The number of the `nth` change, as a test of whoever runs apps counts them.
+    pub(crate) fn nth(nth: u64) -> SequenceNumber {
+        SequenceNumber(nth)
+    }
 }
 
-/// What the package manager needs from whoever runs apps: stopping one before it changes.
-pub trait StopApp: Send + Sync {
-    /// Stops the app `id`, if it runs, for `change`, and resolves once it has ended.
-    fn stop<'a>(&'a self, id: &'a ProgramId, change: PackageChange) -> BoxFuture<'a, ()>;
+/// What an install that landed came to: the app as it is installed, and the number of the change.
+pub struct InstallResult {
+    pub program: InstalledProgram,
+    pub sequence: SequenceNumber,
+}
+
+/// What [`PackageManager::load`] answers: the app as it is installed, the number of the change
+/// that installed it, and what was made of its version.
+pub struct LoadedVersion<T> {
+    pub installed: InstalledProgram,
+    pub sequence: SequenceNumber,
+    pub value: T,
 }
 
 /// The apps installed on this device, and every change to them.
@@ -121,34 +137,30 @@ pub struct PackageManager {
 struct Shared {
     store: Arc<dyn InstalledAppsStore>,
     compiler: Arc<dyn CodeCompiler>,
-    stop_app: Arc<dyn StopApp>,
+    /// The number of the last change, and of each app's, taken under the app's lock.
+    sequence: Mutex<Sequence>,
     /// Each app's lock.
     locks: Mutex<HashMap<ProgramId, Arc<tokio::sync::Mutex<()>>>>,
     sessions: Sessions,
     /// Counts the changes of what is installed.
     installs: watch::Sender<u64>,
-    /// Who hears each removal.
-    removals: Mutex<Vec<mpsc::UnboundedSender<ProgramId>>>,
     /// The apps being removed now.
     removing: watch::Sender<BTreeSet<ProgramId>>,
 }
 
 impl PackageManager {
-    /// The apps installed in `store`, compiled with `compiler`, stopped with `stop_app` before
-    /// they change.
+    /// The apps installed in `store`, compiled with `compiler`.
     pub fn new(
         store: Arc<dyn InstalledAppsStore>,
         compiler: Arc<dyn CodeCompiler>,
-        stop_app: Arc<dyn StopApp>,
     ) -> PackageManager {
         let shared = Shared {
             store,
             compiler,
-            stop_app,
+            sequence: Mutex::default(),
             locks: Mutex::default(),
             sessions: Sessions::default(),
             installs: watch::Sender::new(0),
-            removals: Mutex::default(),
             removing: watch::Sender::default(),
         };
         PackageManager {
@@ -185,13 +197,6 @@ impl PackageManager {
         self.shared.installs.subscribe()
     }
 
-    /// Hears the id of each app removed from now on, once it is out of the record.
-    pub fn removals(&self) -> mpsc::UnboundedReceiver<ProgramId> {
-        let (sender, removals) = mpsc::unbounded_channel();
-        self.shared.listeners().push(sender);
-        removals
-    }
-
     /// Whether the development build of `manifest`, under its own id, is installed already as it
     /// is: that manifest, its component of SHA-256 `component_sha256`, and `icon`, so installing
     /// it again would change nothing. Its component is not read.
@@ -216,11 +221,15 @@ impl PackageManager {
 
     /// Begins installing `content` for `caller`, a new app or an update, in a session that is
     /// among [`sessions`](Self::sessions) at once; a newer session of the same caller for the
-    /// same app cancels its older one. Its work runs on a task of the tokio runtime this is
-    /// called on: the package taken into the package manager's own folder, checked, unpacked and
-    /// compiled; then, under the app's lock, the app stopped and the version installed. A
-    /// component that does not compile is refused, and the app stays as it was.
-    pub fn install(&self, content: PackageContent, caller: Caller) -> InstallSession {
+    /// same app cancels its older one. Answers the session, for whoever waits for it, and its
+    /// work, which the caller runs ([`InstallRequest::install`]) and answers
+    /// ([`InstallRequest::answer`]) once it has done what follows the install: until then the
+    /// session is under way.
+    pub fn install(
+        &self,
+        content: &PackageContent,
+        caller: Caller,
+    ) -> (InstallSession, InstallRequest) {
         let app = content.app();
         let first = content.first_progress();
         let Begun {
@@ -231,33 +240,24 @@ impl PackageManager {
         let (progress, watched) = watch::channel(first);
         let (answer, answered) = oneshot::channel();
         let (size, sized) = watch::channel(content.size());
-        let work = SessionWork {
+        let request = InstallRequest {
             shared: Arc::clone(&self.shared),
             session_id,
             app: app.clone(),
             progress,
             size: sized,
             cancelled,
+            answer: Some(answer),
         };
-        tokio::spawn(async move {
-            let installed = work.install(content).await;
-            match &installed {
-                Ok(program) => {
-                    tracing::info!(app = %work.app, version = %program.manifest.version(), "installed");
-                }
-                Err(error) => tracing::info!(app = %work.app, "not installed: {error}"),
-            }
-            drop(work);
-            let _ = answer.send(installed);
-        });
-        InstallSession {
+        let session = InstallSession {
             app,
             caller,
             progress: watched,
             size: Arc::new(size),
             cancel,
             answer: Mutex::new(Some(answered)),
-        }
+        };
+        (session, request)
     }
 
     /// The installs in flight now, and each change of them from now on.
@@ -272,10 +272,10 @@ impl PackageManager {
     }
 
     /// Begins removing the app `id`: it is among [`removing`](Self::removing) from the call, its
-    /// sessions are cancelled at once and waited for, then, under its lock, it is stopped. Answers
-    /// the removal, which holds the app's lock until it is committed, so nothing installs, opens or
-    /// removes the app meanwhile; dropped uncommitted, it leaves the app installed. An app not
-    /// installed by then is refused.
+    /// sessions are cancelled at once and waited for, then, under its lock, the change takes its
+    /// number. Answers the removal, which holds the app's lock until it is committed, so nothing
+    /// installs, loads or removes the app meanwhile; dropped uncommitted, it leaves the app
+    /// installed, under the removal's number. An app not installed by then is refused.
     pub fn begin_removal(
         &self,
         id: &ProgramId,
@@ -291,14 +291,39 @@ impl PackageManager {
             if matches!(blocking(move || store.app(&read)).await, Ok(None)) {
                 return Err(RemoveError::NotInstalled(id));
             }
-            shared.stop_app.stop(&id, PackageChange::Removal).await;
+            let sequence = shared.next_change(&id);
             Ok(Removal {
                 _lock: lock,
                 _entry: entry,
                 shared,
                 id,
+                sequence,
             })
         }
+    }
+
+    /// The installed version of the app `id`, opened by `open` under the app's lock, let go as
+    /// this answers: its code compiled again first where it is not this compiler's or does not
+    /// open, `compiling` called as that begins, as Android compiles an app again after an update of
+    /// the system. Answers the app as installed, the number of the change that installed it, and
+    /// what `open` made of it; none when it is not installed.
+    pub async fn load<T: Send + 'static>(
+        &self,
+        id: &ProgramId,
+        compiling: impl FnOnce() + Send + 'static,
+        open: impl Fn(&InstalledVersion) -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<Option<LoadedVersion<T>>> {
+        let lock = self.lock(id).await;
+        let Some(installed) = self.installed_program(id) else {
+            return Ok(None);
+        };
+        let sequence = self.shared.sequence_of(id);
+        let value = lock.open(compiling, open).await?;
+        Ok(Some(LoadedVersion {
+            installed,
+            sequence,
+            value,
+        }))
     }
 
     /// Waits for the app `id`'s lock: until it is dropped, the app does not change, and its
@@ -308,8 +333,16 @@ impl PackageManager {
     }
 }
 
-/// The lock on one app, which its installs, updates, removals and starts take: the app stays as it
-/// is until this is dropped. A start drops it once the app runs.
+/// The number of the last change of what is installed, and of each app changed since the package
+/// manager opened.
+#[derive(Default)]
+struct Sequence {
+    last: u64,
+    of_app: HashMap<ProgramId, SequenceNumber>,
+}
+
+/// The lock on one app, which its installs, updates, removals and loads take: the app stays as it
+/// is until this is dropped.
 pub struct AppLock {
     _guard: OwnedMutexGuard<()>,
     shared: Arc<Shared>,
@@ -327,7 +360,7 @@ impl AppLock {
     /// this compiler's, or does not open, it is compiled again first, `compiling` called as that
     /// begins, as Android compiles an app again after an update of the system; code compiled
     /// again that still does not open fails. Runs off the async task, since it may compile.
-    pub async fn open<T: Send + 'static>(
+    async fn open<T: Send + 'static>(
         &self,
         compiling: impl FnOnce() + Send + 'static,
         open: impl Fn(&InstalledVersion) -> anyhow::Result<T> + Send + 'static,
@@ -356,27 +389,29 @@ impl AppLock {
     }
 }
 
-/// An app's removal under way, begun by [`PackageManager::begin_removal`]: the app is stopped,
-/// among those being removed, and holds its lock, so nothing installs, opens or removes it until
-/// the removal is committed or dropped.
+/// An app's removal under way, begun by [`PackageManager::begin_removal`]: the app is among those
+/// being removed, and its lock is held, so nothing installs, loads or removes it until the removal
+/// is committed or dropped.
 pub struct Removal {
     _lock: OwnedMutexGuard<()>,
     _entry: RemovingEntry,
     shared: Arc<Shared>,
     id: ProgramId,
+    sequence: SequenceNumber,
 }
 
 impl Removal {
-    /// Takes the app out of the record, with every version of it, and tells
-    /// [`removals`](PackageManager::removals); out of those being removed once it ends, however
-    /// it ends.
+    /// The number of the change the removal is.
+    pub fn sequence(&self) -> SequenceNumber {
+        self.sequence
+    }
+
+    /// Takes the app out of the record, with every version of it; out of those being removed once
+    /// it ends, however it ends.
     pub async fn commit(self) -> Result<(), RemoveError> {
         let (store, taken) = (Arc::clone(&self.shared.store), self.id.clone());
         blocking(move || store.remove(&taken)).await?;
         self.shared.installed_changed();
-        self.shared
-            .listeners()
-            .retain(|listener| listener.send(self.id.clone()).is_ok());
         tracing::info!(id = %self.id, "removed");
         Ok(())
     }
@@ -409,8 +444,9 @@ impl Drop for RemovingEntry {
     }
 }
 
-/// A session's work, which ends the session when it is dropped.
-struct SessionWork {
+/// A session's work, run by the caller that began it, which ends the session when it is answered
+/// or dropped.
+pub struct InstallRequest {
     shared: Arc<Shared>,
     session_id: u64,
     app: ProgramId,
@@ -418,11 +454,38 @@ struct SessionWork {
     /// The package's size, where its caller has told it.
     size: watch::Receiver<Option<u64>>,
     cancelled: watch::Receiver<bool>,
+    /// Where the session's answer goes, until it is answered.
+    answer: Option<oneshot::Sender<Result<InstalledProgram, InstallError>>>,
 }
 
-impl SessionWork {
-    /// Installs `content`: staged and compiled, then committed under the app's lock.
-    async fn install(&self, content: PackageContent) -> Result<InstalledProgram, InstallError> {
+impl InstallRequest {
+    /// The app the session installs.
+    pub fn app(&self) -> &ProgramId {
+        &self.app
+    }
+
+    /// Answers the session with `outcome`, what its install came to and what followed it: the
+    /// session ends, then whoever waits for it hears.
+    pub fn answer(mut self, outcome: Result<InstalledProgram, InstallError>) {
+        match &outcome {
+            Ok(program) => {
+                tracing::info!(app = %self.app, version = %program.manifest.version(), "installed");
+            }
+            Err(error) => tracing::info!(app = %self.app, "not installed: {error}"),
+        }
+        let answer = self.answer.take();
+        drop(self);
+        if let Some(answer) = answer {
+            // A session nobody waits for has nobody to tell.
+            let _ = answer.send(outcome);
+        }
+    }
+
+    /// Installs `content`, the session's: the package taken into the package manager's own
+    /// folder, checked, unpacked and compiled; then, under the app's lock, the version installed
+    /// and the change numbered. A component that does not compile is refused, and the app stays as
+    /// it was.
+    pub async fn install(&self, content: PackageContent) -> Result<InstallResult, InstallError> {
         let staged = match content {
             PackageContent::Package { app, bytes, .. } => {
                 let received = self.receive_until_cancelled(bytes).await?;
@@ -439,18 +502,15 @@ impl SessionWork {
         self.compile(staged.files()).await?;
         let _lock = self.shared.lock(&self.app).await;
         self.check_cancelled()?;
-        self.shared
-            .stop_app
-            .stop(&self.app, PackageChange::Install)
-            .await;
         let shared = Arc::clone(&self.shared);
-        let installed = blocking(move || {
+        let program = blocking(move || {
             shared.check_update_again(staged.program())?;
             staged.commit()
         })
         .await?;
+        let sequence = self.shared.next_change(&self.app);
         self.shared.installed_changed();
-        Ok(installed)
+        Ok(InstallResult { program, sequence })
     }
 
     /// Compiles the component of a staged version's `files`, where it has files to compile.
@@ -537,7 +597,7 @@ impl SessionWork {
     }
 }
 
-impl Drop for SessionWork {
+impl Drop for InstallRequest {
     fn drop(&mut self) {
         self.shared.sessions.end(self.session_id);
     }
@@ -595,16 +655,26 @@ impl Shared {
         }
     }
 
+    /// The next number, taken by a change of the app `id`. The caller holds the app's lock.
+    fn next_change(&self, id: &ProgramId) -> SequenceNumber {
+        let mut sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
+        sequence.last += 1;
+        let next = SequenceNumber(sequence.last);
+        sequence.of_app.insert(id.clone(), next);
+        next
+    }
+
+    /// The number of the last change of the app `id`: the first for one unchanged since the
+    /// package manager opened.
+    fn sequence_of(&self, id: &ProgramId) -> SequenceNumber {
+        let sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
+        sequence.of_app.get(id).copied().unwrap_or_default()
+    }
+
     /// Tells whoever follows what is installed that it changed.
     fn installed_changed(&self) {
         self.installs
             .send_modify(|changes| *changes = changes.wrapping_add(1));
-    }
-
-    /// Who hears each removal, for a moment: never held across an await.
-    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<ProgramId>>> {
-        // Every change leaves the list whole, so one that panicked leaves nothing half-changed.
-        self.removals.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -2,31 +2,36 @@
 //! change to either, the questions being asked now, and the machines and sound outputs a setting
 //! chooses among.
 
+use std::sync::Arc;
+
 use crate::services::permissions::{AppSettings, AskedQuestion, GlobalSettings, SettingsError};
 use tokio::sync::watch;
 use waos_capabilities::ChangedFuture;
 use waos_engine::{AudioOutput, MachineChoice};
 use waos_package::ProgramId;
 
-use crate::WaOS;
+use crate::Services;
 
 /// WaOS's calls about what the user lets each app use.
-pub struct WaOSSettings<'a> {
-    pub(crate) waos: &'a WaOS,
+pub struct WaOSSettings {
+    pub(crate) waos: Arc<Services>,
 }
 
-impl WaOSSettings<'_> {
+impl WaOSSettings {
     /// The settings every app follows until the user sets its own.
     pub fn global(&self) -> Result<GlobalSettings, SettingsError> {
         self.waos.permissions.global_settings()
     }
 
-    /// Changes the global settings as `change` does; every app without its own hears it.
+    /// Changes the global settings as `change` does; every app without its own hears it. The days
+    /// of an app whose record it turns off go.
     pub fn change_global(
         &self,
         change: impl FnOnce(&mut GlobalSettings),
     ) -> Result<(), SettingsError> {
-        self.waos.permissions.change_global_settings(change)
+        self.waos.permissions.change_global_settings(change)?;
+        self.waos.audit_log.forget_unrecorded();
+        Ok(())
     }
 
     /// The app's own settings, each the global one until the user sets it: those of an app
@@ -36,13 +41,18 @@ impl WaOSSettings<'_> {
     }
 
     /// Changes the app's own settings as `change` does, installed or not yet; the app hears it. An
-    /// app being removed is refused.
+    /// app being removed is refused, since its settings go with it. Its days go where the change
+    /// turns its record off.
     pub fn change(
         &self,
         app: &ProgramId,
         change: impl FnOnce(&mut AppSettings),
     ) -> Result<(), SettingsError> {
-        self.waos.permissions.change_app_settings(app, change)
+        let removing = self.waos.packages.removing();
+        let being_removed = |app: &ProgramId| removing.borrow().contains(app);
+        (self.waos.permissions).change_app_settings(app, being_removed, change)?;
+        self.waos.audit_log.forget_unrecorded();
+        Ok(())
     }
 
     /// Resolves at the next change of any settings, the global ones or an app's own.
@@ -67,3 +77,6 @@ impl WaOSSettings<'_> {
         self.waos.environments.outputs_offered()
     }
 }
+
+#[cfg(test)]
+mod tests;

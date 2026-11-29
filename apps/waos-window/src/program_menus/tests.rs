@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use futures::channel::mpsc;
 use waft::Shell;
 use waft::ui::EmbedderClient;
 use waft_test::{MockMenuBar, MockPopupMenus, TestPlatform};
@@ -94,8 +93,7 @@ fn a_context_menu_at_a_view_no_window_shows_is_answered_none_at_once() {
     let (connection, waos) = connection();
     let connection = Rc::new(connection);
     let _shell = Shell::new(Rc::new(platform), |app| {
-        let (_requests, requested) = mpsc::unbounded();
-        let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+        let view_windows = ViewWindows::<WaosProgram>::listen(app);
         let asked = AskedContextMenu {
             menu: 8,
             window: 2,

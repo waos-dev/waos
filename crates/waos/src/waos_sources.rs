@@ -1,17 +1,19 @@
 //! Where apps come from ([`WaOSSources`]): the sources the user added, what each lists, and the
 //! pictures it lists.
 
+use std::sync::Arc;
+
 use crate::services::sources::{Source, SourceError, SourceListError};
 use waos_package::Index;
 
-use crate::WaOS;
+use crate::Services;
 
 /// WaOS's calls about where apps come from.
-pub struct WaOSSources<'a> {
-    pub(crate) waos: &'a WaOS,
+pub struct WaOSSources {
+    pub(crate) waos: Arc<Services>,
 }
 
-impl WaOSSources<'_> {
+impl WaOSSources {
     /// The sources the user added, in the order added.
     pub fn list(&self) -> Vec<Source> {
         self.waos.sources.list()

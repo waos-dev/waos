@@ -14,8 +14,9 @@ use std::time::Instant;
 
 use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment};
 
+use crate::test_shell::engine_with_shell;
 #[cfg(target_vendor = "apple")]
 use crate::test_shell::media_players::{Destination, PlayerCall};
 #[cfg(target_vendor = "apple")]
@@ -26,7 +27,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let started = Instant::now();
     let run = Run::start(&engine);
     run.output.wait_for("frames to the reader");
@@ -73,8 +74,8 @@ fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device(
         );
     }
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 }
 
@@ -83,11 +84,11 @@ fn a_shell_whose_system_hands_out_no_frames_gives_the_program_no_readers() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.video_frame_readers = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine);
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["video frame readers: none"]);
 }

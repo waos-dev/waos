@@ -217,7 +217,7 @@ impl<T: ImageCodecsCtxView + 'static> HostHardwareImageCodecsWithStore<T> for Ha
             let table = &context.table;
             let codecs = table.get(&codecs)?.encoder(quality)?;
             let buffer = table.get(&buffer)?.clone();
-            let lifecycle = context.program.lifecycle().clone();
+            let lifecycle = context.program.lifecycle_handle().clone();
             wasmtime::Result::<_>::Ok((codecs, buffer, lifecycle, Arc::clone(context.gpu)))
         })?;
         let work = buffer.hand_out(&gpu, &lifecycle).await;

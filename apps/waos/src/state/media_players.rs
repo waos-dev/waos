@@ -1,13 +1,13 @@
 //! The programs' players, over Waft's: the engine opens one from a program's thread, or from the
 //! thread its link's host was looked up on, and calls it from the program's; each call is posted
-//! to the App's thread (`app_thread_bound`), where the player is opened on Waft's players, its
+//! to the main thread (`waos_thread_bound`), where the player is opened on Waft's players, its
 //! picture sent to the layer the program made, which is Waft's, or to the reader it made, Waft's
 //! from the first time a player is given it, controlled as the program asks, its tracks picked
 //! among them, and dropped as the program lets it go; its state, its media's metadata and its cues
 //! reported to its program as it opens and at each change after, as Waft's own `Player` follows the
 //! host's. The players are the engine's shell's only where Waft's platform has them.
 //!
-//! The invariant: a player's calls reach the App's thread in the order made, its opening first and
+//! The invariant: a player's calls reach the main thread in the order made, its opening first and
 //! its removal last; an opening that cannot reach it, as WaOS quits, is reported failed at once, so
 //! no program waits for a player that cannot load; each change of a player's state is reported
 //! while Waft's player is kept, since the next change is asked for before the state is read; and a
@@ -28,26 +28,28 @@ use waos_engine::{
 };
 use waos_program_window::waft_layer;
 
-use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
 use crate::logic::cues::program_cue;
-use crate::logic::frame_readers::ReaderOnRequest;
+use crate::logic::frame_readers::FrameReader;
 use crate::logic::player_states::{program_metadata, program_state, waft_tolerance};
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each player a program opens, which its calls carry.
 type PlayerKey = u64;
 
 /// Waft's players, served to the engine as its shell's.
 pub(crate) struct MediaPlayers {
-    shell: Arc<PlayersOnRequest>,
-    calls: AppThreadCalls<OpenPlayers>,
+    shell: Arc<WaftMediaPlayers>,
+    calls: ThreadBoundCalls<OpenPlayers>,
 }
 
 impl MediaPlayers {
     /// Waft's players on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<MediaPlayers> {
         platform.players()?;
-        let (players, calls) = AppThreadBound::new();
-        let shell = PlayersOnRequest {
+        let (players, calls) = ThreadBound::new();
+        let shell = WaftMediaPlayers {
             players,
             last_player: AtomicU64::default(),
         };
@@ -57,7 +59,7 @@ impl MediaPlayers {
         })
     }
 
-    /// The players as the engine's shell has them: each call is posted to the App's thread, where
+    /// The players as the engine's shell has them: each call is posted to the main thread, where
     /// [`serve`](Self::serve) runs it.
     pub(crate) fn shell(&self) -> Box<dyn DeviceMediaPlayers> {
         Box::new(Arc::clone(&self.shell))
@@ -69,17 +71,17 @@ impl MediaPlayers {
             app: app.to_async(),
             open: HashMap::new(),
         };
-        self.calls.serve(app, open);
+        serve_on_main_thread(app, self.calls, open);
     }
 }
 
-/// The app's players, as the engine reaches them: every call is posted to the App's thread.
-struct PlayersOnRequest {
-    players: AppThreadBound<OpenPlayers>,
+/// The app's players, as the engine reaches them: every call is posted to the main thread.
+struct WaftMediaPlayers {
+    players: ThreadBound<OpenPlayers>,
     last_player: AtomicU64,
 }
 
-impl DeviceMediaPlayers for PlayersOnRequest {
+impl DeviceMediaPlayers for WaftMediaPlayers {
     fn open(
         &self,
         program: &AppInstance,
@@ -96,22 +98,22 @@ impl DeviceMediaPlayers for PlayersOnRequest {
         if opening.is_err() {
             reports.state_changed(failed("WaOS is quitting"));
         }
-        Box::new(PlayerOnRequest {
+        Box::new(WaftMediaPlayer {
             key,
             players: self.players.clone(),
         })
     }
 }
 
-/// One player, as the engine holds it: its calls are posted to the App's thread, and its removal
+/// One player, as the engine holds it: its calls are posted to the main thread, and its removal
 /// as it drops.
-struct PlayerOnRequest {
+struct WaftMediaPlayer {
     key: PlayerKey,
-    players: AppThreadBound<OpenPlayers>,
+    players: ThreadBound<OpenPlayers>,
 }
 
-impl PlayerOnRequest {
-    /// Does `call` to Waft's player on the App's thread, if it opened; nothing once WaOS quits.
+impl WaftMediaPlayer {
+    /// Does `call` to Waft's player on the main thread, if it opened; nothing once WaOS quits.
     fn on_player(&self, call: impl FnOnce(&dyn MediaPlayer) + Send + 'static) {
         let key = self.key;
         let _ = self.players.post(move |players| {
@@ -122,7 +124,7 @@ impl PlayerOnRequest {
     }
 }
 
-impl DeviceMediaPlayer for PlayerOnRequest {
+impl DeviceMediaPlayer for WaftMediaPlayer {
     fn play(&self) {
         self.on_player(|waft| waft.play());
     }
@@ -170,7 +172,7 @@ impl DeviceMediaPlayer for PlayerOnRequest {
     }
 }
 
-impl Drop for PlayerOnRequest {
+impl Drop for WaftMediaPlayer {
     fn drop(&mut self) {
         let key = self.key;
         let _ = self.players.post(move |players| {
@@ -179,7 +181,7 @@ impl Drop for PlayerOnRequest {
     }
 }
 
-/// Waft's players the programs opened, by the app's key for each, on the App's thread.
+/// Waft's players the programs opened, by the app's key for each, on the main thread.
 struct OpenPlayers {
     app: AsyncApp,
     open: HashMap<PlayerKey, Rc<dyn MediaPlayer>>,
@@ -307,7 +309,7 @@ fn waft_output(platform: &dyn Platform, output: VideoOutput) -> Option<ui::Video
         },
         VideoOutput::Frames(reader) => {
             let reader: Arc<dyn Any + Send + Sync> = reader;
-            match reader.downcast::<ReaderOnRequest>() {
+            match reader.downcast::<FrameReader>() {
                 Ok(reader) => {
                     let readers = platform.video_frame_readers()?;
                     reader.waft_reader(readers).map(ui::VideoOutput::Frames)
@@ -333,7 +335,7 @@ mod tests {
         MockCompositor, MockPlayers, MockVideoFrameReaders, PlayerCall, TestPlatform,
         VideoOutputKind,
     };
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use super::*;
@@ -418,8 +420,8 @@ mod tests {
         });
 
         running.stop();
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Stopped), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
         system.run_tasks_until("Waft's player is let go", || opened.is_dropped());
     }
 
@@ -460,7 +462,7 @@ mod tests {
             .expect("the player's frames go to a reader");
         assert!(Arc::ptr_eq(&reader, &made[0]));
         running.stop();
-        futures::executor::block_on(running.ended());
+        futures::executor::block_on(running.wait());
     }
 
     #[test]

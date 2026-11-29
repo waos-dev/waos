@@ -14,14 +14,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, ProgramEnd};
+use waos_engine::ExitStatus;
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
 #[test]
 fn a_buffer_is_read_back_by_polling() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::READBACK),
@@ -30,9 +31,9 @@ fn a_buffer_is_read_back_by_polling() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );
@@ -53,7 +54,7 @@ fn a_buffer_is_read_back_by_polling() {
 #[test]
 fn a_shader_given_as_nagas_module_runs() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::NAGA_SHADER),
@@ -62,9 +63,9 @@ fn a_shader_given_as_nagas_module_runs() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );

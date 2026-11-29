@@ -21,12 +21,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::Engine;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind};
 use waos_engine::bindings::wasdk::platform::views::{Mutator, Placement};
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
 
 use crate::test_shell::composition::{self, PresentedLayer};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::hardware_buffer::pixel;
 use crate::test_shell::image_codecs::{Asked, ImageAnswers};
 use crate::test_shell::{
@@ -48,7 +48,7 @@ const LAYER_AT: usize = 16;
 #[test]
 fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_them() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine
@@ -128,13 +128,13 @@ fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_the
     assert_eq!(pixel_of(&canvas, LAYER_AT + WIDTH, LAYER_AT + HEIGHT), GREY);
 
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
 fn a_screenshot_is_the_canvas_over_what_its_layer_shows() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine
@@ -172,7 +172,7 @@ fn a_screenshot_is_the_canvas_over_what_its_layer_shows() {
     );
     assert_eq!(pixel_of(&screenshot, 0, 0), GREY);
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn without_a_compositor_the_program_draws_its_canvas_with_no_layer() {
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.compositor = None;
-    let engine = Engine::new(config(), parts, shell.device()).unwrap();
+    let engine = engine_with_shell(config(), parts, shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine
@@ -197,7 +197,7 @@ fn without_a_compositor_the_program_draws_its_canvas_with_no_layer() {
     assert!(shown.layers().is_empty());
     assert!(shell.compositor.layers_made().is_empty());
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// What the shell's codecs answer: PNG among the formats they encode, and every encoding a

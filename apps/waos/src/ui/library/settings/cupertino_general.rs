@@ -24,6 +24,7 @@ use waft_cupertino::{
 use super::developer_access_said;
 #[cfg(desktop)]
 use crate::logic::developer_access::PairedComputer;
+use crate::logic::window_manager::LaunchContainer;
 use crate::state::library::Library;
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
 use crate::ui::library::words;
@@ -62,17 +63,17 @@ impl StatelessWidget for CupertinoGeneralSettings {
 }
 
 impl CupertinoGeneralSettings {
-    /// Where WaOS offers the choice, whether apps show inside WaOS: a row whose switch, or a
-    /// tap anywhere on it, changes it.
+    /// Where WaOS offers the choice, whether apps open in the deck's tabs: a row whose switch,
+    /// or a tap anywhere on it, changes it.
     fn where_programs_open(&self, app: &App) -> Option<WidgetRef> {
-        let inside = self.library.read(app).programs_inside_waos()?;
+        let in_tabs = self.library.read(app).chosen_container()? == LaunchContainer::Tab;
         let library = self.library.clone();
         let row = switch_row(
             words::PROGRAMS_INSIDE_WAOS,
-            inside,
-            Rc::new(move |app: &mut App, inside: bool| {
+            in_tabs,
+            Rc::new(move |app: &mut App, in_tabs: bool| {
                 library.update(app, |library, cx| {
-                    library.show_programs_inside_waos(inside, cx)
+                    library.choose_container(LaunchContainer::tab_if(in_tabs), cx)
                 });
             }),
         );

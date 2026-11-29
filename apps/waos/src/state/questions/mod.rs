@@ -18,21 +18,20 @@
 mod tests;
 
 use std::rc::Rc;
-use std::sync::Arc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::{App, Context, Entity, IntoWidget, WeakEntity};
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
+use waos_thread_bound::ThreadBoundCalls;
 
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_name::name_of;
 use crate::logic::prompts::{Asked, Asking, Reply};
 use crate::state::ViewWindows;
 use crate::ui::question_sheet::QuestionSheet;
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 pub(crate) struct Questions {
     /// The questions waiting for an answer, in the order asked.
@@ -43,7 +42,7 @@ pub(crate) struct Questions {
     /// The prompt of each app with a question waiting.
     shown: Vec<(ProgramId, ShownPrompt)>,
     /// Where an installed app's name is read.
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
 }
 
 /// A question waiting for its reply.
@@ -58,14 +57,14 @@ pub(crate) struct Pending {
 }
 
 impl Questions {
-    /// The questions, which take each arriving on `asked` for as long as questions can
+    /// The questions, which take each posted through `asked` for as long as questions can
     /// arrive, each app's prompt shown by `placement`; an installed app's name is read from
     /// `waos`.
     pub(crate) fn listen(
         app: &mut App,
-        asked: UnboundedReceiver<Asked>,
+        asked: ThreadBoundCalls<AppEntity<Questions>>,
         placement: Rc<dyn PromptPlacement>,
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
     ) -> Entity<Questions> {
         let questions = app.new_entity(|_cx| Questions {
             asked: Vec::new(),
@@ -74,7 +73,7 @@ impl Questions {
             shown: Vec::new(),
             waos,
         });
-        take_questions(app, questions.clone(), asked);
+        serve_on_main_thread(app, asked, AppEntity::new(app, questions.clone()));
         questions
     }
 
@@ -102,7 +101,7 @@ impl Questions {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let name = name_of(app.as_str(), |id| self.waos.packages().get(id));
+        let name = name_of(app.as_str(), |id| self.waos.packages().ok()?.get(id));
         self.asked.push(Pending {
             id,
             app,
@@ -176,28 +175,20 @@ impl Questions {
     }
 }
 
-/// One task takes every question, on the main thread, and keeps the questions for as long as one
-/// can arrive; its asker dropping its wait drops what it asks.
-fn take_questions(
-    app: &mut App,
-    questions: Entity<Questions>,
-    mut asked: UnboundedReceiver<Asked>,
-) {
-    app.spawn(async move |cx| {
-        while let Some(question) = asked.next().await {
-            let Asked {
-                app: asking_app,
-                asking,
-                cancelled,
-            } = question;
-            cx.update(|app| {
-                let id = questions.update(app, |questions, cx| {
-                    questions.arrived(asking_app, asking, cx)
-                });
-                close_when_cancelled(app, id, cancelled, questions.downgrade());
-            });
-        }
-    });
+impl Questions {
+    /// `asked` arrived, on the main thread: it waits its turn in its app's prompt, and is closed
+    /// once its asker drops its wait.
+    pub(crate) fn take(app: &mut App, questions: &Entity<Questions>, asked: Asked) {
+        let Asked {
+            app: asking_app,
+            asking,
+            cancelled,
+        } = asked;
+        let id = questions.update(app, |questions, cx| {
+            questions.arrived(asking_app, asking, cx)
+        });
+        close_when_cancelled(app, id, cancelled, questions.downgrade());
+    }
 }
 
 /// Removes `id` once the engine drops its wait on it.

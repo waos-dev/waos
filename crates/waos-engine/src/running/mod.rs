@@ -1,7 +1,7 @@
 //! One program as it runs: its main instance on a thread of its own, with a single-threaded
 //! tokio runtime and one store, and each of its workers likewise (`worker`), from the moment `run`
 //! starts it to the moment it ends. [`AppInstance`] is the handle the shell and the engine hold
-//! on it; [`ProgramEnd`] is how it ended.
+//! on it; [`ExitStatus`] is how it ended.
 //!
 //! The invariant: each store lives on its instance's thread alone, and nothing of the program is
 //! touched from another thread but through its state (its views, its lifecycle, its stats, its
@@ -50,7 +50,7 @@ use crate::files::HandedFiles;
 use crate::gpu::{GpuInstance, InFlight, OpenedDevices, ProgramsAdapter};
 use crate::hardware_buffers::UnaskedRead;
 use crate::inspection::ProgramStorage;
-use crate::lifecycle::{ExecutionState, FreezePolicy, Lifecycle, OpenRequest};
+use crate::lifecycle::{AppLifecycle, AppWork, ExecutionState, Lifecycle, OpenRequest};
 use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
@@ -80,7 +80,7 @@ pub(crate) use worker::start_worker;
 
 /// How a program ended.
 #[derive(Clone, Debug)]
-pub enum ProgramEnd {
+pub enum ExitStatus {
     /// Its `main` returned: `Err` for a run that reported failure, by its result or by exiting
     /// with a code other than 0.
     Returned(Result<(), ()>),
@@ -111,6 +111,8 @@ struct Running {
     /// The mouse a tool moves over the program's views as its user would.
     mouse: Mouse,
     lifecycle: Lifecycle,
+    /// The engine it runs on, whose epoch a freeze moves so that busy code steps out at once.
+    engine: wasmtime::EngineWeak,
     /// The service extensions it serves to a development tool.
     service_extensions: ProgramServiceExtensions,
     /// Its menu bar, as it set it last.
@@ -154,7 +156,7 @@ struct Running {
 
 /// The program's end, as every `ended` resolves with it.
 type Ended =
-    Shared<Map<oneshot::Receiver<ProgramEnd>, fn(Result<ProgramEnd, Canceled>) -> ProgramEnd>>;
+    Shared<Map<oneshot::Receiver<ExitStatus>, fn(Result<ExitStatus, Canceled>) -> ExitStatus>>;
 
 /// What a program is started with, besides its views.
 pub(crate) struct ProgramStart {
@@ -170,7 +172,8 @@ pub(crate) struct ProgramStart {
     pub(crate) name: String,
     /// The file its component was loaded from, which a failure is located in.
     pub(crate) file: ComponentFile,
-    /// The shell and the device, each the whole the engine keeps once.
+    /// The shell and the device, each the whole the engine keeps once; an empty shell where the
+    /// engine had none as the program started.
     pub(crate) shell: Arc<Shell>,
     pub(crate) device: Arc<Device>,
     /// The system's compositor, which makes the program's composition layers, where the shell
@@ -192,8 +195,7 @@ pub(crate) struct ProgramStart {
     /// The days of what programs did, which its summary counts into, where the engine keeps
     /// them.
     pub(crate) days: Option<Days>,
-    pub(crate) freeze: FreezePolicy,
-    /// The engine's time, which its freeze and its hardware buffers read.
+    /// The engine's time, which its lifecycle and its hardware buffers read.
     pub(crate) clock: EngineClock,
     /// The proxy its HTTP goes through.
     pub(crate) http_proxy: HttpProxy,
@@ -203,6 +205,8 @@ pub(crate) struct ProgramStart {
     pub(crate) view_layers: Arc<ViewLayers>,
     /// What holds it before its first instruction, for a program started held.
     pub(crate) hold: Option<Hold>,
+    /// Whether it is frozen before its first instruction, where it starts out of sight.
+    pub(crate) frozen: bool,
 }
 
 impl AppInstance {
@@ -213,7 +217,7 @@ impl AppInstance {
         temporary: Option<TemporaryFolder>,
     ) -> Result<AppInstance> {
         let clock = Clock::start();
-        let lifecycle = Lifecycle::new(start.freeze, start.clock.clone());
+        let lifecycle = Lifecycle::new(start.clock.clone());
         let program_views = ProgramViews::new(
             clock,
             lifecycle.clone(),
@@ -240,6 +244,7 @@ impl AppInstance {
             notifications: ProgramNotifications::new(lifecycle.clone()),
             service_extensions: ProgramServiceExtensions::new(lifecycle.clone()),
             lifecycle,
+            engine: start.engine.weak(),
             clock: start.clock.clone(),
             workers: ProgramWorkers::new(Arc::clone(&stats)),
             stats,
@@ -262,6 +267,11 @@ impl AppInstance {
         let access = instances::access_of(&start, &program);
         program.attach_access(&access);
         start.programs.add(&program);
+        // Before its thread starts, so none of its code runs: paused already where WaOS is
+        // suspended, it is out of sight.
+        if start.frozen {
+            program.0.lifecycle.freeze();
+        }
         let on_thread = program.clone();
         let thread_name = format!("program {}", start.name);
         let days = start.days.clone().map(|days| (days, start.name.clone()));
@@ -317,6 +327,40 @@ impl AppInstance {
         self.0.lifecycle.request_exit()
     }
 
+    /// Freezes the program, as whoever decides what runs tells it: none of its code runs from now
+    /// on, code busy now stepping out at once, until [`unfreeze`](Self::unfreeze), or until it
+    /// comes in sight, since a program on screen draws; nothing for a program in sight. While
+    /// something it does keeps it running (sound it plays that is audible, a recording, a camera,
+    /// a request it has yet to answer, as to end or to close a view) it runs, and is frozen again
+    /// once that is over. What tells it has taken is [`frozen`](Self::frozen).
+    pub fn freeze(&self) {
+        self.0.lifecycle.freeze();
+        if self.0.lifecycle.is_frozen()
+            && let Some(engine) = self.0.engine.upgrade()
+        {
+            engine.increment_epoch();
+        }
+    }
+
+    /// Unfreezes the program: it runs from now on, drawing nothing while WaOS is suspended.
+    pub fn unfreeze(&self) {
+        self.0.lifecycle.unfreeze();
+    }
+
+    /// How the program stands in sight now, by the engine's clock: its lifecycle state, how long
+    /// it has held it, and how long it has been out of sight. What whoever decides its freeze
+    /// reads, with what keeps it running.
+    pub fn lifecycle(&self) -> AppLifecycle {
+        self.0.lifecycle.read()
+    }
+
+    /// What keeps the program running now (sound it plays that is audible, a recording, a
+    /// camera, a request it has yet to answer), and how long ago the last of it went, by the
+    /// engine's clock.
+    pub fn work(&self) -> AppWork {
+        self.0.lifecycle.work()
+    }
+
     /// Ends the program, from any thread, its store with it: first it is asked for every form its
     /// copy on the clipboard still promises, files aside, which is kept for later pastes, as a
     /// flush asks, and it ends where it stands once each is given or has timed out. Nothing after
@@ -335,7 +379,7 @@ impl AppInstance {
 
     /// How the program ended, once it has. Any number of times; each resolves with the same end.
     /// Dropping it stops nothing.
-    pub fn ended(&self) -> impl Future<Output = ProgramEnd> + Send + 'static + use<> {
+    pub fn wait(&self) -> impl Future<Output = ExitStatus> + Send + 'static + use<> {
         self.0.ended.clone()
     }
 
@@ -458,7 +502,9 @@ impl AppInstance {
         &self.0.views
     }
 
-    pub(crate) fn lifecycle(&self) -> &Lifecycle {
+    /// The program's lifecycle itself, which the engine's parts start work on and read the
+    /// execution state of.
+    pub(crate) fn lifecycle_handle(&self) -> &Lifecycle {
         &self.0.lifecycle
     }
 
@@ -496,9 +542,9 @@ impl AppInstance {
     }
 
     /// Resolves once the program is frozen and none of its instances is in its code, at once
-    /// while that is so: from then on nothing of it runs until it is unfrozen. Code busy when the
-    /// freeze was decided steps out at the next epoch tick. What the app's suspending awaits of
-    /// each program, and what a test waits on to see a program frozen.
+    /// while that is so: from then on nothing of it runs until it is unfrozen. Code busy when a
+    /// freeze takes again, as the last thing keeping it running goes, steps out at the next epoch
+    /// tick. What a test waits on to see a program frozen.
     pub fn frozen(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let mut execution_state = self.0.lifecycle.execution_state();
         let activity = Arc::clone(&self.0.activity);
@@ -538,9 +584,9 @@ impl AppInstance {
 }
 
 /// The program's thread ended without saying how: it panicked.
-fn end_of_thread(end: Result<ProgramEnd, Canceled>) -> ProgramEnd {
+fn end_of_thread(end: Result<ExitStatus, Canceled>) -> ExitStatus {
     end.unwrap_or_else(|Canceled| {
-        ProgramEnd::Failed(Arc::new(anyhow::anyhow!(
+        ExitStatus::Failed(Arc::new(anyhow::anyhow!(
             "the program's thread ended without saying how"
         )))
     })
@@ -557,14 +603,14 @@ fn run_on_this_thread(
     access: ProgramAccess,
     clock: Clock,
     stopped: oneshot::Receiver<()>,
-) -> ProgramEnd {
+) -> ExitStatus {
     let _entered = program.0.span.enter();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
-        Err(error) => return ProgramEnd::Failed(Arc::new(error.into())),
+        Err(error) => return ExitStatus::Failed(Arc::new(error.into())),
     };
     let workers = program.0.workers.clone();
     runtime.block_on(async {
@@ -581,10 +627,10 @@ async fn run_until_stopped(
     access: ProgramAccess,
     clock: Clock,
     stopped: oneshot::Receiver<()>,
-) -> ProgramEnd {
+) -> ExitStatus {
     let activity = Arc::clone(&program.0.activity);
     let sources = program.0.sources.clone();
-    let lifecycle = program.lifecycle().clone();
+    let lifecycle = program.lifecycle_handle().clone();
     let mut run = pin!(activity.watch(store::run(start, program, access, clock), &lifecycle));
     tokio::select! {
         end = &mut run => return end,
@@ -593,7 +639,7 @@ async fn run_until_stopped(
     // The program runs on while it gives what it promised.
     tokio::select! {
         end = run => end,
-        () = sources.keep_promised() => ProgramEnd::Stopped,
+        () = sources.keep_promised() => ExitStatus::Stopped,
     }
 }
 

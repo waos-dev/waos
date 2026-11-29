@@ -459,3 +459,6 @@ impl WidgetsBindingObserver for LauncherViewWatcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

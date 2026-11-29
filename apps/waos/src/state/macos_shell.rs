@@ -3,7 +3,7 @@
 //! it, in dialogs of their own there (`state::prompt_dialogs`); the rest of the engine's shell is
 //! Waft's and WaOS's own, as on every desktop. What the user opens through macOS, an app's bundle
 //! from the Dock or the Finder, or a click on one of its notifications, its window process asks
-//! app management to open.
+//! WaOS to open.
 //!
 //! The canvas of each view shown in a window process is WaOS's, made on Waft's compositor, placed
 //! in the root of a layer context of its own, which the window shows, with Waft's
@@ -40,13 +40,13 @@ use crate::logic::macos_shell::{
 };
 use crate::logic::noted_file_dialogs::NotedFileDialogs;
 use crate::logic::program_identities::Identities;
-use crate::logic::program_places::PlacedWhereOpened;
 use crate::logic::simulated_cameras::SimulatedCameras;
+use crate::logic::window_manager::WindowManager;
 use crate::os::LayerContext;
 use crate::state::app_nap_exemption;
 use crate::state::desktop_host::with_macos;
 use crate::state::prompt_dialogs::PromptDialogs;
-use crate::state::shells::{AppPrompts, BuiltShell, SharedParts};
+use crate::state::shells::{AppPrompts, SharedParts, SystemShell};
 use crate::ui::every_window::ViewContent;
 
 /// Whether WaOS's simulated camera is there: yes.
@@ -57,7 +57,7 @@ pub(crate) const SIMULATED_CAMERA: bool = true;
 pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 
 /// WaOS's shell on macOS: the window processes of the apps `shared`'s package manager installs,
-/// each lasting while its app's instance runs, as app management tells, their bundles among
+/// each lasting while its app's instance runs, as WaOS tells, their bundles among
 /// `shared`'s folders, their views placed as `shared`'s places say, in `shared`'s tabs or in their
 /// window processes, their file dialogs noted in `shared`'s asking, their canvases kept on `app`'s
 /// main thread, what macOS says of their notifications told to `shared`'s record of it, and the
@@ -66,19 +66,18 @@ pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 /// processes. Where there can be no window processes, every window an app asks for fails with
 /// why, none of their parts is there, and the prompts are in WaOS's own windows. The rest of the
 /// engine's shell is `shared`'s.
-pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
+pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     let (canvases, canvas_calls) = CanvasesOnRequest::new();
     keep_canvases(app, canvas_calls);
     let (window_presences, presences) = mpsc::unbounded();
     let app_nap_exemption = app_nap_exemption::start(app);
     app_nap_exemption::follow_windows(app, app_nap_exemption.clone(), presences);
-    app_nap_exemption::follow_sessions(
-        app,
-        app_nap_exemption.clone(),
-        shared.app_management.sessions(),
-    );
-    let opening = shared.app_management.opening();
-    app_nap_exemption::follow_starts(app, app_nap_exemption, opening);
+    // WaOS runs while its shell is made: its host starts it first, and shuts it down last.
+    if let (Ok(packages), Ok(apps)) = (shared.waos.packages(), shared.waos.apps()) {
+        let exemption = app_nap_exemption.clone();
+        app_nap_exemption::follow_sessions(app, exemption, packages.installing());
+        app_nap_exemption::follow_starts(app, app_nap_exemption, apps.opening());
+    }
     let (dialogs, dialog_reports) = mpsc::unbounded();
     let routes = Routes {
         canvases: Arc::new(canvases),
@@ -90,8 +89,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         data: shared.folders.data.clone(),
         installed: shared.folders.installed_apps.clone(),
     };
-    let app_management = Arc::clone(&shared.app_management);
-    let started = macos_shell::start(apps_folders, app_management, routes);
+    let started = macos_shell::start(apps_folders, shared.waos.clone(), routes);
     let window_processes = match started {
         Ok(window_processes) => window_processes,
         Err(error) => {
@@ -115,9 +113,9 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         dialogs: Box::new(Arc::clone(&window_processes)),
         asking: Arc::clone(&shared.asking),
     };
-    let views = PlacedWhereOpened {
-        places: shared.places,
-        tabs: shared.tabs,
+    let views = WindowManager {
+        policy: shared.policy,
+        tabs: Box::new(shared.tabs),
         windows: Box::new(Arc::clone(&window_processes)),
     };
     let shell = Shell {
@@ -129,7 +127,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         notifications: Some(Box::new(notifications)),
         ..shared.shell
     };
-    BuiltShell {
+    SystemShell {
         shell,
         prompts,
         shortcuts: None,
@@ -138,10 +136,10 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
 
 /// The shell where there can be no window processes, for `why`: every window an app asks for
 /// fails with it, none of their parts is there, and the apps' prompts are in WaOS's own windows.
-fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell {
-    let views = PlacedWhereOpened {
-        places: shared.places,
-        tabs: shared.tabs,
+fn without_window_processes(why: String, shared: SharedParts<'_>) -> SystemShell {
+    let views = WindowManager {
+        policy: shared.policy,
+        tabs: Box::new(shared.tabs),
         windows: Box::new(NoWindowProcesses::new(why)),
     };
     let shell = Shell {
@@ -153,7 +151,7 @@ fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell 
         notifications: None,
         ..shared.shell
     };
-    BuiltShell::in_own_windows(shell, shared.prompt_windows)
+    SystemShell::in_own_windows(shell, shared.prompt_windows)
 }
 
 /// None: an app's windows are its window process's, which has its bundle's identity.

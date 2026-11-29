@@ -32,7 +32,7 @@ use waos_engine::{
     DeviceImageCodecs, OpenedCamera, PhotoFuture, ShellCompositionLayer, StartedSession,
 };
 
-use super::frame_readers::{FedFrames, ReaderOnRequest};
+use super::frame_readers::{FedFrames, FrameReader};
 use super::test_pattern;
 use crate::os::{CrossThreadFrame, pattern_frame, surface_of};
 
@@ -162,7 +162,7 @@ fn fed_by_waos(
 ) -> Result<Arc<FedFrames>, CameraError> {
     let reader: Arc<dyn std::any::Any + Send + Sync> = Arc::clone(reader) as _;
     reader
-        .downcast::<ReaderOnRequest>()
+        .downcast::<FrameReader>()
         .ok()
         .and_then(|reader| reader.fed_by_waos())
         .ok_or_else(|| {
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_session_feeds_the_programs_reader_frames_that_count_up_until_it_is_stopped() {
-        let reader = Arc::new(ReaderOnRequest::default());
+        let reader = Arc::new(FrameReader::default());
         let drawing = Arc::new(Drawing {
             width: 640,
             height: 480,

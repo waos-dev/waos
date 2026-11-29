@@ -180,7 +180,7 @@ impl<T: HardwareBuffersCtxView + 'static> HostHardwareBufferWithStore<T> for Has
             if buffer.reads_unasked() {
                 program.unasked_read().warn_once(program.name());
             }
-            let lifecycle = program.lifecycle().clone();
+            let lifecycle = program.lifecycle_handle().clone();
             wasmtime::Result::<_>::Ok((buffer, lifecycle, Arc::clone(context.gpu)))
         })?;
         let work = buffer.hand_out(&gpu, &lifecycle).await;

@@ -1,85 +1,30 @@
-//! A phone of the tests' own: Waft's test platform giving the app one view, a phone's screen held
-//! upright at three pixels a point with a status bar and a home indicator, with a compositor whose
-//! layers show nothing and Waft's test font; the app's library and deck over WaOS's one startup
-//! kept in memory, its apps installed from the test programs' builds; and an engine that refuses
-//! every view request, as a phone's does, whose screens never refresh. The test plays the host and the user: it draws the frames asked for,
-//! sixty a second on the test's own clock, runs the app's tasks, and opens, shows and closes
-//! programs as a user does.
+//! What the tests of the deck read of a phone's shell (`state::test_shell`): the tabs, how far
+//! each got, and the views of the apps in them; and, for the tests of what the deck shows, a phone
+//! that draws ([`TestPhone`]).
 //!
-//! The invariants: nothing a test sees depends on how long the machine takes to draw a frame,
-//! since time is the test's clock; and a test of the deck's own gestures and drawing does not
-//! belong here, where each one starts the whole of WaOS: the deck's rules have unit tests beside
-//! them (`ui::deck`, `logic::deck_geometry`, `logic::tab_list`).
-//!
-//! What a test reads is what a user would see: the labels on screen, and where the last frame
-//! placed each program's picture, the composition layer of its tab's canvas.
+//! A test of the deck's state plays the host drawing nothing, on a [`TestShell`] of a phone. A test
+//! of what shows draws the frames asked for, sixty a second on the test's clock, and reads what a
+//! user would see: the labels on screen, and where the last frame placed each app's picture, the
+//! composition layer of its tab's canvas. The deck's gestures and drawing have unit tests beside
+//! them (`ui::deck`, `logic::deck_geometry`, `logic::tab_list`), and do not belong here, where each
+//! test starts the whole of WaOS.
 
-use crate::state::test_turns::{Turn, turn_until};
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
 
-use tempfile::TempDir;
 use waft::ui::{
-    Contact, EmbedderClient, Frame, HostWindow, PlatformRef, PointerDeviceKind, PointerReport,
-    ReportedChange, Scene, TargetPlatform, View, ViewHost, ViewId, ViewMetrics, ViewPadding,
-    ViewRef, WindowConfig, slices,
+    Contact, EmbedderClient, PointerDeviceKind, PointerReport, ReportedChange, TargetPlatform,
+    View, ViewId, slices,
 };
-use waft::{
-    AnyElement, App, Entity, Offset, Opacity, Rect, Shell, WidgetsBinding, downcast_widget,
-    run_widget,
-};
-use waft_cupertino::install_cupertino_icon_font;
-use waft_test::{BarsShown, MockCompositor, TestPlatform, TestView, TestWindow, TestWindows};
-use waft_winui::install_icon_font;
-use waos::{
-    AppPlace, AppPlaces, WaOS,
-    testing::Setup,
-    testing::engine::{self, NoWindows},
-    testing::installs,
-    testing::packages::icon,
-};
-use waos_engine::{ProgramEnd, ProgramView, ViewPlacement};
-use waos_package::{ProgramId, SigningKey};
-use waos_program_window::WindowRestoration;
+use waft::{AnyElement, App, Offset, Opacity, Rect, WidgetsBinding, downcast_widget};
+use waft_test::BarsShown;
+use waos_engine::{ExitStatus, ProgramView};
+use waos_package::ProgramId;
 
 use super::tabs::{TabContent, TabStage, Tabs};
-use crate::logic::package_copies::PackageCopies;
-use crate::logic::placement::WindowsOnRequest;
-use crate::logic::preferences::PreferencesFile;
-use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{PlacedWhereOpened, TabsOnRequest};
-use crate::logic::prompts::PromptsOnRequest;
-use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
-use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
-use crate::state::library::{Library, ProgramsOpen, open_library, work};
-use crate::state::questions::{self, Questions};
-use crate::state::recordings::Recordings;
-use crate::state::{bring_opened_programs_forward, phone_deck};
-use crate::ui::every_window::{every_window, program_windows};
-use waos::packages::AppInMemory;
-use waos::permissions::Prompts;
-
-/// How far apart the frames are drawn, on the test's clock: a screen's sixty a second.
-pub(crate) const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
-
-/// How many frames in a row must ask for no other before the deck counts as settled, and how many
-/// a settling may take at most.
-const QUIET_FRAMES: usize = 6;
-const MOST_SETTLING_FRAMES: usize = 900;
-
-/// The number of a window the system brings back, out of the way of the screen's and the windows
-/// made at requests.
-const RESTORED_VIEW: u64 = 500;
-
-/// The screen, in points, and what the system covers of it at the top and the bottom.
-pub(crate) const SCREEN: [f64; 2] = [390.0, 844.0];
-pub(crate) const STATUS_BAR: f64 = 47.0;
-pub(crate) const HOME_INDICATOR: f64 = 34.0;
-const PIXEL_RATIO: f64 = 3.0;
+use crate::state::test_shell::{
+    Environment, FRAME_INTERVAL, PHONE_PIXEL_RATIO, PhoneScreen, TestShell,
+};
 
 pub(crate) const TRIANGLE: &str = "dev.example.triangle";
 pub(crate) const SURVEY: &str = "dev.example.survey";
@@ -87,285 +32,167 @@ pub(crate) const TRAP: &str = "dev.example.trap";
 pub(crate) const TWO_WINDOWS: &str = "dev.example.twowindows";
 pub(crate) const BACK: &str = "dev.example.back";
 
-/// The phone's screen: a test view whose size, and what the system covers of it and takes swipes
-/// on, the test sets.
-pub(crate) struct PhoneScreen {
-    view: TestView,
-    /// In points: the system's bars at the top and the bottom, and the keyboard.
-    top_padding: Cell<f64>,
-    bottom_padding: Cell<f64>,
-    keyboard: Cell<f64>,
-    /// In points: the system's gesture zone along the bottom, none as on an iPhone.
-    bottom_gesture_inset: Cell<f64>,
+/// How many frames in a row must ask for no other before the deck counts as settled, and how many
+/// a settling may take at most.
+const QUIET_FRAMES: usize = 6;
+const MOST_SETTLING_FRAMES: usize = 900;
+
+/// An iPhone with `installed`, its apps in the deck's tabs, each a test app's component under an
+/// id and a name.
+pub(crate) fn iphone(installed: &[(&'static str, &'static str, &'static str)]) -> TestShell {
+    TestShell::start(Environment::phone(TargetPlatform::IOS, installed))
 }
 
-impl PhoneScreen {
-    fn new() -> PhoneScreen {
-        PhoneScreen {
-            view: TestView::with_pixel_ratio(
-                SCREEN[0] * PIXEL_RATIO,
-                SCREEN[1] * PIXEL_RATIO,
-                PIXEL_RATIO,
-            ),
-            top_padding: Cell::new(STATUS_BAR),
-            bottom_padding: Cell::new(HOME_INDICATOR),
-            keyboard: Cell::new(0.0),
-            bottom_gesture_inset: Cell::new(0.0),
-        }
-    }
-
-    fn last_scene(&self) -> Option<Arc<Scene>> {
-        self.view.last_scene()
-    }
+/// An Android phone with `installed`, its apps in windows of their own, as Android's tasks are,
+/// until the user chooses tabs.
+pub(crate) fn android(installed: &[(&'static str, &'static str, &'static str)]) -> TestShell {
+    TestShell::start(Environment::phone(TargetPlatform::Android, installed))
 }
 
-impl View for PhoneScreen {
-    fn id(&self) -> ViewId {
-        self.view.id()
-    }
-
-    /// The test view's, with the system's bars as padding, less what the keyboard covers of the
-    /// bottom one, as a phone reports them, and the system's gesture zone along the bottom.
-    fn metrics(&self) -> ViewMetrics {
-        let in_pixels = |points: f64| points * PIXEL_RATIO;
-        let (top, bottom, keyboard) = (
-            in_pixels(self.top_padding.get()),
-            in_pixels(self.bottom_padding.get()),
-            in_pixels(self.keyboard.get()),
-        );
-        let covered = |bottom: f64| ViewPadding {
-            left: 0.0,
-            top,
-            right: 0.0,
-            bottom,
-        };
-        ViewMetrics {
-            padding: covered((bottom - keyboard).max(0.0)),
-            view_padding: covered(bottom),
-            view_insets: ViewPadding {
-                bottom: keyboard,
-                ..ViewPadding::ZERO
-            },
-            system_gesture_insets: ViewPadding {
-                bottom: in_pixels(self.bottom_gesture_inset.get()),
-                ..ViewPadding::ZERO
-            },
-            ..self.view.metrics()
-        }
-    }
-
-    fn present(&self, scene: Arc<Scene>) {
-        self.view.present(scene);
-    }
-
-    fn host(&self) -> &dyn ViewHost {
-        self.view.host()
-    }
+/// Opens the app `id` through the library, as a tap on its icon does, and waits for nothing.
+pub(crate) fn start_opening(phone: &mut TestShell, id: &str) {
+    let id: ProgramId = id.parse().unwrap();
+    phone.update_library(|library, cx| library.open(&id, cx));
 }
 
-/// Where a frame placed a program's picture, in points.
+/// Opens the app `id` through the library, and waits until it runs in its tab.
+pub(crate) fn open(phone: &mut TestShell, id: &str) {
+    start_opening(phone, id);
+    phone.run_until("the app runs in its tab", |phone| {
+        stage(phone, id) == Some("running")
+    });
+}
+
+/// Closes the tab at `index`, as its card's close in the overview does.
+pub(crate) fn close_tab(phone: &mut TestShell, index: usize) {
+    let tabs = phone.tabs();
+    phone.update(&tabs, |tabs, cx| {
+        let tab = tabs.list().tabs()[index].id;
+        tabs.close(tab, cx);
+    });
+}
+
+/// Closes the tab of `id`, as the library's Close on its icon does.
+pub(crate) fn close(phone: &mut TestShell, id: &str) {
+    let id: ProgramId = id.parse().unwrap();
+    let tabs = phone.tabs();
+    phone.update(&tabs, |tabs, cx| tabs.close_program(&id, cx));
+}
+
+/// What `read` answers of the stage of `id`'s tab; none without a tab.
+fn read_stage<R>(phone: &TestShell, id: &str, read: impl FnOnce(&TabStage) -> R) -> Option<R> {
+    phone.read(&phone.tabs(), |tabs: &Tabs| {
+        tabs.tabs()
+            .find_map(|tab| match tab.content {
+                TabContent::Program { id: app, stage } if app.as_str() == id => Some(stage),
+                _ => None,
+            })
+            .map(read)
+    })
+}
+
+/// How far the tab of `id` got: starting, waiting, running, ended or not opened; none without a
+/// tab.
+pub(crate) fn stage(phone: &TestShell, id: &str) -> Option<&'static str> {
+    read_stage(phone, id, |stage| match stage {
+        TabStage::Starting => "starting",
+        TabStage::Waiting => "waiting",
+        TabStage::NotOpened(_) => "not opened",
+        TabStage::Running(_) => "running",
+        TabStage::Ended { .. } => "ended",
+    })
+}
+
+/// How the app of `id`'s tab ended; none while it runs, or without a tab.
+pub(crate) fn end(phone: &TestShell, id: &str) -> Option<ExitStatus> {
+    read_stage(phone, id, |stage| match stage {
+        TabStage::Ended { end, .. } => Some(end.clone()),
+        _ => None,
+    })
+    .flatten()
+}
+
+/// What each tab is, in order: the home, or its app's id.
+pub(crate) fn tab_kinds(phone: &TestShell) -> Vec<String> {
+    phone.read(&phone.tabs(), |tabs: &Tabs| {
+        tabs.tabs()
+            .map(|tab| match tab.content {
+                TabContent::Home => "home".to_owned(),
+                TabContent::Program { id, .. } => id.to_string(),
+            })
+            .collect()
+    })
+}
+
+/// What the current tab is: the home, or its app's id.
+pub(crate) fn current_tab(phone: &TestShell) -> String {
+    let index = phone.read(&phone.tabs(), |tabs: &Tabs| {
+        let current = tabs.list().current();
+        tabs.list().index_of(current).expect("it is open")
+    });
+    tab_kinds(phone).swap_remove(index)
+}
+
+/// Every view of the app `id` running, in the order they arrived.
+pub(crate) fn app_views(phone: &TestShell, id: &str) -> Vec<ProgramView> {
+    phone.instance(id).expect("it runs").views()
+}
+
+/// The app `id` running, and its one view.
+pub(crate) fn app_view(phone: &TestShell, id: &str) -> ProgramView {
+    let views = app_views(phone, id);
+    assert_eq!(views.len(), 1, "the tab's view, and no other");
+    views.into_iter().next().unwrap()
+}
+
+/// Where a frame placed an app's picture, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Picture {
     /// The whole picture's box.
     pub(crate) bounds: Rect,
     /// What of the box the clips above it let show.
     pub(crate) visible: Rect,
-    /// How large it is drawn, of the size its program draws it at.
+    /// How large it is drawn, of the size its app draws it at.
     pub(crate) scale: f64,
 }
 
-/// How a test phone shows its programs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PhoneKind {
-    /// Inside WaOS, in the deck's tabs, as an iPhone does and `waos phone` on a desktop.
-    Tabs,
-    /// Each in windows of its own, as Android's tasks are: Waft's test platform makes a window
-    /// for each request at once, the deck in WaOS's own view, and the user's choice of tabs kept
-    /// in a preferences file of the test's own.
-    Tasks,
-}
-
+/// A phone's shell that draws, for a test of what the deck shows: the frames asked for, sixty a
+/// second on the test's clock, and the user's taps and Back.
 pub(crate) struct TestPhone {
-    pub(crate) shell: Shell,
-    platform: Rc<TestPlatform>,
-    /// The windows made at the programs' requests, on a phone of tasks.
-    pub(crate) windows: Rc<TestWindows>,
-    /// How many of the windows made the app has heard of.
-    reported_made: usize,
-    pub(crate) screen: Rc<PhoneScreen>,
-    compositor: MockCompositor,
-    pub(crate) library: Entity<Library>,
-    pub(crate) tabs: Entity<Tabs>,
-    /// The programs' windows, on a phone of tasks.
-    pub(crate) view_windows: Entity<ViewWindows>,
-    pub(crate) waos: Arc<WaOS>,
-    /// Where the programs' questions to their user are put.
-    pub(crate) prompts: Arc<PromptsOnRequest>,
-    pub(crate) folder: TempDir,
-    pub(crate) key: SigningKey,
-    /// The time of the frame drawn last.
-    elapsed: Duration,
+    pub(crate) shell: TestShell,
 }
 
 impl TestPhone {
-    /// A phone of `kind` with `programs` installed, each a test program's component under an id
-    /// and a name, from the test's build (`waos::testing::installs`), with a package's icon.
-    pub(crate) fn of(kind: PhoneKind, programs: &[(&str, &str, &str)]) -> TestPhone {
-        let folder = tempfile::tempdir().unwrap();
-        let apps = (programs.iter())
-            .map(|(component, id, name)| AppInMemory {
-                icon: Some(Arc::from(icon())),
-                ..installs::built_app(component, id, name)
-            })
-            .collect();
-        let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
-        let (usual, programs_open) = match kind {
-            PhoneKind::Tabs => (AppPlace::Tab, ProgramsOpen::InTabs),
-            PhoneKind::Tasks => (AppPlace::Windows, ProgramsOpen::AsChosen),
-        };
-        let preferences = PreferencesFile::at(folder.path().join("preferences.toml"));
-        let work = work().unwrap();
-        let mut setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let places = AppPlaces::new(usual);
-        setup.config.places = places.clone();
-        let (tabs_on_request, tab_requests) = TabsOnRequest::new();
-        let (prompts, prompted) = PromptsOnRequest::new();
-        let prompts = Arc::new(prompts);
-        let local = waos_local::LocalCapabilities::new();
-        let (waos, (requests, app_management)) = WaOS::start(
-            setup.config,
-            setup.stores,
-            Arc::clone(&prompts) as Arc<dyn Prompts>,
-            |app_management| {
-                let (own_windows, requests) =
-                    WindowsOnRequest::new(ProgramFaces::new(Arc::clone(app_management), None));
-                let windows: Box<dyn ViewPlacement> = match kind {
-                    PhoneKind::Tabs => Box::new(NoWindows),
-                    PhoneKind::Tasks => Box::new(own_windows),
-                };
-                let placement = PlacedWhereOpened {
-                    places,
-                    tabs: tabs_on_request,
-                    windows,
-                };
-                Ok((
-                    engine::shell(Arc::new(placement)),
-                    (requests, Arc::clone(app_management)),
-                ))
-            },
-            waos_engine::Device {
-                audio: Some(local.audio()),
-                fonts: Some(local.fonts()),
-                ..waos_engine::Device::default()
-            },
-        )
-        .expect("WaOS starts");
-        let waos = Arc::new(waos);
-        let screen = Rc::new(PhoneScreen::new());
-        let compositor = MockCompositor::new();
-        let windows = Rc::new(TestWindows::new());
-        let mut platform = TestPlatform::new()
-            .with_view(Rc::clone(&screen) as ViewRef)
-            .with_compositor(Arc::new(compositor.clone()));
-        if kind == PhoneKind::Tasks {
-            platform = platform
-                .on(TargetPlatform::Android)
-                .with_windows(Rc::clone(&windows));
-        }
-        let platform = Rc::new(platform);
-        let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
-        let served = Arc::clone(&waos);
-        let started = Rc::new(std::cell::RefCell::new(None));
-        let kept = Rc::clone(&started);
-        let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(Arc::clone(&served));
-            let view_windows = ViewWindows::listen(app, requests);
-            let prompt_windows = questions::prompt_windows(
-                app,
-                view_windows.clone(),
-                ProgramFaces::new(app_management, None),
-            );
-            Questions::listen(
-                app,
-                prompted.questions,
-                prompt_windows.clone(),
-                Arc::clone(&served),
-            );
-            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&served));
-            let library = open_library(
-                app,
-                Arc::clone(&served),
-                copies,
-                programs_open,
-                Some(preferences),
-                work,
-            );
-            bring_opened_programs_forward(app, &library, &view_windows);
-            let tabs = Tabs::listen(app, served, tab_requests);
-            let deck = phone_deck(
-                app,
-                library.clone(),
-                recordings,
-                tabs.clone(),
-                &view_windows,
-            );
-            let program_windows = program_windows(&view_windows, &prompt_windows);
-            run_widget(
-                app,
-                every_window(Some(deck), program_windows, prompt_windows, None),
-            );
-            install_icon_font(app);
-            install_cupertino_icon_font(app);
-            *kept.borrow_mut() = Some((library, tabs, view_windows));
-        });
-        let (library, tabs, view_windows) = started.borrow_mut().take().expect("the app started");
-        let mut phone = TestPhone {
-            shell,
-            platform,
-            windows,
-            reported_made: 0,
-            screen,
-            compositor,
-            library,
-            tabs,
-            view_windows,
-            waos,
-            prompts,
-            folder,
-            key: SigningKey::generate(),
-            elapsed: Duration::ZERO,
-        };
+    /// An iPhone of tabs with `installed`, its first frames drawn.
+    pub(crate) fn iphone(installed: &[(&'static str, &'static str, &'static str)]) -> TestPhone {
+        TestPhone::over(iphone(installed))
+    }
+
+    /// An Android phone of tasks with `installed`, its first frames drawn.
+    pub(crate) fn android(installed: &[(&'static str, &'static str, &'static str)]) -> TestPhone {
+        TestPhone::over(android(installed))
+    }
+
+    fn over(shell: TestShell) -> TestPhone {
+        let mut phone = TestPhone { shell };
         phone.settle();
         phone
     }
 
-    /// The phone of tabs with `programs` installed, each a test program's component under an id
-    /// and a name.
-    pub(crate) fn with_installed(programs: &[(&str, &str, &str)]) -> TestPhone {
-        TestPhone::of(PhoneKind::Tabs, programs)
-    }
-
-    /// Opens the program `id` through the library, as a tap on its icon does, and waits for
-    /// nothing.
-    pub(crate) fn start_opening(&mut self, id: &str) {
-        let id: ProgramId = id.parse().unwrap();
-        self.library
-            .update(&mut self.shell.app(), |library, cx| library.open(&id, cx));
-    }
-
-    /// Opens the program `id` through the library, and waits until it runs in its tab and the
-    /// deck has settled on it.
+    /// Opens the app `id` through the library, and waits until it runs in its tab and the deck
+    /// has settled on it.
     pub(crate) fn open(&mut self, id: &str) {
-        self.start_opening(id);
-        self.settle_until("the program runs in its tab", |phone| {
-            phone.stage(id) == Some("running")
+        start_opening(&mut self.shell, id);
+        self.settle_until("the app runs in its tab", |phone| {
+            stage(phone, id) == Some("running")
         });
     }
 
     /// Sends the deck to the page of `id`'s tab, or to the home's, and lets it settle.
     pub(crate) fn show(&mut self, id: Option<&str>) {
         let id: Option<ProgramId> = id.map(|id| id.parse().unwrap());
-        self.tabs.update(&mut self.shell.app(), |tabs, cx| {
+        let tabs = self.shell.tabs();
+        self.shell.update(&tabs, |tabs, cx| {
             match id.and_then(|id| tabs.list().tab_of(&id)) {
                 Some(tab) => tabs.show_page(tab, cx),
                 None => {
@@ -378,94 +205,23 @@ impl TestPhone {
 
     /// Closes the tab of `id`, as the library's Close on its icon does, and lets the deck settle.
     pub(crate) fn close(&mut self, id: &str) {
-        let id: ProgramId = id.parse().unwrap();
-        self.tabs.update(&mut self.shell.app(), |tabs, cx| {
-            tabs.close_program(&id, cx)
-        });
+        close(&mut self.shell, id);
         self.settle();
-    }
-
-    /// Closes the tab at `index`, as its card's close in the overview does, and lets the deck
-    /// settle.
-    pub(crate) fn close_tab(&mut self, index: usize) {
-        self.tabs.update(&mut self.shell.app(), |tabs, cx| {
-            let tab = tabs.list().tabs()[index].id;
-            tabs.close(tab, cx);
-        });
-        self.settle();
-    }
-
-    /// What `read` answers of the stage of `id`'s tab; none without a tab.
-    fn read_stage<R>(&self, id: &str, read: impl FnOnce(&TabStage) -> R) -> Option<R> {
-        let app = self.shell.app();
-        let tabs = self.tabs.read(&app);
-        tabs.tabs()
-            .find_map(|tab| match tab.content {
-                TabContent::Program { id: program, stage } if program.as_str() == id => Some(stage),
-                _ => None,
-            })
-            .map(read)
-    }
-
-    /// How far the tab of `id` got: starting, running or ended; none without a tab.
-    pub(crate) fn stage(&self, id: &str) -> Option<&'static str> {
-        self.read_stage(id, |stage| match stage {
-            TabStage::Starting => "starting",
-            TabStage::Waiting => "waiting",
-            TabStage::Running(_) => "running",
-            TabStage::Ended { .. } => "ended",
-        })
-    }
-
-    /// How the program of `id`'s tab ended; none while it runs, or without a tab.
-    pub(crate) fn end(&self, id: &str) -> Option<ProgramEnd> {
-        self.read_stage(id, |stage| match stage {
-            TabStage::Ended { end, .. } => Some(end.clone()),
-            _ => None,
-        })
-        .flatten()
-    }
-
-    /// What each tab is, in order: the home, or its program's id.
-    pub(crate) fn tab_kinds(&self) -> Vec<String> {
-        let app = self.shell.app();
-        let tabs = self.tabs.read(&app);
-        tabs.tabs()
-            .map(|tab| match tab.content {
-                TabContent::Home => "home".to_owned(),
-                TabContent::Program { id, .. } => id.to_string(),
-            })
-            .collect()
-    }
-
-    /// What the current tab is: the home, or its program's id.
-    pub(crate) fn current_tab(&self) -> String {
-        let app = self.shell.app();
-        let tabs = self.tabs.read(&app);
-        let current = tabs.list().current();
-        let index = tabs.list().index_of(current).expect("it is open");
-        drop(app);
-        self.tab_kinds().swap_remove(index)
-    }
-
-    /// The program `id` running, and its one view.
-    pub(crate) fn program_view(&self, id: &str) -> ProgramView {
-        let id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&id).expect("it runs");
-        let views = program.views();
-        assert_eq!(views.len(), 1, "the tab's view, and no other");
-        views.into_iter().next().unwrap()
     }
 
     /// Each time the system's bars over the phone's screen were hidden or shown again, oldest
     /// first.
     pub(crate) fn bars_shown(&self) -> Vec<BarsShown> {
-        self.screen.view.test_host().bars_shown()
+        self.screen().view.test_host().bars_shown()
+    }
+
+    fn screen(&self) -> &PhoneScreen {
+        (self.shell.platform.phone_screen.as_deref()).expect("a phone's screen")
     }
 
     /// Whether a widget of type `W` is on screen.
     pub(crate) fn has<W: 'static>(&self) -> bool {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         elements_in_sight(&mut app)
             .into_iter()
             .any(|element| downcast_widget::<W>(element.widget(&app).as_ref()).is_some())
@@ -473,7 +229,7 @@ impl TestPhone {
 
     /// Every label shown.
     pub(crate) fn labels(&self) -> Vec<String> {
-        let mut app = self.shell.app();
+        let mut app = self.shell.shell.app();
         elements_in_sight(&mut app)
             .into_iter()
             .filter_map(|element| label_of(&app, element))
@@ -484,115 +240,42 @@ impl TestPhone {
         self.labels().iter().any(|label| label == text)
     }
 
-    /// Where the last frame placed the picture of the `nth` program opened, counting from 0, in
+    /// Where the last frame placed the picture of the `nth` app opened, counting from 0, in
     /// points; none where the frame placed it nowhere.
     pub(crate) fn picture(&self, nth: usize) -> Option<Picture> {
-        let layer = Arc::clone(self.compositor.made().get(nth)?);
-        let scene = self.screen.last_scene()?;
+        let layer = Arc::clone(self.shell.platform.compositor.made().get(nth)?);
+        let scene = self.screen().last_scene()?;
         let slices = slices(&scene, |_| None);
         let (_, placement) = slices
             .composition_layers()
             .find(|(placed, _)| std::ptr::addr_eq(Arc::as_ptr(placed), Arc::as_ptr(&layer)))?;
         let in_points = |rect: Rect| {
             Rect::from_ltrb(
-                rect.left / PIXEL_RATIO,
-                rect.top / PIXEL_RATIO,
-                rect.right / PIXEL_RATIO,
-                rect.bottom / PIXEL_RATIO,
+                rect.left / PHONE_PIXEL_RATIO,
+                rect.top / PHONE_PIXEL_RATIO,
+                rect.right / PHONE_PIXEL_RATIO,
+                rect.bottom / PHONE_PIXEL_RATIO,
             )
         };
         Some(Picture {
             bounds: in_points(placement.bounds()),
             visible: in_points(placement.visible_bounds()),
-            scale: placement.scale() / PIXEL_RATIO,
+            scale: placement.scale() / PHONE_PIXEL_RATIO,
         })
     }
 
     /// The system's Back, as Waft's Android host sends it for the back button and the back
     /// gesture, and a frame is drawn: answers whether the app handled it, where the host would
-    /// otherwise hand it to Android.
+    /// otherwise hand it to the system.
     pub(crate) fn back(&mut self) -> bool {
-        self.back_in(self.screen.id())
+        self.back_in(self.screen().id())
     }
 
     /// The user's Back in `view`: answers whether the app handled it.
     pub(crate) fn back_in(&mut self, view: ViewId) -> bool {
-        let handled = self.shell.pop_route(view);
+        let handled = self.shell.back_in(view);
         self.pump();
         handled
-    }
-
-    /// Every view of the program `id` running, in the order they arrived.
-    pub(crate) fn program_views(&self, id: &str) -> Vec<ProgramView> {
-        let id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&id).expect("it runs");
-        program.views()
-    }
-
-    /// Whether programs opened from now on show inside WaOS, as the library says.
-    pub(crate) fn programs_inside_waos(&self) -> Option<bool> {
-        self.library.read(&self.shell.app()).programs_inside_waos()
-    }
-
-    /// Turns of the host's loop until the program `id`, started, has stood still once its start
-    /// is over: a program that reads its views at its start has read them, so a view taken away
-    /// after is one it heard of.
-    pub(crate) fn wait_until_running_still(&mut self, id: &str) {
-        self.pump_for(Duration::from_millis(500));
-        let program_id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&program_id).expect("it runs");
-        futures::executor::block_on(program.idle());
-    }
-
-    /// Whether the program `id` runs.
-    pub(crate) fn runs(&self, id: &str) -> bool {
-        let id: ProgramId = id.parse().unwrap();
-        self.waos.apps().instance(&id).is_some()
-    }
-
-    /// The windows made at the program `id`'s requests and still open, on a phone of tasks, in
-    /// the order they were asked for.
-    pub(crate) fn windows_of(&self, id: &str) -> Vec<Rc<TestWindow>> {
-        self.windows
-            .made()
-            .into_iter()
-            .filter(|window| window.closes() == 0)
-            .filter(|window| {
-                let data = window.test_view().initial_data().unwrap_or_default();
-                WindowRestoration::of(&data).is_some_and(|named| named.program == id)
-            })
-            .collect()
-    }
-
-    /// The system brings back a window whose view carries `initial_data`, as Android brings back
-    /// a task from Recents: the window, its view given to the app, which hears of it.
-    pub(crate) fn restore_window(&mut self, initial_data: &str) -> Rc<TestWindow> {
-        let [width, height] = SCREEN.map(|points| points * PIXEL_RATIO);
-        let view = TestView::with_pixel_ratio(width, height, PIXEL_RATIO)
-            .with_id(ViewId(RESTORED_VIEW))
-            .with_initial_data(initial_data);
-        let window = TestWindow::around(view, WindowConfig::default());
-        self.platform
-            .give_view(Rc::clone(window.test_view()) as ViewRef);
-        self.shell.view_added(ViewId(RESTORED_VIEW));
-        self.pump();
-        window
-    }
-
-    /// The user swipes `window`'s card away, as Android's Recents removes its task: the window is
-    /// closed and its view goes.
-    pub(crate) fn swipe_away(&mut self, window: &TestWindow) {
-        let view = window.test_view().id();
-        HostWindow::close(window);
-        self.platform.take_view(view);
-        self.shell.view_removed(view);
-        self.pump();
-    }
-
-    /// The system says the window of `view` was minimized or restored, covered or shown.
-    pub(crate) fn report_window_changed(&mut self, view: ViewId) {
-        self.shell.window_changed(view);
-        self.pump();
     }
 
     /// A finger taps `view` at `at`, in its points.
@@ -603,28 +286,17 @@ impl TestPhone {
             ReportedChange::Up { buttons: 0 },
             ReportedChange::Remove,
         ] {
-            self.report_in(view, self.elapsed, 1, at, change);
+            self.shell.shell.pointer_reports(vec![PointerReport {
+                view_id: view,
+                time_stamp: self.shell.elapsed,
+                device: 1,
+                kind: PointerDeviceKind::Touch,
+                position: [at.dx() * PHONE_PIXEL_RATIO, at.dy() * PHONE_PIXEL_RATIO],
+                change,
+                contact: Contact::default(),
+            }]);
         }
         self.pump();
-    }
-
-    fn report_in(
-        &mut self,
-        view: ViewId,
-        time_stamp: Duration,
-        finger: i64,
-        at: Offset,
-        change: ReportedChange,
-    ) {
-        self.shell.pointer_reports(vec![PointerReport {
-            view_id: view,
-            time_stamp,
-            device: finger,
-            kind: PointerDeviceKind::Touch,
-            position: [at.dx() * PIXEL_RATIO, at.dy() * PIXEL_RATIO],
-            change,
-            contact: Contact::default(),
-        }]);
     }
 
     /// Frames until the deck asks for no more: what the last step started has settled.
@@ -638,64 +310,19 @@ impl TestPhone {
         }
     }
 
-    /// Turns of the host's loop until `done`, failing after `WITHIN`, and then until the deck
-    /// has settled: a turn follows at once while the app has a frame, a window or a timer to
-    /// turn for, and otherwise once a task wakes the app.
-    pub(crate) fn settle_until(&mut self, what: &str, done: impl Fn(&TestPhone) -> bool) {
-        let platform = Rc::clone(&self.platform);
-        turn_until(&platform, what, || {
-            self.pump();
-            if done(self) {
-                Turn::Done
-            } else if self.has_turns_to_take() {
-                Turn::FrameAsked
-            } else {
-                Turn::Idle
-            }
-        });
+    /// Plays the host, drawing, until `done`, and then until the deck has settled.
+    #[track_caller]
+    pub(crate) fn settle_until(&mut self, what: &str, done: impl Fn(&TestShell) -> bool) {
+        self.shell.run_drawing_until(what, done);
         self.settle();
     }
 
-    /// Whether the host's loop has something to turn for without a wake: a frame asked for, a
-    /// window made that the app has not heard of, or a timer waiting on the phone's clock.
-    fn has_turns_to_take(&self) -> bool {
-        !self.platform.frame_requests().is_empty()
-            || self.windows.made().len() > self.reported_made
-            || self.platform.wakes().last().is_some_and(Option::is_some)
-    }
-
-    /// Turns of the host's loop for `time` of the wall's clock, whatever happens in it: for a
-    /// check that a program did nothing in that time, which it says nowhere.
-    pub(crate) fn pump_for(&mut self, time: Duration) {
-        let until = Instant::now() + time;
-        while Instant::now() < until {
-            thread::sleep(Duration::from_millis(5));
-            self.pump();
-        }
-    }
-
-    /// One turn of the host's loop: the frame asked for is drawn, and the app's tasks run.
-    /// Whether a frame was asked for.
+    /// One turn of the host's loop: the app's tasks run, and the frame asked for is drawn a
+    /// frame's time later. Whether a frame was asked for.
     pub(crate) fn pump(&mut self) -> bool {
-        let made = self.windows.made();
-        for window in &made[self.reported_made..] {
-            self.shell.view_added(window.test_view().id());
-        }
-        self.reported_made = made.len();
-        self.elapsed += FRAME_INTERVAL;
-        let views = self.platform.take_frame_requests();
-        let asked = !views.is_empty();
-        if asked {
-            self.shell.frame(
-                &views,
-                Frame {
-                    elapsed: self.elapsed,
-                    vsync: None,
-                },
-            );
-        }
-        self.shell.wake(self.elapsed);
-        asked
+        self.shell.turn();
+        self.shell.elapsed += FRAME_INTERVAL;
+        self.shell.draw()
     }
 }
 
@@ -720,16 +347,9 @@ fn elements_in_sight(app: &mut App) -> Vec<AnyElement> {
     elements
 }
 
-impl Drop for TestPhone {
-    fn drop(&mut self) {
-        futures::executor::block_on(waos::testing::stop_every_app(&self.waos));
-    }
-}
-
 /// The phone, with triangle installed and opened in its tab, running.
 pub(crate) fn with_triangle_running() -> TestPhone {
-    let mut phone =
-        TestPhone::with_installed(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
+    let mut phone = TestPhone::iphone(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
     phone.open(TRIANGLE);
     phone
 }

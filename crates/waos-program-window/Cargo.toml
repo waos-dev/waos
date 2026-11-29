@@ -16,6 +16,8 @@ waos-window-messages.workspace = true
 waos-package.workspace = true
 futures.workspace = true
 tracing.workspace = true
+# What a value on the main thread is served with, for the calls posted to it from any thread.
+waos-thread-bound.workspace = true
 waft.workspace = true
 # What a program's view takes its input from, below Waft's facade: the pointer widget, the
 # pointer events it receives, and the keys and text input.

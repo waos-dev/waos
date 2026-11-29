@@ -1,6 +1,7 @@
 //! What a caller of the package manager relies on, one test where a change could break it, each
 //! over the real manager in a throwaway folder.
 
+use crate::services::tests::support::begin_install;
 use std::fs;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use super::support::{
     triangle_at,
 };
 use crate::services::packages::{
-    Caller, InstallError, InstallProgress, PackageChange, PackageContent, RemoveError,
+    Caller, InstallError, InstallProgress, PackageContent, RemoveError,
 };
 use futures::StreamExt as _;
 use futures::stream;
@@ -62,9 +63,7 @@ async fn the_bytes_installed_are_the_ones_received_whatever_their_source_does_af
         bytes: stream::iter([Ok(bytes)]).chain(changed_after).boxed(),
         size: None,
     };
-    manager
-        .packages
-        .install(content, Caller::User)
+    begin_install(&manager.packages, content, Caller::User)
         .finished()
         .await
         .unwrap();
@@ -77,11 +76,13 @@ async fn the_bytes_installed_are_the_ones_received_whatever_their_source_does_af
 async fn a_package_of_another_app_than_asked_is_refused() {
     let manager = Manager::new();
     let bytes = manager.package("1.0.0", &SigningKey::generate());
-    let asked = manager
-        .packages
-        .install(content("dev.example.other", bytes), Caller::User)
-        .finished()
-        .await;
+    let asked = begin_install(
+        &manager.packages,
+        content("dev.example.other", bytes),
+        Caller::User,
+    )
+    .finished()
+    .await;
     assert!(
         matches!(asked, Err(InstallError::OtherApp { .. })),
         "{asked:?}"
@@ -154,14 +155,13 @@ async fn an_app_is_installed_with_its_code_compiled_and_one_that_does_not_compil
     let version = manager.packages.lock(&triangle()).await.version().unwrap();
     assert!(version.code().join(MARKER).is_file());
 
-    let refused = manager
-        .packages
-        .install(
-            PackageContent::Development(build("0.1.0", UNCOMPILABLE)),
-            Caller::DeveloperTools,
-        )
-        .finished()
-        .await;
+    let refused = begin_install(
+        &manager.packages,
+        PackageContent::Development(build("0.1.0", UNCOMPILABLE)),
+        Caller::DeveloperTools,
+    )
+    .finished()
+    .await;
     assert!(
         matches!(refused, Err(InstallError::Compile(_))),
         "{refused:?}"
@@ -178,42 +178,48 @@ async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open(
         .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
-    let lock = manager.packages.lock(&triangle()).await;
-    let code = lock.version().unwrap().code();
+    let code = (manager.packages.lock(&triangle()).await.version())
+        .unwrap()
+        .code();
     fs::remove_file(code.join(MARKER)).unwrap();
     let (told, compiling) = std::sync::mpsc::channel();
-    let opened = lock
-        .open(
+    let loaded = manager
+        .packages
+        .load(
+            &triangle(),
             move || told.send(()).unwrap(),
             |version| Ok(version.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("it is installed");
     compiling
         .try_recv()
         .expect("the caller is told as it compiles");
-    assert!(opened.code().join(MARKER).is_file());
+    assert!(loaded.value.code().join(MARKER).is_file());
 
     // Code there that does not open is compiled again, once.
     let compiles = *manager.compiler.compiles.lock().unwrap();
     let opens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = std::sync::Arc::clone(&opens);
-    lock.open(
-        || {},
-        move |_| match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-            0 => anyhow::bail!("stale code"),
-            _ => Ok(()),
-        },
-    )
-    .await
-    .unwrap();
+    (manager.packages)
+        .load(
+            &triangle(),
+            || {},
+            move |_| match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => anyhow::bail!("stale code"),
+                _ => Ok(()),
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles + 1);
 }
 
-// 6. An app is stopped before it changes, and does not start while it changes.
+// 6. Each change of an app is numbered, a load answers the number, and no change lands in a load.
 
 #[tokio::test]
-async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock() {
+async fn an_install_waits_for_the_apps_lock() {
     let manager = Manager::new();
     let key = SigningKey::generate();
     manager
@@ -221,7 +227,8 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
         .await
         .unwrap();
     let lock = manager.packages.lock(&triangle()).await;
-    let update = manager.packages.install(
+    let update = begin_install(
+        &manager.packages,
         content(TRIANGLE, manager.package("1.1.0", &key)),
         Caller::User,
     );
@@ -233,27 +240,51 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
     assert_eq!(manager.installed(), triangle_at("1.0.0"));
     drop(lock);
     finished.await.unwrap();
-    manager.remove(&triangle()).await.unwrap();
+    assert_eq!(manager.installed(), triangle_at("1.1.0"));
+}
+
+#[tokio::test]
+async fn each_change_of_an_app_takes_a_later_number_which_a_load_answers() {
+    let manager = Manager::new();
+    let key = SigningKey::generate();
+    let loaded = || async {
+        let triangle = triangle();
+        let load = manager.packages.load(&triangle, || {}, |_version| Ok(()));
+        load.await.unwrap().expect("it is installed").sequence
+    };
+    manager
+        .install(manager.package("1.0.0", &key))
+        .await
+        .unwrap();
+    let first = loaded().await;
+    manager
+        .install(manager.package("1.1.0", &key))
+        .await
+        .unwrap();
+    let update = loaded().await;
+
+    let removal = manager.packages.begin_removal(&triangle()).await.unwrap();
+
+    let removed = removal.sequence();
+    assert!(first < update, "{first:?} {update:?}");
+    assert!(update < removed, "a removal is numbered as it begins");
+    drop(removal);
     assert_eq!(
-        *manager.stops.stops.lock().unwrap(),
-        [
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Removal),
-        ]
+        loaded().await,
+        removed,
+        "a removal dropped leaves the app installed under its number"
     );
 }
 
 // 7. Removing takes every version of the app, and nothing else.
 
 #[tokio::test]
-async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
+async fn a_removal_takes_the_apps_folder_whole() {
     let manager = Manager::new();
     manager
         .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
-    let mut removals = manager.packages.removals();
     let removal = manager.packages.begin_removal(&triangle());
     assert!(
         manager.packages.removing().borrow().contains(&triangle()),
@@ -262,7 +293,6 @@ async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
     removal.await.unwrap().commit().await.unwrap();
     assert!(manager.packages.removing().borrow().is_empty());
     assert!(!manager.program_folder(&triangle()).exists());
-    assert_eq!(removals.recv().await, Some(triangle()));
     let again = manager.remove(&triangle()).await;
     assert!(
         matches!(again, Err(RemoveError::NotInstalled(_))),
@@ -299,7 +329,7 @@ async fn a_session_is_told_from_its_first_byte_to_its_end_with_who_asked() {
     let mut changes = manager.packages.installed_changes();
     changes.borrow_and_update();
     let (content, sender) = sent(Some(bytes.len() as u64));
-    let session = manager.packages.install(content, Caller::User);
+    let session = begin_install(&manager.packages, content, Caller::User);
     let listed = manager.packages.sessions().borrow().clone();
     assert_eq!(listed.len(), 1, "listed as it is asked for");
     assert_eq!(
@@ -327,7 +357,7 @@ async fn a_session_is_told_from_its_first_byte_to_its_end_with_who_asked() {
 async fn a_session_asked_before_its_bytes_hears_its_size_later_and_ends_with_their_error() {
     let manager = Manager::new();
     let (content, sender) = sent(None);
-    let session = manager.packages.install(content, Caller::User);
+    let session = begin_install(&manager.packages, content, Caller::User);
     let mut progress = session.progress();
     let nothing_yet = InstallProgress::Receiving {
         received: 0,
@@ -358,12 +388,16 @@ async fn sessions_of_different_callers_go_on_and_the_update_check_decides_at_com
     let manager = Manager::new();
     let key = SigningKey::generate();
     let bytes = manager.package("1.0.0", &key);
-    let by_the_user = manager
-        .packages
-        .install(content(TRIANGLE, bytes.clone()), Caller::User);
-    let by_the_tools = manager
-        .packages
-        .install(content(TRIANGLE, bytes), Caller::DeveloperTools);
+    let by_the_user = begin_install(
+        &manager.packages,
+        content(TRIANGLE, bytes.clone()),
+        Caller::User,
+    );
+    let by_the_tools = begin_install(
+        &manager.packages,
+        content(TRIANGLE, bytes),
+        Caller::DeveloperTools,
+    );
     let (first, second) = tokio::join!(by_the_user.finished(), by_the_tools.finished());
     let refused = [&first, &second]
         .iter()
@@ -377,8 +411,9 @@ async fn sessions_of_different_callers_go_on_and_the_update_check_decides_at_com
 async fn a_callers_newer_session_for_an_app_cancels_its_older_one() {
     let manager = Manager::new();
     let (older, _sending) = sent(None);
-    let older = manager.packages.install(older, Caller::User);
-    let newer = manager.packages.install(
+    let older = begin_install(&manager.packages, older, Caller::User);
+    let newer = begin_install(
+        &manager.packages,
         content(TRIANGLE, manager.package("1.0.0", &SigningKey::generate())),
         Caller::User,
     );
@@ -399,7 +434,7 @@ async fn a_removal_cancels_the_apps_sessions_so_it_stays_removed() {
         .await
         .unwrap();
     let (update, sending) = sent(None);
-    let update = manager.packages.install(update, Caller::User);
+    let update = begin_install(&manager.packages, update, Caller::User);
     sending
         .unbounded_send(Ok(manager.package("1.1.0", &key)))
         .unwrap();
@@ -440,7 +475,8 @@ async fn a_development_install_is_an_app_of_its_own_replaced_by_each_build() {
         .await
         .unwrap();
     let install = |component: &'static [u8]| {
-        let session = manager.packages.install(
+        let session = begin_install(
+            &manager.packages,
             PackageContent::Development(build("0.2.0", component)),
             Caller::DeveloperTools,
         );

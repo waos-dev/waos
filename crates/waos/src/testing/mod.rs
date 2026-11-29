@@ -1,7 +1,7 @@
 //! What a test of WaOS, or of an app over it, starts WaOS with: the stand-ins for the slow
 //! outside. A test's configuration (`Setup`) compiles with the tests' compiler, each component once
-//! in a test run (`installs`), reaches no network and puts its apps' views in windows; its shell
-//! makes no windows (`engine`), or is the test's own; and the packages it installs are written as a
+//! in a test run (`installs`) and reaches no network; it starts, then is handed a shell that makes
+//! no windows (`engine`), or the test's own; and the packages it installs are written as a
 //! publisher writes them (`packages`).
 
 pub mod engine;
@@ -14,15 +14,14 @@ use std::sync::Arc;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 use waos_capabilities::{AuditLog as _, ProgramFolders};
-use waos_engine::{AuditDay, Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
+use waos_engine::{AuditDay, Compiler, Device, EngineTime, HttpProxy, Shell};
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 
 use crate::services::permissions::{NoPrompts, Prompts};
 use crate::services::sources::SourceProxy;
 
-pub use crate::app_management::{AppManagementCall, AppManagementCalls};
-use crate::{AppManagement, AppPlace, AppPlaces, Config, Stores, WaOS};
+use crate::{Config, FreezePolicy, Stores, WaOS, WaOSHandle};
 use engine::NoWindows;
 
 /// What a test's WaOS starts with: its configuration and its stores.
@@ -34,7 +33,7 @@ pub struct Setup {
 impl Setup {
     /// A test's WaOS over `stores`, the apps' own folders and their `/tmp` in `folder`: the tests'
     /// compiler, compiling each component once in a test run (`installs`), no proxy, the real
-    /// time, its apps in windows, this computer as the machine they may be given, and its tasks on
+    /// time, this computer as the machine they may be given, and its tasks on
     /// `runtime`.
     pub fn for_tests(folder: &Path, stores: Stores, runtime: tokio::runtime::Handle) -> Setup {
         let config = Config {
@@ -47,7 +46,6 @@ impl Setup {
             http_proxy: HttpProxy::None,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
-            places: AppPlaces::new(AppPlace::Windows),
             runtime,
             machines: vec![LocalCapabilities::new().machines()],
         };
@@ -72,14 +70,10 @@ impl Setup {
     }
 }
 
-/// A test's WaOS started as `setup` says, with nobody to ask, over the shell `shell` makes from
-/// app management and `device`.
-pub fn start_asking_nobody(
-    setup: Setup,
-    device: Device,
-    shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
-) -> WaOS {
-    start(setup, Arc::new(NoPrompts), device, shell)
+/// A test's WaOS started as `setup` says over `device`, with no shell yet: the test makes its
+/// shell with the WaOS in hand, then sets it ([`WaOS::set_shell`]).
+pub fn start(setup: Setup, device: Device) -> WaOS {
+    WaOS::start(setup.config, setup.stores, device).expect("WaOS starts")
 }
 
 /// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
@@ -91,51 +85,31 @@ pub fn start_with_no_windows(setup: Setup) -> WaOS {
 /// A test's WaOS started as `setup` says, its apps running with no windows and no screens, which
 /// asks its user through `prompts`: the user as the test plays them.
 pub fn start_with_no_windows_asking(setup: Setup, prompts: Arc<dyn Prompts>) -> WaOS {
-    start(setup, prompts, Device::default(), |_app_management| {
-        engine::shell(Arc::new(NoWindows))
-    })
-}
-
-/// A test's WaOS started as `setup` says, asking through `prompts`, over the shell `shell` makes
-/// from app management and `device`.
-fn start(
-    setup: Setup,
-    prompts: Arc<dyn Prompts>,
-    device: Device,
-    shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
-) -> WaOS {
-    let (waos, ()) = WaOS::start(
-        setup.config,
-        setup.stores,
-        prompts,
-        |app_management| Ok((shell(app_management), ())),
-        device,
-    )
-    .expect("WaOS starts");
+    let waos = start(setup, Device::default());
+    let shell = Shell {
+        prompts: Box::new(prompts),
+        ..engine::shell(Arc::new(NoWindows))
+    };
+    waos.set_shell(shell).expect("WaOS's one shell");
     waos
 }
 
-/// App management for a test of a shell, over apps installed in memory that never run, their own
-/// folders in `folder`, and its other end, which the test reads for the calls the shell makes.
-pub fn app_management_mailbox(folder: &Path) -> (Arc<dyn AppManagement>, AppManagementCalls) {
-    let packages = installs::domains_never_run(folder).packages;
-    let (mailbox, calls) = crate::app_management::mailbox(packages);
-    (mailbox, calls)
-}
-
 /// Stops every app running in `waos`, and resolves once each has ended.
-pub async fn stop_every_app(waos: &WaOS) {
-    waos.app_instances.stop_all().await;
+pub async fn stop_every_app(waos: &WaOSHandle) {
+    let services = waos.services().expect("WaOS runs");
+    services.app_instances.stop_all().await;
 }
 
 /// Keeps `day` as what `app` did that day in `waos`' activity record, as if the app had done it.
-pub fn keep_day(waos: &WaOS, app: &ProgramId, day: &AuditDay) {
-    waos.activity.keep(app.as_str(), day);
+pub fn keep_day(waos: &WaOSHandle, app: &ProgramId, day: &AuditDay) {
+    let services = waos.services().expect("WaOS runs");
+    services.audit_log.keep(app.as_str(), day);
 }
 
 /// The days `waos`' activity record keeps of what `app` did, as it kept them.
-pub fn days_kept(waos: &WaOS, app: &ProgramId) -> Vec<AuditDay> {
-    waos.activity.days(app.as_str())
+pub fn days_kept(waos: &WaOSHandle, app: &ProgramId) -> Vec<AuditDay> {
+    let services = waos.services().expect("WaOS runs");
+    services.audit_log.days(app.as_str())
 }
 
 /// The own folders of `app` in a WaOS whose apps' folders are in `app_folders`
@@ -169,8 +143,8 @@ impl InstalledInMemory {
 }
 
 /// The ids of the apps running in `waos` now, as text, in no order.
-pub fn apps_running(waos: &WaOS) -> Vec<String> {
-    (waos.apps().running().borrow().keys())
+pub fn apps_running(waos: &WaOSHandle) -> Vec<String> {
+    (waos.apps().expect("WaOS runs").running().borrow().keys())
         .map(ToString::to_string)
         .collect()
 }

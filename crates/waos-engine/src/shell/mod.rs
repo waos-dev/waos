@@ -44,7 +44,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use tokio::sync::watch;
 
-use waos_capabilities::{AudioOutput, MachineChoice};
+use waos_capabilities::{AudioOutput, MachineChoice, Prompts};
 
 use crate::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
 use crate::bindings::wasdk::media::image_codecs::{ImageMetadata, ImageOrientation, ImagePictures};
@@ -121,12 +121,59 @@ pub struct Shell {
     /// The platform's file dialogs; none for a shell without them, and then a program's
     /// `get-file-dialogs` answers none.
     pub file_dialogs: Option<Box<dyn ShellFileDialogs>>,
+    /// What asks the user what an app may use, which WaOS's permissions ask through: the
+    /// engine never calls it.
+    pub prompts: Box<dyn Prompts>,
     /// The system's notifications; none for a shell without them, and then a program's
     /// `get-notifications` answers none.
     pub notifications: Option<Box<dyn ShellNotifications>>,
     /// The picker of a machine for a program; none for a shell without one, and then a
     /// program's `pick` answers none, as when the user cancels.
     pub machine_picker: Option<Box<dyn ShellMachinePicker>>,
+}
+
+/// A shell with no part, as on a Linux with no desktop: a part an app asks for is none, a
+/// request for a view is `unsupported`, there is no screen, and nobody is asked anything. What an
+/// engine has until it is handed its shell.
+impl Default for Shell {
+    fn default() -> Shell {
+        Shell {
+            views: Box::new(NoViews),
+            vsync: Box::new(NoRefreshes),
+            screens: watch::channel(Vec::new()).1,
+            compositor: None,
+            system_permissions: None,
+            menu_bar: None,
+            context_menus: None,
+            tray_icons: None,
+            audio_output_picker: None,
+            recording_indicator: None,
+            file_dialogs: None,
+            prompts: Box::new(crate::NoPrompts),
+            notifications: None,
+            machine_picker: None,
+        }
+    }
+}
+
+/// Where no view goes: every request is `unsupported`.
+struct NoViews;
+
+impl ViewPlacement for NoViews {
+    fn view_requested(
+        &self,
+        _program: &AppInstance,
+        _request: ViewRequest,
+    ) -> Result<(), ViewError> {
+        Err(ViewError::Unsupported)
+    }
+}
+
+/// No screen, so no refresh ever comes.
+struct NoRefreshes;
+
+impl VsyncWaiter for NoRefreshes {
+    fn next_vsync(&self, _screen: ScreenId, _on_refresh: OnRefresh) {}
 }
 
 /// The screens' refreshes: Flutter's `VsyncWaiter`, for any screen. The engine decides which
@@ -1284,6 +1331,7 @@ pub(crate) mod tests {
             vsync: Box::new(Arc::clone(headless)),
             screens: watch::channel(Vec::new()).1,
             compositor: None,
+            prompts: Box::new(crate::NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,

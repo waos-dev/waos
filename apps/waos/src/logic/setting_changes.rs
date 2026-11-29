@@ -88,7 +88,7 @@ pub(crate) struct Offered {
 
 impl Offered {
     /// What the apps' pickers offer now in `settings`: the machines and the sound outputs.
-    pub(crate) fn of(settings: &WaOSSettings<'_>) -> Offered {
+    pub(crate) fn of(settings: &WaOSSettings) -> Offered {
         Offered {
             machines: settings.machines_offered(),
             outputs: settings.outputs_offered(),

@@ -18,7 +18,9 @@ package wasdk:platform@2.3.0;
 /// A program ends itself by returning from `wasi:cli/run`, which needs nothing of this interface.
 ///
 /// **Being opened.** The user opens files and links with the program, from the system or from
-/// WaOS: each request reaches every stream of `open-requests`, each file mounted writable at its
+/// WaOS. Opening the program again while it runs, from an icon, a shortcut or the Dock, is a
+/// request with no files and no links: the program shows its window, or opens one where it has
+/// none. Each request reaches every stream of `open-requests`, each file mounted writable at its
 /// own path, since the user chose to open it in this program, and kept among the program's mounts
 /// as a file picked in a dialog is. A request made while the program has no such stream open waits
 /// for the next one it opens, so a program started to open something hears it once it listens. A
@@ -53,7 +55,8 @@ interface lifecycle {
     cancel,
   }
 
-  /// What the user opened with the program.
+  /// What the user opened with the program: files and links, or neither, where the user opened the
+  /// program again while it runs, as macOS's reopen event and Android's `onNewIntent` say.
   record open-request {
     /// Each file's path inside the program, where it is mounted writable: its path on the machine.
     files: list<string>,

@@ -13,7 +13,7 @@
 //! how it ended and the list never holds an ended instance.
 
 use tracing::Instrument;
-use waos::{OpenConfiguration, OpenError, OpenPlace, OpenStage, OpenedFor, WaOS};
+use waos::{OpenConfiguration, OpenError, OpenStage, OpenedFor, WaOSHandle};
 use waos_dev_protocol::{
     Launch, LaunchAnswer, Refusal, ServerConnection, ServerReadHalf, ServerWriteHalf, StopAnswer,
 };
@@ -23,7 +23,7 @@ use super::dev_refusal;
 
 /// Serves a connection's `Launch`: the program started, answered `Launched`, or why not, after
 /// `Compiling` where its code is compiled first.
-pub(crate) async fn launch(connection: ServerConnection, launch: Launch, waos: &WaOS) {
+pub(crate) async fn launch(connection: ServerConnection, launch: Launch, waos: &WaOSHandle) {
     let id = launch.id.clone();
     let (reading, mut writing) = connection.into_split();
     let span = tracing::info_span!("run", name = id.as_str());
@@ -47,7 +47,7 @@ async fn start(
     writing: &mut ServerWriteHalf,
     reading: ServerReadHalf,
     launch: Launch,
-    waos: &WaOS,
+    waos: &WaOSHandle,
 ) -> Result<(), Refusal> {
     let Launch {
         id,
@@ -56,12 +56,11 @@ async fn start(
     } = launch;
     let configuration = OpenConfiguration {
         replaces_running: true,
-        place: OpenPlace::AsItWas,
         arguments,
         variables,
         ..OpenConfiguration::new(OpenedFor::Development)
     };
-    let apps = waos.apps();
+    let apps = (waos.apps()).map_err(|shut_down| refusal_of(&id, &shut_down.into()))?;
     let launching = apps.open(&id, configuration);
     let closing = closed(reading);
     let mut starting = apps.opening();
@@ -120,8 +119,12 @@ async fn closed(mut reading: ServerReadHalf) {
 
 /// Serves a connection's `Stop`: the instance of the app `id` ended, however it was opened, or why
 /// not.
-pub(crate) async fn stop(mut connection: ServerConnection, id: &ProgramId, waos: &WaOS) {
-    let answer = if waos.apps().stop(id).await {
+pub(crate) async fn stop(mut connection: ServerConnection, id: &ProgramId, waos: &WaOSHandle) {
+    let stopped = match waos.apps() {
+        Ok(apps) => apps.stop(id).await,
+        Err(_) => false,
+    };
+    let answer = if stopped {
         StopAnswer::Stopped
     } else {
         StopAnswer::Refused(dev_refusal::not_running(id))

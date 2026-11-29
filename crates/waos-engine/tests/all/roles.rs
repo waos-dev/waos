@@ -12,10 +12,9 @@ use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
-use waos_engine::{
-    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted,
-};
+use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
 };
@@ -29,9 +28,9 @@ fn with(grants: &Arc<TestGrants>) -> ProgramEnvironment {
 }
 
 /// The role the program's end says it was not granted, where it was refused for one.
-fn not_granted(end: &ProgramEnd) -> Option<Role> {
+fn not_granted(end: &ExitStatus) -> Option<Role> {
     match end {
-        ProgramEnd::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
+        ExitStatus::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
         _ => None,
     }
 }
@@ -40,7 +39,7 @@ fn not_granted(end: &ProgramEnd) -> Option<Role> {
 fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refused_without_it() {
     for answer in [Some(Answer::Denied), None] {
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+        let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
         let inspector = engine
             .load(
                 Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -54,7 +53,7 @@ fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refus
             .wait_until("the role asked for", || !grants.asked().is_empty());
         assert_eq!(grants.asked(), [Asked::Role(Role::Inspector)]);
         grants.answer_waiting(answer);
-        let end = within(running.ended());
+        let end = within(running.wait());
         assert_eq!(
             not_granted(&end),
             Some(Role::Inspector),
@@ -66,7 +65,7 @@ fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refus
 #[test]
 fn a_program_with_no_grants_holds_no_role() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -76,14 +75,14 @@ fn a_program_with_no_grants_holds_no_role() {
     let running = engine
         .run(&inspector, ProgramEnvironment::default())
         .unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert_eq!(not_granted(&end), Some(Role::Inspector), "{end:?}");
 }
 
 #[test]
 fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -107,8 +106,8 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
         ..printing_to(&output)
     };
     let inspecting = engine.run(&inspect, environment).unwrap();
-    let end = within(inspecting.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(inspecting.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     let said = output.lines().join("\n");
     for line in [
         "device Test device this=true",
@@ -120,7 +119,7 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
         assert!(said.contains(line), "{line:?} in {said}");
     }
     counting.stop();
-    within(counting.ended());
+    within(counting.wait());
 }
 
 /// What an inspector sees in the tests: forever and the inspector, both running, forever with
@@ -170,7 +169,7 @@ impl InspectedApps for TwoPrograms {
 #[test]
 fn a_program_importing_no_role_is_asked_about_none() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let incompatible = engine
         .load(
             Path::new(waos_test_programs::INCOMPATIBLE),
@@ -179,7 +178,7 @@ fn a_program_importing_no_role_is_asked_about_none() {
         .unwrap();
     let grants = TestGrants::new();
     let running = engine.run(&incompatible, with(&grants)).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert_eq!(not_granted(&end), None, "{end:?}");
     assert!(grants.asked().is_empty());
 }

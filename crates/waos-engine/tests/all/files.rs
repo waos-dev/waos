@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, Mount, ProgramFolders};
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ExitStatus, ProgramEnvironment, ProgramGrants};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 /// What the program prints before it waits for `/later`, in order.
@@ -49,7 +50,7 @@ const BEFORE_LATER: [&str; 26] = [
 fn a_program_uses_its_mounts_and_nothing_outside_them() {
     let machine = Machine::new();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::FILES),
@@ -72,8 +73,8 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
     grants.set_file_system(machine.mounts());
     output.wait_for("later gone: NotFound");
     output.wait_for("later read through the kept file: hi");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 
     machine.assert_changed_only_where_the_program_may();
 }

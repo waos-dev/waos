@@ -28,9 +28,8 @@
 //! everything it owed is answered and its instance, if one attached, ends with it, as nothing could
 //! show it any more; and a window process ends when its instance ends. A window process the user
 //! opened, from the Dock or the Finder, or that macOS launched for a click on one of its app's
-//! notifications, says so in its hello: WaOS asks app management to open the app
-//! (`waos::AppManagement`), and serves the window process with the instance that answers
-//! attached.
+//! notifications, says so in its hello: WaOS is asked to open the app, and serves the window
+//! process with the instance that answers attached.
 //!
 //! [`WindowProcesses`] is what macOS's parts of the engine's shell hold, and the one owner of the
 //! runtime the launches and endings are carried out on and of the listener. What its threads and
@@ -57,7 +56,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tokio::sync::watch;
-use waos::{AppManagement, RunningInstances};
+use waos::{RunningInstances, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
 use waos_engine::bindings::wasdk::platform::views::{ViewError, ViewId};
 use waos_engine::{
@@ -147,27 +146,27 @@ pub(crate) struct WindowProcesses {
 
 impl WindowProcesses {
     /// The window processes of the apps in `bundles`, launched and ended on `runtime`, each
-    /// lasting while its app's instance runs, as `app_management` tells, what each reports going
+    /// lasting while its app's instance runs, as `waos` tells, what each reports going
     /// by `routes`, and listening for their hellos under the bootstrap name `name` from now on;
-    /// the apps the user opens through them opened by `app_management`.
+    /// the apps the user opens through them opened by `waos`.
     pub(crate) fn start(
         runtime: tokio::runtime::Runtime,
         bundles: Arc<dyn Bundles>,
-        app_management: Arc<dyn AppManagement>,
+        waos: WaOSHandle,
         routes: Routes,
         name: &str,
     ) -> Result<Arc<WindowProcesses>> {
-        let running = app_management.running();
+        let running = waos.apps()?.running();
         let table = Arc::new(ProcessTable {
             bundles: Arc::clone(&bundles),
-            app_management: Arc::clone(&app_management),
+            waos: waos.clone(),
             runtime: runtime.handle().clone(),
             routes,
             running: running.clone(),
             apps: Mutex::default(),
         });
         table.follow_running(running);
-        let listener = Listener::listen(name, Arc::clone(&table), bundles, app_management)
+        let listener = Listener::listen(name, Arc::clone(&table), bundles, waos)
             .context("listening for the apps' window processes")?;
         Ok(Arc::new(WindowProcesses {
             table,
@@ -276,7 +275,7 @@ const ANOTHER_INSTANCE: &str = "another instance of the app took its window proc
 pub(crate) struct ProcessTable {
     bundles: Arc<dyn Bundles>,
     /// What stops an app whose window process is gone.
-    app_management: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
     /// Where launches and endings are awaited, and a key's reply.
     runtime: tokio::runtime::Handle,
     routes: Routes,
@@ -629,7 +628,7 @@ impl ProcessTable {
             send,
             &self.routes,
             self.runtime.clone(),
-            Arc::clone(&self.app_management),
+            self.waos.clone(),
         );
         if let Some(instance) = instance {
             process.attach(instance);
@@ -691,7 +690,7 @@ impl ProcessTable {
         process: Arc<WindowProcess>,
         instance: AppInstance,
     ) {
-        let (table, ended) = (Arc::clone(self), instance.ended());
+        let (table, ended) = (Arc::clone(self), instance.wait());
         self.runtime.spawn(async move {
             ended.await;
             process.end();
@@ -708,8 +707,12 @@ impl ProcessTable {
         process.gone();
         self.forget(id, process);
         if process.instance().is_some() {
-            let stopping = Arc::clone(&self.app_management).stop(id.clone());
-            self.runtime.spawn(stopping);
+            let (waos, id) = (self.waos.clone(), id.clone());
+            self.runtime.spawn(async move {
+                if let Ok(apps) = waos.apps() {
+                    apps.stop(&id).await;
+                }
+            });
         }
     }
 

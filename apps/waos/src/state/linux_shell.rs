@@ -4,7 +4,7 @@
 //! WaOS's prompts for it; its notifications are posted under WaOS's name, and it has no menu bar,
 //! Linux desktops having none. Each installed app, not a tool, has its desktop entry, which
 //! starts `waos open --program <id>` (`logic::program_entries`), a later launch of WaOS that the
-//! library opens through app management, for as long as WaOS runs.
+//! library opens through WaOS, for as long as WaOS runs.
 //!
 //! The invariant an editor could break: the engine's shell here is the parts every system takes
 //! from Waft, unchanged; what Linux does differently is said here, and nowhere else.
@@ -18,7 +18,7 @@ use crate::logic::folders::AppFolders;
 use crate::logic::program_entries::ProgramEntries;
 use crate::logic::program_entries::desktop_entries::DesktopEntries;
 use crate::logic::program_identities::Identities;
-use crate::state::shells::{BuiltShell, SharedParts};
+use crate::state::shells::{SharedParts, SystemShell};
 
 /// Whether WaOS's simulated camera is there: not built on Linux.
 pub(crate) const SIMULATED_CAMERA: bool = false;
@@ -30,16 +30,12 @@ pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 /// WaOS's shell on Linux: from now on each app `shared`'s package manager installs has its
 /// desktop entry among `shared`'s folders; the engine's shell is `shared`'s, with the apps'
 /// prompts in WaOS's own windows, over the app's.
-pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
+pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     let desktop_entries = DesktopEntries {
         applications: shared.folders.applications.clone(),
     };
-    ProgramEntries::follow_installed(
-        Box::new(desktop_entries),
-        shared.folders,
-        &shared.app_management,
-    );
-    BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
+    ProgramEntries::follow_installed(Box::new(desktop_entries), shared.folders, &shared.waos);
+    SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
 }
 
 /// What each app's windows carry as the app's identity, their icons among `folders`.

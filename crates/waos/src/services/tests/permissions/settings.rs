@@ -1,19 +1,19 @@
 //! What the user lets apps use: the global settings, which start as the design's defaults, each
 //! app's own, both kept across a reopen in WaOS's files where they always were; an app's grants,
 //! read live, keeping its answers and the machines and files picked for it, and answering its
-//! pickers and dialogs as its user set them; and an app's settings refused while it is removed,
-//! and forgotten once it is.
+//! pickers and dialogs as its user set them; and an app's settings forgotten as it is removed, a
+//! change refused once the rule it is handed says the app is being removed, checked under the
+//! lock a forget takes.
 
 use std::fs;
 use std::sync::Arc;
 
-use super::support::{Removals, TestPrompts, heard, triangle};
-use crate::services::packages::NothingInstalled;
+use super::support::{TestPrompts, heard, triangle};
 use crate::services::permissions::{
-    Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, NoPrompts,
-    Permissions, Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
+    Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, Permissions,
+    Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
 };
-use futures::FutureExt;
+use waos_package::ProgramId;
 
 fn network_off() -> NetworkGrant {
     NetworkGrant {
@@ -25,14 +25,15 @@ fn network_off() -> NetworkGrant {
 /// Permissions over WaOS's files in `directory`, with nobody to ask.
 fn over_files(directory: &std::path::Path) -> Permissions {
     let files = Arc::new(SettingsFiles::new(directory));
-    Permissions::open(files, Arc::new(NoPrompts), Arc::new(NothingInstalled))
+    Permissions::open(files)
 }
 
 /// Permissions in memory, asking the user `prompts`.
 fn asking(prompts: &Arc<TestPrompts>) -> Permissions {
     let prompts = Arc::clone(prompts) as Arc<dyn crate::services::permissions::Prompts>;
-    let installed = Arc::new(NothingInstalled);
-    Permissions::open(Arc::new(SettingsInMemory::default()), prompts, installed)
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
+    permissions.set_prompts(prompts).unwrap();
+    permissions
 }
 
 fn in_memory() -> Permissions {
@@ -58,9 +59,13 @@ fn the_settings_are_kept_in_permissions_own_folder() {
         .change_global_settings(|settings| settings.clipboard_read = false)
         .unwrap();
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.network = Setting::Own(network_off());
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.network = Setting::Own(network_off());
+            },
+        )
         .unwrap();
     assert!(settings.join("global.toml").is_file());
     assert!(own.is_file(), "the app's own file, set before its install");
@@ -74,46 +79,24 @@ fn the_settings_are_kept_in_permissions_own_folder() {
 }
 
 #[test]
-fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_is() {
-    let removals = Arc::new(Removals::default());
-    let prompts = Arc::new(TestPrompts::default());
-    let permissions = Permissions::open(
-        Arc::new(SettingsInMemory::default()),
-        Arc::clone(&prompts) as Arc<dyn crate::services::permissions::Prompts>,
-        Arc::clone(&removals) as Arc<dyn crate::services::packages::InstalledApps>,
-    );
-    let own_network = |permissions: &Permissions| {
-        permissions
-            .change_app_settings(&triangle(), |settings| {
-                settings.network = Setting::Own(network_off());
-            })
-            .map(drop)
-    };
-    own_network(&permissions).unwrap();
-
-    removals.begin(&triangle());
-    let refused = own_network(&permissions);
-    assert!(
-        matches!(refused, Err(SettingsError::Removing(_))),
-        "{refused:?}"
-    );
-    let grants = permissions.of(&triangle());
-    let mut asked = grants.ask(Question::Camera);
-    assert_eq!(asked.as_mut().now_or_never(), None, "asked of the user");
-    prompts.answer(Some(Answer::Granted));
-    assert_eq!(
-        asked.as_mut().now_or_never(),
-        Some(Some(Answer::Granted)),
-        "the run has its answer"
-    );
-    assert_eq!(grants.answer(Question::Camera), None, "but it is not kept");
-
+fn an_apps_forgotten_settings_start_afresh_and_its_grants_hear_it() {
+    let permissions = in_memory();
+    (permissions.change_app_settings(
+        &triangle(),
+        |_| false,
+        |settings| {
+            settings.network = Setting::Own(network_off());
+        },
+    ))
+    .unwrap();
     let changed = permissions.changed();
-    removals.end(&triangle());
+
+    permissions.forget(&triangle()).unwrap();
+
     assert_eq!(
         permissions.app_settings(&triangle()).unwrap(),
         AppSettings::default(),
-        "forgotten: an install of it again starts afresh"
+        "an install of it again starts afresh"
     );
     assert!(heard(changed), "its grants hear it");
 }
@@ -121,7 +104,7 @@ fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_
 #[test]
 fn an_apps_grants_follow_the_global_settings_until_it_has_its_own() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert!(grants.network().on);
     permissions
         .change_global_settings(|settings| settings.network = network_off())
@@ -129,13 +112,17 @@ fn an_apps_grants_follow_the_global_settings_until_it_has_its_own() {
     assert!(!grants.network().on, "read live");
     let only_example = DomainRule::Only(vec!["example.com".parse().unwrap()]);
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.network = Setting::Own(NetworkGrant {
-                on: true,
-                domains: only_example.clone(),
-            });
-            settings.local_network = Setting::Own(true);
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.network = Setting::Own(NetworkGrant {
+                    on: true,
+                    domains: only_example.clone(),
+                });
+                settings.local_network = Setting::Own(true);
+            },
+        )
         .unwrap();
     assert_eq!(grants.network().domains, only_example, "its own");
     assert!(grants.network().on && grants.local_network());
@@ -157,7 +144,7 @@ fn a_pick_is_kept_among_an_apps_own_mounts_beside_the_global_ones() {
         at: "/Users/me/notes.txt".into(),
         writable: false,
     };
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     grants.keep_picked(picked.clone());
     let writable = Mount {
         writable: true,
@@ -174,7 +161,7 @@ fn a_pick_is_kept_among_an_apps_own_mounts_beside_the_global_ones() {
 #[test]
 fn a_machine_picked_is_kept_once_however_often_it_is_picked() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert!(grants.machines().is_empty());
     grants.keep_machine("this-computer");
     grants.keep_machine("this-computer");
@@ -184,14 +171,18 @@ fn a_machine_picked_is_kept_once_however_often_it_is_picked() {
 #[test]
 fn an_apps_grants_answer_its_pickers_and_dialogs_as_its_user_set_them() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert_eq!(grants.machine_answer(), None, "to be asked");
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.answer_with.machine = Some("this-computer".to_owned());
-            settings.answer_with.audio_output = Some("speakers".to_owned());
-            settings.answer_with.save_file = Some("/tmp/out.pdf".into());
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.answer_with.machine = Some("this-computer".to_owned());
+                settings.answer_with.audio_output = Some("speakers".to_owned());
+                settings.answer_with.save_file = Some("/tmp/out.pdf".into());
+            },
+        )
         .unwrap();
     assert_eq!(grants.machine_answer().as_deref(), Some("this-computer"));
     assert_eq!(grants.audio_output_answer().as_deref(), Some("speakers"));
@@ -212,9 +203,59 @@ fn settings_that_cannot_be_read_grant_nothing() {
         "clipboard-read = \"perhaps\"\n",
     )
     .unwrap();
-    let grants = over_files(scratch.path()).of(&triangle());
+    let grants = over_files(scratch.path()).of(&triangle(), "Triangle");
     assert!(!grants.network().on && !grants.clipboard_read() && !grants.clipboard_write());
     assert_eq!(grants.answer(Question::Notifications), Some(Answer::Denied));
     assert_eq!(grants.link_scheme_answer("zoommtg"), Some(Answer::Denied));
     assert!(grants.machines().is_empty());
+}
+
+#[test]
+fn a_forget_asked_for_while_a_change_checks_its_rule_lands_after_it_and_takes_it() {
+    let permissions = in_memory();
+    let (forgot, forgotten) = std::sync::mpsc::channel();
+    let forgetting = permissions.clone();
+    let removing = move |app: &ProgramId| {
+        // A removal begins as the change checks its rule: its forget waits for the change.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            forgetting.forget(&app).unwrap();
+            forgot.send(()).unwrap();
+        });
+        false
+    };
+
+    (permissions.change_app_settings(&triangle(), removing, |settings| {
+        settings.network = Setting::Own(network_off());
+    }))
+    .expect("not removed as it checked");
+    forgotten.recv().unwrap();
+
+    assert_eq!(
+        permissions.app_settings(&triangle()).unwrap(),
+        AppSettings::default(),
+        "the change went with the app's settings"
+    );
+}
+
+#[test]
+fn a_change_of_an_app_the_rule_says_is_being_removed_is_refused() {
+    let permissions = in_memory();
+
+    let refused = permissions.change_app_settings(
+        &triangle(),
+        |_| true,
+        |settings| {
+            settings.network = Setting::Own(network_off());
+        },
+    );
+
+    assert!(
+        matches!(refused, Err(SettingsError::Removing(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        permissions.app_settings(&triangle()).unwrap(),
+        AppSettings::default()
+    );
 }

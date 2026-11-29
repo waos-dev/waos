@@ -70,7 +70,7 @@ pub(crate) async fn check(asked: &[Role], access: &ProgramAccess) -> Result<(), 
 }
 
 /// The program asks for a role, by importing its interfaces, that its user did not grant it, so
-/// nothing of it ran. What a failed [`ProgramEnd`](crate::ProgramEnd) carries in its error's
+/// nothing of it ran. What a failed [`ExitStatus`](crate::ExitStatus) carries in its error's
 /// chain, where `downcast_ref` finds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoleNotGranted {

@@ -9,9 +9,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_engine::{
-    AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramOutput, ProgramView,
+    AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramOutput, ProgramView,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{
     Asked, ImageAnswers, ImageFacts, OpenedFrom, TestImageCodecs,
 };
@@ -29,7 +30,7 @@ const DECODED_BGRA: [u8; 4] = [90, 200, 40, 255];
 #[test]
 fn a_memory_image_decodes_by_the_hardware_codecs_and_draws() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     shell.image_codecs.answer_with(answers());
     let (running, view) = run(&engine, &shell);
     shell
@@ -48,7 +49,7 @@ fn a_memory_image_decodes_into_the_programs_memory_without_hardware_codecs_and_d
     let shell = TestShell::new();
     let mut device = shell.device_with_fonts();
     device.image_codecs = Some(Box::new(Arc::clone(&codecs)));
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let (running, view) = run(&engine, &shell);
     shell
         .changes
@@ -122,6 +123,6 @@ fn middle_of(view: &ProgramView) -> Option<[u8; 4]> {
 /// Closes the window, which ends the program.
 fn end(running: &AppInstance, view: &ProgramView) {
     view.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }

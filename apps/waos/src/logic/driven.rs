@@ -4,7 +4,7 @@
 //!
 //! The invariant: an instance is reached by its app's id, the one the app instances list it under.
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{Refusal, WindowId};
 use waos_engine::{AppInstance, ProgramView};
 use waos_package::ProgramId;
@@ -22,10 +22,10 @@ pub(crate) struct DrivenProgram {
 impl DrivenProgram {
     /// The instance of the app `id` running among `instances` now, however it was opened, as the
     /// dev tools reach it.
-    pub(crate) fn of(waos: &WaOS, id: &ProgramId) -> Option<DrivenProgram> {
+    pub(crate) fn of(waos: &WaOSHandle, id: &ProgramId) -> Option<DrivenProgram> {
         Some(DrivenProgram {
             id: id.clone(),
-            program: waos.apps().instance(id)?,
+            program: waos.apps().ok()?.instance(id)?,
         })
     }
 

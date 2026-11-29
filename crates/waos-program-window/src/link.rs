@@ -34,7 +34,7 @@ pub trait ProgramLink: Clone + PartialEq + 'static {
     fn name(&self) -> &str;
 
     /// Resolves once the program has ended, when its windows close.
-    fn ended(&self) -> impl Future<Output = ()> + 'static;
+    fn wait(&self) -> impl Future<Output = ()> + 'static;
 
     /// Adds the view shown in the window just made for `request`, starting as `opened` says.
     fn add_view(&self, request: RequestId, opened: OpenedView) -> Self::View;

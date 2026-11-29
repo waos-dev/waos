@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::WaftParts;
 use super::machine_facts::MachineFacts;
 use super::shells::this_system;
-use crate::logic::frame_readers::ReadersOnRequest;
+use crate::logic::frame_readers::FrameReaders;
 
 /// The machine `app` runs on, with `waft`'s parts and `local`'s sound devices and fonts as its
 /// hardware services, and the settings of `facts`.
@@ -36,7 +36,7 @@ pub(super) fn device(
             .map(super::VideoDecoders::shell),
         video_frame_readers: platform
             .video_frame_readers()
-            .map(|_| Box::new(ReadersOnRequest) as Box<dyn DeviceVideoFrameReaders>),
+            .map(|_| Box::new(FrameReaders) as Box<dyn DeviceVideoFrameReaders>),
         media_players: waft.media_players.as_ref().map(super::MediaPlayers::shell),
         media_assets: waft.media_assets.as_ref().map(super::MediaAssets::shell),
         clipboard: waft.clipboard.as_ref().map(super::Clipboard::shell),

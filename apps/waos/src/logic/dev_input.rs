@@ -10,12 +10,12 @@
 //! the input is not given, as a person's click goes to the question first, and the answer says what
 //! is asked.
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{Input, InputAnswer, InputDone, Refusal, ServerConnection, WindowId};
 use waos_engine::{DragPath, Keyboard, ProgramView};
 use waos_package::ProgramId;
 
-use super::asking_now::WhatIsAsked;
+use super::asking_now::OpenPrompts;
 use super::dev_refusal;
 use super::dev_server::BUILD;
 use crate::logic::driven::DrivenProgram;
@@ -24,8 +24,8 @@ use crate::logic::driven::DrivenProgram;
 /// `InputDone` with whether the window was in sight, or why it reached none.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &WaOS,
-    asking: &WhatIsAsked,
+    waos: &WaOSHandle,
+    asking: &OpenPrompts,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,
@@ -44,8 +44,8 @@ pub(crate) async fn answer(
 /// Gives `input` to the window `window` (or the program's first open window) of the program `id`;
 /// answers whether the window was in sight as it was given.
 async fn give(
-    waos: &WaOS,
-    asking: &WhatIsAsked,
+    waos: &WaOSHandle,
+    asking: &OpenPrompts,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,

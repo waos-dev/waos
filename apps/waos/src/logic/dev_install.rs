@@ -13,7 +13,7 @@
 //! app's lock, so an install never interleaves with another of the same app, an uninstall, or an
 //! open; the dev tools' newer install of an app cancels their older one.
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos::packages::RemoveError;
 use waos_dev_protocol::{
     Install, InstallAnswer, Refusal, RefusalKind, ServerConnection, UninstallAnswer, Upload,
@@ -24,7 +24,7 @@ use super::dev_refusal;
 
 /// Serves a connection's `Install` to its end: the upload WaOS answers, the component's parts,
 /// then the install, answered with the development id it is installed under, or why not.
-pub(crate) async fn install(mut connection: ServerConnection, install: Install, waos: &WaOS) {
+pub(crate) async fn install(mut connection: ServerConnection, install: Install, waos: &WaOSHandle) {
     let manifest = Manifest::new(install.id.clone(), &install.name, install.version.clone())
         .and_then(|manifest| {
             // A category this WaOS does not know is a later `waos`'s: none, as a manifest's is.
@@ -46,10 +46,13 @@ pub(crate) async fn install(mut connection: ServerConnection, install: Install, 
         }
     };
     let development = install.id.development();
-    let held = waos
-        .packages()
-        .holds_component(&development, &install.digest, install.length)
-        .await;
+    let held = match waos.packages() {
+        Ok(packages) => {
+            (packages.holds_component(&development, &install.digest, install.length)).await
+        }
+        // A WaOS shut down holds nothing; its install is refused below.
+        Err(_) => false,
+    };
     let component = if held {
         if connection.send(&Upload::Have).await.is_err() {
             return;
@@ -93,14 +96,14 @@ pub(crate) async fn install(mut connection: ServerConnection, install: Install, 
 /// installed already where WaOS held it, unless it is installed as it is; `connection` hears
 /// `Compiling` as the install begins, where its `waos` reads it.
 async fn put_in_place(
-    waos: &WaOS,
+    waos: &WaOSHandle,
     manifest: &Manifest,
     install: &Install,
     component: Option<Vec<u8>>,
     connection: &mut ServerConnection,
 ) -> anyhow::Result<()> {
     let icon = install.icon.clone();
-    let packages = waos.packages();
+    let packages = waos.packages()?;
     let installing = packages.install_development(manifest, &install.digest, component, icon);
     let Some(session) = installing.await? else {
         tracing::info!(id = %install.id, "its development build is installed as it is");
@@ -117,7 +120,7 @@ async fn put_in_place(
 
 /// Serves a connection's `Uninstall`: the installed program `id` removed, with its settings and
 /// its own folders, its run stopped first, or why not.
-pub(crate) async fn uninstall(mut connection: ServerConnection, id: &ProgramId, waos: &WaOS) {
+pub(crate) async fn uninstall(mut connection: ServerConnection, id: &ProgramId, waos: &WaOSHandle) {
     let answer = match remove(waos, id).await {
         Ok(()) => UninstallAnswer::Uninstalled,
         Err(refusal) => UninstallAnswer::Refused(refusal),
@@ -127,14 +130,14 @@ pub(crate) async fn uninstall(mut connection: ServerConnection, id: &ProgramId, 
 }
 
 /// Removes the installed program `id`, its run stopped first.
-async fn remove(waos: &WaOS, id: &ProgramId) -> Result<(), Refusal> {
-    waos.packages()
-        .remove(id)
-        .await
-        .map_err(|error| match error {
-            RemoveError::NotInstalled(id) => dev_refusal::not_installed(&id),
-            error => Refusal::new(RefusalKind::Failed, format!("{error:#}")),
-        })?;
+async fn remove(waos: &WaOSHandle, id: &ProgramId) -> Result<(), Refusal> {
+    let packages = waos
+        .packages()
+        .map_err(|shut_down| Refusal::new(RefusalKind::Failed, shut_down.to_string()))?;
+    packages.remove(id).await.map_err(|error| match error {
+        RemoveError::NotInstalled(id) => dev_refusal::not_installed(&id),
+        error => Refusal::new(RefusalKind::Failed, format!("{error:#}")),
+    })?;
     tracing::info!(%id, "uninstalled by waos");
     Ok(())
 }

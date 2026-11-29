@@ -14,7 +14,7 @@ use futures::channel::mpsc;
 
 use crate::bindings::wasdk::platform::menus::{Image, MenuEntry, TrayIconError, TrayIconEvent};
 use crate::lifecycle::Lifecycle;
-use crate::news::{Inhibiting, News};
+use crate::news::{News, Pending};
 use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{MenuChosenFuture, ShellTrayIcon, ShellTrayIcons};
@@ -35,7 +35,7 @@ impl TrayIcons {
         let state = Arc::new(IconState {
             shell: Mutex::new(None),
             heard: Mutex::new(Some(Heard::default())),
-            lifecycle: program.lifecycle().clone(),
+            lifecycle: program.lifecycle_handle().clone(),
         });
         let reports = TrayIconReports(Arc::downgrade(&state));
         let made = self.0.add(program, image, tooltip, reports);
@@ -92,7 +92,7 @@ impl TrayIcon {
 
     /// What the user does to the icon from now on, on a stream of its own; one that has ended
     /// once the icon is removed.
-    pub(super) fn events(&self) -> mpsc::UnboundedReceiver<Inhibiting<TrayIconEvent>> {
+    pub(super) fn events(&self) -> mpsc::UnboundedReceiver<Pending<TrayIconEvent>> {
         match locked(&self.0.heard).as_ref() {
             Some(heard) => heard.events.subscribe(),
             None => mpsc::unbounded().1,
@@ -130,7 +130,7 @@ impl AttachedMenu {
 
     /// The choices made in the menu from now on, on a stream of their own; one that has ended
     /// once the icon is removed.
-    pub(super) fn chosen(&self) -> mpsc::UnboundedReceiver<Inhibiting<u32>> {
+    pub(super) fn chosen(&self) -> mpsc::UnboundedReceiver<Pending<u32>> {
         match locked(&self.0.heard).as_ref() {
             Some(heard) => heard.attached_chosen.subscribe(),
             None => mpsc::unbounded().1,

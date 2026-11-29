@@ -6,12 +6,12 @@ use std::future::ready;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::services::permissions::{App, Prompts};
+use crate::services::permissions::{AppInfo, Prompts};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use tokio::sync::mpsc;
 use waos_capabilities::{Answer, AnswerFuture, Question, Role, SettingsClosedFuture, Switch};
-use waos_engine::{ProgramEnd, RoleNotGranted};
+use waos_engine::{ExitStatus, RoleNotGranted};
 use waos_headless::testing::WITHIN;
 use waos_package::ProgramId;
 
@@ -64,18 +64,23 @@ fn with_the_inspector(folder: &Path, prompts: RolePrompts) -> WaOS {
 }
 
 /// Opens the inspector for the user, a start of its own, and answers its end.
-async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
+async fn open(waos: Arc<WaOS>) -> impl Future<Output = ExitStatus> {
     let configuration = OpenConfiguration::new(OpenedFor::User);
-    let opened = waos.apps().open(&inspector_id(), configuration).await;
+    let opened = waos
+        .handle()
+        .apps()
+        .unwrap()
+        .open(&inspector_id(), configuration)
+        .await;
     let Ok(Opened::Started { instance, .. }) = opened else {
         panic!("it starts anew");
     };
-    async move { instance.ended().await }
+    async move { instance.wait().await }
 }
 
 /// Resolves once the inspector no longer runs.
 async fn gone(waos: &WaOS) {
-    let mut running = waos.apps().running();
+    let mut running = waos.handle().apps().unwrap().running();
     let id = inspector_id();
     let waited = running.wait_for(|running| !running.contains_key(&id));
     tokio::time::timeout(WITHIN, waited)
@@ -85,9 +90,9 @@ async fn gone(waos: &WaOS) {
 }
 
 /// The role the app's end says it was not granted, where it was refused for one.
-fn not_granted(end: ProgramEnd) -> Option<Role> {
+fn not_granted(end: ExitStatus) -> Option<Role> {
     match end {
-        ProgramEnd::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
+        ExitStatus::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
         _ => None,
     }
 }
@@ -109,21 +114,21 @@ impl RolePrompts {
 }
 
 impl Prompts for RolePrompts {
-    fn ask(&self, _app: &App, _question: Question) -> AnswerFuture {
+    fn ask(&self, _app: &AppInfo, _question: Question) -> AnswerFuture {
         Box::pin(ready(None))
     }
 
-    fn ask_to_open_links(&self, _app: &App, _scheme: &str) -> AnswerFuture {
+    fn ask_to_open_links(&self, _app: &AppInfo, _scheme: &str) -> AnswerFuture {
         Box::pin(ready(None))
     }
 
-    fn ask_for_role(&self, _app: &App, role: Role) -> AnswerFuture {
+    fn ask_for_role(&self, _app: &AppInfo, role: Role) -> AnswerFuture {
         let (answer, answered) = oneshot::channel();
         let _ = self.asked.send((role, answer));
         Box::pin(answered.map(|answer| answer.unwrap_or(None)))
     }
 
-    fn open_settings(&self, _app: &App, _switch: Switch) -> SettingsClosedFuture {
+    fn open_settings(&self, _app: &AppInfo, _switch: Switch) -> SettingsClosedFuture {
         Box::pin(ready(()))
     }
 }

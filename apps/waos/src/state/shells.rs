@@ -3,8 +3,9 @@
 //! is that system's own (whether it has WaOS's simulated camera, whether apps open where the user
 //! chose, what identity an app's windows carry). Every system starts from the parts it takes from
 //! Waft and WaOS's own ([`SharedParts`]) and fills in only what it does differently. A shell is
-//! handed what it needs when it is made, app management among it, so it opens what the user opens
-//! through it by asking app management, then brings the app forward; what it must tell WaOS later
+//! handed what it needs when it is made, after WaOS starts, a handle of WaOS among it, so it opens
+//! what the user opens through it by asking WaOS, from whatever thread it runs on, then brings the
+//! app forward; what it must tell WaOS later
 //! goes up through a channel startup made first, and startup connects.
 //!
 //! The invariant an editor could break: [`this_system`] is the only choice of a system's module,
@@ -13,15 +14,16 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use waos::{AppManagement, AppPlaces};
+use waos::WaOSHandle;
 use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
 
 use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
 use crate::logic::notification_permissions::NotificationPermissions;
-use crate::logic::program_places::TabsOnRequest;
 use crate::logic::program_shortcuts::SystemShortcuts;
+use crate::logic::window_manager::PlacementPolicy;
+use crate::state::deck::tabs::DeckTabs;
 use crate::ui::every_window::ViewContent;
 
 #[cfg(target_os = "android")]
@@ -47,16 +49,16 @@ pub(crate) struct SharedParts<'a> {
     /// tabs, as each was opened, Waft's parts, and this system's simulated cameras.
     pub(crate) shell: Shell,
     /// Where each app's views go, a tab or windows.
-    pub(crate) places: AppPlaces,
+    pub(crate) policy: PlacementPolicy,
     /// Where the apps' views in tabs go.
-    pub(crate) tabs: TabsOnRequest,
+    pub(crate) tabs: DeckTabs,
     /// What the apps' users are asked now, a file dialog among it.
     pub(crate) asking: Arc<AskingNow>,
     /// Where WaOS keeps its files, the system's own among them.
     pub(crate) folders: &'a AppFolders,
     /// What is installed, which the system lists, and what opens an app the user opens through
     /// the system, and tells which apps run.
-    pub(crate) app_management: Arc<dyn AppManagement>,
+    pub(crate) waos: WaOSHandle,
     /// The apps' prompts in WaOS's own windows.
     pub(crate) prompt_windows: Rc<PromptWindows>,
     /// Where the shell tells what the system says of each app's notifications.
@@ -66,16 +68,16 @@ pub(crate) struct SharedParts<'a> {
 /// A system's shell, as its module builds it: the engine's `Shell`, where the apps' prompts are
 /// shown, and the system's shortcuts of the installed apps, where it has them, which the library
 /// keeps matching what is installed and whose taps it opens.
-pub(crate) struct BuiltShell {
+pub(crate) struct SystemShell {
     pub(crate) shell: Shell,
     pub(crate) prompts: AppPrompts,
     pub(crate) shortcuts: Option<Rc<dyn SystemShortcuts>>,
 }
 
-impl BuiltShell {
+impl SystemShell {
     /// `shell`, the apps' prompts in `prompt_windows`, and no shortcuts.
-    pub(crate) fn in_own_windows(shell: Shell, prompt_windows: Rc<PromptWindows>) -> BuiltShell {
-        BuiltShell {
+    pub(crate) fn in_own_windows(shell: Shell, prompt_windows: Rc<PromptWindows>) -> SystemShell {
+        SystemShell {
             shell,
             prompts: AppPrompts::in_own_windows(prompt_windows),
             shortcuts: None,

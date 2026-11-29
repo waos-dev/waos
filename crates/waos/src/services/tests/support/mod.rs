@@ -10,16 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::services::packages::{
-    Caller, CodeCompiler, InstallError, InstalledAppsFiles, InstalledProgram, PackageChange,
-    PackageContent, PackageManager, StopApp,
+    Caller, CodeCompiler, InstallError, InstallSession, InstalledAppsFiles, InstalledProgram,
+    PackageContent, PackageManager,
 };
 use crate::services::sources::{Source, SourceProxy, Sources, SourcesInMemory};
-use futures::future::BoxFuture;
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{StreamExt as _, stream};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use waos_package::{ListedProgram, Manifest, ProgramId, SigningKey};
+use waos_package::{ListedProgram, Manifest, SigningKey};
 
 /// A compiler that compiles nothing, and finds nothing to compile.
 struct NoCompiler;
@@ -34,21 +33,11 @@ impl CodeCompiler for NoCompiler {
     }
 }
 
-/// No app runs in the store's tests.
-struct NothingRuns;
-
-impl StopApp for NothingRuns {
-    fn stop<'a>(&'a self, _id: &'a ProgramId, _change: PackageChange) -> BoxFuture<'a, ()> {
-        async {}.boxed()
-    }
-}
-
 /// The package manager over `directory`, a store directory.
 pub fn packages(directory: &Path) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(directory).unwrap()),
         Arc::new(NoCompiler),
-        Arc::new(NothingRuns),
     )
 }
 
@@ -69,7 +58,7 @@ pub async fn install(
         bytes: stream::iter([Ok(bytes)]).boxed(),
         size,
     };
-    packages.install(content, Caller::User).finished().await
+    install_now(packages, content, Caller::User).await
 }
 
 /// Installs `program` with `packages` as `source` lists it, downloaded by `sources`.
@@ -85,7 +74,7 @@ pub async fn install_from(
         bytes: download.bytes,
         size: download.size,
     };
-    packages.install(content, Caller::User).finished().await
+    install_now(packages, content, Caller::User).await
 }
 
 /// The sources, kept in memory with their pictures, read straight from each server.
@@ -94,6 +83,34 @@ pub fn sources() -> Sources {
 }
 
 /// What `future` comes to, on a runtime of its own: for a test that is not async.
+/// Installs `content` with `packages` for `caller`, its session's work run here, with nothing to
+/// do after it, and answers what it came to.
+pub async fn install_now(
+    packages: &PackageManager,
+    content: PackageContent,
+    caller: Caller,
+) -> Result<InstalledProgram, InstallError> {
+    let (session, request) = packages.install(&content, caller);
+    let installed = request.install(content).await;
+    request.answer(installed.map(|installed| installed.program));
+    session.finished().await
+}
+
+/// Begins installing `content` with `packages` for `caller`, its session's work on a task of the
+/// tokio runtime this is called on, with nothing to do after it; answers the session.
+pub fn begin_install(
+    packages: &PackageManager,
+    content: PackageContent,
+    caller: Caller,
+) -> InstallSession {
+    let (session, request) = packages.install(&content, caller);
+    tokio::spawn(async move {
+        let installed = request.install(content).await;
+        request.answer(installed.map(|installed| installed.program));
+    });
+    session
+}
+
 pub fn block_on<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

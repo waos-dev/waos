@@ -14,8 +14,9 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::views::{
     PointerButtons, PointerChange, PointerDeviceKind, PointerEvent, PointerSignalKind,
 };
-use waos_engine::{AppInstance, Engine, HeldModifiers, Keyboard, ProgramEnd, ProgramView};
+use waos_engine::{AppInstance, Engine, ExitStatus, HeldModifiers, Keyboard, ProgramView};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     DISPLAY, RecordedOutput, TestShell, config, pixel_of, printing_to, within,
 };
@@ -31,7 +32,7 @@ const TOLERANCE: u8 = 2;
 #[test]
 fn its_window_is_titled_as_asked_and_its_picture_is_the_colour_it_drew() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert_eq!(window.window_title().as_deref(), Some("Input"));
@@ -49,7 +50,7 @@ fn its_window_is_titled_as_asked_and_its_picture_is_the_colour_it_drew() {
 #[test]
 fn a_press_reaches_it_and_the_picture_after_it_is_the_next_colour() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(within(window.picture_after_events()), "its first picture");
@@ -72,7 +73,7 @@ fn a_press_reaches_it_and_the_picture_after_it_is_the_next_colour() {
 #[test]
 fn what_it_edits_is_the_engines_copy_which_an_input_methods_change_replaces() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(window.editing_value().is_none(), "nothing edited before");
@@ -95,7 +96,7 @@ fn what_it_edits_is_the_engines_copy_which_an_input_methods_change_replaces() {
 #[test]
 fn once_its_window_is_gone_a_wait_ends_without_a_picture_and_there_is_none_to_read() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(within(window.picture_after_events()), "its first picture");
@@ -103,8 +104,8 @@ fn once_its_window_is_gone_a_wait_ends_without_a_picture_and_there_is_none_to_re
     assert!(!within(window.picture_after_events()));
     assert!(window.picture().unwrap().is_none());
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 }
 
@@ -131,8 +132,8 @@ fn run(
 /// Asks the program to close its window, and waits for it to end with its view.
 fn end(running: &AppInstance, window: &ProgramView) {
     window.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 /// The mouse coming to `(x, y)` in `window` and its button going down there.

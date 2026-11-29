@@ -15,7 +15,7 @@ use crate::clock::Clock;
 use crate::device::tests::clipboard_of;
 use crate::lifecycle::{Lifecycle, Presence};
 use crate::screens::Screens;
-use crate::shell::tests::{Headless, vsync_of};
+use crate::shell::tests::Headless;
 use crate::shell::{
     ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
     Content, PlacedView, ShellView,
@@ -172,7 +172,6 @@ fn program(
         Clock::start(),
         Lifecycle::default(),
         ScreenRefreshes::new(
-            vsync_of(&Arc::new(Headless::default())),
             Screens::new(Vec::new()),
             crate::running::Programs::default(),
         ),

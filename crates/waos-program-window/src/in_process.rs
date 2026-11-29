@@ -26,8 +26,8 @@ impl ProgramLink for AppInstance {
         AppInstance::name(self)
     }
 
-    fn ended(&self) -> impl Future<Output = ()> + 'static {
-        let ended = AppInstance::ended(self);
+    fn wait(&self) -> impl Future<Output = ()> + 'static {
+        let ended = AppInstance::wait(self);
         async move {
             ended.await;
         }

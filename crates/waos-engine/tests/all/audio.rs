@@ -19,10 +19,11 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use waos_engine::{
-    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime,
-    Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
+    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime,
+    Presence, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::sound::{HEADPHONES, TestDevices};
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
@@ -60,8 +61,8 @@ fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed()
     output.wait_for("microphone: heard");
     output.wait_for("microphone: let go");
     output.wait_for("closed: AudioContextState::Closed");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert_eq!(
         shell.sound.recording(),
         [
@@ -83,7 +84,7 @@ fn a_dismissed_picker_and_a_refused_microphone_say_why_and_nothing_records() {
     output.wait_for("pick refused: not-allowed");
     answer_the_microphone(&grants, Answer::Denied);
     output.wait_for("microphone refused: not-allowed");
-    within(running.ended());
+    within(running.wait());
     assert!(devices.moves().is_empty());
     assert!(shell.sound.recording().is_empty());
 }
@@ -98,7 +99,7 @@ fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is
     output.wait_for("picked: Headphones");
     output.wait_for("moved: headphones");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     assert!(shell.sound.shown().is_empty(), "no picker shown");
     assert_eq!(devices.moves(), [HEADPHONES]);
 
@@ -108,7 +109,7 @@ fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is
     let (output, running) = run_sound(&engine, &grants);
     output.wait_for("pick refused: not-found");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     assert!(
         shell.sound.shown().is_empty(),
         "no picker shown in its place"
@@ -139,7 +140,7 @@ fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt()
     output.wait_for("picked: Headphones");
     output.wait_for("moved: headphones");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -151,7 +152,7 @@ fn a_simulated_microphone_records_waoss_tone_unasked_on_devices_without_one_and_
     let (output, running) = run_sound(&engine, &grants);
     output.wait_for("microphone: heard");
     output.wait_for("microphone: let go");
-    within(running.ended());
+    within(running.wait());
     assert!(grants.asked().is_empty(), "nothing asked");
     assert_eq!(
         shell.sound.recording(),
@@ -181,12 +182,12 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
         audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
-    let engine = Engine::new(config(), parts, device).unwrap();
+    let engine = engine_with_shell(config(), parts, device).unwrap();
     let grants = TestGrants::new();
     let (output, running) = run_sound(&engine, &grants);
     output.wait_for("pick refused: not-supported");
     output.wait_for("microphone refused: not-supported");
-    within(running.ended());
+    within(running.wait());
     assert!(
         grants.asked().is_empty(),
         "nothing asked: nobody could see it record"
@@ -200,7 +201,7 @@ fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
     let grants = TestGrants::new();
     let (output, running) = run_sound(&engine, &grants);
     output.wait_for("microphone refused: not-supported");
-    within(running.ended());
+    within(running.wait());
     assert!(
         grants.asked().is_empty(),
         "nothing asked: there is no microphone to give"
@@ -211,7 +212,7 @@ fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
 #[test]
 fn a_program_given_no_sound_devices_has_no_sound() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
@@ -222,7 +223,7 @@ fn a_program_given_no_sound_devices_has_no_sound() {
     let environment = printing_to(&output);
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("no sound");
-    within(running.ended());
+    within(running.wait());
 }
 
 /// A view taken off screen, as the user minimizing its window does.
@@ -239,27 +240,23 @@ const SHOWN: Presence = Presence {
     focused: false,
 };
 
-/// How long `examples/tone` stays hidden before the engine freezes it: three ticks.
-const AFTER_HIDDEN: Duration = Duration::from_millis(300);
+/// How long the test moves time while `examples/tone` is hidden: three ticks, at each of which
+/// its sound is read.
+const A_WHILE: Duration = Duration::from_millis(300);
 
 #[test]
 fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_starting_twice() {
     let time = ManualTime::new();
-    let policy = FreezePolicy {
-        freeze_hidden_after: Some(AFTER_HIDDEN),
-        ..FreezePolicy::default()
-    };
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: policy,
         ..config()
     };
     let device = Device {
         audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
-    let engine = Engine::new(config, shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), device).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::TONE),
@@ -275,22 +272,24 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
 
     view.presence_changed(HIDDEN);
     output.wait_for("hidden, playing");
-    time.elapse(AFTER_HIDDEN * 3);
+    time.elapse(A_WHILE);
+    running.freeze();
+    time.elapse(A_WHILE * 2);
     assert!(
         running.frozen().now_or_never().is_none(),
-        "audible, it is not frozen"
+        "audible, the freeze does not take"
     );
 
     view.presence_changed(SHOWN);
     output.wait_for("shown, ended, another an hour ahead");
     view.presence_changed(HIDDEN);
     output.wait_for("hidden, silent until then");
-    time.elapse(AFTER_HIDDEN);
+    running.freeze();
     within(running.frozen());
 
     view.presence_changed(SHOWN);
-    let end = within(running.ended());
-    let ProgramEnd::Failed(trap) = end else {
+    let end = within(running.wait());
+    let ExitStatus::Failed(trap) = end else {
         panic!("starting its tone twice traps it: {end:?}");
     };
     assert!(
@@ -306,7 +305,7 @@ fn engine_on(shell: &TestShell, devices: &Arc<TestDevices>) -> Engine {
         audio: Some(Box::new(Arc::clone(devices))),
         ..shell.device()
     };
-    Engine::new(config(), shell.shell(), device).unwrap()
+    engine_with_shell(config(), shell.shell(), device).unwrap()
 }
 
 /// Runs `examples/sound` on `engine` with `grants`, and answers what it prints and the program.

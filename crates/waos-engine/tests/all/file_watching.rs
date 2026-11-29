@@ -9,8 +9,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, EngineConfig, ProgramEnd};
+use waos_engine::{Engine, EngineConfig, ExitStatus};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
 /// How the program's rename comes: paired by inotify and Windows, each end a `moved` by FSEvents.
@@ -48,8 +49,8 @@ fn a_program_watches_a_folder_in_its_tmp_and_its_tmp_goes_when_it_returns() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert_eq!(output.lines(), SAID);
     assert_eq!(
         left_in(folders.path()),
@@ -72,7 +73,7 @@ fn a_programs_tmp_goes_when_it_traps_and_when_it_is_stopped() {
         )
         .unwrap();
     let running = engine.run(&trap, printing_to(&output)).unwrap();
-    assert!(matches!(within(running.ended()), ProgramEnd::Failed(_)));
+    assert!(matches!(within(running.wait()), ExitStatus::Failed(_)));
     assert_eq!(
         left_in(folders.path()),
         Vec::<String>::new(),
@@ -89,7 +90,7 @@ fn a_programs_tmp_goes_when_it_traps_and_when_it_is_stopped() {
     let held = left_in(folders.path());
     assert_eq!(held.len(), 2, "its folder and the lock beside it: {held:?}");
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
     assert_eq!(
         left_in(folders.path()),
         Vec::<String>::new(),
@@ -103,7 +104,7 @@ fn engine_with_temporary_folders(shell: &TestShell, folders: &Path) -> Engine {
         temporary_folders: folders.to_owned(),
         ..config()
     };
-    Engine::new(config, shell.shell(), shell.device()).unwrap()
+    engine_with_shell(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// What is in `folders`, by name.

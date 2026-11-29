@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use waos_engine::{
-    Compiler, Engine, EngineConfig, IncompatibleProgram, ProgramEnd, ProgramEnvironment,
+    Compiler, Engine, EngineConfig, ExitStatus, IncompatibleProgram, ProgramEnvironment,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{self, RecordedOutput, TestShell, printing_to, within};
 
 #[test]
@@ -28,11 +29,11 @@ fn stop_ends_a_program_that_never_returns() {
     let running = engine.run(&forever, printing_to(&output)).unwrap();
     // Its first count says it runs the loop it never leaves.
     output.wait_for("count 1048576");
-    let still_running = running.ended();
+    let still_running = running.wait();
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
     assert!(
-        matches!(within(still_running), ProgramEnd::Stopped),
+        matches!(within(still_running), ExitStatus::Stopped),
         "every ended resolves with the same end"
     );
 }
@@ -49,7 +50,7 @@ fn a_program_that_traps_ends_failed() {
         .load(&component, &folder.path().join("code"))
         .unwrap();
     let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
-    let ProgramEnd::Failed(error) = within(running.ended()) else {
+    let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a trap is a failure");
     };
     let error = format!("{error:#}");
@@ -75,7 +76,7 @@ fn a_program_built_for_another_version_of_the_interface_ends_incompatible() {
     let running = engine
         .run(&incompatible, ProgramEnvironment::default())
         .unwrap();
-    let ProgramEnd::Failed(error) = within(running.ended()) else {
+    let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a program that cannot be linked fails");
     };
     let incompatible = error
@@ -100,7 +101,7 @@ fn a_program_built_against_an_earlier_minor_version_of_the_interface_is_linked()
         )
         .unwrap();
     let running = engine.run(&earlier, ProgramEnvironment::default()).unwrap();
-    let ProgramEnd::Failed(error) = within(running.ended()) else {
+    let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a program with no `wasi:cli/run` fails once linked");
     };
     assert!(
@@ -119,7 +120,7 @@ fn a_trap_is_not_incompatible() {
         )
         .unwrap();
     let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
-    let ProgramEnd::Failed(error) = within(running.ended()) else {
+    let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a trap is a failure");
     };
     assert!(error.downcast_ref::<IncompatibleProgram>().is_none());
@@ -190,7 +191,7 @@ fn code_compiled_with_native_unwind_information_is_never_mapped_without_it() {
 /// An engine set up as `config` says, over a test shell.
 fn engine_with(config: EngineConfig) -> Engine {
     let shell = TestShell::new();
-    Engine::new(config, shell.shell(), shell.device()).unwrap()
+    engine_with_shell(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// The tests' engine, compiling with native unwind information or without it.

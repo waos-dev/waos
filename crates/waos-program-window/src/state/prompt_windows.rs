@@ -225,7 +225,7 @@ impl ShownPrompts {
         cx: &mut Context<ShownPrompts>,
     ) -> PromptId {
         self.last_id += 1;
-        let window = if self.view_windows.read(cx).has_a_screen_named(app.as_str()) {
+        let window = if self.view_windows.read(cx).has_screen(app.as_str()) {
             None
         } else {
             self.open_window(app, dismissed, arrival, cx)

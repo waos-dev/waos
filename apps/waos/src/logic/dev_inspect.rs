@@ -9,7 +9,7 @@
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{InspectAnswer, Inspection, ServerConnection, TracedCapability};
 use waos_engine::{AppInstance, TraceKind};
 use waos_package::ProgramId;
@@ -20,11 +20,11 @@ use super::dev_server::BUILD;
 /// Answers a connection's `Inspect`: what `asked` asks of the program `id`.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     asked: Inspection,
 ) {
-    let running = waos.apps().instance(id);
+    let running = waos.apps().ok().and_then(|apps| apps.instance(id));
     let answered = match asked {
         Inspection::Summary { days } => Ok(summary(waos, id, days)),
         Inspection::ActiveUses => match running.as_ref().and_then(AppInstance::active_uses) {
@@ -64,8 +64,11 @@ pub(crate) async fn answer(
 }
 
 /// The program's last `days` days, newest first, today's as the engine counts it now.
-fn summary(waos: &WaOS, id: &ProgramId, days: u32) -> Vec<String> {
-    waos.activity()
+fn summary(waos: &WaOSHandle, id: &ProgramId, days: u32) -> Vec<String> {
+    let Ok(activity) = waos.activity() else {
+        return Vec::new();
+    };
+    activity
         .days_of(id)
         .iter()
         .take(usize::try_from(days).unwrap_or(usize::MAX))
