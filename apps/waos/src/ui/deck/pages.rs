@@ -233,3 +233,37 @@ fn padded(lines: Vec<WidgetRef>) -> Padding {
             .children(lines),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use waos_engine::ExitStatus;
+    use waos_package::ProgramId;
+
+    use super::{NamedProgram, PageShown};
+    use crate::state::deck::tabs::{TabContent, TabStage};
+    use crate::ui::deck::words;
+
+    /// A program that ended on its own has its page say how, over its last picture where it
+    /// showed one.
+    #[test]
+    fn an_ended_programs_page_says_how_it_ended() {
+        let id: ProgramId = "dev.example.trap".parse().unwrap();
+        let end = ExitStatus::Returned(Ok(()));
+        let stage = TabStage::Ended {
+            shown: None,
+            end: end.clone(),
+        };
+        let trap = NamedProgram {
+            name: "Trap".to_owned(),
+            icon: None,
+        };
+        let content = TabContent::Program {
+            id: &id,
+            stage: &stage,
+        };
+        assert_eq!(
+            PageShown::of(&content, Some(&trap)),
+            PageShown::Ended(None, words::ended("Trap", &end))
+        );
+    }
+}

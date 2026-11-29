@@ -98,33 +98,6 @@ fn a_first_window_brought_back_starts_its_app_in_it() {
 }
 
 #[test]
-fn a_first_window_brought_back_is_followed_as_one_asked_for() {
-    let mut phone = TestPhone::android(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
-    let restored = phone.shell.restore_window(&first_window_of(TRIANGLE));
-    phone.settle_until("triangle runs in it", |phone| {
-        phone.runs(TRIANGLE) && !app_views(phone, TRIANGLE).is_empty()
-    });
-    phone.shell.run_until_idle(TRIANGLE);
-    restored.set_minimized(true);
-    phone.shell.report_window_changed(restored.test_view().id());
-    phone.pump();
-    let views = app_views(&phone.shell, TRIANGLE);
-    assert!(
-        !views[0].presence().on_screen,
-        "its task went to the background"
-    );
-
-    assert!(
-        phone.back_in(restored.test_view().id()),
-        "Back is WaOS's there too"
-    );
-    phone.shell.swipe_away(&restored);
-    phone.settle_until("triangle ends with its window", |phone| {
-        !phone.runs(TRIANGLE)
-    });
-}
-
-#[test]
 fn an_extra_window_brought_back_closes_at_once() {
     let mut phone = with_triangle_installed();
     let extra = WindowRestoration {

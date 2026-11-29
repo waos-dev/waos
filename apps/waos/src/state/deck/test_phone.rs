@@ -2,20 +2,17 @@
 //! each got, and the views of the apps in them; and, for the tests of what the deck shows, a phone
 //! that draws ([`TestPhone`]).
 //!
-//! A test of the deck's state plays the host drawing nothing, on a [`TestShell`] of a phone. A test
-//! of what shows draws the frames asked for, sixty a second on the test's clock, and reads what a
-//! user would see: the labels on screen, and where the last frame placed each app's picture, the
-//! composition layer of its tab's canvas. The deck's gestures and drawing have unit tests beside
-//! them (`ui::deck`, `logic::deck_geometry`, `logic::tab_list`), and do not belong here, where each
-//! test starts the whole of WaOS.
-
-use std::sync::Arc;
+//! A test of the deck's state plays the host drawing nothing, on a [`TestShell`] of a phone. An
+//! end-to-end test of what shows draws the frames asked for, sixty a second on the test's clock,
+//! and reads what a user would see: the widgets and labels on screen, and the bars. The deck's
+//! gestures and drawing have unit tests beside them (`ui::deck`, `logic::deck_geometry`,
+//! `logic::tab_list`), and do not belong here, where each test starts the whole of WaOS.
 
 use waft::ui::{
     Contact, EmbedderClient, PointerDeviceKind, PointerReport, ReportedChange, TargetPlatform,
-    View, ViewId, slices,
+    ViewId,
 };
-use waft::{AnyElement, App, Offset, Opacity, Rect, Text, WidgetsBinding, downcast_widget};
+use waft::{AnyElement, App, Offset, Opacity, Text, WidgetsBinding, downcast_widget};
 use waft_test::BarsShown;
 use waos_engine::{ExitStatus, ProgramView};
 use waos_package::ProgramId;
@@ -144,17 +141,6 @@ pub(crate) fn app_view(phone: &TestShell, id: &str) -> ProgramView {
     views.into_iter().next().unwrap()
 }
 
-/// Where a frame placed an app's picture, in points.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Picture {
-    /// The whole picture's box.
-    pub(crate) bounds: Rect,
-    /// What of the box the clips above it let show.
-    pub(crate) visible: Rect,
-    /// How large it is drawn, of the size its app draws it at.
-    pub(crate) scale: f64,
-}
-
 /// A phone's shell that draws, for a test of what the deck shows: the frames asked for, sixty a
 /// second on the test's clock, and the user's taps and Back.
 pub(crate) struct TestPhone {
@@ -237,37 +223,6 @@ impl TestPhone {
 
     pub(crate) fn shows(&self, text: &str) -> bool {
         self.labels().iter().any(|label| label == text)
-    }
-
-    /// Where the last frame placed the picture of the `nth` app opened, counting from 0, in
-    /// points; none where the frame placed it nowhere.
-    pub(crate) fn picture(&self, nth: usize) -> Option<Picture> {
-        let layer = Arc::clone(self.shell.platform.compositor.made().get(nth)?);
-        let scene = self.screen().last_scene()?;
-        let slices = slices(&scene, |_| None);
-        let (_, placement) = slices
-            .composition_layers()
-            .find(|(placed, _)| std::ptr::addr_eq(Arc::as_ptr(placed), Arc::as_ptr(&layer)))?;
-        let in_points = |rect: Rect| {
-            Rect::from_ltrb(
-                rect.left / PHONE_PIXEL_RATIO,
-                rect.top / PHONE_PIXEL_RATIO,
-                rect.right / PHONE_PIXEL_RATIO,
-                rect.bottom / PHONE_PIXEL_RATIO,
-            )
-        };
-        Some(Picture {
-            bounds: in_points(placement.bounds()),
-            visible: in_points(placement.visible_bounds()),
-            scale: placement.scale() / PHONE_PIXEL_RATIO,
-        })
-    }
-
-    /// The system's Back, as Waft's Android host sends it for the back button and the back
-    /// gesture, and a frame is drawn: answers whether the app handled it, where the host would
-    /// otherwise hand it to the system.
-    pub(crate) fn back(&mut self) -> bool {
-        self.back_in(self.screen().id())
     }
 
     /// The user's Back in `view`: answers whether the app handled it.

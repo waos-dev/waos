@@ -3,7 +3,8 @@
 //! once it is handed nothing.
 
 use waft::testing::find;
-use waft::{IntoWidget, Listener, SizedBox};
+use waft::ui::{EmbedderClient as _, View as _};
+use waft::{IntoWidget, Listener, SizedBox, Text};
 use waft_cupertino::CupertinoAlertDialog;
 
 use super::cupertino::CupertinoAsked;
@@ -113,4 +114,25 @@ fn a_dialog_says_what_it_is_handed_and_escape_dismisses_it() {
     tester.pump_widget(shown(None));
     tester.pump_and_settle();
     assert!(find::text("Install Triangle?").evaluate(&tester).is_empty());
+}
+
+/// The alert stands over what it is shown over, which stays under it, and neither the system's
+/// Back nor anything but an answer takes it away: a question is answered.
+#[test]
+fn back_neither_dismisses_the_alert_nor_leaves_what_is_under_it() {
+    let mut tester = phone_tester();
+    let (dismissed, confirmed) = (Calls::new(), Calls::new());
+    tester.pump_widget(in_cupertino(CupertinoAsked {
+        said: Some(install_question()),
+        on_dismiss: dismissed.listener(),
+        on_confirm: confirmed.listener(),
+        child: Text::new("A tab").into_widget(),
+    }));
+    tester.pump_and_settle();
+    let view = tester.view().id();
+    assert!(tester.shell().pop_route(view), "Back goes no further");
+    tester.pump_and_settle();
+    assert_eq!(find::text("Install Triangle?").evaluate(&tester).len(), 1);
+    assert_eq!(find::text("A tab").evaluate(&tester).len(), 1, "under it");
+    assert!(dismissed.made().is_empty() && confirmed.made().is_empty());
 }

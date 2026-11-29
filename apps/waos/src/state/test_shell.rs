@@ -695,12 +695,6 @@ impl TestShell {
         self.turn();
     }
 
-    /// The system says the window of `view` was minimized or restored, covered or shown.
-    pub(crate) fn report_window_changed(&mut self, view: ViewId) {
-        self.shell.window_changed(view);
-        self.turn();
-    }
-
     /// The user's Back in `view`, as Waft's Android host sends it for the back button and the
     /// back gesture: answers whether the app handled it, where the host would otherwise hand it to
     /// the system.
@@ -1000,10 +994,6 @@ impl PhoneScreen {
             bottom_gesture_inset: Cell::new(0.0),
         }
     }
-
-    pub(crate) fn last_scene(&self) -> Option<Arc<Scene>> {
-        self.view.last_scene()
-    }
 }
 
 impl View for PhoneScreen {
@@ -1094,13 +1084,6 @@ impl TestCompositor {
         (self.layers.lock().unwrap().iter())
             .map(|layer| layer.presents.load(Ordering::SeqCst))
             .sum()
-    }
-
-    /// Each layer made, in order.
-    pub(crate) fn made(&self) -> Vec<Arc<dyn CompositionLayer>> {
-        (self.layers.lock().unwrap().iter())
-            .map(|layer| Arc::clone(layer) as Arc<dyn CompositionLayer>)
-            .collect()
     }
 }
 

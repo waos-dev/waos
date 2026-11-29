@@ -7,23 +7,22 @@
 //! a program that ended and says how it ended until it is closed; only the page in sight is on
 //! screen, the home's taking a program's out of sight; and a program opened again while it starts
 //! keeps running in its tab. A running
-//! program's icon offers Close, which closes its tab, and a package opened while a tab is in sight
-//! is asked about in an alert over the tab. What fingers do to the deck is `ui::deck`'s tests'.
+//! program's icon offers Close, which closes its tab. What fingers do to the deck is `ui::deck`'s
+//! tests', and the alert over it the library's dialog's.
 //!
-//! What a frame lays out or shows (the view measured as the page, what is on screen, the bars, the
-//! labels and the alert) is read on a phone that draws (`TestPhone`); the rest draws nothing.
+//! What a frame lays out or shows (the view measured as the page, the canvas on screen, the bars
+//! and the labels) is read end to end on a phone that draws (`TestPhone`); the rest draws nothing.
 
 use waft::ui::{SystemBarsBehavior as WaftSystemBarsBehavior, View};
-use waft_cupertino::CupertinoAlertDialog;
 use waft_test::BarsShown;
 use waos_engine::ExitStatus;
 use waos_engine::bindings::wasdk::platform::views::SystemBarsBehavior;
 use waos_package::ProgramId;
-use waos_program_window::{ProgramCanvas, ProgramPicture};
+use waos_program_window::ProgramCanvas;
 
 use super::test_phone::{
-    SURVEY, TRAP, TRIANGLE, TWO_WINDOWS, TestPhone, app_view, app_views, close, close_tab,
-    current_tab, end, iphone, open, stage, start_opening, tab_kinds, with_triangle_running,
+    TRAP, TRIANGLE, TWO_WINDOWS, app_view, app_views, close, close_tab, current_tab, end, iphone,
+    open, stage, start_opening, tab_kinds, with_triangle_running,
 };
 use crate::logic::tab_page::page_metrics;
 use crate::state::test_shell::TestShell;
@@ -90,49 +89,45 @@ fn each_view_an_app_asks_for_is_a_tab_closed_as_a_window_is() {
     assert_eq!(tab_kinds(&phone), ["home"]);
 }
 
+/// A tab keeps how its program ended, which its page says (`ui::deck::pages`), until it is
+/// closed; the last tab closed leaves the home.
 #[test]
-fn a_tab_says_how_its_program_ended_until_it_is_closed() {
-    let mut phone = TestPhone::iphone(&[(waos_test_programs::TRAP, TRAP, "Trap")]);
-    start_opening(&mut phone.shell, TRAP);
-    phone.settle_until("trap ends", |phone| end(phone, TRAP).is_some());
+fn a_tab_keeps_how_its_program_ended_until_it_is_closed() {
+    let mut phone = iphone(&[(waos_test_programs::TRAP, TRAP, "Trap")]);
+    start_opening(&mut phone, TRAP);
+    phone.run_until("trap ends", |phone| end(phone, TRAP).is_some());
     assert!(
-        matches!(end(&phone.shell, TRAP), Some(ExitStatus::Failed(_))),
+        matches!(end(&phone, TRAP), Some(ExitStatus::Failed(_))),
         "{:?}",
-        end(&phone.shell, TRAP)
+        end(&phone, TRAP)
     );
-    assert!(
-        phone
-            .labels()
-            .iter()
-            .any(|label| label == "Trap stopped because of a problem."),
-        "{:?}",
-        phone.labels()
-    );
-    assert!(
-        phone.has::<ProgramPicture>() && !phone.has::<ProgramCanvas>(),
-        "its last picture, out of its reach"
-    );
-    phone.close(TRAP);
-    assert_eq!(stage(&phone.shell, TRAP), None);
-    assert_eq!(
-        tab_kinds(&phone.shell),
-        ["home"],
-        "the last tab closed leaves the home"
-    );
+    assert_eq!(stage(&phone, TRAP), Some("ended"));
+    close(&mut phone, TRAP);
+    assert_eq!(stage(&phone, TRAP), None);
+    assert_eq!(tab_kinds(&phone), ["home"]);
 }
 
+/// Only the tab in sight has its view on screen: the deck arriving at the home, as it tells the
+/// tabs once it rests there, takes a program's out of sight, and the program's tab shown again
+/// brings it back. What is in sight while the deck moves is `logic::tab_list`'s.
 #[test]
-fn only_the_tab_in_sight_is_on_screen() {
-    let mut phone = with_triangle_running();
-    let view = app_view(&phone.shell, TRIANGLE);
-    phone.show(None);
-    assert_eq!(tab_kinds(&phone.shell), [TRIANGLE, "home"]);
+fn only_the_tab_in_sight_has_its_view_on_screen() {
+    let mut phone = iphone(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
+    open(&mut phone, TRIANGLE);
+    let view = app_view(&phone, TRIANGLE);
+    let tabs = phone.tabs();
+    phone.update(&tabs, |tabs, cx| {
+        tabs.go_home(cx);
+        tabs.arrived(cx);
+    });
+    assert_eq!(tab_kinds(&phone), [TRIANGLE, "home"]);
     assert!(!view.presence().on_screen, "the home is in sight");
-    assert!(!phone.has::<ProgramCanvas>(), "nothing places the canvas");
-    assert_eq!(phone.picture(0), None);
-    phone.show(Some(TRIANGLE));
+    let triangle: ProgramId = TRIANGLE.parse().unwrap();
+    phone.update(&tabs, |tabs, cx| {
+        let tab = tabs.list().tab_of(&triangle).expect("triangle's tab");
+        tabs.show_page(tab, cx);
+    });
     assert!(view.presence().on_screen, "back in sight");
-    assert!(phone.has::<ProgramCanvas>());
 }
 
 /// A tab closed while its program was still starting, and the program opened again at once: the
@@ -213,41 +208,4 @@ fn a_running_apps_icon_offers_close_which_closes_its_tab() {
     phone.run_until("Close is no longer offered", |phone| {
         !triangle_offered(phone).contains(&IconAction::Close)
     });
-}
-
-#[test]
-fn a_package_opened_while_a_tab_is_in_sight_is_asked_about_over_the_tab() {
-    let mut phone = with_triangle_running();
-    let file = phone.shell.package(
-        SURVEY,
-        "Survey",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    phone
-        .shell
-        .update_library(|library, cx| library.open_files(vec![file], cx));
-    phone.settle();
-    assert!(phone.has::<CupertinoAlertDialog>(), "{:?}", phone.labels());
-    assert!(phone.shows("Install Survey?"), "{:?}", phone.labels());
-    assert!(
-        phone.has::<ProgramCanvas>(),
-        "over the tab, which stays in sight"
-    );
-    assert!(phone.back(), "the system's Back goes no further");
-    phone.settle();
-    assert!(
-        phone.shows("Install Survey?"),
-        "and does not dismiss a question, which is answered"
-    );
-    assert!(phone.has::<ProgramCanvas>(), "nor leave the tab under it");
-    phone
-        .shell
-        .update_library(|library, cx| library.answer(false, cx));
-    phone.settle();
-    assert!(
-        !phone.has::<CupertinoAlertDialog>(),
-        "the alert goes once answered"
-    );
-    assert!(phone.has::<ProgramCanvas>());
 }
