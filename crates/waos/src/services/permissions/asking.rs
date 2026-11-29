@@ -55,9 +55,14 @@ pub(crate) struct Asking {
 }
 
 impl Shared {
-    /// The answer to `question` for `app`: the one kept, or else the one being asked, or else the
-    /// user's, asked now.
-    pub(crate) fn ask(self: &Arc<Shared>, app: &ProgramId, question: AppQuestion) -> AnswerFuture {
+    /// The answer to `question` for `app`, which the user knows as `name`: the one kept, or else
+    /// the one being asked, or else the user's, asked now.
+    pub(crate) fn ask(
+        self: &Arc<Shared>,
+        app: &ProgramId,
+        name: &str,
+        question: AppQuestion,
+    ) -> AnswerFuture {
         let asked = AskedQuestion {
             app: app.clone(),
             question,
@@ -74,7 +79,7 @@ impl Shared {
         }
         let serial = self.serials.fetch_add(1, Ordering::Relaxed);
         let answering: Answering = Arc::clone(self)
-            .answered(asked.clone(), serial)
+            .answered(asked.clone(), named(app, name), serial)
             .boxed()
             .shared();
         let weak = answering
@@ -90,10 +95,12 @@ impl Shared {
         Box::pin(answering)
     }
 
-    /// Opens `switch`'s page in `app`'s settings for the user, listed while it is open.
+    /// Opens `switch`'s page in the settings of `app`, which the user knows as `name`, listed
+    /// while it is open.
     pub(crate) fn open_settings(
         self: &Arc<Shared>,
         app: &ProgramId,
+        name: &str,
         switch: Switch,
     ) -> SettingsClosedFuture {
         let asked = AskedQuestion {
@@ -106,18 +113,23 @@ impl Shared {
             // Nobody opens a page where there is no shell, which counts as left.
             return Box::pin(ready(()));
         };
-        let open = prompts.open_settings(&self.app(app), switch);
+        let open = prompts.open_settings(&named(app, name), switch);
         Box::pin(async move {
             open.await;
             drop(listed);
         })
     }
 
-    /// `asked`, asked of the user and listed until it is answered or put away; its answer kept
-    /// when the user gives it, and read when the settings give it first.
-    async fn answered(self: Arc<Shared>, asked: AskedQuestion, serial: u64) -> Option<Answer> {
+    /// `asked`, asked of the user about `app` and listed until it is answered or put away; its
+    /// answer kept when the user gives it, and read when the settings give it first.
+    async fn answered(
+        self: Arc<Shared>,
+        asked: AskedQuestion,
+        app: App,
+        serial: u64,
+    ) -> Option<Answer> {
         let _listed = Listed::new(&self, asked.clone(), serial);
-        let shown = || self.show(&asked);
+        let shown = || self.show(&asked, &app);
         match self.settled_or_shown(&asked, shown).await {
             Either::Left(kept) => Some(kept),
             Either::Right(Some(answer)) => {
@@ -157,16 +169,16 @@ impl Shared {
         }
     }
 
-    /// The prompt that asks `asked` of the user; answered by nobody where there is no shell.
-    fn show(&self, asked: &AskedQuestion) -> AnswerFuture {
+    /// The prompt that asks `asked` of the user about `app`; answered by nobody where there is no
+    /// shell.
+    fn show(&self, asked: &AskedQuestion, app: &App) -> AnswerFuture {
         let Some(prompts) = self.prompts() else {
             return Box::pin(ready(None));
         };
-        let app = self.app(&asked.app);
         match &asked.question {
-            AppQuestion::Permission(question) => prompts.ask(&app, *question),
-            AppQuestion::LinkScheme(scheme) => prompts.ask_to_open_links(&app, scheme),
-            AppQuestion::Role(role) => prompts.ask_for_role(&app, *role),
+            AppQuestion::Permission(question) => prompts.ask(app, *question),
+            AppQuestion::LinkScheme(scheme) => prompts.ask_to_open_links(app, scheme),
+            AppQuestion::Role(role) => prompts.ask_for_role(app, *role),
             AppQuestion::Switch(_) => unreachable!("a switch's page is opened, not answered"),
         }
     }
@@ -209,13 +221,13 @@ impl Shared {
             tracing::warn!(app = %asked.app, question = ?asked.question, "an answer is lost: {error}");
         }
     }
+}
 
-    /// `id`, as the prompts say it to its user.
-    fn app(&self, id: &ProgramId) -> App {
-        App {
-            id: id.to_string(),
-            name: self.installed.name(id).unwrap_or_else(|| id.to_string()),
-        }
+/// The app `id`, which its user knows as `name`, as the prompts say it.
+fn named(id: &ProgramId, name: &str) -> App {
+    App {
+        id: id.to_string(),
+        name: name.to_owned(),
     }
 }
 

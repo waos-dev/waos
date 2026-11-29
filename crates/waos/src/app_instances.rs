@@ -467,6 +467,13 @@ impl AppInstances {
         self.stop_all().await;
     }
 
+    /// The name the user knows the app `id` by: its installed name, or its id where it has none.
+    fn name_of(&self, id: &ProgramId) -> String {
+        self.packages
+            .installed_program(id)
+            .map_or_else(|| id.to_string(), |installed| installed.name())
+    }
+
     /// What the installed app `id` declares it is, an app or a tool; an app where its manifest
     /// cannot be read.
     fn kind_of(&self, id: &ProgramId) -> ProgramKind {
@@ -485,7 +492,7 @@ impl AppInstances {
         configuration: &OpenConfiguration,
         program: &Program,
     ) -> anyhow::Result<(ProgramEnvironment, Arc<LaunchOutput>)> {
-        let environment = self.environments.of(id)?;
+        let environment = self.environments.of(id, &self.name_of(id))?;
         let output = self.outputs.launched(id);
         let inspected = program
             .roles()

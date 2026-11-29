@@ -34,7 +34,10 @@ fn asked(question: AppQuestion) -> AskedQuestion {
 fn a_question_asked_while_it_is_asked_is_asked_once_and_its_answer_kept() {
     let prompts = Arc::new(TestPrompts::default());
     let permissions = asking(&prompts);
-    let (first, second) = (permissions.of(&triangle()), permissions.of(&triangle()));
+    let (first, second) = (
+        permissions.of(&triangle(), "Triangle"),
+        permissions.of(&triangle(), "Triangle"),
+    );
     let (mut one, mut other) = (first.ask(Question::Camera), second.ask(Question::Camera));
     assert_eq!(one.as_mut().now_or_never(), None);
     assert_eq!(other.as_mut().now_or_never(), None);
@@ -67,7 +70,7 @@ fn a_question_asked_before_there_is_a_shell_is_answered_by_nobody_and_not_kept()
     let installed: Arc<dyn InstalledApps> = Arc::new(Named(&[]));
     let permissions = Permissions::open(Arc::new(SettingsInMemory::default()), installed);
     let answer = permissions
-        .of(&triangle())
+        .of(&triangle(), "Triangle")
         .ask(Question::Camera)
         .now_or_never();
     assert_eq!(answer, Some(None));
@@ -79,7 +82,9 @@ fn a_question_asked_before_there_is_a_shell_is_answered_by_nobody_and_not_kept()
 fn a_change_of_the_settings_answers_a_question_waiting_and_puts_its_prompt_away() {
     let prompts = Arc::new(TestPrompts::default());
     let permissions = asking(&prompts);
-    let mut waiting = permissions.of(&triangle()).ask(Question::Microphone);
+    let mut waiting = permissions
+        .of(&triangle(), "Triangle")
+        .ask(Question::Microphone);
     assert_eq!(waiting.as_mut().now_or_never(), None);
 
     permissions
@@ -103,7 +108,7 @@ fn a_change_of_the_settings_answers_a_question_waiting_and_puts_its_prompt_away(
 fn a_question_nobody_waits_for_is_put_away_and_asked_again_at_the_next_wait() {
     let prompts = Arc::new(TestPrompts::default());
     let permissions = asking(&prompts);
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     let mut waiting = grants.ask_for_role(Role::Inspector);
     assert_eq!(waiting.as_mut().now_or_never(), None);
     drop(waiting);
@@ -123,7 +128,7 @@ fn a_question_nobody_waits_for_is_put_away_and_asked_again_at_the_next_wait() {
 fn a_link_scheme_is_asked_once_and_kept_for_its_scheme_alone() {
     let prompts = Arc::new(TestPrompts::default());
     let permissions = asking(&prompts);
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     let mut zoom = grants.ask_to_open_links("zoommtg");
     assert_eq!(zoom.as_mut().now_or_never(), None, "asked once awaited");
     assert_eq!(
@@ -140,7 +145,9 @@ fn a_link_scheme_is_asked_once_and_kept_for_its_scheme_alone() {
 fn a_switchs_page_is_listed_while_it_is_open() {
     let prompts = Arc::new(TestPrompts::default());
     let permissions = asking(&prompts);
-    let mut open = permissions.of(&triangle()).open_settings(Switch::Network);
+    let mut open = permissions
+        .of(&triangle(), "Triangle")
+        .open_settings(Switch::Network);
     assert_eq!(prompts.pages(), [("Triangle".to_owned(), Switch::Network)]);
     assert_eq!(
         *permissions.asking().borrow(),

@@ -101,7 +101,7 @@ fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_
         matches!(refused, Err(SettingsError::Removing(_))),
         "{refused:?}"
     );
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     let mut asked = grants.ask(Question::Camera);
     assert_eq!(asked.as_mut().now_or_never(), None, "asked of the user");
     prompts.answer(Some(Answer::Granted));
@@ -125,7 +125,7 @@ fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_
 #[test]
 fn an_apps_grants_follow_the_global_settings_until_it_has_its_own() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert!(grants.network().on);
     permissions
         .change_global_settings(|settings| settings.network = network_off())
@@ -161,7 +161,7 @@ fn a_pick_is_kept_among_an_apps_own_mounts_beside_the_global_ones() {
         at: "/Users/me/notes.txt".into(),
         writable: false,
     };
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     grants.keep_picked(picked.clone());
     let writable = Mount {
         writable: true,
@@ -178,7 +178,7 @@ fn a_pick_is_kept_among_an_apps_own_mounts_beside_the_global_ones() {
 #[test]
 fn a_machine_picked_is_kept_once_however_often_it_is_picked() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert!(grants.machines().is_empty());
     grants.keep_machine("this-computer");
     grants.keep_machine("this-computer");
@@ -188,7 +188,7 @@ fn a_machine_picked_is_kept_once_however_often_it_is_picked() {
 #[test]
 fn an_apps_grants_answer_its_pickers_and_dialogs_as_its_user_set_them() {
     let permissions = in_memory();
-    let grants = permissions.of(&triangle());
+    let grants = permissions.of(&triangle(), "Triangle");
     assert_eq!(grants.machine_answer(), None, "to be asked");
     permissions
         .change_app_settings(&triangle(), |settings| {
@@ -216,7 +216,7 @@ fn settings_that_cannot_be_read_grant_nothing() {
         "clipboard-read = \"perhaps\"\n",
     )
     .unwrap();
-    let grants = over_files(scratch.path()).of(&triangle());
+    let grants = over_files(scratch.path()).of(&triangle(), "Triangle");
     assert!(!grants.network().on && !grants.clipboard_read() && !grants.clipboard_write());
     assert_eq!(grants.answer(Question::Notifications), Some(Answer::Denied));
     assert_eq!(grants.link_scheme_answer("zoommtg"), Some(Answer::Denied));

@@ -133,9 +133,11 @@ impl InspectedApps for AppsOnThisComputer {
         if !self.storage.keeps_folders_of(&id) {
             return None;
         }
+        let name = (self.packages.installed_program(&id))
+            .map_or_else(|| id.to_string(), |installed| installed.name());
         Some(AppFiles {
             folders: self.storage.folders(&id).ok(),
-            grants: Some(self.permissions.of(&id)),
+            grants: Some(self.permissions.of(&id, &name)),
         })
     }
 }

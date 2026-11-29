@@ -127,7 +127,7 @@ impl AuditLog for ActivityRecord {
 impl Shared {
     /// Whether days are kept of `app`: it is installed, and its user keeps a record of it.
     fn records(&self, app: &ProgramId) -> bool {
-        self.installed.is_installed(app) && self.permissions.of(app).keeps_record()
+        self.installed.is_installed(app) && self.permissions.keeps_record(app)
     }
 
     /// Removes the days of `app` older than the [`DAYS_KEPT`] that end with `newest`.

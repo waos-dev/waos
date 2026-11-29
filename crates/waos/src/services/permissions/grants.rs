@@ -21,10 +21,12 @@ use crate::services::permissions::AppQuestion;
 use crate::services::permissions::service::Shared;
 use crate::services::permissions::settings::{AppSettings, GlobalSettings, Holding};
 
-/// One app's grants: its own settings over the global ones, read live.
+/// One app's grants: its own settings over the global ones, read live; its questions name it as
+/// its user knows it.
 pub(crate) struct AppGrants {
     pub(crate) shared: Arc<Shared>,
     pub(crate) app: ProgramId,
+    pub(crate) name: String,
 }
 
 impl AppGrants {
@@ -79,8 +81,8 @@ impl ProgramGrants for AppGrants {
     }
 
     fn ask(&self, question: Question) -> AnswerFuture {
-        self.shared
-            .ask(&self.app, AppQuestion::Permission(question))
+        let question = AppQuestion::Permission(question);
+        self.shared.ask(&self.app, &self.name, question)
     }
 
     fn link_scheme_answer(&self, scheme: &str) -> Option<Answer> {
@@ -92,11 +94,11 @@ impl ProgramGrants for AppGrants {
 
     fn ask_to_open_links(&self, scheme: &str) -> AnswerFuture {
         let question = AppQuestion::LinkScheme(scheme.to_owned());
-        self.shared.ask(&self.app, question)
+        self.shared.ask(&self.app, &self.name, question)
     }
 
     fn open_settings(&self, switch: Switch) -> SettingsClosedFuture {
-        self.shared.open_settings(&self.app, switch)
+        self.shared.open_settings(&self.app, &self.name, switch)
     }
 
     /// Off where the settings cannot be read, as nothing granted keeps the least.
@@ -109,7 +111,8 @@ impl ProgramGrants for AppGrants {
     }
 
     fn ask_for_role(&self, role: Role) -> AnswerFuture {
-        self.shared.ask(&self.app, AppQuestion::Role(role))
+        let question = AppQuestion::Role(role);
+        self.shared.ask(&self.app, &self.name, question)
     }
 
     fn machines(&self) -> Vec<String> {

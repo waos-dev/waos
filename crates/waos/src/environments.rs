@@ -39,11 +39,11 @@ impl AppEnvironments {
         })
     }
 
-    /// What the program `id` runs with: its settings, and its own folders, made at its first
-    /// run; folders that cannot be made refuse the run.
-    pub fn of(&self, id: &ProgramId) -> std::io::Result<ProgramEnvironment> {
+    /// What the program `id`, which its user knows as `name`, runs with: its settings, and its
+    /// own folders, made at its first run; folders that cannot be made refuse the run.
+    pub fn of(&self, id: &ProgramId, name: &str) -> std::io::Result<ProgramEnvironment> {
         Ok(ProgramEnvironment {
-            grants: Some(self.permissions.of(id)),
+            grants: Some(self.permissions.of(id, name)),
             folders: Some(self.storage.folders(id)?),
             machines: self.machines.clone(),
             ..ProgramEnvironment::default()

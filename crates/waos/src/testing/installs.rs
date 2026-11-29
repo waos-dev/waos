@@ -205,7 +205,7 @@ pub fn grants_of(
         .folders(app)
         .expect("its folders, as at its first run");
     (domains.permissions.change_app_settings(app, change)).expect("settings in memory keep it");
-    domains.permissions.of(app)
+    domains.permissions.of(app, app.as_str())
 }
 
 /// The test program at `component` as an app kept in memory, `id` named `name`, published with a

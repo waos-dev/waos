@@ -22,7 +22,7 @@ use waos_package::ProgramId;
 use crate::services::packages::InstalledApps;
 use crate::services::permissions::asking::Asking;
 use crate::services::permissions::grants::AppGrants;
-use crate::services::permissions::settings::{AppSettings, GlobalSettings};
+use crate::services::permissions::settings::{AppSettings, GlobalSettings, Holding};
 use crate::services::permissions::settings_store::locked;
 use crate::services::permissions::{AskedQuestion, Prompts, SettingsError, SettingsStore};
 
@@ -38,8 +38,6 @@ pub(crate) struct Shared {
     /// What asks the user, while there is a shell: before it is handed, and once WaOS lets go of
     /// it, nobody does.
     prompts: Mutex<Option<Arc<dyn Prompts>>>,
-    /// What says the name of an app, and its removals.
-    pub(crate) installed: Arc<dyn InstalledApps>,
     /// The questions being asked now, by what each asks.
     pub(crate) asking: Mutex<HashMap<AskedQuestion, Asking>>,
     /// The questions being asked now, in the order asked, for whoever shows or reports them.
@@ -64,7 +62,7 @@ struct Held {
 
 impl Permissions {
     /// What the user lets each app use, kept in `store`, following what `installed` says of the
-    /// apps installed; nobody asks the user until it is handed what asks
+    /// apps being removed and removed; nobody asks the user until it is handed what asks
     /// ([`ask_through`](Self::ask_through)).
     pub fn open(store: Arc<dyn SettingsStore>, installed: Arc<dyn InstalledApps>) -> Permissions {
         Permissions {
@@ -73,7 +71,6 @@ impl Permissions {
                 prompts: Mutex::default(),
                 removing: installed.removing(),
                 removals: Mutex::new(installed.removals()),
-                installed,
                 asking: Mutex::default(),
                 asked: watch::Sender::default(),
                 serials: AtomicU64::new(0),
@@ -102,11 +99,24 @@ impl Permissions {
     }
 
     /// One app's permissions, as its run is handed them: read live, so a change the user makes
-    /// holds from the run's next check.
-    pub fn of(&self, app: &ProgramId) -> Arc<dyn ProgramGrants> {
+    /// holds from the run's next check; its questions name it `name`, as its user knows it.
+    pub fn of(&self, app: &ProgramId, name: &str) -> Arc<dyn ProgramGrants> {
         Arc::new(AppGrants {
             shared: Arc::clone(&self.shared),
             app: app.clone(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Whether the user keeps a record of what `app` does; not where its settings cannot be
+    /// read, as nothing granted keeps the least.
+    pub fn keeps_record(&self, app: &ProgramId) -> bool {
+        self.shared.both(app).is_ok_and(|(global, own)| {
+            Holding {
+                global: &global,
+                own: &own,
+            }
+            .keeps_record()
         })
     }
 
