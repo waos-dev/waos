@@ -5,8 +5,6 @@
 //! VideoToolbox and the pasteboard server; on Android CameraService, MediaCodec and
 //! ClipboardService. What shows apps to their user is the [`Shell`](crate::Shell)'s.
 
-use std::sync::{Arc, Mutex};
-
 use tokio::sync::watch;
 use waos_capabilities::AudioDevices;
 use waos_capabilities::valo_fontmgr::FontManager;
@@ -44,8 +42,8 @@ pub struct Device {
     /// then a program's `get-audio` answers none.
     pub audio: Option<Box<dyn AudioDevices>>,
     /// The machine's installed fonts: the manager every program's `wasdk:platform/fonts` answers
-    /// from, behind a lock since it caches its lookups. With none, every answer is empty.
-    pub fonts: Option<Arc<Mutex<dyn FontManager>>>,
+    /// from. With none, every answer is empty.
+    pub fonts: Option<Box<dyn FontManager>>,
     /// The user's languages, most preferred first, and each change of them.
     pub locales: watch::Receiver<Vec<Locale>>,
     /// The IANA name of the user's time zone, none where the system has none, and each change of
@@ -83,6 +81,8 @@ impl Default for Device {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::part::DevicePart;
 
@@ -95,5 +95,14 @@ pub(crate) mod tests {
             ..Device::default()
         });
         DevicePart::of(&device, |device| device.clipboard.as_deref()).expect("its clipboard")
+    }
+
+    /// `fonts`, as an app's state reaches them: the fonts of a device with no other part.
+    pub(crate) fn fonts_of(fonts: Box<dyn FontManager>) -> DevicePart<dyn FontManager> {
+        let device = Arc::new(Device {
+            fonts: Some(fonts),
+            ..Device::default()
+        });
+        DevicePart::of(&device, |device| device.fonts.as_deref()).expect("its fonts")
     }
 }

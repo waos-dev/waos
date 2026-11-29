@@ -38,8 +38,8 @@ pub mod video_frames;
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use tokio::sync::watch;
@@ -193,7 +193,7 @@ impl TestShell {
 }
 
 /// This computer's installed fonts, as an app gives them to its engine's device.
-pub fn this_computers_fonts() -> Arc<Mutex<dyn FontManager>> {
+pub fn this_computers_fonts() -> Box<dyn FontManager> {
     waos_local::LocalCapabilities::new().fonts()
 }
 

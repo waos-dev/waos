@@ -26,14 +26,13 @@ mod glyphs;
 pub(crate) mod host;
 mod typefaces;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use futures::channel::mpsc;
 use valo_fontmgr::FontManager;
 
 use crate::bindings::wasdk::platform::fonts::{
     Font, GlyphImage, GlyphStroke, PathElement, Slant, Style, Tag,
 };
+use crate::part::DevicePart;
 use changes::FontChanges;
 use glyphs::Glyphs;
 use typefaces::Typefaces;
@@ -100,9 +99,9 @@ impl Typeface {
 /// One program's fonts: its manager's answers, each face named by an id of this program's, and
 /// the glyphs of the faces it was handed.
 pub(crate) struct ProgramFonts {
-    /// The manager in the program's environment, shared with every other program it serves;
-    /// none when the program was given no fonts.
-    manager: Option<Arc<Mutex<dyn FontManager>>>,
+    /// The device's manager, shared with every other program it serves; none when the device
+    /// has no fonts.
+    manager: Option<DevicePart<dyn FontManager>>,
     typefaces: Typefaces,
     glyphs: Glyphs,
     changes: FontChanges,
@@ -111,7 +110,7 @@ pub(crate) struct ProgramFonts {
 impl ProgramFonts {
     /// The fonts of a program given `manager`, whose changes it counts from now on: the
     /// program's start.
-    pub(crate) fn new(manager: Option<Arc<Mutex<dyn FontManager>>>) -> ProgramFonts {
+    pub(crate) fn new(manager: Option<DevicePart<dyn FontManager>>) -> ProgramFonts {
         let changes = FontChanges::watching(manager.as_deref());
         ProgramFonts {
             manager,
@@ -213,9 +212,9 @@ impl ProgramFonts {
     }
 
     /// The manager's answer to `question`; none when the program was given no fonts.
-    fn ask<T>(&self, question: impl FnOnce(&mut dyn FontManager) -> T) -> Option<T> {
+    fn ask<T>(&self, question: impl FnOnce(&dyn FontManager) -> T) -> Option<T> {
         let manager = self.manager.as_deref()?;
-        Some(question(&mut *lock(manager)))
+        Some(question(manager))
     }
 
     /// `face`, about to reach the program, with its id and its file's: every answer carrying a
@@ -228,15 +227,6 @@ impl ProgramFonts {
             face,
         }
     }
-}
-
-/// The manager, locked for one question. It is the embedder's and every program's: a lookup
-/// that panicked on another program's thread leaves at worst a cache half filled, so this
-/// program asks it still.
-fn lock<'a>(
-    manager: &'a Mutex<dyn FontManager + 'static>,
-) -> MutexGuard<'a, dyn FontManager + 'static> {
-    manager.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// valo's style for the interface's.
@@ -267,7 +257,10 @@ fn style_to(style: valo_fontmgr::Style) -> Style {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::device::tests::fonts_of;
 
     use std::collections::HashSet;
 
@@ -290,7 +283,7 @@ mod tests {
     }
 
     impl FontManager for Faces {
-        fn family(&mut self, family: &str) -> Vec<valo_fontmgr::Typeface> {
+        fn family(&self, family: &str) -> Vec<valo_fontmgr::Typeface> {
             self.faces
                 .iter()
                 .filter(|face| face.family() == family)
@@ -299,7 +292,7 @@ mod tests {
         }
 
         fn match_character(
-            &mut self,
+            &self,
             _family: Option<&str>,
             _style: valo_fontmgr::Style,
             _locales: &[&str],
@@ -312,7 +305,7 @@ mod tests {
         }
 
         fn system_font(
-            &mut self,
+            &self,
             _size: f32,
             _style: valo_fontmgr::Style,
         ) -> Option<valo_fontmgr::Typeface> {
@@ -330,14 +323,14 @@ mod tests {
             self.faces.len()
         }
 
-        fn watch(&mut self, on_change: OnChange) -> Option<Watch> {
+        fn watch(&self, on_change: OnChange) -> Option<Watch> {
             *self.on_change.lock().unwrap() = Some(on_change);
             Some(Watch::new(()))
         }
     }
 
     fn fonts_over(manager: Faces) -> ProgramFonts {
-        ProgramFonts::new(Some(Arc::new(Mutex::new(manager))))
+        ProgramFonts::new(Some(fonts_of(Box::new(manager))))
     }
 
     /// The platform's system font, the face the glyph tests draw from; none on a machine with
@@ -422,7 +415,7 @@ mod tests {
     #[test]
     fn the_faces_of_one_collection_share_a_file_id_and_two_files_do_not() {
         let manager: Box<dyn FontManager> = valo_fontmgr::platform();
-        let mut fonts = ProgramFonts::new(Some(Arc::new(Mutex::new(manager))));
+        let mut fonts = ProgramFonts::new(Some(fonts_of(manager)));
         let menlo = fonts.family("Menlo");
         let Some(system) = fonts.system_font(13.0, REGULAR) else {
             return;

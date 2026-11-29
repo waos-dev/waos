@@ -10,8 +10,8 @@
 //! without it does.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
 
 use waos_capabilities::valo_fontmgr::FontManager;
 use waos_capabilities::{AudioDevices, ProgramEnvironment};
@@ -59,7 +59,7 @@ pub(crate) struct ProgramInstances {
     pub(super) file: ComponentFile,
     pub(super) system_permissions: Option<ShellPart<dyn ShellSystemPermissions>>,
     /// The machine's installed fonts, which every instance reads.
-    pub(super) fonts: Option<Arc<Mutex<dyn FontManager>>>,
+    pub(super) fonts: Option<DevicePart<dyn FontManager>>,
     pub(super) screens: Screens,
     pub(super) settings: SystemSettings,
     pub(super) caption_settings: Option<CaptionSettings>,
@@ -136,7 +136,7 @@ impl ProgramInstances {
             name: start.name,
             file: start.file,
             system_permissions: ShellPart::of(shell, |shell| shell.system_permissions.as_deref()),
-            fonts: start.device.fonts.clone(),
+            fonts: DevicePart::of(device, |device| device.fonts.as_deref()),
             screens: start.screens,
             settings: start.settings,
             caption_settings: start.caption_settings,
