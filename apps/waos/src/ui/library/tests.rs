@@ -592,3 +592,13 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
     assert!(desktop.shows("Install Triangle?"), "{:?}", desktop.labels());
     assert!(!desktop.has::<CupertinoAlertDialog>(), "Fluent's dialog");
 }
+
+/// What the library leaves running holds no WaOS: a task of its own that held it would keep every
+/// app of a WaOS gone running.
+#[test]
+fn a_library_gone_lets_go_of_waos() {
+    let desktop = desktop();
+    let waos = Arc::downgrade(&desktop.waos);
+    drop(desktop);
+    assert_eq!(waos.strong_count(), 0, "WaOS outlives its library");
+}

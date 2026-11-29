@@ -10,8 +10,6 @@
 //! once, at the first moment the page is no longer in front of the user; and what the system
 //! refuses is never written into the program's settings, which keep the user's own answer.
 
-use std::sync::Arc;
-
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
@@ -389,14 +387,20 @@ fn take_settings_requests(
 /// The library notifies at each change of the settings, so a page shows the change.
 fn notify_settings_changes(app: &mut App, library: &Entity<Library>) {
     let watched = library.downgrade();
-    let waos = Arc::clone(&library.read(app).waos);
+    // Each change is waited for on its own, so the task holds no WaOS while it waits.
+    let mut changed = library.read(app).waos.settings().changes();
     app.spawn(async move |cx| {
         loop {
-            waos.settings().changes().await;
+            changed.await;
             let Some(library) = watched.upgrade() else {
                 break;
             };
-            cx.update(|app| library.update(app, |_, cx| cx.notify()));
+            changed = cx.update(|app| {
+                library.update(app, |library, cx| {
+                    cx.notify();
+                    library.waos.settings().changes()
+                })
+            });
         }
     });
 }
