@@ -1,7 +1,9 @@
 //! What the user lets apps use: the global settings, which start as the design's defaults, each
 //! app's own, both kept across a reopen in WaOS's files where they always were; an app's grants,
 //! read live, keeping its answers and the machines and files picked for it, and answering its
-//! pickers and dialogs as its user set them; and an app's settings forgotten as it is removed.
+//! pickers and dialogs as its user set them; and an app's settings forgotten as it is removed, a
+//! change refused once the rule it is handed says the app is being removed, checked under the
+//! lock a forget takes.
 
 use std::fs;
 use std::sync::Arc;
@@ -9,8 +11,9 @@ use std::sync::Arc;
 use super::support::{TestPrompts, heard, triangle};
 use crate::services::permissions::{
     Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, Permissions,
-    Question, Setting, SettingsFiles, SettingsInMemory,
+    Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
 };
+use waos_package::ProgramId;
 
 fn network_off() -> NetworkGrant {
     NetworkGrant {
@@ -56,9 +59,13 @@ fn the_settings_are_kept_in_permissions_own_folder() {
         .change_global_settings(|settings| settings.clipboard_read = false)
         .unwrap();
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.network = Setting::Own(network_off());
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.network = Setting::Own(network_off());
+            },
+        )
         .unwrap();
     assert!(settings.join("global.toml").is_file());
     assert!(own.is_file(), "the app's own file, set before its install");
@@ -74,9 +81,13 @@ fn the_settings_are_kept_in_permissions_own_folder() {
 #[test]
 fn an_apps_forgotten_settings_start_afresh_and_its_grants_hear_it() {
     let permissions = in_memory();
-    (permissions.change_app_settings(&triangle(), |settings| {
-        settings.network = Setting::Own(network_off());
-    }))
+    (permissions.change_app_settings(
+        &triangle(),
+        |_| false,
+        |settings| {
+            settings.network = Setting::Own(network_off());
+        },
+    ))
     .unwrap();
     let changed = permissions.changed();
 
@@ -101,13 +112,17 @@ fn an_apps_grants_follow_the_global_settings_until_it_has_its_own() {
     assert!(!grants.network().on, "read live");
     let only_example = DomainRule::Only(vec!["example.com".parse().unwrap()]);
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.network = Setting::Own(NetworkGrant {
-                on: true,
-                domains: only_example.clone(),
-            });
-            settings.local_network = Setting::Own(true);
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.network = Setting::Own(NetworkGrant {
+                    on: true,
+                    domains: only_example.clone(),
+                });
+                settings.local_network = Setting::Own(true);
+            },
+        )
         .unwrap();
     assert_eq!(grants.network().domains, only_example, "its own");
     assert!(grants.network().on && grants.local_network());
@@ -159,11 +174,15 @@ fn an_apps_grants_answer_its_pickers_and_dialogs_as_its_user_set_them() {
     let grants = permissions.of(&triangle(), "Triangle");
     assert_eq!(grants.machine_answer(), None, "to be asked");
     permissions
-        .change_app_settings(&triangle(), |settings| {
-            settings.answer_with.machine = Some("this-computer".to_owned());
-            settings.answer_with.audio_output = Some("speakers".to_owned());
-            settings.answer_with.save_file = Some("/tmp/out.pdf".into());
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |settings| {
+                settings.answer_with.machine = Some("this-computer".to_owned());
+                settings.answer_with.audio_output = Some("speakers".to_owned());
+                settings.answer_with.save_file = Some("/tmp/out.pdf".into());
+            },
+        )
         .unwrap();
     assert_eq!(grants.machine_answer().as_deref(), Some("this-computer"));
     assert_eq!(grants.audio_output_answer().as_deref(), Some("speakers"));
@@ -189,4 +208,54 @@ fn settings_that_cannot_be_read_grant_nothing() {
     assert_eq!(grants.answer(Question::Notifications), Some(Answer::Denied));
     assert_eq!(grants.link_scheme_answer("zoommtg"), Some(Answer::Denied));
     assert!(grants.machines().is_empty());
+}
+
+#[test]
+fn a_forget_asked_for_while_a_change_checks_its_rule_lands_after_it_and_takes_it() {
+    let permissions = in_memory();
+    let (forgot, forgotten) = std::sync::mpsc::channel();
+    let forgetting = permissions.clone();
+    let removing = move |app: &ProgramId| {
+        // A removal begins as the change checks its rule: its forget waits for the change.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            forgetting.forget(&app).unwrap();
+            forgot.send(()).unwrap();
+        });
+        false
+    };
+
+    (permissions.change_app_settings(&triangle(), removing, |settings| {
+        settings.network = Setting::Own(network_off());
+    }))
+    .expect("not removed as it checked");
+    forgotten.recv().unwrap();
+
+    assert_eq!(
+        permissions.app_settings(&triangle()).unwrap(),
+        AppSettings::default(),
+        "the change went with the app's settings"
+    );
+}
+
+#[test]
+fn a_change_of_an_app_the_rule_says_is_being_removed_is_refused() {
+    let permissions = in_memory();
+
+    let refused = permissions.change_app_settings(
+        &triangle(),
+        |_| true,
+        |settings| {
+            settings.network = Setting::Own(network_off());
+        },
+    );
+
+    assert!(
+        matches!(refused, Err(SettingsError::Removing(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        permissions.app_settings(&triangle()).unwrap(),
+        AppSettings::default()
+    );
 }

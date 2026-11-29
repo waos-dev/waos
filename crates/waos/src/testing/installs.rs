@@ -201,7 +201,10 @@ pub fn grants_of(
         .storage
         .folders(app)
         .expect("its folders, as at its first run");
-    (domains.permissions.change_app_settings(app, change)).expect("settings in memory keep it");
+    (domains
+        .permissions
+        .change_app_settings(app, |_| false, change))
+    .expect("settings in memory keep it");
     domains.permissions.of(app, app.as_str())
 }
 

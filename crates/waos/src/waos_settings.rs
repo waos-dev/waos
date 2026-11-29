@@ -48,10 +48,9 @@ impl WaOSSettings {
         app: &ProgramId,
         change: impl FnOnce(&mut AppSettings),
     ) -> Result<(), SettingsError> {
-        if self.waos.packages.removing().borrow().contains(app) {
-            return Err(SettingsError::Removing(app.clone()));
-        }
-        self.waos.permissions.change_app_settings(app, change)?;
+        let removing = self.waos.packages.removing();
+        let being_removed = |app: &ProgramId| removing.borrow().contains(app);
+        (self.waos.permissions).change_app_settings(app, being_removed, change)?;
         self.waos.audit_log.forget_unrecorded();
         Ok(())
     }

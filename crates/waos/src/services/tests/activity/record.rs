@@ -132,7 +132,7 @@ fn an_app_whose_record_is_off_has_nothing_kept() {
     record.keep(&notes(), &day(20_400), holds);
     record.keep(&camera(), &day(20_400), holds);
     (recorded.permissions)
-        .change_app_settings(&notes(), |own| own.record = Setting::Own(false))
+        .change_app_settings(&notes(), |_| false, |own| own.record = Setting::Own(false))
         .unwrap();
     assert!(
         record.days(&notes(), holds).is_empty(),
@@ -148,7 +148,7 @@ fn an_app_whose_record_is_off_has_nothing_kept() {
     );
 
     (recorded.permissions)
-        .change_app_settings(&notes(), |own| own.record = Setting::Own(true))
+        .change_app_settings(&notes(), |_| false, |own| own.record = Setting::Own(true))
         .unwrap();
     (recorded.permissions)
         .change_global_settings(|global| global.record = false)

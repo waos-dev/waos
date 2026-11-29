@@ -130,12 +130,21 @@ impl Permissions {
     }
 
     /// Changes the app's own settings as `change` does, installed or not yet; the app hears it.
+    /// Refused where `removing`, the rule of the apps being removed, holds the app: checked under
+    /// the lock a forget takes too, so a change lands before the app's settings are forgotten, and
+    /// goes with them, or is refused.
     pub fn change_app_settings(
         &self,
         app: &ProgramId,
+        removing: impl FnOnce(&ProgramId) -> bool,
         change: impl FnOnce(&mut AppSettings),
     ) -> Result<(), SettingsError> {
-        self.shared.change_app(app, change)
+        let mut held = self.shared.held();
+        if removing(app) {
+            return Err(SettingsError::Removing(app.clone()));
+        }
+        self.shared
+            .change_app_in(&mut held, app, |_global, settings| change(settings))
     }
 
     /// Forgets the app's own settings, as it is removed: what was kept of it, and its file; every
@@ -201,8 +210,19 @@ impl Shared {
         change: impl FnOnce(&GlobalSettings, &mut AppSettings),
     ) -> Result<(), SettingsError> {
         let mut held = self.held();
-        let global = self.global_in(&mut held)?;
-        let mut settings = self.app_in(&mut held, app)?;
+        self.change_app_in(&mut held, app, change)
+    }
+
+    /// [`change_app_with_global`](Self::change_app_with_global), over `held`, the settings held
+    /// for this change.
+    fn change_app_in(
+        &self,
+        held: &mut Held,
+        app: &ProgramId,
+        change: impl FnOnce(&GlobalSettings, &mut AppSettings),
+    ) -> Result<(), SettingsError> {
+        let global = self.global_in(held)?;
+        let mut settings = self.app_in(held, app)?;
         change(&global, &mut settings);
         self.store.save(app, &settings)?;
         held.apps.insert(app.clone(), settings);

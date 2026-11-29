@@ -90,10 +90,14 @@ fn a_change_of_the_settings_answers_a_question_waiting_and_puts_its_prompt_away(
     assert!(!prompts.put_away(0));
 
     permissions
-        .change_app_settings(&triangle(), |own| {
-            own.answers
-                .set(Question::Microphone, Setting::Own(Answer::Simulated));
-        })
+        .change_app_settings(
+            &triangle(),
+            |_| false,
+            |own| {
+                own.answers
+                    .set(Question::Microphone, Setting::Own(Answer::Simulated));
+            },
+        )
         .unwrap();
     assert_eq!(waiting.now_or_never(), Some(Some(Answer::Simulated)));
     assert!(prompts.put_away(0), "the prompt is put away");
