@@ -257,7 +257,7 @@ fn each_setting_that_is_on_or_off_is_a_switch_on_a_row_naming_it_on_the_phone() 
     );
     for (permission, name, value) in on_off_settings() {
         go_to_permission(&mut desktop, view, permission);
-        let global = desktop.waos.settings().global().unwrap();
+        let global = desktop.waos.settings().unwrap().global().unwrap();
         assert_eq!(switch_shows(&desktop, name), value(&global), "{name}");
         let switch = desktop.bounds_beside::<CupertinoSwitch>(name).unwrap();
         assert!(
@@ -273,8 +273,15 @@ fn each_setting_that_is_on_or_off_is_a_switch_on_a_row_naming_it_on_the_phone() 
 fn a_tap_on_a_switch_or_on_its_row_changes_the_setting_on_the_phone() {
     let (mut desktop, view) = on_phone();
     open_permission(&mut desktop, view, Permission::LocalNetwork);
-    let local_network =
-        |desktop: &LibraryDesktop| desktop.waos.settings().global().unwrap().local_network;
+    let local_network = |desktop: &LibraryDesktop| {
+        desktop
+            .waos
+            .settings()
+            .unwrap()
+            .global()
+            .unwrap()
+            .local_network
+    };
     let before = local_network(&desktop);
     desktop.tap_beside::<CupertinoSwitch>(view, words::LOCAL_NETWORK);
     assert_eq!(local_network(&desktop), !before, "the switch's tap");
@@ -294,7 +301,7 @@ fn a_programs_switch_says_it_follows_the_setting_for_every_program_on_the_phone(
         waos::testing::installs::EMPTY_COMPONENT,
     );
     open_app_permission(&mut desktop, view, "Triangle", Permission::Network);
-    let global = desktop.waos.settings().global().unwrap();
+    let global = desktop.waos.settings().unwrap().global().unwrap();
     assert_eq!(switch_shows(&desktop, words::NETWORK), global.network.on);
     assert!(
         desktop.shows(words::FOLLOWS_GLOBAL),
@@ -304,7 +311,7 @@ fn a_programs_switch_says_it_follows_the_setting_for_every_program_on_the_phone(
     assert!(!desktop.shows(words::USE_GLOBAL));
 
     desktop.tap(view, words::NETWORK);
-    let own = desktop.waos.settings().of(&triangle()).unwrap();
+    let own = desktop.waos.settings().unwrap().of(&triangle()).unwrap();
     assert_eq!(
         own.network,
         Setting::Own(NetworkGrant {
@@ -316,13 +323,20 @@ fn a_programs_switch_says_it_follows_the_setting_for_every_program_on_the_phone(
     assert_eq!(switch_shows(&desktop, words::NETWORK), !global.network.on);
     assert!(desktop.shows(words::USE_GLOBAL), "{:?}", desktop.labels());
     assert_eq!(
-        desktop.waos.settings().global().unwrap().network.on,
+        desktop
+            .waos
+            .settings()
+            .unwrap()
+            .global()
+            .unwrap()
+            .network
+            .on,
         global.network.on,
         "only this program's"
     );
 
     desktop.tap(view, words::USE_GLOBAL);
-    let own = desktop.waos.settings().of(&triangle()).unwrap();
+    let own = desktop.waos.settings().unwrap().of(&triangle()).unwrap();
     assert_eq!(own.network, Setting::Global);
     assert_eq!(switch_shows(&desktop, words::NETWORK), global.network.on);
 }

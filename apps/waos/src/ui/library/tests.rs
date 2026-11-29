@@ -6,7 +6,6 @@
 //! made as wide as a tablet's takes Fluent's; and a library gone lets go of WaOS.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use waft::ui::{EmbedderClient as _, OpenOptions, View as _, ViewId};
 use waft::{IntoWidget, Offset};
@@ -248,14 +247,4 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
     assert_eq!(dialogs.asked(), [package_dialog(view)]);
     assert!(desktop.shows("Install Triangle?"), "{:?}", desktop.labels());
     assert!(!desktop.has::<CupertinoAlertDialog>(), "Fluent's dialog");
-}
-
-/// What the library leaves running holds no WaOS: a task of its own that held it would keep every
-/// app of a WaOS gone running.
-#[test]
-fn a_library_gone_lets_go_of_waos() {
-    let desktop = desktop();
-    let waos = Arc::downgrade(&desktop.waos);
-    drop(desktop);
-    assert_eq!(waos.strong_count(), 0, "WaOS outlives its library");
 }

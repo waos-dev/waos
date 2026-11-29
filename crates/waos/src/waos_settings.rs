@@ -2,20 +2,22 @@
 //! change to either, the questions being asked now, and the machines and sound outputs a setting
 //! chooses among.
 
+use std::sync::Arc;
+
 use crate::services::permissions::{AppSettings, AskedQuestion, GlobalSettings, SettingsError};
 use tokio::sync::watch;
 use waos_capabilities::ChangedFuture;
 use waos_engine::{AudioOutput, MachineChoice};
 use waos_package::ProgramId;
 
-use crate::WaOS;
+use crate::Services;
 
 /// WaOS's calls about what the user lets each app use.
-pub struct WaOSSettings<'a> {
-    pub(crate) waos: &'a WaOS,
+pub struct WaOSSettings {
+    pub(crate) waos: Arc<Services>,
 }
 
-impl WaOSSettings<'_> {
+impl WaOSSettings {
     /// The settings every app follows until the user sets its own.
     pub fn global(&self) -> Result<GlobalSettings, SettingsError> {
         self.waos.permissions.global_settings()

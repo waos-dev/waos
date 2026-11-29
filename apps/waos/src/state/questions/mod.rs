@@ -18,13 +18,12 @@
 mod tests;
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::{App, Context, Entity, IntoWidget, WeakEntity};
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
 
@@ -43,7 +42,7 @@ pub(crate) struct Questions {
     /// The prompt of each app with a question waiting.
     shown: Vec<(ProgramId, ShownPrompt)>,
     /// Where an installed app's name is read.
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
 }
 
 /// A question waiting for its reply.
@@ -65,7 +64,7 @@ impl Questions {
         app: &mut App,
         asked: UnboundedReceiver<Asked>,
         placement: Rc<dyn PromptPlacement>,
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
     ) -> Entity<Questions> {
         let questions = app.new_entity(|_cx| Questions {
             asked: Vec::new(),
@@ -102,7 +101,7 @@ impl Questions {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let name = name_of(app.as_str(), |id| self.waos.packages().get(id));
+        let name = name_of(app.as_str(), |id| self.waos.packages().ok()?.get(id));
         self.asked.push(Pending {
             id,
             app,

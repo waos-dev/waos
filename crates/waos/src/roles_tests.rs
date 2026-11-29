@@ -66,7 +66,12 @@ fn with_the_inspector(folder: &Path, prompts: RolePrompts) -> WaOS {
 /// Opens the inspector for the user, a start of its own, and answers its end.
 async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
     let configuration = OpenConfiguration::new(OpenedFor::User);
-    let opened = waos.apps().open(&inspector_id(), configuration).await;
+    let opened = waos
+        .handle()
+        .apps()
+        .unwrap()
+        .open(&inspector_id(), configuration)
+        .await;
     let Ok(Opened::Started { instance, .. }) = opened else {
         panic!("it starts anew");
     };
@@ -75,7 +80,7 @@ async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
 
 /// Resolves once the inspector no longer runs.
 async fn gone(waos: &WaOS) {
-    let mut running = waos.apps().running();
+    let mut running = waos.handle().apps().unwrap().running();
     let id = inspector_id();
     let waited = running.wait_for(|running| !running.contains_key(&id));
     tokio::time::timeout(WITHIN, waited)

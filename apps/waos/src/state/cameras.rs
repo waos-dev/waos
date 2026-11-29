@@ -498,7 +498,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.waos.settings().change(&id, |own| {
+        let answered = system.waos.settings().unwrap().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Granted));
         });
@@ -589,7 +589,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.waos.settings().change(&id, |own| {
+        let answered = system.waos.settings().unwrap().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Simulated));
         });

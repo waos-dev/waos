@@ -8,8 +8,8 @@
 //! [`OpenConfiguration`], and each starts the app's instance here, or finds the one running and
 //! leaves it as it is, for the caller to bring forward. The opens under way are told with their
 //! stage ([`AppInstances::opening`]), and the instances running ([`RunningInstances`]) as each
-//! starts and ends, to a watch made first in startup, so what follows them can be made before the
-//! app instances: the macOS shell keeps each app's window process while its instance runs.
+//! starts and ends, each in a watch: the macOS shell keeps each app's window process while its
+//! instance runs.
 //!
 //! An open made while the app installs waits for the install to end, then opens what it installed.
 //! An open loads the app's program under its lock from the package manager, then starts its
@@ -68,7 +68,6 @@ use waos_package::{ProgramId, ProgramKind};
 pub use opens::OpenStage;
 
 use crate::Domains;
-use crate::app_management::{AppManagementCall, AppManagementCalls, Opening};
 use crate::environments::AppEnvironments;
 use crate::held_starts::HeldStarts;
 use crate::inspected_apps::AppsOnThisComputer;
@@ -76,6 +75,9 @@ use crate::launch_outputs::{LaunchOutput, LaunchOutputs};
 use crate::places::{AppPlace, AppPlaces};
 use list::{InstanceList, Run};
 use opens::{Open, Opens};
+
+/// The opens under way, by app, each with its stage.
+pub type Opening = BTreeMap<ProgramId, OpenStage>;
 
 /// Why a tool the user opens does not open: there is nowhere for its input and output to go.
 const NO_TERMINAL: &str = "it is a command-line program, with no window of its own, and WaOS cannot show its terminal yet";
@@ -174,6 +176,13 @@ pub enum OpenError {
     Failed(anyhow::Error),
 }
 
+/// An open through a handle of a WaOS that has shut down opens nothing.
+impl From<crate::ShutDown> for OpenError {
+    fn from(shut_down: crate::ShutDown) -> OpenError {
+        OpenError::Failed(shut_down.into())
+    }
+}
+
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -258,29 +267,22 @@ impl AppInstances {
     /// The instances of the apps `domains`' package manager loads, on `engine`, each with what
     /// `environments` gives it, its views going where `places` says, and an inspector with the
     /// apps it sees, what `domains`' permissions let each and its own folders among them; the
-    /// package manager's stops read from `stops`, the shells' calls from `calls`, which the
-    /// instances running and the opens under way are told to, and every task of theirs run on
-    /// `runtime`; with the tasks answering the two mailboxes, which whoever made them ends.
+    /// package manager's stops read from `stops`, and every task of theirs run on `runtime`; with
+    /// the task answering the stops, which whoever made them ends.
     pub fn new(
         domains: &Domains,
         engine: Arc<Engine>,
         environments: Arc<AppEnvironments>,
         places: AppPlaces,
         stops: StopRequests,
-        calls: AppManagementCalls,
         runtime: tokio::runtime::Handle,
-    ) -> (Arc<AppInstances>, MailboxTasks) {
-        let AppManagementCalls {
-            calls,
-            running,
-            opening,
-        } = calls;
-        let tasks = MailboxTasks::default();
-        let list = Arc::new(InstanceList::new(running));
-        answer_stops(&runtime, Arc::clone(&list), stops, &tasks.stops);
+    ) -> (Arc<AppInstances>, MailboxTask) {
+        let task = MailboxTask::default();
+        let list = Arc::new(InstanceList::new(watch::Sender::default()));
+        answer_stops(&runtime, Arc::clone(&list), stops, &task);
         let instances = Arc::new(AppInstances {
             list,
-            opens: Arc::new(Opens::new(opening)),
+            opens: Arc::new(Opens::new(watch::Sender::default())),
             packages: Arc::clone(&domains.packages),
             permissions: domains.permissions.clone(),
             storage: domains.storage.clone(),
@@ -290,8 +292,7 @@ impl AppInstances {
             outputs: Arc::default(),
             runtime,
         });
-        answer_calls(Arc::clone(&instances), calls, &tasks.app_management);
-        (instances, tasks)
+        (instances, task)
     }
 
     /// Opens the installed app `id` as `configuration` asks; answers its instance once it has
@@ -541,25 +542,6 @@ impl AppInstances {
     }
 }
 
-/// The tasks answering the app instances' two mailboxes, app management's calls and the package
-/// manager's stops: each mailbox's loop and the answers under way, ended as tokio's guide to a
-/// graceful shutdown ends a server's tasks. Each task holds the app instances, which hold the
-/// engine, whose shell holds the mailbox's other end, so the tasks end only when their maker ends
-/// them.
-#[derive(Clone, Default)]
-pub struct MailboxTasks {
-    pub app_management: MailboxTask,
-    pub stops: MailboxTask,
-}
-
-impl MailboxTasks {
-    /// Ends both loops, leaving the answers under way to finish.
-    pub fn cancel(&self) {
-        self.app_management.cancel.cancel();
-        self.stops.cancel.cancel();
-    }
-}
-
 /// The tasks answering one mailbox: its loop, which ends once `cancel` is, and the answers it
 /// started, which `tracker` waits for.
 #[derive(Clone, Default)]
@@ -569,6 +551,11 @@ pub struct MailboxTask {
 }
 
 impl MailboxTask {
+    /// Ends the mailbox's loop, leaving the answers under way to finish.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
     /// Ends the mailbox's loop, so it takes no more calls, and waits until it and every answer
     /// under way have ended; a call put in the mailbox from then on is refused at once.
     pub async fn end(&self) {
@@ -620,46 +607,6 @@ fn answer_stops(
         },
         runtime,
     );
-}
-
-/// Answers each call the shells put in the mailbox to app management, read from `calls` on
-/// `instances`' runtime until `task` is ended, each on a task of its own, so an app slow to open
-/// holds back no other.
-fn answer_calls(
-    instances: Arc<AppInstances>,
-    mut calls: UnboundedReceiver<AppManagementCall>,
-    task: &MailboxTask,
-) {
-    let (runtime, answering) = (instances.runtime.clone(), task.clone());
-    let each = runtime.clone();
-    task.tracker.spawn_on(
-        async move {
-            while let Some(call) = answering.next(&mut calls).await {
-                let instances = Arc::clone(&instances);
-                answering
-                    .tracker
-                    .spawn_on(answer_call(instances, call), &each);
-            }
-        },
-        &runtime,
-    );
-}
-
-/// Answers `call` with what `instances` make of it.
-async fn answer_call(instances: Arc<AppInstances>, call: AppManagementCall) {
-    match call {
-        AppManagementCall::Open {
-            app,
-            configuration,
-            answer,
-        } => {
-            // A shell that stopped waiting has nobody to tell.
-            let _ = answer.send(instances.open(&app, configuration).await);
-        }
-        AppManagementCall::Stop { app, answer } => {
-            let _ = answer.send(instances.stop(&app).await);
-        }
-    }
 }
 
 #[cfg(test)]

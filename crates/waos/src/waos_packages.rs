@@ -18,14 +18,14 @@ use futures::future::{Either, ready};
 use tokio::sync::watch;
 use waos_package::{ListedProgram, Manifest, ProgramId};
 
-use crate::WaOS;
+use crate::Services;
 
 /// WaOS's calls about what is installed.
-pub struct WaOSPackages<'a> {
-    pub(crate) waos: &'a WaOS,
+pub struct WaOSPackages {
+    pub(crate) waos: Arc<Services>,
 }
 
-impl WaOSPackages<'_> {
+impl WaOSPackages {
     /// Every installed app, by id.
     pub fn installed(&self) -> Vec<InstalledProgram> {
         self.waos.packages.installed()

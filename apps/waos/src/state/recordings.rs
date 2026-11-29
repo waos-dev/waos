@@ -8,9 +8,8 @@
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use std::sync::Arc;
 use waft::{App, Context, Entity, WeakEntity};
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_engine::{AppInstance, RecordingDevice};
 
 use crate::logic::program_name::program_name;
@@ -21,7 +20,7 @@ pub(crate) struct Recordings {
     /// order they began.
     recording: Vec<Recording>,
     /// Where an installed program's name is read.
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
 }
 
 impl Recordings {
@@ -30,7 +29,7 @@ impl Recordings {
     pub(crate) fn listen(
         app: &mut App,
         changes: UnboundedReceiver<RecordingChanged>,
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
     ) -> Entity<Recordings> {
         let recordings = app.new_entity(|_| Recordings {
             recording: Vec::new(),
@@ -64,7 +63,7 @@ impl Recordings {
         self.recording
             .retain(|listed| listed.program != program || listed.device != device);
         if recording {
-            let name = program_name(&program, |id| self.waos.packages().get(id));
+            let name = program_name(&program, |id| self.waos.packages().ok()?.get(id));
             self.recording.push(Recording {
                 program,
                 device,

@@ -39,7 +39,7 @@ use waos_package::{Manifest, ProgramId, SigningKey};
 
 use crate::app_instances::stop_mailbox;
 use crate::stores::Stores;
-use crate::{Domains, WaOS, open_domains};
+use crate::{Domains, WaOSHandle, open_domains};
 
 /// The smallest component, as text, which the engine compiles as it does a binary: what a test
 /// installs where it shows or removes a program but never runs it, since an install compiles, and
@@ -279,7 +279,7 @@ pub fn built_app_not_compiled(component: &str, id: &str, name: &str, folder: &Pa
 
 /// Installs the package at `file` in `waos`, for the user, and waits until it is installed, on a
 /// thread and a runtime of its own, so a test on a runtime or off one calls it alike.
-pub fn install_package(waos: &WaOS, file: &Path) -> InstalledProgram {
+pub fn install_package(waos: &WaOSHandle, file: &Path) -> InstalledProgram {
     let bytes = fs::read(file).unwrap();
     let app = waos_package::Package::open(file)
         .expect("a package")
@@ -292,19 +292,25 @@ pub fn install_package(waos: &WaOS, file: &Path) -> InstalledProgram {
         bytes: futures::stream::iter([Ok(bytes)]).boxed(),
         size,
     };
-    wait_installed(&waos.packages, content, Caller::User)
+    let services = waos.services().expect("WaOS runs");
+    wait_installed(&services.packages, content, Caller::User)
 }
 
 /// Installs the build of `manifest`, its component the test program at `component`, as its
 /// development install, as `install_package` does.
-pub fn install_development(waos: &WaOS, manifest: Manifest, component: &str) -> InstalledProgram {
+pub fn install_development(
+    waos: &WaOSHandle,
+    manifest: Manifest,
+    component: &str,
+) -> InstalledProgram {
     let build = DevelopmentBuild {
         manifest,
         component: fs::read(component).unwrap(),
         icon: None,
     };
+    let services = waos.services().expect("WaOS runs");
     wait_installed(
-        &waos.packages,
+        &services.packages,
         PackageContent::Development(build),
         Caller::DeveloperTools,
     )
@@ -333,15 +339,16 @@ fn wait_installed(
 }
 
 /// The version of `id` installed now in `waos`, read under its lock, on a runtime of its own.
-pub fn installed_version(waos: &WaOS, id: &str) -> InstalledVersion {
+pub fn installed_version(waos: &WaOSHandle, id: &str) -> InstalledVersion {
     let id = id.parse().unwrap();
+    let services = waos.services().expect("WaOS runs");
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
                 tokio::runtime::Builder::new_current_thread()
                     .build()
                     .unwrap()
-                    .block_on(async { waos.packages.lock(&id).await.version() })
+                    .block_on(async { services.packages.lock(&id).await.version() })
             })
             .join()
             .unwrap()

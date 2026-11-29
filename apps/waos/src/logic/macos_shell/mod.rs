@@ -22,8 +22,7 @@
 //! when WaOS asks, as WaOS comes to the front.
 //!
 //! A window process the user opens alone, from the Dock or the Finder, finds WaOS, or starts it,
-//! and says hello; WaOS asks app management to open its app (`waos::AppManagement`), and so it
-//! does for one macOS launched for a click on one of the app's notifications, which the hello
+//! and says hello; WaOS is asked to open its app, and so it does for one macOS launched for a click on one of the app's notifications, which the hello
 //! carries and the app's instance then hears. Every hello is checked: the process that sent it must be the
 //! app's bundle as WaOS signed it, by the code hash WaOS kept, which the record's HMAC must vouch
 //! for first.
@@ -52,7 +51,7 @@ mod window_processes;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use waos::AppManagement;
+use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_window_messages::bootstrap_name;
@@ -75,14 +74,14 @@ pub(crate) use {
 /// How many threads launch the window processes and wait for the apps' answers.
 const THREADS: usize = 2;
 
-/// The apps' window processes, their bundles in `folders`, following what `app_management` lists,
-/// each lasting while its app's instance runs, as `app_management` tells, what each reports going
+/// The apps' window processes, their bundles in `folders`, following what `waos` lists,
+/// each lasting while its app's instance runs, as `waos` tells, what each reports going
 /// by `routes`, listening for them from now on, the apps the user opens through them opened by
-/// `app_management`; why there can be none, as when WaOS's window library or loader is not there
+/// `waos`; why there can be none, as when WaOS's window library or loader is not there
 /// or the system cannot show what a window draws.
 pub(crate) fn start(
     folders: AppsFolders,
-    app_management: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
     routes: Routes,
 ) -> Result<Arc<WindowProcesses>> {
     check_layer_contexts().map_err(|lacking| {
@@ -97,11 +96,11 @@ pub(crate) fn start(
     let name = bootstrap_name(&folders.data);
     let bundles = Arc::new(AppBundles::open(
         folders,
-        Arc::clone(&app_management),
+        waos.clone(),
         runtime.handle().clone(),
     )?);
     bundles.follow_installed();
-    WindowProcesses::start(runtime, bundles, app_management, routes, &name)
+    WindowProcesses::start(runtime, bundles, waos, routes, &name)
 }
 
 /// The engine's placement on macOS where there can be no window processes: every window an app

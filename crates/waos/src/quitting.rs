@@ -1,4 +1,4 @@
-//! Quitting WaOS while apps run ([`WaOS::request_exit`]): each quit asks every running app whether
+//! Quitting WaOS while apps run ([`WaOSHandle::request_exit`]): each quit asks every running app whether
 //! it may end, as Flutter's `System.requestAppExit` asks an app, waits until every one has
 //! answered, as Flutter's widgets binding waits for every observer, and agrees only if every one
 //! did. The apps answer later, each after its own save dialog if it has one, and with no time
@@ -16,14 +16,16 @@ use futures::future::join_all;
 use waos_engine::AppInstance;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 
-use crate::WaOS;
+use crate::WaOSHandle;
 
-impl WaOS {
+impl WaOSHandle {
     /// Asks every app running now whether WaOS may quit, and resolves once every one has
-    /// answered: exit if every one agreed, cancel if any refused. Nothing stops here: whoever
-    /// asked shuts WaOS down once it may ([`WaOS::shut_down`]).
-    pub fn request_exit(&self) -> impl Future<Output = AppExitResponse> + Send + 'static {
-        let apps = self.app_instances.instances();
+    /// answered: exit if every one agreed, cancel if any refused; exit at once where WaOS has
+    /// shut down, as nothing runs. Nothing stops here: whoever asked shuts WaOS down once it may
+    /// ([`WaOS::shut_down`](crate::WaOS::shut_down)).
+    pub fn request_exit(&self) -> impl Future<Output = AppExitResponse> + Send + 'static + use<> {
+        let apps = (self.services().ok())
+            .map_or_else(Vec::new, |services| services.app_instances.instances());
         let asked: Vec<_> = apps.iter().map(AppInstance::request_exit).collect();
         every_app_agrees(asked).map(move |agreed| {
             if agreed {

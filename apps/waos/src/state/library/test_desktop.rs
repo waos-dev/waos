@@ -37,7 +37,7 @@ use waft_test::{
 };
 use waft_winui::install_icon_font;
 use waos::{
-    WaOS,
+    WaOS, WaOSHandle,
     testing::Setup,
     testing::engine,
     testing::packages::{write_package, write_package_showing},
@@ -78,8 +78,10 @@ pub(crate) struct LibraryDesktop {
     pub(crate) shell: Shell,
     platform: Rc<LibraryPlatform>,
     pub(crate) library: Entity<Library>,
-    /// WaOS, which the app was started over.
-    pub(crate) waos: Arc<WaOS>,
+    /// A handle of WaOS, which the app was started over.
+    pub(crate) waos: WaOSHandle,
+    /// WaOS, which the desktop keeps and lets go of as it ends.
+    _owner: WaOS,
     /// What the engine asks the user through, for a test to ask as a program does.
     pub(crate) prompts: Arc<PromptsOnRequest>,
     /// What the engine shows its picker of outputs through, for a test to pick as a program does.
@@ -153,48 +155,43 @@ impl LibraryDesktop {
         let setup = Setup::on_files(folder.path(), work.handle().clone());
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
-        let (waos, (requests, app_management)) = WaOS::start(
-            setup.config,
-            setup.stores,
-            |app_management| {
-                let faces = ProgramFaces::new(Arc::clone(app_management), None);
-                let (placement, requests) = WindowsOnRequest::new(faces);
-                let shell = waos_engine::Shell {
-                    prompts: Box::new(Arc::clone(&prompts)),
-                    ..engine::shell(Arc::new(placement))
-                };
-                Ok((shell, (requests, Arc::clone(app_management))))
-            },
+        let owner = waos::testing::start(
+            setup,
             waos_engine::Device {
                 audio: Some(Box::new(StatedOutputs)),
                 fonts: Some(waos_local::LocalCapabilities::new().fonts()),
                 ..waos_engine::Device::default()
             },
-        )
-        .expect("WaOS starts");
-        let waos = Arc::new(waos);
+        );
+        let waos = owner.handle();
+        let faces = ProgramFaces::new(waos.clone(), None);
+        let (placement, requests) = WindowsOnRequest::new(faces);
+        let shell = waos_engine::Shell {
+            prompts: Box::new(Arc::clone(&prompts)),
+            ..engine::shell(Arc::new(placement))
+        };
+        owner.set_shell(shell).expect("WaOS's one shell");
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let machine_picker = Arc::new(prompts.machine_picker(asking, None));
         let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
         let platform = Rc::new(LibraryPlatform::new(kind.system));
         let started = Rc::new(RefCell::new(None));
-        let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
+        let (kept, served) = (Rc::clone(&started), waos.clone());
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(Arc::clone(&served));
             let view_windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(app_management, None),
+                ProgramFaces::new(served.clone(), None),
             );
             Questions::listen(
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&served),
+                served.clone(),
             );
-            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&served));
+            let recordings = Recordings::listen(app, recording_changes, served.clone());
             let library = open_library(
                 app,
                 served,
@@ -202,7 +199,8 @@ impl LibraryDesktop {
                 ProgramsOpen::InWindows,
                 preferences,
                 work,
-            );
+            )
+            .expect("WaOS runs");
             open_settings_when_asked(app, &library, prompted.settings);
             let (library_window, shown) = show(app, &library, &recordings, &view_windows);
             let program_windows = program_windows(&view_windows, &prompt_windows);
@@ -220,6 +218,7 @@ impl LibraryDesktop {
             platform,
             library,
             waos,
+            _owner: owner,
             prompts,
             output_picker,
             machine_picker,

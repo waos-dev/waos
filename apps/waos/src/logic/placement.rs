@@ -67,9 +67,11 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// App management over a store with nothing installed, in `folder`, for apps never run.
-    pub(crate) fn apps_in(folder: &Path) -> Arc<dyn waos::AppManagement> {
-        waos::testing::app_management_mailbox(&folder.join("store")).0
+    /// A WaOS with nothing installed, kept in memory, its apps' folders in `folder` and its tasks
+    /// on `runtime`, for a test whose apps run on an engine of the test's own.
+    pub(crate) fn nothing_installed(folder: &Path, runtime: tokio::runtime::Handle) -> waos::WaOS {
+        let setup = waos::testing::Setup::in_memory(folder, Vec::new(), runtime);
+        waos::testing::start(setup, waos_engine::Device::default())
     }
 
     /// Runs survey, which asks for a view as it starts, on `engine`.
@@ -89,8 +91,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_request_reaches_the_main_thread_with_its_program_and_waits_for_its_answer() {
         let folder = tempfile::tempdir().unwrap();
+        let waos = nothing_installed(folder.path(), tokio::runtime::Handle::current());
         let (placement, mut arriving) =
-            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+            WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let arrived = tokio::time::timeout(WITHIN, arriving.next())
@@ -117,8 +120,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_request_is_refused_once_the_main_thread_stopped_listening() {
         let folder = tempfile::tempdir().unwrap();
-        let (placement, arriving) =
-            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+        let waos = nothing_installed(folder.path(), tokio::runtime::Handle::current());
+        let (placement, arriving) = WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
         drop(arriving);
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);

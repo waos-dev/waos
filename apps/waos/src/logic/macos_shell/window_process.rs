@@ -55,7 +55,7 @@ use std::time::SystemTime;
 use futures::FutureExt;
 use futures::channel::mpsc::UnboundedSender;
 
-use waos::AppManagement;
+use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
@@ -143,7 +143,7 @@ pub(crate) struct WindowProcess {
     /// Where a key's reply is awaited.
     runtime: tokio::runtime::Handle,
     /// What stops the app's instance once it agreed to quit.
-    app_management: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
     /// What WaOS keeps of the window process while it is there; none once it is gone, after which
     /// a canvas made is let go at once, its request failed, a prompt shown is closed at once, and
     /// whatever else is asked answers at once as an app that is gone.
@@ -213,14 +213,14 @@ impl WindowProcess {
     /// `app`'s window process, which `send` reaches, serving no instance yet, what it reports
     /// going by `routes`: its views' canvases, its prompts' dialogs' reports, what it says macOS
     /// said of the app's notifications and whether each of its windows is in sight; key replies
-    /// are awaited on `runtime`, and the app's instance stopped by `app_management` once it agreed
+    /// are awaited on `runtime`, and the app's instance stopped by `waos` once it agreed
     /// to quit.
     pub(crate) fn new(
         app: ProgramId,
         send: SendToWindow,
         routes: &Routes,
         runtime: tokio::runtime::Handle,
-        app_management: Arc<dyn AppManagement>,
+        waos: WaOSHandle,
     ) -> Arc<WindowProcess> {
         Arc::new(WindowProcess {
             app,
@@ -228,7 +228,7 @@ impl WindowProcess {
             send,
             canvases: Arc::clone(&routes.canvases),
             runtime,
-            app_management,
+            waos,
             connected: Mutex::new(Some(Connected::default())),
             dialog_reports: routes.dialog_reports.clone(),
             notification_permissions: routes.notification_permissions.clone(),
@@ -563,13 +563,15 @@ impl WindowProcess {
             return;
         };
         let asked = program.request_exit();
-        let (send, app_management) = (self.send.clone(), Arc::clone(&self.app_management));
+        let (send, waos) = (self.send.clone(), self.waos.clone());
         let app = self.app.clone();
         self.runtime.spawn(async move {
             let response = asked.await;
             send.send(ToWindow::QuitAnswered(response));
-            if response == AppExitResponse::Exit {
-                app_management.stop(app).await;
+            if response == AppExitResponse::Exit
+                && let Ok(apps) = waos.apps()
+            {
+                apps.stop(&app).await;
             }
         });
     }

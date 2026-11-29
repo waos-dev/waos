@@ -86,7 +86,13 @@ impl Library {
         windows: &Entity<ViewWindows>,
         cx: &mut Context<Library>,
     ) {
-        if self.waos.packages().get(id).is_none() {
+        if self
+            .waos
+            .packages()
+            .ok()
+            .and_then(|packages| packages.get(id))
+            .is_none()
+        {
             close_window_of(&view);
             // Brought forward while the window is in sight, which Android requires of an app.
             cx.emit(WantsToBeSeen);
@@ -120,7 +126,13 @@ impl Library {
         windows: Entity<ViewWindows>,
         cx: &mut Context<Library>,
     ) {
-        if self.waos.packages().get(id).is_none() {
+        if self
+            .waos
+            .packages()
+            .ok()
+            .and_then(|packages| packages.get(id))
+            .is_none()
+        {
             windows.update(cx, |windows, _| windows.prepared_unused(id.as_str()));
             return self.failed(
                 format!("{id} is not installed, or its files cannot be read"),

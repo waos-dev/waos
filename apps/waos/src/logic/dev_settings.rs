@@ -7,9 +7,7 @@
 //! one as a development install, and an id not installed, which may be set before its install: the
 //! dev socket is its user's alone.
 
-use std::sync::Arc;
-
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{
     ASK, AUDIO_OUTPUT, Answer, FileDialog, LINK_SCHEME, MACHINE, Offered, Question, Refusal,
     RefusalKind, Role, Row, SIMULATED_MICROPHONE, ServerConnection, SettingRow, SettingsAnswer,
@@ -27,7 +25,7 @@ use super::setting_changes::{
 /// `id`'s settings in `waos`, after the change where one is, or why it could not answer.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &Arc<WaOS>,
+    waos: &WaOSHandle,
     id: &ProgramId,
     set: Option<Row>,
 ) {
@@ -41,22 +39,21 @@ pub(crate) async fn answer(
 
 /// The rows of the program `id`'s settings after `set`, or why they could not be read or set.
 async fn rows_after(
-    waos: &Arc<WaOS>,
+    waos: &WaOSHandle,
     id: &ProgramId,
     set: Option<Row>,
 ) -> Result<Vec<SettingRow>, Refusal> {
-    let offering = Arc::clone(waos);
+    let offering = waos.settings().map_err(failed)?;
     // Listing the sound outputs waits for the system's audio.
-    let offered =
-        tokio::task::spawn_blocking(move || setting_changes::Offered::of(&offering.settings()))
-            .await
-            .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
+    let offered = tokio::task::spawn_blocking(move || setting_changes::Offered::of(&offering))
+        .await
+        .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
     if let Some(row) = set {
         let change = change_of(row, &offered)?;
         tracing::info!(%id, ?change, "waos sets a program's setting");
         set_program(waos, id, change).map_err(failed)?;
     }
-    let settings = waos.settings();
+    let settings = waos.settings().map_err(failed)?;
     let global = settings.global().map_err(failed)?;
     let own = settings.of(id).map_err(failed)?;
     Ok(rows(&program_page(&global, &own, &offered)))
@@ -68,8 +65,8 @@ fn failed(error: impl std::fmt::Display) -> Refusal {
 }
 
 /// Makes `change` to the program `id`'s own settings in `waos`, as its page makes it.
-fn set_program(waos: &WaOS, id: &ProgramId, change: SettingChange) -> Result<(), String> {
-    let settings = waos.settings();
+fn set_program(waos: &WaOSHandle, id: &ProgramId, change: SettingChange) -> Result<(), String> {
+    let settings = waos.settings().map_err(|error| format!("{error}"))?;
     let global = settings.global().map_err(|error| format!("{error}"))?;
     let mut refusal = None;
     settings

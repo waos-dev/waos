@@ -35,7 +35,7 @@ use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{BarsShown, MockCompositor, TestPlatform, TestView, TestWindow, TestWindows};
 use waft_winui::install_icon_font;
 use waos::{
-    AppPlace, AppPlaces, WaOS,
+    AppPlace, AppPlaces, WaOS, WaOSHandle,
     testing::Setup,
     testing::engine::{self, NoWindows},
     testing::installs,
@@ -197,7 +197,9 @@ pub(crate) struct TestPhone {
     pub(crate) tabs: Entity<Tabs>,
     /// The programs' windows, on a phone of tasks.
     pub(crate) view_windows: Entity<ViewWindows>,
-    pub(crate) waos: Arc<WaOS>,
+    pub(crate) waos: WaOSHandle,
+    /// WaOS, which the phone keeps and lets go of as it ends.
+    _owner: WaOS,
     /// Where the programs' questions to their user are put.
     pub(crate) prompts: Arc<PromptsOnRequest>,
     pub(crate) folder: TempDir,
@@ -231,35 +233,30 @@ impl TestPhone {
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let local = waos_local::LocalCapabilities::new();
-        let (waos, (requests, app_management)) = WaOS::start(
-            setup.config,
-            setup.stores,
-            |app_management| {
-                let (own_windows, requests) =
-                    WindowsOnRequest::new(ProgramFaces::new(Arc::clone(app_management), None));
-                let windows: Box<dyn ViewPlacement> = match kind {
-                    PhoneKind::Tabs => Box::new(NoWindows),
-                    PhoneKind::Tasks => Box::new(own_windows),
-                };
-                let placement = PlacedWhereOpened {
-                    places,
-                    tabs: tabs_on_request,
-                    windows,
-                };
-                let shell = waos_engine::Shell {
-                    prompts: Box::new(Arc::clone(&prompts)),
-                    ..engine::shell(Arc::new(placement))
-                };
-                Ok((shell, (requests, Arc::clone(app_management))))
-            },
+        let owner = waos::testing::start(
+            setup,
             waos_engine::Device {
                 audio: Some(local.audio()),
                 fonts: Some(local.fonts()),
                 ..waos_engine::Device::default()
             },
-        )
-        .expect("WaOS starts");
-        let waos = Arc::new(waos);
+        );
+        let waos = owner.handle();
+        let (own_windows, requests) = WindowsOnRequest::new(ProgramFaces::new(waos.clone(), None));
+        let windows: Box<dyn ViewPlacement> = match kind {
+            PhoneKind::Tabs => Box::new(NoWindows),
+            PhoneKind::Tasks => Box::new(own_windows),
+        };
+        let placement = PlacedWhereOpened {
+            places,
+            tabs: tabs_on_request,
+            windows,
+        };
+        let shell = waos_engine::Shell {
+            prompts: Box::new(Arc::clone(&prompts)),
+            ..engine::shell(Arc::new(placement))
+        };
+        owner.set_shell(shell).expect("WaOS's one shell");
         let screen = Rc::new(PhoneScreen::new());
         let compositor = MockCompositor::new();
         let windows = Rc::new(TestWindows::new());
@@ -273,32 +270,32 @@ impl TestPhone {
         }
         let platform = Rc::new(platform);
         let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
-        let served = Arc::clone(&waos);
+        let served = waos.clone();
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(Arc::clone(&served));
             let view_windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(app_management, None),
+                ProgramFaces::new(served.clone(), None),
             );
             Questions::listen(
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&served),
+                served.clone(),
             );
-            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&served));
+            let recordings = Recordings::listen(app, recording_changes, served.clone());
             let library = open_library(
                 app,
-                Arc::clone(&served),
+                served.clone(),
                 copies,
                 programs_open,
                 Some(preferences),
                 work,
-            );
+            )
+            .expect("WaOS runs");
             bring_opened_programs_forward(app, &library, &view_windows);
             let tabs = Tabs::listen(app, served, tab_requests);
             let deck = phone_deck(
@@ -329,6 +326,7 @@ impl TestPhone {
             tabs,
             view_windows,
             waos,
+            _owner: owner,
             prompts,
             folder,
             key: SigningKey::generate(),
@@ -450,7 +448,7 @@ impl TestPhone {
     /// The program `id` running, and its one view.
     pub(crate) fn program_view(&self, id: &str) -> ProgramView {
         let id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&id).expect("it runs");
+        let program = self.waos.apps().unwrap().instance(&id).expect("it runs");
         let views = program.views();
         assert_eq!(views.len(), 1, "the tab's view, and no other");
         views.into_iter().next().unwrap()
@@ -524,7 +522,7 @@ impl TestPhone {
     /// Every view of the program `id` running, in the order they arrived.
     pub(crate) fn program_views(&self, id: &str) -> Vec<ProgramView> {
         let id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&id).expect("it runs");
+        let program = self.waos.apps().unwrap().instance(&id).expect("it runs");
         program.views()
     }
 
@@ -539,14 +537,19 @@ impl TestPhone {
     pub(crate) fn wait_until_running_still(&mut self, id: &str) {
         self.pump_for(Duration::from_millis(500));
         let program_id: ProgramId = id.parse().unwrap();
-        let program = self.waos.apps().instance(&program_id).expect("it runs");
+        let program = self
+            .waos
+            .apps()
+            .unwrap()
+            .instance(&program_id)
+            .expect("it runs");
         futures::executor::block_on(program.idle());
     }
 
     /// Whether the program `id` runs.
     pub(crate) fn runs(&self, id: &str) -> bool {
         let id: ProgramId = id.parse().unwrap();
-        self.waos.apps().instance(&id).is_some()
+        self.waos.apps().unwrap().instance(&id).is_some()
     }
 
     /// The windows made at the program `id`'s requests and still open, on a phone of tasks, in

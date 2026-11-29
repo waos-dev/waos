@@ -10,15 +10,14 @@
 //! off the main thread, since it blocks.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use waft::{App, AppLifecycleListener};
-use waos::WaOS;
+use waos::WaOSHandle;
 
 /// From now on, `waos` is suspended as the system suspends the app and resumed as it resumes it.
-pub(crate) fn follow_app_suspension(app: &mut App, waos: Arc<WaOS>) {
+pub(crate) fn follow_app_suspension(app: &mut App, waos: WaOSHandle) {
     let suspend = {
-        let waos = Arc::clone(&waos);
+        let waos = waos.clone();
         move |app: &mut App| {
             let suspended = waos.suspend();
             app.spawn(async move |cx| {

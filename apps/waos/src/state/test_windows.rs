@@ -30,7 +30,7 @@ use waft_test::{
     TestWindows,
 };
 use waos::{
-    WaOS,
+    WaOS, WaOSHandle,
     testing::InstalledInMemory,
     testing::Setup,
     testing::engine::{self, NoWindows},
@@ -65,8 +65,10 @@ pub(crate) struct Desktop {
     pub(crate) clipboard: MockClipboard,
     /// The installed apps, which the test fills with the apps its build made.
     installed: InstalledInMemory,
-    /// WaOS, which the app was started over.
-    pub(crate) waos: Arc<WaOS>,
+    /// A handle of WaOS, which the app was started over.
+    pub(crate) waos: WaOSHandle,
+    /// WaOS, which the desktop keeps and lets go of as it ends.
+    _owner: WaOS,
     /// What WaOS asks its user through, for a test to ask as an app's permissions do.
     pub(crate) prompts: Arc<PromptsOnRequest>,
     pub(crate) view_windows: Entity<ViewWindows>,
@@ -104,29 +106,8 @@ impl Desktop {
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let local = waos_local::LocalCapabilities::new();
-        let (waos, (requests, app_management)) = WaOS::start(
-            setup.config,
-            setup.stores,
-            |app_management| {
-                let faces = ProgramFaces::new(Arc::clone(app_management), None);
-                let (placement, requests) = WindowsOnRequest::new(faces);
-                let shell = waos_engine::Shell {
-                    views: Box::new(placement),
-                    vsync: Box::new(Arc::clone(&vsync)),
-                    screens: watch::channel(screens(platform.as_ref())).1,
-                    compositor: Some(Box::new(WaftCompositor::new(
-                        Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
-                    ))),
-                    // A program's menu bar is its app's, never WaOS's own windows'.
-                    menu_bar: None,
-                    context_menus: menus.context_menus(),
-                    tray_icons: menus.tray_icons(),
-                    file_dialogs: Some(file_dialogs.shell()),
-                    prompts: Box::new(Arc::clone(&prompts)),
-                    ..engine::shell(Arc::new(NoWindows))
-                };
-                Ok((shell, (requests, Arc::clone(app_management))))
-            },
+        let owner = waos::testing::start(
+            setup,
             waos_engine::Device {
                 clipboard: Some(served.shell()),
                 audio: Some(local.audio()),
@@ -138,19 +119,35 @@ impl Desktop {
                     .map(|style| watch::channel(style).1),
                 ..waos_engine::Device::default()
             },
-        )
-        .expect("WaOS starts");
-        let waos = Arc::new(waos);
+        );
+        let waos = owner.handle();
+        let faces = ProgramFaces::new(waos.clone(), None);
+        let (placement, requests) = WindowsOnRequest::new(faces);
+        let shell = waos_engine::Shell {
+            views: Box::new(placement),
+            vsync: Box::new(Arc::clone(&vsync)),
+            screens: watch::channel(screens(platform.as_ref())).1,
+            compositor: Some(Box::new(WaftCompositor::new(
+                Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
+            ))),
+            // A program's menu bar is its app's, never WaOS's own windows'.
+            menu_bar: None,
+            context_menus: menus.context_menus(),
+            tray_icons: menus.tray_icons(),
+            file_dialogs: Some(file_dialogs.shell()),
+            prompts: Box::new(Arc::clone(&prompts)),
+            ..engine::shell(Arc::new(NoWindows))
+        };
+        owner.set_shell(shell).expect("WaOS's one shell");
         let kept = Rc::new(RefCell::new(None));
-        let (shown, started) = (Rc::clone(&kept), Arc::clone(&waos));
+        let (shown, started) = (Rc::clone(&kept), waos.clone());
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
             served.serve(app);
-            app.set_singleton(Arc::clone(&started));
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 windows.clone(),
-                ProgramFaces::new(app_management, None),
+                ProgramFaces::new(started.clone(), None),
             );
             let questions =
                 Questions::listen(app, prompted.questions, prompt_windows.clone(), started);
@@ -170,6 +167,7 @@ impl Desktop {
             clipboard,
             installed,
             waos,
+            _owner: owner,
             prompts,
             view_windows,
             questions,

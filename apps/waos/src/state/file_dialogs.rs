@@ -254,8 +254,12 @@ mod tests {
         let platform =
             Rc::new(TestPlatform::new().with_file_dialogs(Rc::new(waft_dialogs.clone())));
         let folder = tempfile::tempdir().unwrap();
-        let apps = crate::logic::placement::tests::apps_in(folder.path());
-        let (placement, requests) = WindowsOnRequest::new(ProgramFaces::new(apps, None));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let waos = crate::logic::placement::tests::nothing_installed(
+            folder.path(),
+            runtime.handle().clone(),
+        );
+        let (placement, requests) = WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
         let engine = engine::engine(Arc::new(placement));
         let program = engine
             .load(

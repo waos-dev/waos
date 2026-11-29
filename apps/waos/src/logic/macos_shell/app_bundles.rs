@@ -21,7 +21,8 @@ use anyhow::{Context, Result};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
-use waos::AppManagement;
+use waos::WaOSHandle;
+use waos::packages::InstalledProgram;
 use waos_package::{ProgramId, ProgramKind};
 use waos_window_messages::bundle::LAUNCHED_BY_WAOS;
 use waos_window_messages::os::macos::AuditToken;
@@ -41,50 +42,53 @@ pub(crate) struct AppsFolders {
     pub(crate) installed: PathBuf,
 }
 
-/// One app bundle per installed app, at its version, as app management says.
+/// One app bundle per installed app, at its version, as WaOS says.
 pub(crate) struct AppBundles {
     files: BundleFiles,
-    apps: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
     /// Where bundles are written and the package manager is followed.
     runtime: tokio::runtime::Handle,
 }
 
 impl AppBundles {
-    /// The bundles in `folders` of the apps `apps` has installed, written on `runtime`; why there
+    /// The bundles in `folders` of the apps `waos` has installed, written on `runtime`; why there
     /// can be none, as when WaOS's window library or loader is not there or the Keychain keeps no
     /// key to vouch for their code hashes with.
     pub(crate) fn open(
         folders: AppsFolders,
-        apps: Arc<dyn AppManagement>,
+        waos: WaOSHandle,
         runtime: tokio::runtime::Handle,
     ) -> Result<AppBundles> {
-        let waos = waos_files(&folders.data)?;
+        let own_files = waos_files(&folders.data)?;
         let key = safe_storage_key().context("the key the apps' bundles are vouched for with")?;
-        let made_from = made_from(&waos).context("what the apps' bundles are made from")?;
+        let made_from = made_from(&own_files).context("what the apps' bundles are made from")?;
         let files = BundleFiles::open(
             BundleFolders {
                 installed: folders.installed,
                 tools: folders.data.join("Tools"),
             },
-            (waos, made_from),
+            (own_files, made_from),
             &folders.data,
             system_version(),
             key,
         );
         Ok(AppBundles {
             files,
-            apps,
+            waos,
             runtime,
         })
     }
 
-    /// From now on, each app installed, as app management says, has its bundle, at its version,
+    /// From now on, each app installed, as WaOS says, has its bundle, at its version,
     /// and an app removed has none: now, and again at each change it announces. Every bundle
     /// signed on another version of the system, or made from other files of WaOS's than these, is
     /// rebuilt first, so an app the user opens from the Dock loads this WaOS's window code.
     pub(crate) fn follow_installed(self: &Arc<Self>) {
         self.rebuild_stale();
-        let (bundles, mut changes) = (Arc::clone(self), self.apps.installed_changes());
+        let Ok(packages) = self.waos.packages() else {
+            return;
+        };
+        let (bundles, mut changes) = (Arc::clone(self), packages.changes());
         self.runtime.spawn(async move {
             loop {
                 changes.borrow_and_update();
@@ -102,7 +106,10 @@ impl AppBundles {
     /// program has none, and a tool has none among the user's applications, its bundle written
     /// only when it shows something (`launch_now`).
     fn match_installed(&self) {
-        let installed: Vec<ProgramId> = (self.apps.installed().iter())
+        let Ok(packages) = self.waos.packages() else {
+            return;
+        };
+        let installed: Vec<ProgramId> = (packages.installed().iter())
             .map(|app| app.manifest.id().clone())
             .collect();
         for removed in self.files.programs() {
@@ -199,12 +206,13 @@ impl AppBundles {
     /// What `id`'s bundle is written from: its install, a development install's as any other's;
     /// none for an app not installed, which has no bundle, since every app that runs is installed.
     fn describe(&self, id: &ProgramId) -> Option<ProgramDescription> {
-        let installed = self.apps.installed_app(id)?;
+        let packages = self.waos.packages().ok()?;
+        let installed = packages.get(id)?;
         Some(ProgramDescription {
             id: id.clone(),
             name: installed.name(),
             version: installed.manifest.version().to_string(),
-            icon: self.apps.icon(id),
+            icon: packages.icon(id),
             category: installed.manifest.category(),
             file_associations: installed.manifest.file_associations().to_vec(),
             kind: installed.manifest.kind(),
@@ -242,7 +250,14 @@ impl Bundles for AppBundles {
     }
 
     fn name(&self, app: &ProgramId) -> String {
-        name_of(app.as_str(), |id| self.apps.installed_app(id))
+        name_of(app.as_str(), |id| self.installed(id))
+    }
+}
+
+impl AppBundles {
+    /// The app installed under `id`; none where it is not, or WaOS has shut down.
+    fn installed(&self, id: &ProgramId) -> Option<InstalledProgram> {
+        self.waos.packages().ok()?.get(id)
     }
 }
 

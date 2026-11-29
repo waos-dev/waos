@@ -151,7 +151,7 @@ fn start_console_program(desktop: &mut LibraryDesktop, id: &str, name: &str, com
         reply: None,
     };
     desktop.update(|library, cx| library.notification_activated(&id, click, cx));
-    let runs = Arc::clone(&desktop.waos);
+    let runs = desktop.waos.clone();
     let named = id.to_string();
     desktop.settle_until("the program runs", move |_| {
         waos::testing::apps_running(&runs).contains(&named)
@@ -173,7 +173,7 @@ fn view_of(window: &TestWindow) -> ViewId {
 
 /// The one program running.
 fn the_program(desktop: &LibraryDesktop) -> AppInstance {
-    let programs = desktop.waos.apps().running().borrow().clone();
+    let programs = desktop.waos.apps().unwrap().running().borrow().clone();
     assert_eq!(programs.len(), 1);
     programs.into_values().next().unwrap()
 }

@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
-use waos::{Frames, LaunchOutput, WaOS};
+use waos::{Frames, LaunchOutput, WaOSHandle};
 use waos_dev_protocol::{
     Refusal, RefusalKind, Request, RunEvent, ServerConnection, ServerReadHalf, ServerWriteHalf,
 };
@@ -24,7 +24,7 @@ use super::dev_refusal;
 
 /// What an attach needs of the app.
 pub(crate) struct AttachContext<'a> {
-    pub(crate) waos: &'a WaOS,
+    pub(crate) waos: &'a WaOSHandle,
     pub(crate) asking: &'a WhatIsAsked,
 }
 
@@ -67,7 +67,8 @@ fn attached_to(
     id: &ProgramId,
     context: &AttachContext<'_>,
 ) -> Result<(Arc<LaunchOutput>, Option<Watching>), Refusal> {
-    let apps = context.waos.apps();
+    let apps = (context.waos.apps())
+        .map_err(|error| Refusal::new(RefusalKind::Failed, error.to_string()))?;
     let kept = apps.output(id);
     match (apps.instance(id), kept) {
         (Some(program), Some(output)) if !output.has_ended() => {

@@ -3,8 +3,9 @@
 //! is that system's own (whether it has WaOS's simulated camera, whether apps open where the user
 //! chose, what identity an app's windows carry). Every system starts from the parts it takes from
 //! Waft and WaOS's own ([`SharedParts`]) and fills in only what it does differently. A shell is
-//! handed what it needs when it is made, app management among it, so it opens what the user opens
-//! through it by asking app management, then brings the app forward; what it must tell WaOS later
+//! handed what it needs when it is made, after WaOS starts, a handle of WaOS among it, so it opens
+//! what the user opens through it by asking WaOS, from whatever thread it runs on, then brings the
+//! app forward; what it must tell WaOS later
 //! goes up through a channel startup made first, and startup connects.
 //!
 //! The invariant an editor could break: [`this_system`] is the only choice of a system's module,
@@ -13,7 +14,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use waos::{AppManagement, AppPlaces};
+use waos::{AppPlaces, WaOSHandle};
 use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
 
@@ -56,7 +57,7 @@ pub(crate) struct SharedParts<'a> {
     pub(crate) folders: &'a AppFolders,
     /// What is installed, which the system lists, and what opens an app the user opens through
     /// the system, and tells which apps run.
-    pub(crate) app_management: Arc<dyn AppManagement>,
+    pub(crate) waos: WaOSHandle,
     /// The apps' prompts in WaOS's own windows.
     pub(crate) prompt_windows: Rc<PromptWindows>,
     /// Where the shell tells what the system says of each app's notifications.

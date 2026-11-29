@@ -11,7 +11,7 @@
 //! makes shows, named as one. On Android, the programs' shortcuts follow what is installed.
 
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use tempfile::TempDir;
 use waft::ui::PlatformRef;
@@ -19,7 +19,7 @@ use waft::{AppCell, Subscription};
 use waft_test::TestPlatform;
 use waos::packages::AppInMemory;
 use waos::{
-    WaOS,
+    WaOS, WaOSHandle,
     testing::Setup,
     testing::installs,
     testing::packages::{write_package, write_package_of},
@@ -46,7 +46,9 @@ struct TestLibrary {
     /// The platform the app runs on, which tells the test when a task wakes the app.
     platform: Rc<TestPlatform>,
     library: Entity<Library>,
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
+    /// WaOS, which the test keeps and lets go of as it ends.
+    _owner: WaOS,
     folder: TempDir,
     key: SigningKey,
     /// How many times the library asked to be seen.
@@ -79,18 +81,19 @@ impl TestLibrary {
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let started = Arc::new(start_with_no_windows(setup));
+        let owner = start_with_no_windows(setup);
+        let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let library = open_library(
             &mut cell.borrow_mut(),
-            Arc::clone(&started),
+            started.clone(),
             copies,
             programs_open,
             preferences,
             work,
-        );
-        cell.borrow_mut().set_singleton(Arc::clone(&started));
+        )
+        .expect("WaOS runs");
         let asked_to_be_seen = Rc::new(Mutex::new(0));
         let counted = Rc::clone(&asked_to_be_seen);
         let seen = cell
@@ -104,6 +107,7 @@ impl TestLibrary {
             platform,
             library,
             waos: started,
+            _owner: owner,
             folder,
             key: SigningKey::generate(),
             asked_to_be_seen,

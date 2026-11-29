@@ -3,7 +3,7 @@
 //! it, in dialogs of their own there (`state::prompt_dialogs`); the rest of the engine's shell is
 //! Waft's and WaOS's own, as on every desktop. What the user opens through macOS, an app's bundle
 //! from the Dock or the Finder, or a click on one of its notifications, its window process asks
-//! app management to open.
+//! WaOS to open.
 //!
 //! The canvas of each view shown in a window process is WaOS's, made on Waft's compositor, placed
 //! in the root of a layer context of its own, which the window shows, with Waft's
@@ -57,7 +57,7 @@ pub(crate) const SIMULATED_CAMERA: bool = true;
 pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 
 /// WaOS's shell on macOS: the window processes of the apps `shared`'s package manager installs,
-/// each lasting while its app's instance runs, as app management tells, their bundles among
+/// each lasting while its app's instance runs, as WaOS tells, their bundles among
 /// `shared`'s folders, their views placed as `shared`'s places say, in `shared`'s tabs or in their
 /// window processes, their file dialogs noted in `shared`'s asking, their canvases kept on `app`'s
 /// main thread, what macOS says of their notifications told to `shared`'s record of it, and the
@@ -72,13 +72,12 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     let (window_presences, presences) = mpsc::unbounded();
     let app_nap_exemption = app_nap_exemption::start(app);
     app_nap_exemption::follow_windows(app, app_nap_exemption.clone(), presences);
-    app_nap_exemption::follow_sessions(
-        app,
-        app_nap_exemption.clone(),
-        shared.app_management.sessions(),
-    );
-    let opening = shared.app_management.opening();
-    app_nap_exemption::follow_starts(app, app_nap_exemption, opening);
+    // WaOS runs while its shell is made: its host starts it first, and shuts it down last.
+    if let (Ok(packages), Ok(apps)) = (shared.waos.packages(), shared.waos.apps()) {
+        let exemption = app_nap_exemption.clone();
+        app_nap_exemption::follow_sessions(app, exemption, packages.installing());
+        app_nap_exemption::follow_starts(app, app_nap_exemption, apps.opening());
+    }
     let (dialogs, dialog_reports) = mpsc::unbounded();
     let routes = Routes {
         canvases: Arc::new(canvases),
@@ -90,8 +89,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         data: shared.folders.data.clone(),
         installed: shared.folders.installed_apps.clone(),
     };
-    let app_management = Arc::clone(&shared.app_management);
-    let started = macos_shell::start(apps_folders, app_management, routes);
+    let started = macos_shell::start(apps_folders, shared.waos.clone(), routes);
     let window_processes = match started {
         Ok(window_processes) => window_processes,
         Err(error) => {

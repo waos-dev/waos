@@ -4,7 +4,7 @@
 //! WaOS's prompts for it; its notifications are posted under WaOS's name, and it has no menu bar,
 //! Windows having none. Each installed app, not a tool, has its shortcut in the Start menu, which
 //! starts `waos open --program <id>` (`logic::program_entries`), a later launch of WaOS that the
-//! library opens through app management, for as long as WaOS runs.
+//! library opens through WaOS, for as long as WaOS runs.
 //!
 //! The invariant an editor could break: the engine's shell here is the parts every system takes
 //! from Waft, unchanged; what Windows does differently is said here, and nowhere else.
@@ -34,7 +34,7 @@ pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     let start_menu = StartMenu {
         folder: shared.folders.start_menu.clone(),
     };
-    ProgramEntries::follow_installed(Box::new(start_menu), shared.folders, &shared.app_management);
+    ProgramEntries::follow_installed(Box::new(start_menu), shared.folders, &shared.waos);
     BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
 }
 

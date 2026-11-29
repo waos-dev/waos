@@ -85,14 +85,12 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
-#[cfg(desktop)]
-use waft::Handle;
 use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
 use waos::sources::SourceProxy;
-use waos::{AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
+use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
@@ -244,25 +242,19 @@ pub(crate) fn start(
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
     let device = device::device(app, &waft, &facts, &capabilities);
-    let (waos, made) = WaOS::start(
-        config,
-        stores,
-        |app_management| {
-            let parts = ShellParts {
-                folders: &folders,
-                waft: &waft,
-                indicator: recording_indicator,
-                places: &places,
-                prompts: &prompts,
-                phone_files: phone_files.on_request.clone(),
-                screens: facts.screens.clone(),
-            };
-            shell(app, parts, app_management)
-        },
-        device,
-    )?;
-    let waos = app.set_singleton(Arc::new(waos));
-    let running = Arc::clone(app.get(waos));
+    let waos = WaOS::start(config, stores, device)?;
+    let running = waos.handle();
+    let parts = ShellParts {
+        folders: &folders,
+        waft: &waft,
+        indicator: recording_indicator,
+        places: &places,
+        prompts: &prompts,
+        phone_files: phone_files.on_request.clone(),
+        screens: facts.screens.clone(),
+    };
+    let (shell, made) = shell(app, parts, &running)?;
+    waos.set_shell(shell)?;
     let MadeWithTheShell {
         view_windows,
         prompt_windows,
@@ -291,25 +283,28 @@ pub(crate) fn start(
         video_decoders,
         cameras,
     } = waft;
-    app_suspension::follow_app_suspension(app, Arc::clone(&running));
+    app_suspension::follow_app_suspension(app, running.clone());
     if let Some(clipboard) = clipboard {
         clipboard.serve(app);
     }
     let posted_as_programs =
-        notifications.map(|notifications| notifications.serve(app, Arc::clone(&running)));
+        notifications.map(|notifications| notifications.serve(app, running.clone()));
     #[cfg(desktop)]
     let developer_access = DeveloperAccess::at(folders.developer_access.clone());
     #[cfg(desktop)]
-    listen_for_the_command(app, waos, asking, developer_access.clone())?;
-    let recordings = Recordings::listen(app, recording_changes, Arc::clone(&running));
+    listen_for_the_command(app, waos, running.clone(), asking, developer_access.clone())?;
+    // A phone ends WaOS with its process, without asking: the app keeps it for its whole life.
+    #[cfg(mobile)]
+    app.set_singleton(waos);
+    let recordings = Recordings::listen(app, recording_changes, running.clone());
     let library = open_library(
         app,
-        Arc::clone(&running),
+        running.clone(),
         package_copies,
         programs_open,
         preferences,
         work,
-    );
+    )?;
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);
     bring_opened_programs_forward(app, &library, &view_windows);
@@ -342,7 +337,7 @@ pub(crate) fn start(
         place,
         library.clone(),
         recordings,
-        Arc::clone(&running),
+        running.clone(),
         tab_requests,
         &view_windows,
     );
@@ -522,7 +517,7 @@ struct MadeWithTheShell {
     asking: Arc<AskingNow>,
 }
 
-/// What the WaOS app builds the engine's shell with besides app management: where WaOS keeps its
+/// What the WaOS app builds the engine's shell with besides WaOS: where WaOS keeps its
 /// files, Waft's parts, the indicator of who records, where each app's views go, what asks the
 /// apps' users, and the phone's files, where a pick of This computer asks for them.
 struct ShellParts<'a> {
@@ -536,13 +531,13 @@ struct ShellParts<'a> {
     screens: watch::Receiver<Vec<Screen>>,
 }
 
-/// The engine's shell in the WaOS app, made from `parts` and `app_management`: the parts every
+/// The engine's shell in the WaOS app, made from `parts` with `waos` in hand: the parts every
 /// system takes from Waft (`shared_shell`), which this system's shell fills in where it differs,
 /// with the apps' windows in WaOS's own process and their prompts there.
 fn shell(
     app: &mut App,
     parts: ShellParts<'_>,
-    app_management: &Arc<dyn AppManagement>,
+    waos: &WaOSHandle,
 ) -> Result<(Shell, MadeWithTheShell)> {
     let ShellParts {
         folders,
@@ -553,7 +548,7 @@ fn shell(
         phone_files,
         screens,
     } = parts;
-    let faces = program_faces(app_management, folders);
+    let faces = program_faces(waos, folders);
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
@@ -579,7 +574,7 @@ fn shell(
         tabs,
         asking: Arc::clone(&asking),
         folders,
-        app_management: Arc::clone(app_management),
+        waos: waos.clone(),
         prompt_windows: Rc::clone(&prompt_windows),
         notification_permissions: notification_permissions.clone(),
     };
@@ -649,21 +644,21 @@ fn shared_shell(
     })
 }
 
-/// Listens for `waos` on the socket `waos-dev-protocol` names, serving it with `waos`' parts:
+/// Listens for `waos` on the socket `waos-dev-protocol` names, serving it through `served`:
 /// installing what it sends, launching an installed app and opening files with one, telling each
 /// attach what `asking` says its app's user is asked, and taking computers on the network too
-/// while `access` is on; and makes a quit ask every app running first, shutting WaOS down and
-/// stopping the server once they agree. Not on a phone: `waos` reaches none yet, and the system
-/// ends an app there without asking it.
+/// while `access` is on; and makes a quit ask every app running first, stopping the server and
+/// shutting `waos` down once they agree, which the quit keeps until then. Not on a phone: `waos`
+/// reaches none yet, and the system ends an app there without asking it.
 #[cfg(desktop)]
 fn listen_for_the_command(
     app: &mut App,
-    waos: Handle<Arc<WaOS>>,
+    waos: WaOS,
+    served: WaOSHandle,
     asking: Arc<AskingNow>,
     access: DeveloperAccess,
 ) -> Result<()> {
     let socket = waos_dev_protocol::listener_path();
-    let served = Arc::clone(app.get(waos));
     let server = DevServer::start(served, asking, &socket, access)
         .with_context(|| format!("listening for waos at {}", socket.display()))?;
     tracing::info!(socket = %socket.display(), "WaOS listens for waos");
@@ -764,7 +759,7 @@ fn library_window(
     place: LibraryPlace,
     library: Entity<Library>,
     recordings: Entity<Recordings>,
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
     tab_requests: UnboundedReceiver<TabRequest>,
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
@@ -820,10 +815,10 @@ fn phone_deck(
     window
 }
 
-/// The faces of the programs `apps` has installed, with the identities of the installed ones where
+/// The faces of the programs `waos` has installed, with the identities of the installed ones where
 /// a window is an app of its own, their icons for the system among `folders`.
-fn program_faces(apps: &Arc<dyn AppManagement>, folders: &AppFolders) -> ProgramFaces {
-    ProgramFaces::new(Arc::clone(apps), this_system::app_identities(folders))
+fn program_faces(waos: &WaOSHandle, folders: &AppFolders) -> ProgramFaces {
+    ProgramFaces::new(waos.clone(), this_system::app_identities(folders))
 }
 
 /// Whether WaOS was started with `WAOS_NATIVE_UNWIND_INFO=1` in its environment, asking for

@@ -1,19 +1,19 @@
-//! WaOS shut down in a test's WaOS kept in memory: every app is stopped and waited for, app
-//! management refuses an open from then on, and nothing keeps the engine once WaOS is let go of,
-//! though its shell holds app management.
+//! WaOS shut down in a test's WaOS kept in memory: every app is stopped and waited for; a call
+//! through a handle from then on answers that WaOS has shut down; and WaOS, shut down or dropped,
+//! lets go of its engine and its shell, though the shell holds a handle of it.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::services::packages::AppInMemory;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, Device, ProgramEnd, ViewPlacement, ViewRequest};
+use waos_engine::{AppInstance, Device, Engine, ProgramEnd, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
 
-use crate::testing::engine::{self, NoWindows, REFUSAL};
+use crate::testing::engine::{self, REFUSAL};
 use crate::testing::installs;
-use crate::testing::{Setup, start_asking_nobody, start_with_no_windows};
-use crate::{AppManagement, OpenConfiguration, OpenedFor, WaOS};
+use crate::testing::{Setup, start, start_with_no_windows};
+use crate::{OpenConfiguration, OpenedFor, ShutDown, WaOS, WaOSHandle};
 
 const FOREVER: &str = "dev.example.forever";
 
@@ -33,62 +33,90 @@ async fn a_shut_down_stops_every_app_and_waits_for_it() {
     let folder = tempfile::tempdir().unwrap();
     let waos = with_forever(folder.path());
     let configuration = OpenConfiguration::new(OpenedFor::User);
-    let opened = waos.app_instances.open(&forever_id(), configuration).await;
+    let opened = waos
+        .handle()
+        .apps()
+        .unwrap()
+        .open(&forever_id(), configuration)
+        .await;
     let instance = opened.expect("it opens").instance().clone();
 
     waos.shut_down().await;
 
     assert!(matches!(instance.ended().await, ProgramEnd::Stopped));
-    assert!(waos.app_instances.instance(&forever_id()).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn app_management_refuses_an_open_once_waos_is_shut_down() {
+async fn a_handle_used_once_waos_is_shut_down_is_told_so() {
     let folder = tempfile::tempdir().unwrap();
-    let forever: AppInMemory = installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever");
-    let runtime = tokio::runtime::Handle::current();
-    let setup = Setup::in_memory(folder.path(), vec![forever], runtime);
-    let mut handed = None;
-    let waos = start_asking_nobody(setup, Device::default(), |app_management| {
-        handed = Some(Arc::clone(app_management));
-        engine::shell(Arc::new(NoWindows))
-    });
-    let app_management = handed.expect("the shell is handed app management");
+    let waos = with_forever(folder.path());
+    let handle = waos.handle();
 
     waos.shut_down().await;
-    let configuration = OpenConfiguration::new(OpenedFor::User);
-    let opened = app_management.open(forever_id(), configuration).await;
 
-    assert!(opened.is_err(), "nothing opens");
-    assert!(waos.app_instances.instance(&forever_id()).is_none());
+    assert_eq!(handle.apps().err(), Some(ShutDown));
+    assert_eq!(handle.packages().err(), Some(ShutDown));
 }
 
-/// A placement that keeps app management, as every system's shell does, and makes no windows.
-struct KeepsAppManagement {
-    _app_management: Arc<dyn AppManagement>,
+/// A placement that keeps a handle of its WaOS, as every system's shell does, and makes no
+/// windows; and what tells whether the shell is gone.
+struct KeepsAHandle {
+    _waos: WaOSHandle,
+    _alive: Arc<()>,
 }
 
-impl ViewPlacement for KeepsAppManagement {
+impl ViewPlacement for KeepsAHandle {
     fn view_requested(&self, _app: &AppInstance, _request: ViewRequest) -> Result<(), ViewError> {
         Err(ViewError::Failed(REFUSAL.to_owned()))
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_waos_shut_down_keeps_no_engine_though_its_shell_holds_app_management() {
-    let folder = tempfile::tempdir().unwrap();
+/// A test's WaOS with nothing installed, its shell keeping a handle of it; with what tells whether
+/// its engine and its shell are gone.
+fn with_a_shell_keeping_a_handle(folder: &Path) -> (WaOS, Weak<Engine>, Weak<()>) {
     let runtime = tokio::runtime::Handle::current();
-    let setup = Setup::in_memory(folder.path(), Vec::new(), runtime);
-    let waos = start_asking_nobody(setup, Device::default(), |app_management| {
-        let placement = KeepsAppManagement {
-            _app_management: Arc::clone(app_management),
-        };
-        engine::shell(Arc::new(placement))
-    });
-    let engine = Arc::downgrade(&waos.engine);
+    let waos = start(
+        Setup::in_memory(folder, Vec::new(), runtime),
+        Device::default(),
+    );
+    let alive = Arc::new(());
+    let placement = KeepsAHandle {
+        _waos: waos.handle(),
+        _alive: Arc::clone(&alive),
+    };
+    waos.set_shell(engine::shell(Arc::new(placement))).unwrap();
+    let engine = Arc::downgrade(&waos.handle().services().unwrap().engine);
+    (waos, engine, Arc::downgrade(&alive))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waos_shut_down_lets_go_of_its_engine_and_its_shell() {
+    let folder = tempfile::tempdir().unwrap();
+    let (waos, engine, shell) = with_a_shell_keeping_a_handle(folder.path());
 
     waos.shut_down().await;
+
+    assert!(engine.upgrade().is_none(), "the engine is gone");
+    assert!(shell.upgrade().is_none(), "the shell is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handle_its_shell_holds_keeps_no_waos_once_its_owner_is_dropped() {
+    let folder = tempfile::tempdir().unwrap();
+    let (waos, engine, shell) = with_a_shell_keeping_a_handle(folder.path());
+
     drop(waos);
 
     assert!(engine.upgrade().is_none(), "the engine is gone");
+    assert!(shell.upgrade().is_none(), "the shell is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_shell_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let waos = with_forever(folder.path());
+
+    let second = waos.set_shell(engine::shell(Arc::new(engine::NoWindows)));
+
+    assert!(second.is_err(), "WaOS keeps the shell it has");
 }

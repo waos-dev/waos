@@ -10,7 +10,7 @@
 //! started for an id that names no installed program.
 
 use anyhow::Result;
-use waos::{OpenConfiguration, OpenError, OpenedFor, WaOS};
+use waos::{OpenConfiguration, OpenError, OpenedFor, WaOSHandle};
 #[cfg(desktop)]
 use waos_dev_protocol::{OpenAnswer, Refusal, RefusalKind, ServerConnection};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
@@ -19,7 +19,11 @@ use waos_package::ProgramId;
 
 /// Hands `request` to the installed app `id` in `waos`, opened first where it does not run; fails
 /// for an id not installed.
-pub(crate) async fn open_with(waos: &WaOS, id: &ProgramId, request: OpenRequest) -> Result<()> {
+pub(crate) async fn open_with(
+    waos: &WaOSHandle,
+    id: &ProgramId,
+    request: OpenRequest,
+) -> Result<()> {
     let program = opened(waos, id).await?;
     tracing::info!(%id, ?request, "files opened with the program");
     program.open_requested(request);
@@ -30,7 +34,7 @@ pub(crate) async fn open_with(waos: &WaOS, id: &ProgramId, request: OpenRequest)
 /// handed: the one running, or else the installed one, opened first; fails, saying so, for an id
 /// not installed, as a removed program leaves its notifications as they are.
 pub(crate) async fn notification_activated(
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     activation: Activation,
 ) -> Result<()> {
@@ -47,9 +51,9 @@ pub(crate) async fn notification_activated(
 
 /// The instance of the installed app `id` in `waos`, opened to be handed what the user did unless
 /// it runs already.
-async fn opened(waos: &WaOS, id: &ProgramId) -> Result<AppInstance, OpenError> {
+async fn opened(waos: &WaOSHandle, id: &ProgramId) -> Result<AppInstance, OpenError> {
     let configuration = OpenConfiguration::new(OpenedFor::HandOver);
-    let opened = waos.apps().open(id, configuration).await?;
+    let opened = waos.apps()?.open(id, configuration).await?;
     Ok(opened.instance().clone())
 }
 
@@ -80,7 +84,7 @@ pub(crate) fn hand_over(
 #[cfg(desktop)]
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     request: OpenRequest,
 ) {

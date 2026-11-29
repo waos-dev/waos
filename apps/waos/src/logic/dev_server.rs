@@ -40,7 +40,7 @@ use super::opening;
 use super::{dev_input, dev_resize, dev_screenshot};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{
     Hello, Incoming, Listener, Locality, MAJOR, RefusedAnswer, Request, ServerConnection,
 };
@@ -75,7 +75,7 @@ impl DevServer {
     /// while `access` is on. Refused, as `Listener::bind` refuses, while another WaOS answers
     /// there.
     pub(crate) fn start(
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
         asking: Arc<AskingNow>,
         socket: &Path,
         access: DeveloperAccess,
@@ -83,7 +83,8 @@ impl DevServer {
         let (stop, stopped) = oneshot::channel();
         let (bound, binding) = mpsc::channel();
         let (connections_tx, active_connections) = watch::channel(0usize);
-        let asking = Arc::new(WhatIsAsked::new(waos.settings().asking(), asking));
+        let settings = waos.settings().map_err(io::Error::other)?;
+        let asking = Arc::new(WhatIsAsked::new(settings.asking(), asking));
         let context = ServerContext {
             waos,
             asking,
@@ -134,7 +135,7 @@ impl Drop for DevServer {
 /// What the server's thread serves with.
 struct ServerContext {
     /// The WaOS served.
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
     /// What each program's user is asked now.
     asking: Arc<WhatIsAsked>,
     socket: PathBuf,
@@ -236,14 +237,14 @@ impl Drop for ActiveConnection {
 
 /// What one connection is served with.
 struct ConnectionContext {
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
     asking: Arc<WhatIsAsked>,
     access: DeveloperAccess,
 }
 
 fn connection_context(context: &ServerContext) -> ConnectionContext {
     ConnectionContext {
-        waos: Arc::clone(&context.waos),
+        waos: context.waos.clone(),
         asking: Arc::clone(&context.asking),
         access: context.access.clone(),
     }
@@ -421,7 +422,7 @@ pub(crate) mod tests {
 
     use serde::de::DeserializeOwned;
     use waos::{
-        RunningInstances, Stores,
+        RunningInstances, Stores, WaOS,
         testing::InstalledInMemory,
         testing::Setup,
         testing::engine::{self, NoWindows, REFUSAL, WITHIN},
@@ -498,8 +499,10 @@ pub(crate) mod tests {
     pub(crate) struct TestServer {
         pub(crate) folder: PathBuf,
         pub(crate) socket: PathBuf,
-        /// The WaOS it serves, which the test keeps.
-        pub(crate) waos: Arc<WaOS>,
+        /// The WaOS it serves, which the fixture keeps and shuts down as it ends.
+        owner: Option<WaOS>,
+        /// A handle of it, as the server and the test reach it.
+        pub(crate) waos: WaOSHandle,
         /// What the server's programs' users are asked, which a test notes as the prompts do.
         pub(crate) asking: Arc<AskingNow>,
         /// The installed apps, kept in memory, which the test fills with the apps its build made;
@@ -606,31 +609,23 @@ pub(crate) mod tests {
                 Store::Files => (Stores::files(&folder.join("store")).unwrap(), None),
             };
             let setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
-            let shell = outside();
             let local = waos_local::LocalCapabilities::new();
-            let (waos, asking) = WaOS::start(
-                setup.config,
-                setup.stores,
-                |_app_management| Ok((shell, AskingNow::new())),
-                Device {
-                    audio: Some(local.audio()),
-                    fonts: Some(local.fonts()),
-                    ..Device::default()
-                },
-            )
-            .expect("WaOS starts");
-            let waos = Arc::new(waos);
+            let device = Device {
+                audio: Some(local.audio()),
+                fonts: Some(local.fonts()),
+                ..Device::default()
+            };
+            let owner = waos::testing::start(setup, device);
+            owner.set_shell(outside()).expect("WaOS's one shell");
+            let (waos, asking) = (owner.handle(), AskingNow::new());
             let access = DeveloperAccess::on_loopback(folder.join("developer"));
-            let server = DevServer::start(
-                Arc::clone(&waos),
-                Arc::clone(&asking),
-                &socket,
-                access.clone(),
-            )
-            .expect("the server binds");
+            let server =
+                DevServer::start(waos.clone(), Arc::clone(&asking), &socket, access.clone())
+                    .expect("the server binds");
             TestServer {
                 folder,
                 socket,
+                owner: Some(owner),
                 waos,
                 asking,
                 installed,
@@ -927,13 +922,13 @@ pub(crate) mod tests {
 
         /// The programs running now, in no order.
         pub(crate) async fn programs(&self) -> Vec<AppInstance> {
-            let running = self.waos.apps().running().borrow().clone();
+            let running = self.waos.apps().unwrap().running().borrow().clone();
             running.into_values().collect()
         }
 
         /// Waits until the runs are exactly `names`.
         pub(crate) async fn wait_for_runs(&self, names: &[&str]) {
-            let mut running = self.waos.apps().running();
+            let mut running = self.waos.apps().unwrap().running();
             let named = |running: &RunningInstances| {
                 running
                     .keys()
@@ -947,11 +942,28 @@ pub(crate) mod tests {
         }
     }
 
+    impl TestServer {
+        /// Shuts the WaOS it serves down, unless it is already; resolves once it is done.
+        pub(crate) async fn shut_down(&mut self) {
+            if let Some(owner) = self.owner.take() {
+                owner.shut_down().await;
+            }
+        }
+
+        /// [`shut_down`](Self::shut_down), blocking the caller.
+        fn shut_down_now(&mut self) {
+            if let Some(owner) = self.owner.take() {
+                futures::executor::block_on(owner.shut_down());
+            }
+        }
+    }
+
     impl Drop for TestServer {
         fn drop(&mut self) {
-            // As a quit does: WaOS's shut-down runs on the server's runtime, not the test's.
-            futures::executor::block_on(self.waos.shut_down());
+            // As a quit does: the server stops, then WaOS's shut-down runs on the server's
+            // runtime, not the test's.
             drop(self.server.take());
+            self.shut_down_now();
             if let Some(runtime) = self.runtime.take() {
                 // A test drops its server inside its own runtime, which may not wait for another.
                 runtime.shutdown_background();
@@ -1186,7 +1198,13 @@ pub(crate) mod tests {
         server.install_built(waos_test_programs::FOREVER, FOREVER, "Forever");
         let id: ProgramId = FOREVER.parse().unwrap();
         let configuration = waos::OpenConfiguration::new(waos::OpenedFor::User);
-        server.waos.apps().open(&id, configuration).await.unwrap();
+        server
+            .waos
+            .apps()
+            .unwrap()
+            .open(&id, configuration)
+            .await
+            .unwrap();
         let mut client = server.attach(&id).await;
         started(&mut client).await;
         let mut frames = Vec::new();
@@ -1247,7 +1265,7 @@ pub(crate) mod tests {
             (camera.values.as_slice(), camera.follows_global),
             (&["allow".to_owned()][..], false)
         );
-        let own = server.waos.settings().of(&id).unwrap();
+        let own = server.waos.settings().unwrap().of(&id).unwrap();
         assert_eq!(
             own.answers.get(waos::permissions::Question::Camera),
             &waos::permissions::Setting::Own(waos::permissions::Answer::Granted),
@@ -1279,7 +1297,7 @@ pub(crate) mod tests {
         };
         let camera = rows.iter().find(|row| row.key == "camera").unwrap();
         assert_eq!(camera.values, ["deny"]);
-        let own = server.waos.settings().of(&id).unwrap();
+        let own = server.waos.settings().unwrap().of(&id).unwrap();
         assert_eq!(
             own.answers.get(waos::permissions::Question::Camera),
             &waos::permissions::Setting::Own(waos::permissions::Answer::Denied),
@@ -1334,7 +1352,7 @@ pub(crate) mod tests {
         };
         assert_eq!(value("camera"), ["simulated"]);
         assert_eq!(value("simulated-microphone"), ["silence"]);
-        let own = server.waos.settings().of(&id).unwrap();
+        let own = server.waos.settings().unwrap().of(&id).unwrap();
         assert_eq!(
             own.answers.get(waos::permissions::Question::Camera),
             &waos::permissions::Setting::Own(waos::permissions::Answer::Simulated)
@@ -1368,7 +1386,7 @@ pub(crate) mod tests {
                 "{answer:?}"
             );
         }
-        let own = server.waos.settings().of(&id).unwrap();
+        let own = server.waos.settings().unwrap().of(&id).unwrap();
         assert_eq!(own.answer_with, waos::permissions::AnswerWith::default());
     }
 
@@ -1476,7 +1494,7 @@ pub(crate) mod tests {
             panic!("refused");
         };
         assert!(refusal.message.contains("digest"), "{refusal:?}");
-        assert!(server.waos.packages().installed().is_empty());
+        assert!(server.waos.packages().unwrap().installed().is_empty());
     }
 
     #[tokio::test]
@@ -1731,12 +1749,12 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_shut_down_ends_each_run_as_its_attach_hears() {
-        let server = TestServer::start("shut-down");
+        let mut server = TestServer::start("shut-down");
         let mut client = server
             .run(FOREVER, Path::new(waos_test_programs::FOREVER))
             .await;
         started(&mut client).await;
-        server.waos.shut_down().await;
+        server.shut_down().await;
         let frames = frames_until(&mut client, |frame| matches!(frame, RunEvent::Ended(_))).await;
         assert_eq!(frames.last(), Some(&RunEvent::Ended(RunEnd::Stopped)));
     }

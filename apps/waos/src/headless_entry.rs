@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
 use waos::sources::SourceProxy;
-use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
+use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::{Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
 use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
@@ -77,7 +77,7 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
     let idle_timeout = config.idle_timeout;
     let daemon = HeadlessDaemon::start(config, tokio::runtime::Handle::current())?;
     let active_connections = daemon.server.active_connections();
-    let waos = Arc::clone(&daemon.waos);
+    let waos = daemon.waos.handle();
 
     tokio::select! {
         _ = shutdown_signal() => {
@@ -97,7 +97,7 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
 
 /// A running headless WaOS daemon: WaOS, its prompt waiter, and the dev server.
 struct HeadlessDaemon {
-    waos: Arc<WaOS>,
+    waos: WaOS,
     server: DevServer,
     stop_prompts: Option<oneshot::Sender<()>>,
 }
@@ -124,21 +124,21 @@ impl HeadlessDaemon {
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let headless = HeadlessShell::new(config.display, Refreshes::Every(REFRESH_INTERVAL));
-        let (waos, asking) = WaOS::start(
+        let waos = WaOS::start(
             waos_config,
             Stores::files(&config.folders.store)?,
-            |_app_management| Ok(headless_shell(&headless, &prompts)),
             headless_device(&capabilities),
         )?;
-        let waos = Arc::new(waos);
+        let (shell, asking) = headless_shell(&headless, &prompts);
+        waos.set_shell(shell)?;
 
         let (stop_prompts, stop_prompts_rx) = oneshot::channel();
         runtime.spawn(hold_prompts(prompted, stop_prompts_rx));
 
         // Developer access stays off: a headless WaOS is reached from this machine alone.
         let access = DeveloperAccess::at(config.folders.developer_access.clone());
-        let server = DevServer::start(Arc::clone(&waos), asking, &config.socket, access)
-            .with_context(|| {
+        let server =
+            DevServer::start(waos.handle(), asking, &config.socket, access).with_context(|| {
                 format!("listening for dev commands at {}", config.socket.display())
             })?;
         tracing::info!(socket = %config.socket.display(), "headless WaOS listening");
@@ -150,14 +150,20 @@ impl HeadlessDaemon {
         })
     }
 
-    /// Shuts WaOS down, which stops every run, each attach hearing its end, and keeps every app's
-    /// day; then stops the server, which removes the socket file, and the prompts' task.
-    async fn stop(mut self) {
-        self.waos.shut_down().await;
-        if let Some(stop) = self.stop_prompts.take() {
+    /// Stops the server, which removes the socket file and lets go of its handle of WaOS; then
+    /// shuts WaOS down, which stops every run, each attach hearing its end, and keeps every app's
+    /// day; then stops the prompts' task.
+    async fn stop(self) {
+        let HeadlessDaemon {
+            waos,
+            server,
+            stop_prompts,
+        } = self;
+        drop(server);
+        waos.shut_down().await;
+        if let Some(stop) = stop_prompts {
             let _ = stop.send(());
         }
-        drop(self.server);
     }
 }
 
@@ -219,7 +225,7 @@ async fn hold_prompts(mut prompted: PromptRequests, mut stop: oneshot::Receiver<
 /// Resolves once `idle_timeout` elapses with no running programs and no active dev-server
 /// connections; pends forever when `idle_timeout` is `None`.
 async fn wait_until_idle(
-    waos: &WaOS,
+    waos: &WaOSHandle,
     mut connections: watch::Receiver<usize>,
     idle_timeout: Option<Duration>,
 ) {
@@ -227,7 +233,11 @@ async fn wait_until_idle(
         std::future::pending::<()>().await;
         return;
     };
-    let mut running_ids = waos.apps().running();
+    let Ok(apps) = waos.apps() else {
+        return;
+    };
+    let mut running_ids = apps.running();
+    drop(apps);
     loop {
         let busy =
             !running_ids.borrow_and_update().is_empty() || *connections.borrow_and_update() > 0;
@@ -589,7 +599,7 @@ mod tests {
         let idle = tokio::time::timeout(
             Duration::from_secs(5),
             wait_until_idle(
-                &daemon.waos,
+                &daemon.waos.handle(),
                 daemon.server.active_connections(),
                 Some(Duration::from_millis(150)),
             ),

@@ -3,7 +3,7 @@
 //! apps open is the user's choice; its file dialogs open over a screen, its notifications are
 //! posted under WaOS's name, and WaOS's simulated camera is there. Each installed app has its
 //! launcher shortcut, on the home screen and on WaOS's icon's menu (`logic::program_shortcuts`),
-//! which the library keeps matching what is installed and opens through app management when the
+//! which the library keeps matching what is installed and opens through WaOS when the
 //! user taps one, for as long as WaOS runs.
 //!
 //! The invariant an editor could break: the shell hands the shortcuts up as it is made, and

@@ -101,12 +101,16 @@ mod tests {
         let id = FOREVER.parse().unwrap();
         let configuration = OpenConfiguration::new(OpenedFor::User);
         started
+            .services()
             .app_instances
             .open(&id, configuration)
             .await
             .expect("it opens");
 
-        assert!(started.app_instances.instance(&id).is_some(), "it runs");
+        assert!(
+            started.services().app_instances.instance(&id).is_some(),
+            "it runs"
+        );
         assert_eq!(files_under(&app_folders), Vec::<PathBuf>::new());
     }
 }

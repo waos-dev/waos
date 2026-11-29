@@ -182,7 +182,9 @@ impl Library {
                     | SettingsPage::AppPermission(..)
                     | SettingsPage::AppDetail(..),
                 ) => {
-                    self.offered = Offered::of(&self.waos.settings());
+                    if let Ok(settings) = self.waos.settings() {
+                        self.offered = Offered::of(&settings);
+                    }
                 }
                 LibraryPage::App(id) => self.read_screenshots_of(&id.clone(), cx),
                 LibraryPage::Home | LibraryPage::AppStore | LibraryPage::Settings(_) => {}
@@ -202,7 +204,7 @@ impl Library {
 
     /// The settings `of` shows; why not, when they cannot be read.
     pub(crate) fn settings(&self, of: &SettingsOf) -> Result<ShownSettings, String> {
-        let settings = self.waos.settings();
+        let settings = self.waos.settings().map_err(|error| format!("{error}"))?;
         let global = settings.global().map_err(|error| format!("{error}"))?;
         match of {
             SettingsOf::Global => Ok(global_page(&global)),
@@ -218,7 +220,10 @@ impl Library {
     pub(crate) fn activity(&self, of: &SettingsOf) -> Option<waos_activity::Activity> {
         match of {
             SettingsOf::Global => None,
-            SettingsOf::Program(id) => Some(activity_of(&self.waos.activity(), id)),
+            SettingsOf::Program(id) => {
+                let activity = self.waos.activity().ok()?;
+                Some(activity_of(&activity, id))
+            }
         }
     }
 
@@ -231,7 +236,10 @@ impl Library {
         cx: &mut Context<Library>,
     ) {
         let mut refused = None;
-        let settings = self.waos.settings();
+        let settings = match self.waos.settings() {
+            Ok(settings) => settings,
+            Err(shut_down) => return self.failed(shut_down.to_string(), cx),
+        };
         let changed = match of {
             SettingsOf::Global => settings.change_global(|global| {
                 refused = change_global(global, change).err();
@@ -388,19 +396,28 @@ fn take_settings_requests(
 fn notify_settings_changes(app: &mut App, library: &Entity<Library>) {
     let watched = library.downgrade();
     // Each change is waited for on its own, so the task holds no WaOS while it waits.
-    let mut changed = library.read(app).waos.settings().changes();
+    let Ok(settings) = library.read(app).waos.settings() else {
+        return;
+    };
+    let mut changed = settings.changes();
+    drop(settings);
     app.spawn(async move |cx| {
         loop {
             changed.await;
             let Some(library) = watched.upgrade() else {
                 break;
             };
-            changed = cx.update(|app| {
+            let next = cx.update(|app| {
                 library.update(app, |library, cx| {
                     cx.notify();
-                    library.waos.settings().changes()
+                    Some(library.waos.settings().ok()?.changes())
                 })
             });
+            // WaOS has shut down: no change comes any more.
+            let Some(next) = next else {
+                break;
+            };
+            changed = next;
         }
     });
 }

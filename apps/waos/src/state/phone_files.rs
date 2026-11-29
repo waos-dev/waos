@@ -230,7 +230,9 @@ mod tests {
             let configuration = OpenConfiguration::new(OpenedFor::User);
             let opened = work.block_on(
                 started
+                    .handle()
                     .apps()
+                    .unwrap()
                     .open(&forever.parse().unwrap(), configuration),
             );
             let program = opened.expect("it opens").instance().clone();
@@ -283,7 +285,7 @@ mod tests {
     impl Drop for PhoneFilesTest {
         fn drop(&mut self) {
             self.work
-                .block_on(waos::testing::stop_every_app(&self.waos));
+                .block_on(waos::testing::stop_every_app(&self.waos.handle()));
         }
     }
 

@@ -5,7 +5,7 @@
 //! found to be its app's and, where it was opened by the user, the instance it serves is known, or
 //! `Refused` with why; and each connection's messages carried out on a thread of its own until the
 //! window process is gone. A hello the user's open sent, from the Dock or a notification's click,
-//! asks app management to open the app, and waits for the instance it answers, which is handed
+//! asks WaOS to open the app, and waits for the instance it answers, which is handed
 //! the files or the click the hello carried; the hellos after it wait behind it: one is taken at a
 //! time. The Dock or the click brought the window process forward already, as macOS does for an
 //! app the user opens.
@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use waos::{AppManagement, AppPlace, OpenConfiguration, OpenPlace, OpenedFor};
+use waos::{AppPlace, OpenConfiguration, OpenPlace, OpenedFor, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
@@ -45,12 +45,12 @@ pub(super) struct Listener {
 impl Listener {
     /// Checks `name` in, and takes every hello that arrives on it on a thread of its own, until
     /// stopped: each checked by `bundles`, the app a hello the user's open sent opened by
-    /// `app_management`, and each window process welcomed served into `table`.
+    /// `waos`, and each window process welcomed served into `table`.
     pub(super) fn listen(
         name: &str,
         table: Arc<ProcessTable>,
         bundles: Arc<dyn Bundles>,
-        app_management: Arc<dyn AppManagement>,
+        waos: WaOSHandle,
     ) -> io::Result<Listener> {
         let port = ReceiveRight::check_in(name)?;
         let wake = port.make_send()?;
@@ -58,7 +58,7 @@ impl Listener {
         let hellos = Hellos {
             table,
             bundles,
-            app_management,
+            waos,
         };
         let stopped = Arc::clone(&stopping);
         let thread = thread::Builder::new()
@@ -95,7 +95,7 @@ impl Listener {
 struct Hellos {
     table: Arc<ProcessTable>,
     bundles: Arc<dyn Bundles>,
-    app_management: Arc<dyn AppManagement>,
+    waos: WaOSHandle,
 }
 
 impl Hellos {
@@ -179,7 +179,7 @@ impl Hellos {
             .map(Some)
     }
 
-    /// The instance app management answers for the user's open of `app`, in a window, as the
+    /// The instance WaOS answers for the user's open of `app`, in a window, as the
     /// library opens one, the one running left as it is, once it does, handed `files` or
     /// `notification_click`; the hellos after this one wait. An open that hands something over
     /// runs a tool too, as files handed to it do.
@@ -200,8 +200,8 @@ impl Hellos {
             place: OpenPlace::Named(AppPlace::Windows),
             ..OpenConfiguration::new(opened_for)
         };
-        let opening = Arc::clone(&self.app_management).open(app.clone(), configuration);
-        let instance = futures::executor::block_on(opening)
+        let apps = self.waos.apps().map_err(|error| error.to_string())?;
+        let instance = futures::executor::block_on(apps.open(app, configuration))
             .map(|opened| opened.instance().clone())
             .map_err(|error| format!("{error:#}"))?;
         hand_over(&instance, files, notification_click);

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Notify, mpsc, watch};
 use waos_capabilities::{ChangedFuture, ProgramGrants};
@@ -35,8 +35,9 @@ pub struct Permissions {
 /// What a [`Permissions`] and its apps' grants share.
 pub(crate) struct Shared {
     store: Arc<dyn SettingsStore>,
-    /// What asks the user, once the shell is handed: until then nobody does.
-    pub(crate) prompts: OnceLock<Arc<dyn Prompts>>,
+    /// What asks the user, while there is a shell: before it is handed, and once WaOS lets go of
+    /// it, nobody does.
+    prompts: Mutex<Option<Arc<dyn Prompts>>>,
     /// What says the name of an app, and its removals.
     pub(crate) installed: Arc<dyn InstalledApps>,
     /// The questions being asked now, by what each asks.
@@ -69,7 +70,7 @@ impl Permissions {
         Permissions {
             shared: Arc::new(Shared {
                 store,
-                prompts: OnceLock::new(),
+                prompts: Mutex::default(),
                 removing: installed.removing(),
                 removals: Mutex::new(installed.removals()),
                 installed,
@@ -85,10 +86,19 @@ impl Permissions {
     /// Asks the user through `prompts` from now on: the shell's, handed once. An error where it
     /// was handed some already, which it keeps.
     pub fn ask_through(&self, prompts: Arc<dyn Prompts>) -> anyhow::Result<()> {
-        self.shared
-            .prompts
-            .set(prompts)
-            .map_err(|_| anyhow::anyhow!("the permissions ask through other prompts already"))
+        let mut asking = locked(&self.shared.prompts);
+        anyhow::ensure!(
+            asking.is_none(),
+            "the permissions ask through other prompts already"
+        );
+        *asking = Some(prompts);
+        Ok(())
+    }
+
+    /// Asks the user nothing from now on, letting go of the prompts, as WaOS lets go of its
+    /// shell: a question is then answered by nobody.
+    pub fn stop_asking(&self) {
+        locked(&self.shared.prompts).take();
     }
 
     /// One app's permissions, as its run is handed them: read live, so a change the user makes
@@ -142,6 +152,11 @@ impl Permissions {
 }
 
 impl Shared {
+    /// What asks the user now; none before there is a shell, or after.
+    pub(crate) fn prompts(&self) -> Option<Arc<dyn Prompts>> {
+        locked(&self.prompts).clone()
+    }
+
     pub(crate) fn global_settings(&self) -> Result<GlobalSettings, SettingsError> {
         let mut held = self.held();
         self.global_in(&mut held)

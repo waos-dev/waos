@@ -3,12 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use futures::{FutureExt, StreamExt};
-use tokio::sync::watch;
+use tempfile::TempDir;
 use waos::{
-    Opened,
-    testing::engine,
-    testing::engine::WITHIN,
-    testing::{AppManagementCall, app_management_mailbox},
+    OpenConfiguration, OpenedFor, WaOS, testing::Setup, testing::engine, testing::engine::WITHIN,
+    testing::installs,
 };
 use waos_engine::{OpenRequest, ProgramEnd, ProgramEnvironment};
 use waos_headless::testing::Changes;
@@ -45,17 +43,17 @@ struct AskedLaunch {
     answer: Option<oneshot::Sender<Result<LaunchedProcess, LaunchFailure>>>,
 }
 
-/// Window processes over stand-in bundles, listening under a name of the test's own, the
-/// instances running as a test tells them, what they ask of app management, which a test answers,
-/// and where what their prompts' dialogs report goes, as the main thread takes it and as a test
-/// reports it.
+/// Window processes over stand-in bundles, listening under a name of the test's own; the WaOS
+/// they ask, Forever installed in it, with no shell; and where what their prompts' dialogs report
+/// goes, as the main thread takes it and as a test reports it.
 pub(crate) struct Listening {
     pub(crate) window_processes: Arc<WindowProcesses>,
     pub(crate) name: String,
-    pub(crate) running: watch::Sender<RunningInstances>,
-    pub(crate) app_management_calls: UnboundedReceiver<AppManagementCall>,
+    pub(crate) waos: WaOS,
     pub(crate) dialog_reports: UnboundedReceiver<DialogReport>,
     pub(crate) report: DialogReports,
+    /// Where the WaOS keeps its apps' folders.
+    _folder: TempDir,
 }
 
 impl Launches {
@@ -88,17 +86,20 @@ impl Launches {
             window_presences,
         };
         let bundles = Arc::clone(&self.0) as Arc<dyn Bundles>;
-        let (app_management, calls) = app_management_mailbox(&std::env::temp_dir());
+        let folder = tempfile::tempdir().unwrap();
+        let forever = installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever");
+        let setup = Setup::in_memory(folder.path(), vec![forever], runtime.handle().clone());
+        let waos = waos::testing::start(setup, waos_engine::Device::default());
         let window_processes =
-            WindowProcesses::start(runtime, bundles, app_management, routes, &name)
+            WindowProcesses::start(runtime, bundles, waos.handle(), routes, &name)
                 .expect("the window processes listen");
         Listening {
             window_processes,
             name,
-            running: calls.running,
-            app_management_calls: calls.calls,
+            waos,
             dialog_reports,
             report,
+            _folder: folder,
         }
     }
 
@@ -198,24 +199,6 @@ fn survey_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
 
 fn survey_id() -> ProgramId {
     SURVEY.parse().unwrap()
-}
-
-/// Forever, under its id, which shows nothing until asked, its windows placed by
-/// `window_processes`.
-fn forever_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
-    let placement = Arc::clone(window_processes) as Arc<dyn ViewPlacement>;
-    let engine = engine::engine(placement);
-    let forever = engine
-        .load(
-            Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
-        )
-        .expect("forever loads")
-        .named(FOREVER);
-
-    engine
-        .run(&forever, ProgramEnvironment::default())
-        .expect("forever runs")
 }
 
 fn forever_id() -> ProgramId {
@@ -327,18 +310,16 @@ async fn the_window_processes_listen_as_long_as_the_shell_that_holds_them() {
 }
 
 #[tokio::test]
-async fn a_hello_the_user_opened_waits_until_app_management_opens_the_app_and_is_served_as_the_run_opened()
- {
+async fn a_hello_the_user_opened_waits_until_waos_opens_the_app_and_is_served_as_the_run_opened() {
     let launches = Launches::default();
     let Listening {
         window_processes,
         name,
-        mut app_management_calls,
+        waos,
         ..
     } = launches.listening();
     // An app that asks for no window: a window these window processes cannot make fails, and the
     // app ending on it would end the window process it is served by.
-    let program = forever_through(&window_processes);
     let window_process = ReceiveRight::new().unwrap();
     let hello = FromWindow::Hello(Hello {
         program: forever_id(),
@@ -354,15 +335,6 @@ async fn a_hello_the_user_opened_waits_until_app_management_opens_the_app_and_is
         )
         .unwrap();
 
-    let call = tokio::time::timeout(WITHIN, app_management_calls.next())
-        .await
-        .expect("app management is asked to open the app")
-        .expect("one call");
-    let AppManagementCall::Open { app, answer, .. } = call else {
-        panic!("an open");
-    };
-    assert_eq!(app, forever_id(), "the app the user opened");
-    let _ = answer.send(Ok(Opened::RunningAlready(program.clone())));
     let welcomed = tokio::task::spawn_blocking(move || window_process.receive(PROTOCOL));
     let welcomed = tokio::time::timeout(WITHIN, welcomed)
         .await
@@ -376,6 +348,10 @@ async fn a_hello_the_user_opened_waits_until_app_management_opens_the_app_and_is
         panic!("welcomed");
     };
     assert_eq!(welcome.name, FOREVER, "welcomed as the run opened");
+    let apps = waos.handle().apps().unwrap();
+    let program = apps
+        .instance(&forever_id())
+        .expect("WaOS opened the app the user opened");
     let served = tokio::time::timeout(WITHIN, asked(&window_processes, &program))
         .await
         .expect("the run's window process is there");
@@ -430,7 +406,7 @@ async fn a_question_asked_as_an_app_starts_launches_the_window_process_its_first
     let launches = Launches::default();
     let Listening {
         window_processes,
-        running,
+        waos,
         ..
     } = launches.listening();
     let layers = HostedLayers { context_id: 7 };
@@ -445,10 +421,11 @@ async fn a_question_asked_as_an_app_starts_launches_the_window_process_its_first
         ToWindow::ShowPrompt { prompt: 1, .. }
     ));
 
-    let program = forever_through(&window_processes);
-    running.send_modify(|running| {
-        running.insert(forever_id(), program.clone());
-    });
+    let configuration = OpenConfiguration::new(OpenedFor::User);
+    let opened = (waos.handle().apps().unwrap())
+        .open(&forever_id(), configuration)
+        .await;
+    let program = opened.expect("forever opens").instance().clone();
     window_processes.hide_prompt(&forever_id(), 1);
     assert!(matches!(
         next_sent(&mut sent).await,

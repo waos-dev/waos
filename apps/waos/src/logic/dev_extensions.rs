@@ -8,7 +8,7 @@
 //! The invariant: WaOS only carries the call; what an extension is and answers is the program's,
 //! so nothing here reads the JSON it carries.
 
-use waos::WaOS;
+use waos::WaOSHandle;
 use waos_dev_protocol::{
     ExtensionAnswer, Refusal, RefusalKind, ServerConnection, ServingProgram, ServingPrograms,
     ServingProgramsAnswer,
@@ -22,12 +22,12 @@ use super::dev_refusal;
 /// `params`, and its answer, or why there is none.
 pub(crate) async fn call(
     mut connection: ServerConnection,
-    waos: &WaOS,
+    waos: &WaOSHandle,
     id: &ProgramId,
     name: &str,
     params: Vec<(String, String)>,
 ) {
-    let answer = match waos.apps().instance(id) {
+    let answer = match waos.apps().ok().and_then(|apps| apps.instance(id)) {
         None => ExtensionAnswer::Refused(dev_refusal::not_running(id)),
         Some(program) if !program.service_extensions().serves() => {
             ExtensionAnswer::Refused(not_serving(id))
@@ -44,8 +44,10 @@ pub(crate) async fn call(
 
 /// Answers a connection's `ServingPrograms`: each program running in `waos` that serves
 /// extensions, by the name it is installed under, in this WaOS's process.
-pub(crate) async fn serving(mut connection: ServerConnection, waos: &WaOS) {
-    let running = waos.apps().running().borrow().clone();
+pub(crate) async fn serving(mut connection: ServerConnection, waos: &WaOSHandle) {
+    let running = (waos.apps().ok())
+        .map(|apps| apps.running().borrow().clone())
+        .unwrap_or_default();
     let programs = running
         .values()
         .filter(|program| program.service_extensions().serves())
@@ -61,11 +63,10 @@ pub(crate) async fn serving(mut connection: ServerConnection, waos: &WaOS) {
 
 /// `program` as a tool lists it: its id, the name its user sees in `waos`, its id's where it is
 /// installed no longer.
-fn serving_program(program: &AppInstance, waos: &WaOS) -> Option<ServingProgram> {
+fn serving_program(program: &AppInstance, waos: &WaOSHandle) -> Option<ServingProgram> {
     let id: ProgramId = program.name().parse().ok()?;
-    let name = waos
-        .packages()
-        .get(&id)
+    let name = (waos.packages().ok())
+        .and_then(|packages| packages.get(&id))
         .map_or_else(|| id.to_string(), |installed| installed.name());
     Some(ServingProgram {
         id,

@@ -27,7 +27,6 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -36,7 +35,7 @@ use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver,
 };
-use waos::{Opened, WaOS};
+use waos::{Opened, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
 use waos_package::ProgramId;
@@ -61,7 +60,7 @@ pub(crate) struct Tabs {
     /// request takes.
     screens: HashMap<TabId, (TabView, PlacedView)>,
     /// What runs, which a tab closed stops.
-    waos: Arc<WaOS>,
+    waos: WaOSHandle,
 }
 
 /// One tab, as the deck shows it.
@@ -102,7 +101,7 @@ impl Tabs {
     /// in the deck after its first.
     pub(crate) fn listen(
         app: &mut App,
-        waos: Arc<WaOS>,
+        waos: WaOSHandle,
         requests: UnboundedReceiver<TabRequest>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
@@ -390,9 +389,12 @@ impl Tabs {
         }
         if let Some(TabStage::Running(_) | TabStage::Waiting) = stage {
             let last = self.list.tab_of(&id).is_none();
-            let waos = Arc::clone(&self.waos);
+            let waos = self.waos.clone();
             cx.spawn(async move |_cx| {
-                let Some(program) = waos.apps().instance(&id) else {
+                let Ok(apps) = waos.apps() else {
+                    return;
+                };
+                let Some(program) = apps.instance(&id) else {
                     return;
                 };
                 match view {
@@ -402,7 +404,7 @@ impl Tabs {
                     }
                     _ => {
                         tracing::info!(%id, "its last tab was closed: stopped");
-                        waos.apps().stop(&id).await;
+                        apps.stop(&id).await;
                     }
                 }
             });
@@ -412,8 +414,12 @@ impl Tabs {
 
     /// Stops the program `id`, without waiting for it to end.
     fn stop(&self, id: &ProgramId, cx: &mut Context<Tabs>) {
-        let (waos, id) = (Arc::clone(&self.waos), id.clone());
-        cx.spawn(async move |_cx| waos.apps().stop(&id).await);
+        let (waos, id) = (self.waos.clone(), id.clone());
+        cx.spawn(async move |_cx| {
+            if let Ok(apps) = waos.apps() {
+                apps.stop(&id).await;
+            }
+        });
     }
 
     /// Stops `program`, the instance of the program it runs as, without waiting for it to end.

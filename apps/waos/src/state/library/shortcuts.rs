@@ -21,7 +21,7 @@ use crate::logic::program_shortcuts::{
 };
 
 /// The installed apps' shortcuts kept in `system` through `library`, and each tap on one opening
-/// its app as the library opens it, through app management, or bringing it forward where it runs.
+/// its app as the library opens it, through WaOS, or bringing it forward where it runs.
 pub(crate) fn keep_system_shortcuts(
     app: &mut App,
     library: &Entity<Library>,
@@ -49,7 +49,10 @@ impl Library {
     ) {
         self.shortcuts = Some(system);
         self.match_shortcuts(cx);
-        let changes = self.waos.packages().changes();
+        let Ok(packages) = self.waos.packages() else {
+            return;
+        };
+        let changes = packages.changes();
         follow(
             changes,
             |library, changes, cx| {

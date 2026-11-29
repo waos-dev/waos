@@ -102,8 +102,8 @@ impl Shared {
         };
         let serial = self.serials.fetch_add(1, Ordering::Relaxed);
         let listed = Listed::new(self, asked, serial);
-        let Some(prompts) = self.prompts.get() else {
-            // Nobody opens a page before there is a shell, which counts as left.
+        let Some(prompts) = self.prompts() else {
+            // Nobody opens a page where there is no shell, which counts as left.
             return Box::pin(ready(()));
         };
         let open = prompts.open_settings(&self.app(app), switch);
@@ -157,9 +157,9 @@ impl Shared {
         }
     }
 
-    /// The prompt that asks `asked` of the user; answered by nobody before there is a shell.
+    /// The prompt that asks `asked` of the user; answered by nobody where there is no shell.
     fn show(&self, asked: &AskedQuestion) -> AnswerFuture {
-        let Some(prompts) = self.prompts.get() else {
+        let Some(prompts) = self.prompts() else {
             return Box::pin(ready(None));
         };
         let app = self.app(&asked.app);
