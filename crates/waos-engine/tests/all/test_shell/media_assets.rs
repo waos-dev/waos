@@ -1,6 +1,6 @@
 //! The system's reading of media as the test shell keeps it: each asset opened recorded with the
-//! program that opened it and its URL, what was read of it and each picture asked of it, in order;
-//! every asset answers what the test set, a picture as a reader's frame of one colour.
+//! program that opened it and its URL, and each picture asked of it, in order; every asset answers
+//! what the test set, a picture as a reader's frame of one colour.
 
 use std::future::ready;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +57,6 @@ pub struct OpenedAsset {
     /// The name of the program that opened it.
     pub program: String,
     pub url: String,
-    reads: Arc<Mutex<Vec<&'static str>>>,
     frames_asked: Arc<Mutex<Vec<FrameAsked>>>,
     dropped: Arc<AtomicBool>,
 }
@@ -85,11 +84,6 @@ impl TestMediaAssets {
 }
 
 impl OpenedAsset {
-    /// What was read of it so far, in order: `duration`, `tracks`, `metadata` or `frame-at`.
-    pub fn reads(&self) -> Vec<&'static str> {
-        self.reads.lock().unwrap().clone()
-    }
-
     /// The pictures asked of it so far, in order.
     pub fn frames_asked(&self) -> Vec<FrameAsked> {
         self.frames_asked.lock().unwrap().clone()
@@ -102,7 +96,8 @@ impl OpenedAsset {
 }
 
 impl TestMediaAssets {
-    /// Assets of which none is opened, announcing each opening, read and drop to `changes`.
+    /// Assets of which none is opened, announcing each opening, picture asked and drop to
+    /// `changes`.
     pub fn announcing(changes: &Arc<Changes>) -> TestMediaAssets {
         TestMediaAssets {
             changes: Arc::clone(changes),
@@ -116,13 +111,11 @@ impl DeviceMediaAssets for TestMediaAssets {
         let opened = OpenedAsset {
             program: program.name().to_owned(),
             url: url.to_owned(),
-            reads: Arc::default(),
             frames_asked: Arc::default(),
             dropped: Arc::default(),
         };
         let asset = TestAsset {
             answers: Arc::clone(&self.answers),
-            reads: Arc::clone(&opened.reads),
             frames_asked: Arc::clone(&opened.frames_asked),
             dropped: Arc::clone(&opened.dropped),
             changes: Arc::clone(&self.changes),
@@ -136,32 +129,29 @@ impl DeviceMediaAssets for TestMediaAssets {
 /// The asset the engine holds.
 struct TestAsset {
     answers: Arc<Mutex<AssetAnswers>>,
-    reads: Arc<Mutex<Vec<&'static str>>>,
     frames_asked: Arc<Mutex<Vec<FrameAsked>>>,
     dropped: Arc<AtomicBool>,
     changes: Arc<Changes>,
 }
 
 impl TestAsset {
-    /// What the test set, as `read` asks it.
-    fn answers(&self, read: &'static str) -> AssetAnswers {
-        self.reads.lock().unwrap().push(read);
-        self.changes.announce();
+    /// What the test set.
+    fn answers(&self) -> AssetAnswers {
         self.answers.lock().unwrap().clone()
     }
 }
 
 impl DeviceMediaAsset for TestAsset {
     fn duration(&self) -> MediaAssetFuture<Option<Duration>> {
-        Box::pin(ready(self.answers("duration").duration))
+        Box::pin(ready(self.answers().duration))
     }
 
     fn tracks(&self) -> MediaAssetFuture<Vec<MediaTrack>> {
-        Box::pin(ready(self.answers("tracks").tracks))
+        Box::pin(ready(self.answers().tracks))
     }
 
     fn metadata(&self) -> MediaAssetFuture<MediaMetadata> {
-        Box::pin(ready(self.answers("metadata").metadata))
+        Box::pin(ready(self.answers().metadata))
     }
 
     fn frame_at(
@@ -177,7 +167,7 @@ impl DeviceMediaAsset for TestAsset {
             max_size: max_size.map(|size| (size.width, size.height)),
         });
         self.changes.announce();
-        picture(self.answers("frame-at").picture)
+        picture(self.answers().picture)
     }
 }
 
