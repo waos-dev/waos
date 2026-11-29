@@ -9,13 +9,13 @@ The whole: the services and the engine, started in order. As an operating system
 - **Everything outside asks `WaOS`, and nothing inside it:** the shell, the library, the dev server. Its calls are the things they do; a rule that spans services lives here.
 - **No service calls another:** each is made over its own store, and a call of `WaOS` asks them in order, handing each what is another's (the version to run, an app's name). *Why:* two services that call each other need a lock order nobody sees: an open came to start the old version during an install. ([lib.rs](/crates/waos/src/lib.rs))
 - **Called by** the shell and the dev server. **Calls** its services and the engine.
-- **Its host keeps `WaOS` and shuts it down; everyone else holds a `WaOSHandle`,** on any thread, which keeps no WaOS running: after the shut-down each call answers `ShutDown`. *Why:* a part that held WaOS itself kept a whole WaOS alive.
+- **One owner keeps `WaOS` and shuts it down: the app's singleton, on every system, for the life of the process,** whose quit shuts it down once every app agrees; a test's fixture keeps its own. Everyone else holds a `WaOSHandle`, on any thread, which keeps no WaOS running: after the shut-down each call answers `ShutDown`. *Why:* a part that held WaOS itself kept a whole WaOS alive. ([quitting.rs](/apps/waos/src/state/quitting.rs))
 
 ```rust
 WaOS::start(config, stores, device) -> Result<WaOS>
 WaOS::set_shell(&self, shell)                    // once
 WaOS::handle(&self) -> WaOSHandle
-WaOS::shut_down(self)
+WaOS::shut_down(&self)                           // once or more: each resolves once WaOS has ended
 
 WaOSHandle::suspend(&self)                       // the system suspends WaOS
 WaOSHandle::resume(&self)

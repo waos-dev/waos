@@ -500,7 +500,7 @@ pub(crate) mod tests {
         pub(crate) folder: PathBuf,
         pub(crate) socket: PathBuf,
         /// The WaOS it serves, which the fixture keeps and shuts down as it ends.
-        owner: Option<WaOS>,
+        owner: WaOS,
         /// A handle of it, as the server and the test reach it.
         pub(crate) waos: WaOSHandle,
         /// What the server's programs' users are asked, which a test notes as the prompts do.
@@ -625,7 +625,7 @@ pub(crate) mod tests {
             TestServer {
                 folder,
                 socket,
-                owner: Some(owner),
+                owner,
                 waos,
                 asking,
                 installed,
@@ -944,17 +944,13 @@ pub(crate) mod tests {
 
     impl TestServer {
         /// Shuts the WaOS it serves down, unless it is already; resolves once it is done.
-        pub(crate) async fn shut_down(&mut self) {
-            if let Some(owner) = self.owner.take() {
-                owner.shut_down().await;
-            }
+        pub(crate) async fn shut_down(&self) {
+            self.owner.shut_down().await;
         }
 
         /// [`shut_down`](Self::shut_down), blocking the caller.
-        fn shut_down_now(&mut self) {
-            if let Some(owner) = self.owner.take() {
-                futures::executor::block_on(owner.shut_down());
-            }
+        fn shut_down_now(&self) {
+            futures::executor::block_on(self.owner.shut_down());
         }
     }
 
@@ -1749,7 +1745,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_shut_down_ends_each_run_as_its_attach_hears() {
-        let mut server = TestServer::start("shut-down");
+        let server = TestServer::start("shut-down");
         let mut client = server
             .run(FOREVER, Path::new(waos_test_programs::FOREVER))
             .await;

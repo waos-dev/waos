@@ -59,6 +59,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
+use tokio::sync::watch;
+
 use crate::services::activity::ActivityRecord;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{CodeCompiler, PackageManager};
@@ -148,10 +150,10 @@ pub struct Config {
 }
 
 /// WaOS, started: the one owner of its services, its engine and what runs, which its host (the
-/// app's start, a test's fixture) keeps for as long as WaOS runs and shuts down at the end, as a
-/// tokio `Runtime` is kept by whoever made it. Everyone else holds a [`WaOSHandle`]. Not `Clone`,
-/// so only its host can shut it down; dropped, it lets go of everything as a shut-down does,
-/// without waiting for the apps.
+/// app's singleton, a test's fixture) keeps for as long as its process or the test runs, and shuts
+/// down at the end, as a tokio `Runtime` is kept by whoever made it. Everyone else holds a
+/// [`WaOSHandle`]. Not `Clone`, so only its host can shut it down; dropped, it lets go of
+/// everything as a shut-down does, without waiting for the apps.
 pub struct WaOS {
     inner: Arc<Inner>,
 }
@@ -165,9 +167,21 @@ pub struct WaOSHandle {
     inner: Arc<Inner>,
 }
 
-/// What a WaOS and its handles share: its services while it runs, none once it has shut down.
+/// What a WaOS and its handles share: its services while it runs, none once it has shut down; and
+/// whether it has ended, which every shut-down waits for.
 struct Inner {
     services: RwLock<Option<Arc<Services>>>,
+    ended: watch::Sender<bool>,
+}
+
+/// Tells every shut-down of a WaOS that it has ended, once dropped: as the shut-down's work ends,
+/// however it ends.
+struct EndNotice(Arc<Inner>);
+
+impl Drop for EndNotice {
+    fn drop(&mut self) {
+        self.0.ended.send_replace(true);
+    }
 }
 
 /// Why a call through a [`WaOSHandle`] did nothing: the WaOS it names has shut down.
@@ -253,7 +267,7 @@ impl WaOS {
         } = domains;
         let services = Services {
             app_instances,
-            opens: Arc::new(Opens::new(tokio::sync::watch::Sender::default())),
+            opens: Arc::new(Opens::new(watch::Sender::default())),
             packages,
             permissions,
             sources,
@@ -267,6 +281,7 @@ impl WaOS {
         };
         let inner = Inner {
             services: RwLock::new(Some(Arc::new(services))),
+            ended: watch::Sender::new(false),
         };
         Ok(WaOS {
             inner: Arc::new(inner),
@@ -292,20 +307,18 @@ impl WaOS {
         services.engine.set_shell(shell)
     }
 
-    /// Ends WaOS in order, once awaited: from then on every call through a handle answers
-    /// [`ShutDown`]; the app instances refuse every open and stop every app and wait for it; the
-    /// task answering the package manager's stops ends; every app's day is kept; and WaOS lets go
-    /// of its shell, its engine and its services, in the reverse of their start. Resolves once
-    /// all that is done, on WaOS's own runtime whoever awaits it. As a quit agreed to, or a daemon
-    /// ending, does before its process ends.
-    pub fn shut_down(self) -> impl Future<Output = ()> + Send + 'static {
-        let services = self.inner.take();
-        async move {
-            let Some(services) = services else {
-                return;
-            };
-            let runtime = services.runtime.clone();
-            let ending = runtime.spawn(async move {
+    /// Ends WaOS in order, from the call, on WaOS's own runtime: from then on every call through
+    /// a handle answers [`ShutDown`]; the app instances refuse every open and stop every app and
+    /// wait for it; every app's day is kept; and WaOS lets go of its shell, its engine and its
+    /// services, in the reverse of their start. Resolves once all that is done, whoever awaits it.
+    /// Called again, it finds nothing to end, and resolves once the first call's end is done, as
+    /// sqlx's `Pool::close` does. As a quit agreed to, or a daemon ending, does before its process
+    /// ends.
+    pub fn shut_down(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let mut ended = self.inner.ended.subscribe();
+        if let Some(services) = self.inner.take() {
+            let notice = EndNotice(Arc::clone(&self.inner));
+            services.runtime.clone().spawn(async move {
                 services.app_instances.shut_down().await;
                 services.permissions.stop_asking();
                 let engine = Arc::clone(&services.engine);
@@ -314,9 +327,12 @@ impl WaOS {
                 // A runtime shutting down has nobody left to keep days for.
                 let _ = kept.await;
                 drop(services);
+                drop(notice);
             });
-            // A runtime shutting down has ended the shut-down with everything else.
-            let _ = ending.await;
+        }
+        async move {
+            // A WaOS gone has nothing left to end.
+            let _ = ended.wait_for(|ended| *ended).await;
         }
     }
 }
@@ -333,7 +349,10 @@ impl WaOS {
 /// same, so a forgotten shut-down keeps nothing alive; its apps end with the engine.
 impl Drop for WaOS {
     fn drop(&mut self) {
-        drop(self.inner.take());
+        if let Some(services) = self.inner.take() {
+            drop(services);
+            self.inner.ended.send_replace(true);
+        }
     }
 }
 

@@ -255,6 +255,15 @@ pub(crate) fn start(
     };
     let (shell, made) = shell(app, parts, &running)?;
     waos.set_shell(shell)?;
+    // The app keeps WaOS for its whole life, on every system: a desktop's quit shuts it down.
+    #[cfg_attr(
+        mobile,
+        expect(
+            unused_variables,
+            reason = "a phone ends WaOS with its process, without asking"
+        )
+    )]
+    let waos = app.set_singleton(waos);
     let MadeWithTheShell {
         view_windows,
         prompt_windows,
@@ -293,9 +302,6 @@ pub(crate) fn start(
     let developer_access = DeveloperAccess::at(folders.developer_access.clone());
     #[cfg(desktop)]
     listen_for_the_command(app, waos, running.clone(), asking, developer_access.clone())?;
-    // A phone ends WaOS with its process, without asking: the app keeps it for its whole life.
-    #[cfg(mobile)]
-    app.set_singleton(waos);
     let recordings = Recordings::listen(app, recording_changes, running.clone());
     let library = open_library(
         app,
@@ -648,12 +654,12 @@ fn shared_shell(
 /// installing what it sends, launching an installed app and opening files with one, telling each
 /// attach what `asking` says its app's user is asked, and taking computers on the network too
 /// while `access` is on; and makes a quit ask every app running first, stopping the server and
-/// shutting `waos` down once they agree, which the quit keeps until then. Not on a phone: `waos`
-/// reaches none yet, and the system ends an app there without asking it.
+/// shutting `waos`, the app's own, down once they agree. Not on a phone: `waos` reaches none yet,
+/// and the system ends an app there without asking it.
 #[cfg(desktop)]
 fn listen_for_the_command(
     app: &mut App,
-    waos: WaOS,
+    waos: waft::Handle<WaOS>,
     served: WaOSHandle,
     asking: Arc<AskingNow>,
     access: DeveloperAccess,

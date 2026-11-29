@@ -1,4 +1,5 @@
-//! WaOS shut down in a test's WaOS kept in memory: every app is stopped and waited for; a call
+//! WaOS shut down in a test's WaOS kept in memory: every app is stopped and waited for; a
+//! shut-down asked for again ends nothing more and resolves once the first is done; a call
 //! through a handle from then on answers that WaOS has shut down; and WaOS, shut down or dropped,
 //! lets go of its engine and its shell, though the shell holds a handle of it.
 
@@ -6,6 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use crate::services::packages::AppInMemory;
+use futures::FutureExt as _;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, Device, Engine, ProgramEnd, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
@@ -44,6 +46,30 @@ async fn a_shut_down_stops_every_app_and_waits_for_it() {
     waos.shut_down().await;
 
     assert!(matches!(instance.ended().await, ProgramEnd::Stopped));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shut_down_asked_for_again_ends_nothing_more_and_waits_for_the_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let waos = with_forever(folder.path());
+    let configuration = OpenConfiguration::new(OpenedFor::User);
+    let opened = waos
+        .handle()
+        .apps()
+        .unwrap()
+        .open(&forever_id(), configuration)
+        .await;
+    let instance = opened.expect("it opens").instance().clone();
+    let first = waos.shut_down();
+
+    waos.shut_down().await;
+
+    assert!(
+        matches!(instance.ended().now_or_never(), Some(ProgramEnd::Stopped)),
+        "the second resolves once the first's end is done"
+    );
+    first.await;
+    waos.shut_down().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

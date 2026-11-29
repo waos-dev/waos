@@ -11,8 +11,8 @@
 //! The invariant: the server is stopped, then WaOS is shut down, every run stopped and every day
 //! kept, before exit is answered, never after, by whichever quit was agreed first, and every
 //! quit agreed waits for it. On macOS the answer ends the process without unwinding, so what is
-//! still there then stays: a socket file, and programs stopped mid-frame; and WaOS is never
-//! dropped, so it is shut down here.
+//! still there then stays: a socket file, and programs stopped mid-frame; and WaOS, which the app
+//! keeps for its whole life as its singleton, is never dropped, so it is shut down here.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -21,16 +21,17 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
 use waft::ui::AppExitResponse;
-use waft::{App, AppLifecycleListener, AsyncApp, Task};
+use waft::{App, AppLifecycleListener, AsyncApp, Handle, Task};
 use waos::{WaOS, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse as ProgramsAnswer;
 
 use crate::logic::dev_server::DevServer;
 
-/// From now on, a quit asks every app running in `waos` first, and once they agree stops `server`
-/// and shuts `waos` down. The quit keeps `waos` until then: the app's start hands it over.
-pub(crate) fn ask_programs_before_quitting(app: &mut App, waos: WaOS, server: DevServer) {
-    let ending = Rc::new(Ending::new(waos, server));
+/// From now on, a quit asks every app running in `waos`, the app's own, first, and once they agree
+/// stops `server` and shuts `waos` down.
+pub(crate) fn ask_programs_before_quitting(app: &mut App, waos: Handle<WaOS>, server: DevServer) {
+    let asking = app.get(waos).handle();
+    let ending = Rc::new(Ending::new(waos, asking, server));
     AppLifecycleListener::new(app)
         .on_exit_requested(app, Rc::new(move |app: &mut App| answer_quit(app, &ending)));
 }
@@ -52,12 +53,12 @@ fn answer_quit(app: &mut App, ending: &Rc<Ending>) -> Task<AppExitResponse> {
     })
 }
 
-/// WaOS and the dev server, until the first quit every program agreed to stops the server and
-/// shuts WaOS down.
+/// WaOS, the app's own, and the dev server, until the first quit every program agreed to stops
+/// the server and shuts WaOS down.
 struct Ending {
     /// What asks the apps running, while WaOS runs.
     asking: WaOSHandle,
-    waos: RefCell<Option<WaOS>>,
+    waos: Handle<WaOS>,
     server: RefCell<Option<DevServer>>,
     /// Told once the server is stopped and WaOS is shut down.
     done: RefCell<Option<oneshot::Sender<()>>>,
@@ -65,11 +66,11 @@ struct Ending {
 }
 
 impl Ending {
-    fn new(waos: WaOS, server: DevServer) -> Ending {
+    fn new(waos: Handle<WaOS>, asking: WaOSHandle, server: DevServer) -> Ending {
         let (done, ended) = oneshot::channel();
         Ending {
-            asking: waos.handle(),
-            waos: RefCell::new(Some(waos)),
+            asking,
+            waos,
             server: RefCell::new(Some(server)),
             done: RefCell::new(Some(done)),
             ended: ended.shared(),
@@ -86,10 +87,10 @@ impl Ending {
     /// and keeps every app's day, unless a quit is doing so already; resolves once it is done.
     async fn end(&self, cx: &AsyncApp) {
         let server = self.server.borrow_mut().take();
-        let waos = self.waos.borrow_mut().take();
-        if let (Some(server), Some(waos)) = (server, waos) {
+        if let Some(server) = server {
             cx.run_in_background(move || drop(server)).await;
-            waos.shut_down().await;
+            let shutting_down = cx.update(|app| app.get(self.waos).shut_down());
+            shutting_down.await;
             let done = self.done.borrow_mut().take();
             if let Some(done) = done {
                 // The other end is `ended`'s, here as long as this is.
