@@ -29,9 +29,9 @@ use super::recording::recording_said;
 use super::settings::cupertino::CupertinoSettings;
 use super::settings::cupertino_general::CupertinoGeneralSettings;
 use super::settings::cupertino_root::{CupertinoPermissions, CupertinoSettingsRoot};
+use super::settings::{GeneralSettings, PageSettings, SettingsRoot, permission_defaults};
 use super::{back_once_removed, page_key, words};
-use super::{install, library_call, library_listener, program_name, store_callbacks};
-use crate::logic::setting_changes::SettingsOf;
+use super::{install, library_call, library_listener, settings_callbacks, store_callbacks};
 use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
 
@@ -202,56 +202,35 @@ impl LibraryPages {
                 on_install: install(&library),
             }
             .into_widget(),
-            LibraryPage::Settings(SettingsPage::Root) => {
-                CupertinoSettingsRoot { library }.into_widget()
-            }
-            LibraryPage::Settings(SettingsPage::General) => {
-                CupertinoGeneralSettings { library }.into_widget()
-            }
-            LibraryPage::Settings(SettingsPage::Permissions) => {
-                CupertinoPermissions { library }.into_widget()
-            }
-            LibraryPage::Settings(SettingsPage::Permission(only)) => CupertinoSettings {
-                program_name: None,
-                library,
-                of: SettingsOf::Global,
-                only: Some(only),
-                detail: None,
+            LibraryPage::Settings(page) => self.settings(app, page),
+        }
+    }
+
+    /// What the settings page `page` shows.
+    fn settings(&self, app: &mut App, page: SettingsPage) -> WidgetRef {
+        let callbacks = settings_callbacks(&self.library, &page);
+        let library = self.library.read(app);
+        match page {
+            SettingsPage::Root => CupertinoSettingsRoot {
+                root: SettingsRoot::of(library, app),
+                callbacks,
             }
             .into_widget(),
-            LibraryPage::Settings(SettingsPage::App(id)) => {
-                let of = SettingsOf::Program(id);
-                CupertinoSettings {
-                    program_name: program_name(&library, &of, app),
-                    library,
-                    of,
-                    only: None,
-                    detail: None,
-                }
-                .into_widget()
+            SettingsPage::General => CupertinoGeneralSettings {
+                settings: GeneralSettings::of(library, app),
+                callbacks,
             }
-            LibraryPage::Settings(SettingsPage::AppPermission(id, only)) => {
-                let of = SettingsOf::Program(id);
-                CupertinoSettings {
-                    program_name: program_name(&library, &of, app),
-                    library,
-                    of,
-                    only: Some(only),
-                    detail: None,
-                }
-                .into_widget()
+            .into_widget(),
+            SettingsPage::Permissions => CupertinoPermissions {
+                defaults: permission_defaults(library),
+                callbacks,
             }
-            LibraryPage::Settings(SettingsPage::AppDetail(id, detail)) => {
-                let of = SettingsOf::Program(id);
-                CupertinoSettings {
-                    program_name: program_name(&library, &of, app),
-                    library,
-                    of,
-                    only: None,
-                    detail: Some(detail),
-                }
-                .into_widget()
+            .into_widget(),
+            page => CupertinoSettings {
+                page: PageSettings::on(library, app, page),
+                callbacks,
             }
+            .into_widget(),
         }
     }
 }

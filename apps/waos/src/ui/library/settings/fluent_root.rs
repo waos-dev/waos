@@ -4,30 +4,32 @@
 //! WaOS's own, to Permissions, and, under Apps, to each installed app; Permissions leads to
 //! each permission, saying what its default is.
 //!
-//! What they show is the library's, read as they build; they keep nothing of their own.
+//! They show what they are handed and keep nothing of their own.
 
-use waft::{App, BuildContext, Entity, StatelessWidget, WidgetRef};
+use waft::{App, BuildContext, StatelessWidget, WidgetRef};
 use waft_winui::{FluentSymbol, ThemeResources};
 
 use super::fluent_page::{Start, heading, link_card, page, permission_symbol};
-use super::{listed_apps, permission_defaults, waos_has_settings};
-use crate::state::library::{Library, SettingsPage};
+use super::{SettingsCallbacks, SettingsRoot};
+use crate::logic::permissions::Permission;
+use crate::state::library::SettingsPage;
 use crate::ui::library::words;
 
 /// The settings' first page, in Fluent's controls.
 #[derive(Debug)]
 pub(crate) struct FluentSettingsRoot {
-    pub(crate) library: Entity<Library>,
+    pub(crate) root: SettingsRoot,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatelessWidget for FluentSettingsRoot {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
-        let library = self.library.read(app);
+        let on_show_page = &self.callbacks.on_show_page;
         let mut rows = Vec::new();
-        if waos_has_settings(library, app) {
+        if self.root.waos_has_settings {
             rows.push(link_card(
-                &self.library,
+                on_show_page,
                 Start::symbol(FluentSymbol::Settings),
                 words::WAOS_SETTINGS,
                 Some(words::WAOS_SETTINGS_DETAIL),
@@ -35,50 +37,51 @@ impl StatelessWidget for FluentSettingsRoot {
             ));
         }
         rows.push(link_card(
-            &self.library,
+            on_show_page,
             Start::symbol(FluentSymbol::Shield),
             words::PERMISSIONS,
             Some(words::PERMISSIONS_DETAIL),
             SettingsPage::Permissions,
         ));
-        let apps = listed_apps(library);
+        let apps = self.root.apps.clone();
         if !apps.is_empty() {
             rows.push(heading(words::APPS, &resources));
         }
         for listed in apps {
             rows.push(link_card(
-                &self.library,
+                on_show_page,
                 Start::app_icon(listed.icon),
                 &listed.name,
                 None,
                 SettingsPage::App(listed.id),
             ));
         }
-        page(&self.library, &resources, &[words::SETTINGS], rows)
+        page(&self.callbacks, &resources, &[words::SETTINGS], rows)
     }
 }
 
-/// The list of permissions, each leading to its page, in Fluent's controls.
+/// The list of permissions, each leading to its page saying what its default holds, in Fluent's
+/// controls.
 #[derive(Debug)]
 pub(crate) struct FluentPermissions {
-    pub(crate) library: Entity<Library>,
+    pub(crate) defaults: Vec<(Permission, String)>,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatelessWidget for FluentPermissions {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
-        let rows = permission_defaults(self.library.read(app))
-            .into_iter()
+        let rows = (self.defaults.iter())
             .map(|(permission, default)| {
                 link_card(
-                    &self.library,
-                    Start::symbol(permission_symbol(permission)),
-                    words::permission_name(permission),
-                    Some(&default),
-                    SettingsPage::Permission(permission),
+                    &self.callbacks.on_show_page,
+                    Start::symbol(permission_symbol(*permission)),
+                    words::permission_name(*permission),
+                    Some(default),
+                    SettingsPage::Permission(*permission),
                 )
             })
             .collect();
-        page(&self.library, &resources, &[words::PERMISSIONS], rows)
+        page(&self.callbacks, &resources, &[words::PERMISSIONS], rows)
     }
 }

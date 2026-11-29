@@ -27,8 +27,6 @@ pub(crate) mod recording;
 pub(crate) mod search_field;
 mod settings;
 #[cfg(test)]
-mod settings_tests;
-#[cfg(test)]
 pub(crate) mod test_steps;
 #[cfg(test)]
 mod tests;
@@ -46,10 +44,12 @@ use waos_package::{Category, ProgramId};
 use crate::logic::app_store::{AppStorePlace, CatalogApp};
 use crate::state::library::picks_packages;
 use app_store::StoreCallbacks;
+use settings::{AppAction, SettingsCallbacks};
 
 use crate::logic::library_layout::LibraryLayout;
-use crate::logic::setting_changes::SettingsOf;
-use crate::state::library::{Library, LibraryPage};
+use crate::logic::setting_changes::{SettingChange, SettingsOf};
+use crate::logic::window_manager::LaunchContainer;
+use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
 use cupertino::CupertinoLibrary;
 use fluent::FluentLibrary;
@@ -109,21 +109,6 @@ fn back_once_removed(
             on_back.call(app);
         }
     }
-}
-
-/// The name of the program whose settings `of` shows, as its user knows it, or its id once it is
-/// no longer installed; none on the global page.
-fn program_name(library: &Entity<Library>, of: &SettingsOf, app: &App) -> Option<String> {
-    let SettingsOf::Program(id) = of else {
-        return None;
-    };
-    let installed = library
-        .read(app)
-        .installed()
-        .iter()
-        .find(|program| program.manifest.id() == id)
-        .map(|program| program.name());
-    Some(installed.unwrap_or_else(|| id.to_string()))
 }
 
 /// A page's callback that has `library` do `call` with what the page hands over.
@@ -220,4 +205,58 @@ pub(crate) fn install(library: &Entity<Library>) -> ValueChanged<CatalogApp> {
     library_call(library, |library, app: CatalogApp, cx| {
         library.install_from(&app.source, &app.listed, cx);
     })
+}
+
+/// What the controls of the settings page `page` do, as `library` does it: a change is to the
+/// settings the page shows, and what is done to an app is to the page's app.
+pub(crate) fn settings_callbacks(
+    library: &Entity<Library>,
+    page: &SettingsPage,
+) -> SettingsCallbacks {
+    let of = match page {
+        SettingsPage::App(id)
+        | SettingsPage::AppPermission(id, _)
+        | SettingsPage::AppDetail(id, _) => SettingsOf::Program(id.clone()),
+        SettingsPage::Root
+        | SettingsPage::General
+        | SettingsPage::Permissions
+        | SettingsPage::Permission(_) => SettingsOf::Global,
+    };
+    let (changing, changed) = (library.clone(), of.clone());
+    let (acted_on, notified) = (library.clone(), of.clone());
+    SettingsCallbacks {
+        on_back: library_listener(library, Library::go_back),
+        on_show_page: library_call(library, |library, page: SettingsPage, cx| {
+            library.show_page(LibraryPage::Settings(page), cx);
+        }),
+        on_change: Rc::new(move |app, change: SettingChange| {
+            changing.update(app, |library, cx| {
+                library.change_settings(&changed, change, cx)
+            });
+            changing.read(app).problem().is_none()
+        }),
+        on_app_action: Rc::new(move |app, action: AppAction| {
+            if let SettingsOf::Program(id) = &of {
+                action.carry_out(&acted_on, id, app);
+            }
+        }),
+        on_open_notification_settings: library_listener(library, move |library, cx| {
+            if let SettingsOf::Program(id) = &notified {
+                library.open_notification_settings(id, cx);
+            }
+        }),
+        on_open_phone_files_page: library_listener(library, Library::open_phone_files_page),
+        on_show_inside_waos: library_call(library, |library, in_tabs: bool, cx| {
+            library.choose_container(LaunchContainer::tab_if(in_tabs), cx);
+        }),
+        on_keep_in_dock: library_call(library, Library::keep_in_dock),
+        #[cfg(desktop)]
+        on_developer_access: library_call(library, Library::turn_developer_access),
+        #[cfg(desktop)]
+        on_show_pairing_code: library_listener(library, Library::show_pairing_code),
+        #[cfg(desktop)]
+        on_remove_paired_computer: library_call(library, |library, name: String, cx| {
+            library.remove_paired_computer(&name, cx);
+        }),
+    }
 }

@@ -22,10 +22,9 @@ use std::fmt::Debug;
 use std::rc::Rc;
 
 use waft::{
-    AnyColor, App, BuildContext, Builder, Column, CrossAxisAlignment, EdgeInsetsGeometry, Entity,
-    Handle, Icon, IntoWidget, ListView, Listener, Padding, Ref, SizedBox, State, StateData,
-    StatefulWidget, Task, Text, TextEditingController, TextEditingControllerLeaf, ValueChanged,
-    WidgetRef,
+    AnyColor, App, BuildContext, Builder, Column, CrossAxisAlignment, EdgeInsetsGeometry, Handle,
+    Icon, IntoWidget, ListView, Listener, Padding, Ref, SizedBox, State, StateData, StatefulWidget,
+    Task, Text, TextEditingController, TextEditingControllerLeaf, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoColors, CupertinoIcons, CupertinoListSection, CupertinoListTile,
@@ -41,33 +40,25 @@ use super::cupertino_root::{
     ICON_SIDE, PERMISSION_ICON_SIDE, detail_icon, footnote, link_row, permission_icon,
 };
 use super::{
-    AppAction, AppInfo, app_details, app_info, app_permissions, said_with, set_otherwise,
-    simulated_detail,
+    AppAction, AppInfo, ListedApp, PageSettings, SettingsCallbacks, app_details, app_permissions,
+    said_with, simulated_detail,
 };
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{
     DomainsKind, SettingChange, SettingsOf, Shown, ShownAnswerWith, ShownSettings, Which,
     domains_kind, simulatable,
 };
-use crate::state::library::{AppDetail, DeniedBySystem, Library, SettingsPage};
+use crate::state::library::{AppDetail, DeniedBySystem, SettingsPage};
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
 use crate::ui::library::home::cupertino::resolved;
-use crate::ui::library::library_listener;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::words;
 
-/// The settings `of` shows, as a page of its own.
+/// The settings `page` shows, as a page of its own, its controls telling `callbacks`.
 #[derive(Debug)]
 pub(crate) struct CupertinoSettings {
-    pub(crate) library: Entity<Library>,
-    pub(crate) of: SettingsOf,
-    /// The program's name, or none on the global page.
-    pub(crate) program_name: Option<String>,
-    /// The kind of permission whose settings alone the page shows, with the apps that set it
-    /// otherwise: a kind's page, showing its default; none for an app's page, which shows all.
-    pub(crate) only: Option<Permission>,
-    /// What of the app's alone the page shows, on its page of it; none elsewhere.
-    pub(crate) detail: Option<AppDetail>,
+    pub(crate) page: PageSettings,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatefulWidget for CupertinoSettings {
@@ -134,18 +125,21 @@ impl State for CupertinoSettingsState {
 
     fn build(self: Handle<Self>, app: &mut App, _context: BuildContext) -> WidgetRef {
         let widget = self.widget(app);
+        let shown = widget.page.clone();
         let page = Page {
-            library: widget.library.clone(),
-            of: widget.of.clone(),
-            only: widget.only,
-            detail: widget.detail,
-            defaults: widget.library.read(app).settings(&SettingsOf::Global).ok(),
+            callbacks: widget.callbacks.clone(),
+            of: shown.of.clone(),
+            only: shown.only,
+            detail: shown.detail,
+            defaults: shown.defaults.clone(),
+            app: shown.app.clone(),
+            set_otherwise: shown.set_otherwise.clone(),
             typed: app.get(self).typed.clone().expect("an initialized page"),
             writable: app.get(self).writable,
             simulating: app.get(self).simulating.clone(),
             state: self,
         };
-        let (title, beneath) = match (page.only, &widget.program_name) {
+        let (title, beneath) = match (page.only, &shown.app_name) {
             (_, Some(name)) if page.detail.is_some() => (
                 words::app_detail_name(page.detail.expect("a detail's page")).to_owned(),
                 name.clone(),
@@ -162,33 +156,28 @@ impl State for CupertinoSettingsState {
             ),
         };
         let mut sections = Vec::new();
-        sections.extend(page.switch_asked(app));
-        let info = page.app_info(app);
-        if let Some((id, info)) = &info {
-            sections.extend(page.said_of_the_app(id, info));
+        sections.extend(switch_asked(shown.switch_asked.as_deref()));
+        let info = page.app_info();
+        if let Some(info) = &info {
+            sections.extend(page.said_of_the_app(info));
         }
         if page.kind_page().is_some() {
             sections.push(said_over_the_lists(words::DEFAULT_DETAIL));
         }
-        match page.library.read(app).settings(&page.of) {
-            Ok(shown) => {
-                let activity = page.library.read(app).activity(&page.of);
-                let denied = (page.library.read(app)).denied_by_system(&page.of, &shown, app);
-                sections.extend(page.sections(&shown, activity.as_ref(), denied));
+        match &shown.settings {
+            Ok(settings) => {
+                sections.extend(page.sections(settings, shown.activity.as_ref(), shown.denied));
             }
-            Err(why) => sections.push(section(Some(words::SETTINGS), None, vec![wrapped(&why)])),
+            Err(why) => sections.push(section(Some(words::SETTINGS), None, vec![wrapped(why)])),
         }
-        if let Some(only) = page.kind_page() {
-            sections.push(page.set_otherwise(app, only));
+        if page.kind_page().is_some() {
+            sections.push(page.set_otherwise());
         }
-        if let Some((id, info)) = &info {
-            sections.push(page.of_the_app_as_a_whole(id, info));
+        if let Some(info) = &info {
+            sections.push(page.of_the_app_as_a_whole(info));
         }
         let bar = CupertinoNavigationBar::new()
-            .leading(back_to_page_beneath(
-                &library_listener(&page.library, Library::go_back),
-                &beneath,
-            ))
+            .leading(back_to_page_beneath(&page.callbacks.on_back, &beneath))
             .middle(Text::new(title));
         CupertinoPageScaffold::new(under_bar(move |top| {
             ListView::new()
@@ -220,12 +209,16 @@ impl CupertinoSettingsState {
 
 /// What one build of the page reads and writes.
 struct Page {
-    library: Entity<Library>,
+    callbacks: SettingsCallbacks,
     of: SettingsOf,
     only: Option<Permission>,
     detail: Option<AppDetail>,
     /// The defaults, which an app's choice among answers names as its first: "Ask (default)".
     defaults: Option<ShownSettings>,
+    /// On an app's own page, the app; none on the others.
+    app: Option<AppInfo>,
+    /// On a kind's page, the apps that set it otherwise.
+    set_otherwise: Vec<(ListedApp, String)>,
     typed: Typed,
     writable: bool,
     simulating: Vec<FileDialog>,
@@ -254,7 +247,7 @@ impl Page {
             .into_iter()
             .map(|(permission, said)| {
                 link_row(
-                    &self.library,
+                    &self.callbacks.on_show_page,
                     words::permission_name(permission),
                     SettingsPage::AppPermission(id.clone(), permission),
                 )
@@ -270,19 +263,22 @@ impl Page {
     /// On a kind's page, the apps that set `permission` otherwise than its default, each with
     /// what it set at the row's end and leading to its page; one line where every app follows
     /// the default.
-    fn set_otherwise(&self, app: &App, permission: Permission) -> WidgetRef {
-        let mut rows: Vec<WidgetRef> = set_otherwise(self.library.read(app), permission)
-            .into_iter()
+    fn set_otherwise(&self) -> WidgetRef {
+        let mut rows: Vec<WidgetRef> = (self.set_otherwise.iter().cloned())
             .map(|(listed, value)| {
                 let icon = ProgramIcon {
                     png: listed.icon,
                     side: ICON_SIDE,
                 };
-                link_row(&self.library, &listed.name, SettingsPage::App(listed.id))
-                    .leading(icon)
-                    .leading_size(ICON_SIDE)
-                    .additional_info(Text::new(value))
-                    .into_widget()
+                link_row(
+                    &self.callbacks.on_show_page,
+                    &listed.name,
+                    SettingsPage::App(listed.id),
+                )
+                .leading(icon)
+                .leading_size(ICON_SIDE)
+                .additional_info(Text::new(value))
+                .into_widget()
             })
             .collect();
         if rows.is_empty() {
@@ -301,7 +297,7 @@ impl Page {
             .into_iter()
             .map(|(detail, said)| {
                 link_row(
-                    &self.library,
+                    &self.callbacks.on_show_page,
                     words::app_detail_name(detail),
                     SettingsPage::AppDetail(id.clone(), detail),
                 )
@@ -315,21 +311,17 @@ impl Page {
 
     /// On an app's own page, the app and what its page says of it; none on the pages under it,
     /// and on a permission's.
-    fn app_info(&self, app: &App) -> Option<(ProgramId, AppInfo)> {
-        let SettingsOf::Program(id) = &self.of else {
+    fn app_info(&self) -> Option<AppInfo> {
+        let SettingsOf::Program(_) = &self.of else {
             return None;
         };
-        if self.only.is_some() || self.detail.is_some() {
-            return None;
-        }
-        let info = app_info(self.library.read(app), id)?;
-        Some((id.clone(), info))
+        self.app.clone()
     }
 
     /// Over an app's settings, what the app is, in the middle of the page as iOS's App Store
     /// heads an app's page: its icon over its name, its version and what it is doing now; then
     /// a row for each thing to do with it now.
-    fn said_of_the_app(&self, id: &ProgramId, info: &AppInfo) -> Vec<WidgetRef> {
+    fn said_of_the_app(&self, info: &AppInfo) -> Vec<WidgetRef> {
         let icon = ProgramIcon {
             png: info.icon.clone(),
             side: APP_ICON_SIDE,
@@ -356,26 +348,26 @@ impl Page {
             .actions
             .iter()
             .filter(|action| !action.ends_the_page())
-            .map(|action| self.action_row(id, action))
+            .map(|action| self.action_row(action))
             .collect();
         vec![app.into_widget(), section(None, None, actions)]
     }
 
     /// Under an app's settings, what is done to the app as a whole: its permissions reset, where
     /// any is set otherwise, and the app removed.
-    fn of_the_app_as_a_whole(&self, id: &ProgramId, info: &AppInfo) -> WidgetRef {
+    fn of_the_app_as_a_whole(&self, info: &AppInfo) -> WidgetRef {
         let rows = info
             .actions
             .iter()
             .filter(|action| action.ends_the_page())
-            .map(|action| self.action_row(id, action))
+            .map(|action| self.action_row(action))
             .collect();
         section(None, None, rows)
     }
 
-    /// A row that does `action` to the app `id`: in the tint colour, as iOS's rows that act are,
+    /// A row that does `action` to the page's app: in the tint colour, as iOS's rows that act are,
     /// and in red for the one that removes it.
-    fn action_row(&self, id: &ProgramId, action: &AppAction) -> WidgetRef {
+    fn action_row(&self, action: &AppAction) -> WidgetRef {
         let color = match action {
             AppAction::Remove => CupertinoColors::DESTRUCTIVE_RED,
             AppAction::Open
@@ -383,24 +375,13 @@ impl Page {
             | AppAction::Close
             | AppAction::ResetPermissions => CupertinoColors::ACTIVE_BLUE,
         };
-        let (library, id, does) = (self.library.clone(), id.clone(), action.clone());
+        let (on_app_action, does) = (Rc::clone(&self.callbacks.on_app_action), action.clone());
         CupertinoListTile::new(colored(action.label(), color))
             .on_tap(Rc::new(move |app: &mut App| {
-                does.carry_out(&library, &id, app);
+                on_app_action(app, does.clone());
                 Task::ready(())
             }))
             .into_widget()
-    }
-
-    /// What a program asked for, when it asked for one of its switches here.
-    fn switch_asked(&self, app: &App) -> Option<WidgetRef> {
-        let asked = self.library.read(app).switch_asked()?;
-        let message = words::switch_asked(&asked.name, asked.switch);
-        Some(section(
-            Some(words::SETTINGS),
-            None,
-            vec![wrapped(&message)],
-        ))
     }
 
     fn sections(
@@ -830,15 +811,13 @@ impl Page {
     /// The row that opens the system's settings at the program's notifications, over that the
     /// system refuses it them.
     fn refused_by_system(&self) -> Option<WidgetRef> {
-        let SettingsOf::Program(id) = &self.of else {
+        let SettingsOf::Program(_) = &self.of else {
             return None;
         };
-        let (library, id) = (self.library.clone(), id.clone());
+        let open_settings = self.callbacks.on_open_notification_settings.clone();
         let open = CupertinoListTile::new(tinted(words::OPEN_SYSTEM_SETTINGS)).on_tap(Rc::new(
             move |app: &mut App| {
-                library.update(app, |library, cx| {
-                    library.open_notification_settings(&id, cx)
-                });
+                open_settings.call(app);
                 Task::ready(())
             },
         ));
@@ -852,10 +831,10 @@ impl Page {
     /// The row that opens the system's settings where the user lets WaOS reach the phone's
     /// folders, over that the system keeps WaOS from them.
     fn folders_denied_by_system(&self) -> WidgetRef {
-        let library = self.library.clone();
+        let open_page = self.callbacks.on_open_phone_files_page.clone();
         let open = CupertinoListTile::new(tinted(words::OPEN_ANDROID_SETTINGS)).on_tap(Rc::new(
             move |app: &mut App| {
-                library.update(app, |library, cx| library.open_phone_files_page(cx));
+                open_page.call(app);
                 Task::ready(())
             },
         ));
@@ -911,11 +890,9 @@ impl Page {
 
     /// What makes `change` of a value to the page's settings.
     fn changing(&self, change: fn(bool) -> SettingChange) -> ValueChanged<bool> {
-        let (library, of) = (self.library.clone(), self.of.clone());
+        let on_change = Rc::clone(&self.callbacks.on_change);
         Rc::new(move |app: &mut App, value: bool| {
-            library.update(app, |library, cx| {
-                library.change_settings(&of, change(value), cx)
-            });
+            on_change(app, change(value));
         })
     }
 
@@ -934,13 +911,11 @@ impl Page {
         choices
             .iter()
             .map(|&(value, label)| {
-                let (library, of, change) =
-                    (self.library.clone(), self.of.clone(), Rc::clone(&change));
+                let (on_change, change) =
+                    (Rc::clone(&self.callbacks.on_change), Rc::clone(&change));
                 let choose = Rc::new(move |app: &mut App| {
                     if value != selected {
-                        library.update(app, |library, cx| {
-                            library.change_settings(&of, change(value), cx)
-                        });
+                        on_change(app, change(value));
                     }
                     Task::ready(())
                 });
@@ -979,14 +954,11 @@ impl Page {
         confirm: &str,
         change: impl Fn(String) -> SettingChange + 'static,
     ) -> WidgetRef {
-        let (library, of) = (self.library.clone(), self.of.clone());
+        let on_change = Rc::clone(&self.callbacks.on_change);
         let controller = typed.erase();
         let add = Listener::new(move |app| {
             let text = typed.text_value(app).to_owned();
-            library.update(app, |library, cx| {
-                library.change_settings(&of, change(text), cx)
-            });
-            if library.read(app).problem().is_none() {
+            if on_change(app, change(text)) {
                 typed.clear(app);
             }
         });
@@ -1001,9 +973,8 @@ impl Page {
     /// The rows that add a folder: its path, where the app sees it, whether it is writable, and
     /// the row that adds it.
     fn adding_folder(&self) -> Vec<WidgetRef> {
-        let (library, of, typed, writable) = (
-            self.library.clone(),
-            self.of.clone(),
+        let (on_change, typed, writable) = (
+            Rc::clone(&self.callbacks.on_change),
             self.typed.clone(),
             self.writable,
         );
@@ -1014,8 +985,7 @@ impl Page {
                 at: typed.folder_at.text_value(app).to_owned(),
                 writable,
             };
-            library.update(app, |library, cx| library.change_settings(&of, change, cx));
-            if library.read(app).problem().is_none() {
+            if on_change(app, change) {
                 typed.folder.clear(app);
                 typed.folder_at.clear(app);
             }
@@ -1047,12 +1017,20 @@ impl Page {
 
     /// A tap that makes `change` to the page's settings.
     fn on(&self, change: SettingChange) -> Listener {
-        let (library, of) = (self.library.clone(), self.of.clone());
+        let on_change = Rc::clone(&self.callbacks.on_change);
         Listener::new(move |app| {
-            let change = change.clone();
-            library.update(app, |library, cx| library.change_settings(&of, change, cx));
+            on_change(app, change.clone());
         })
     }
+}
+
+/// What an app asked for, when it asked for one of its switches here: `message`.
+fn switch_asked(message: Option<&str>) -> Option<WidgetRef> {
+    Some(section(
+        Some(words::SETTINGS),
+        None,
+        vec![wrapped(message?)],
+    ))
 }
 
 /// The side of an app's icon over its settings.

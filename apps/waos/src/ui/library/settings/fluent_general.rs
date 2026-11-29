@@ -6,63 +6,59 @@
 //! WaOS's dev server, with, while they may, the button that shows a code to pair one with and the
 //! computers paired, each with a button that removes it.
 //!
-//! What it shows is the library's, read as it builds; it keeps nothing of its own.
+//! It shows what it is handed and keeps nothing of its own.
 
-use waft::{App, BuildContext, Entity, Listener, StatelessWidget, WidgetRef};
+use waft::{App, BuildContext, StatelessWidget, WidgetRef};
 use waft_winui::ThemeResources;
 
 #[cfg(desktop)]
-use super::developer_access_said;
-#[cfg(desktop)]
 use super::fluent_page::{ListRow, list_block};
 use super::fluent_page::{Start, card_button, card_switch, page, setting_card};
-#[cfg(desktop)]
-use crate::logic::developer_access::PairedComputer;
-use crate::logic::window_manager::LaunchContainer;
-use crate::state::library::Library;
+use super::{GeneralSettings, SettingsCallbacks};
 use crate::ui::library::words;
 
 /// WaOS's own settings, in Fluent's controls.
 #[derive(Debug)]
 pub(crate) struct FluentGeneralSettings {
-    pub(crate) library: Entity<Library>,
+    pub(crate) settings: GeneralSettings,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatelessWidget for FluentGeneralSettings {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
         let shown = Shown {
-            library: self.library.clone(),
+            settings: self.settings.clone(),
+            callbacks: self.callbacks.clone(),
         };
         let cards = [
-            shown.where_programs_open(app),
+            shown.where_programs_open(),
             shown.where_waos_stays(app),
-            shown.phone_files(app),
+            shown.phone_files(),
         ]
         .into_iter()
         .flatten();
         #[cfg(desktop)]
-        let cards = cards.chain(shown.developer_access(app, &resources));
+        let cards = cards.chain(shown.developer_access(&resources));
         let cards: Vec<WidgetRef> = cards.collect();
-        page(&self.library, &resources, &[words::WAOS_SETTINGS], cards)
+        page(&self.callbacks, &resources, &[words::WAOS_SETTINGS], cards)
     }
 }
 
 /// What one build of the page reads and writes.
 struct Shown {
-    library: Entity<Library>,
+    settings: GeneralSettings,
+    callbacks: SettingsCallbacks,
 }
 
 impl Shown {
     /// Where WaOS offers the choice, whether apps open in the deck's tabs, over what the choice
     /// does.
-    fn where_programs_open(&self, app: &App) -> Option<WidgetRef> {
-        let in_tabs = self.library.read(app).chosen_container()? == LaunchContainer::Tab;
-        let library = self.library.clone();
+    fn where_programs_open(&self) -> Option<WidgetRef> {
+        let in_tabs = self.settings.in_tabs?;
+        let on_show_inside_waos = std::rc::Rc::clone(&self.callbacks.on_show_inside_waos);
         let toggle = card_switch(in_tabs, move |app, in_tabs| {
-            library.update(app, |library, cx| {
-                library.choose_container(LaunchContainer::tab_if(in_tabs), cx)
-            });
+            on_show_inside_waos(app, in_tabs)
         });
         Some(self.setting(
             words::PROGRAMS_INSIDE_WAOS,
@@ -74,12 +70,10 @@ impl Shown {
     /// In a desktop's launcher, whether WaOS is kept in the Dock or the taskbar, over what
     /// turning it off does.
     fn where_waos_stays(&self, app: &App) -> Option<WidgetRef> {
-        let kept = self.library.read(app).kept_in_dock()?;
+        let kept = self.settings.kept_in_dock?;
         let platform = app.platform().target_platform();
-        let library = self.library.clone();
-        let toggle = card_switch(kept, move |app, kept| {
-            library.update(app, |library, cx| library.keep_in_dock(kept, cx));
-        });
+        let on_keep_in_dock = std::rc::Rc::clone(&self.callbacks.on_keep_in_dock);
+        let toggle = card_switch(kept, move |app, kept| on_keep_in_dock(app, kept));
         Some(self.setting(
             words::keep_in_dock(platform),
             words::keep_in_dock_detail(platform),
@@ -89,12 +83,9 @@ impl Shown {
 
     /// Where WaOS reaches the phone's files only as the user allows, whether it may, and a
     /// button that opens the system's page for it.
-    fn phone_files(&self, app: &App) -> Option<WidgetRef> {
-        let reachable = self.library.read(app).phone_files_reachable(app)?;
-        let library = self.library.clone();
-        let open = Listener::new(move |app| {
-            library.update(app, |library, cx| library.open_phone_files_page(cx));
-        });
+    fn phone_files(&self) -> Option<WidgetRef> {
+        let reachable = self.settings.phone_files_reachable?;
+        let open = self.callbacks.on_open_phone_files_page.clone();
         let said = if reachable {
             words::PHONE_FILES_ON
         } else {
@@ -108,34 +99,34 @@ impl Shown {
     /// Where WaOS offers it, whether computers on the network may reach WaOS's dev server, over
     /// what that does and whether it listens; and while they may, pairing a computer and the
     /// computers paired.
-    fn developer_access(&self, app: &App, resources: &ThemeResources) -> Vec<WidgetRef> {
-        let library = self.library.read(app);
-        let Some(on) = library.developer_access_on() else {
+    fn developer_access(&self, resources: &ThemeResources) -> Vec<WidgetRef> {
+        let Some(on) = self.settings.developer_access else {
             return Vec::new();
         };
-        let said = developer_access_said(library.developer_listening());
-        let entity = self.library.clone();
-        let toggle = card_switch(on, move |app, on| {
-            entity.update(app, |library, cx| library.turn_developer_access(on, cx));
-        });
-        let switch = self.setting(words::DEVELOPER_ACCESS, &said, toggle);
+        let on_developer_access = std::rc::Rc::clone(&self.callbacks.on_developer_access);
+        let toggle = card_switch(on, move |app, on| on_developer_access(app, on));
+        let switch = self.setting(
+            words::DEVELOPER_ACCESS,
+            &self.settings.developer_access_said,
+            toggle,
+        );
         if !on {
             return vec![switch];
         }
-        let paired = library.paired_computers().unwrap_or_default();
-        let pairing = self.pairing(library.pairing_code());
-        vec![switch, pairing, self.paired_computers(paired, resources)]
+        let pairing = self.pairing(self.settings.pairing_code.as_deref());
+        vec![
+            switch,
+            pairing,
+            self.paired_computers(&self.settings.paired_computers, resources),
+        ]
     }
 
     #[cfg(desktop)]
     /// The code shown for a computer to pair with, or the button that shows one.
-    fn pairing(&self, code: Option<waos_dev_protocol::PairingCode>) -> WidgetRef {
-        let library = self.library.clone();
-        let show = Listener::new(move |app| {
-            library.update(app, |library, cx| library.show_pairing_code(cx));
-        });
-        let said = match &code {
-            Some(code) => words::pairing_code(code.as_str()),
+    fn pairing(&self, code: Option<&str>) -> WidgetRef {
+        let show = self.callbacks.on_show_pairing_code.clone();
+        let said = match code {
+            Some(code) => words::pairing_code(code),
             None => words::PAIR_A_COMPUTER_DETAIL.to_owned(),
         };
         let button = card_button(words::SHOW_A_CODE, show);
@@ -144,22 +135,18 @@ impl Shown {
 
     #[cfg(desktop)]
     /// The computers `paired`, each with the button that removes it; or that there are none.
-    fn paired_computers(
-        &self,
-        paired: Vec<PairedComputer>,
-        resources: &ThemeResources,
-    ) -> WidgetRef {
+    fn paired_computers(&self, paired: &[String], resources: &ThemeResources) -> WidgetRef {
         let detail = paired.is_empty().then_some(words::NO_PAIRED_COMPUTERS);
         let rows = paired
-            .into_iter()
-            .map(|computer| {
-                let library = self.library.clone();
-                let name = computer.name.clone();
-                let remove = Listener::new(move |app| {
-                    library.update(app, |library, cx| library.remove_paired_computer(&name, cx));
-                });
+            .iter()
+            .map(|name| {
+                let (on_remove, removed) = (
+                    std::rc::Rc::clone(&self.callbacks.on_remove_paired_computer),
+                    name.clone(),
+                );
+                let remove = waft::Listener::new(move |app| on_remove(app, removed.clone()));
                 ListRow {
-                    text: computer.name,
+                    text: name.clone(),
                     control: Some(card_button(words::REMOVE, remove)),
                 }
             })
