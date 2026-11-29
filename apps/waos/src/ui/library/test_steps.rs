@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use waft::IntoWidget;
 use waft::ui::{View as _, ViewId};
-use waos_engine::{AuditDay, AuditLog as _};
+use waos_engine::AuditDay;
 use waos_package::Category;
 
 use super::LaidOutLibrary;
@@ -105,6 +105,6 @@ pub(crate) fn started_yesterday(desktop: &mut LibraryDesktop, id: &str, starts: 
     let yesterday = SystemTime::UNIX_EPOCH + Duration::from_secs((now / DAY - 1) * DAY);
     let mut day = AuditDay::starting(yesterday);
     day.starts = starts;
-    desktop.activity.keep(id, &day);
+    waos::testing::keep_day(&desktop.waos, &id.parse().expect("an id"), &day);
     desktop.update(|library, cx| library.read_often_used(cx));
 }

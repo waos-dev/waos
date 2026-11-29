@@ -5,7 +5,6 @@ use std::time::{Duration, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waos::{
-    Domains,
     testing::engine::{self, NoWindows, WITHIN},
     testing::installs,
 };
@@ -18,7 +17,7 @@ use waos_package::ProgramId;
 use waos_window_messages::{FromWindow, PermissionRequestId, PostId, ToWindow};
 
 use super::*;
-use waos_services::permissions::Setting;
+use waos::permissions::Setting;
 
 use crate::logic::macos_shell::window_process::WindowProcess;
 use crate::logic::macos_shell::window_process::tests::{
@@ -38,14 +37,24 @@ fn notifications_id() -> ProgramId {
 
 /// Notifications, under its id, with no window, its notifications posted in its app as
 /// `window_processes` reach it, and macOS's permission for them read from `permissions`, as the
-/// engine has a program's on macOS, its user having allowed it notifications in `store`, what it
-/// prints going into `printed`.
+/// engine has a program's on macOS, its user having allowed it notifications, its folders in
+/// `folder`, what it prints going into `printed`.
 fn notifications_through(
     window_processes: &Arc<WindowProcesses>,
     permissions: &NotificationPermissions,
-    store: &Domains,
+    folder: &tempfile::TempDir,
     printed: &Arc<Printed>,
 ) -> AppInstance {
+    notifications_granted(window_processes, permissions, folder, printed).0
+}
+
+/// [`notifications_through`], with what the user lets it use, as its run reads it.
+fn notifications_granted(
+    window_processes: &Arc<WindowProcesses>,
+    permissions: &NotificationPermissions,
+    folder: &tempfile::TempDir,
+    printed: &Arc<Printed>,
+) -> (AppInstance, Arc<dyn ProgramGrants>) {
     let mut shell = engine::shell(Arc::new(NoWindows));
     let in_apps = Arc::new(AppNotifications::new(
         Arc::clone(window_processes),
@@ -61,27 +70,21 @@ fn notifications_through(
         )
         .expect("notifications loads")
         .named(NOTIFICATIONS);
-    store
-        .storage
-        .folders(&notifications_id())
-        .expect("its folders, as at its first run");
-    let granted = store
-        .permissions
-        .change_app_settings(&notifications_id(), |own| {
-            own.answers
-                .set(Question::Notifications, Setting::Own(Answer::Granted));
-        });
-    granted.expect("the answer kept");
-    let grants = store.permissions.of(&notifications_id());
+    let store = folder.path().join("store");
+    let grants = installs::grants_of(&store, &notifications_id(), |own| {
+        own.answers
+            .set(Question::Notifications, Setting::Own(Answer::Granted));
+    });
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(printed) as Arc<dyn ProgramOutput>),
-        grants: Some(grants as Arc<dyn ProgramGrants>),
+        grants: Some(Arc::clone(&grants)),
         ..ProgramEnvironment::default()
     };
 
-    engine
+    let program = engine
         .run(&notifications, environment)
-        .expect("notifications runs")
+        .expect("notifications runs");
+    (program, grants)
 }
 
 /// What the window process said macOS said of the program's notifications next.
@@ -92,13 +95,6 @@ async fn next_said(
         .await
         .expect("macOS says something in time")
         .expect("what it said")
-}
-
-/// The store and the permissions in a folder of the test's own, kept as long as the folder.
-fn store() -> (tempfile::TempDir, Domains) {
-    let folder = tempfile::tempdir().unwrap();
-    let domains = installs::domains_never_run(&folder.path().join("store"));
-    (folder, domains)
 }
 
 /// The notification the app is asked to post next: the id its answer names, the notification, and
@@ -176,12 +172,12 @@ fn click(action: &str, reply: Option<&str>) -> Activation {
 
 #[tokio::test]
 async fn a_notification_of_a_program_with_no_app_launches_the_app_and_is_posted_there() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, mut said) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let program = notifications_through(&window_processes, &permissions, &folder, &printed);
     launches.until(1).await;
     assert_eq!(
         launches.asked(),
@@ -255,12 +251,12 @@ async fn a_notification_of_a_program_with_no_app_launches_the_app_and_is_posted_
 
 #[tokio::test]
 async fn the_click_that_launched_the_app_reaches_the_program_once_it_listens() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, _readings) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let program = notifications_through(&window_processes, &permissions, &folder, &printed);
     let Served {
         process, mut sent, ..
     } = window_process_keeping(program.clone(), permissions.clone());
@@ -277,12 +273,13 @@ async fn the_click_that_launched_the_app_reaches_the_program_once_it_listens() {
 
 #[tokio::test]
 async fn what_macos_says_reads_as_the_programs_permission_and_its_page_hears_it() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, mut said) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let (program, grants) =
+        notifications_granted(&window_processes, &permissions, &folder, &printed);
     let Served {
         process, mut sent, ..
     } = window_process_keeping(program.clone(), permissions.clone());
@@ -308,10 +305,7 @@ async fn what_macos_says_reads_as_the_programs_permission_and_its_page_hears_it(
         "macOS's answer to its question"
     );
     assert_eq!(
-        store
-            .permissions
-            .of(&notifications_id())
-            .answer(Question::Notifications),
+        grants.answer(Question::Notifications),
         Some(Answer::Granted),
         "WaOS's own answer is kept"
     );
@@ -333,12 +327,12 @@ async fn what_macos_says_reads_as_the_programs_permission_and_its_page_hears_it(
 
 #[tokio::test]
 async fn a_question_of_macos_whose_app_goes_first_leaves_the_permission_as_it_was() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, mut said) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let program = notifications_through(&window_processes, &permissions, &folder, &printed);
     let Served {
         process, mut sent, ..
     } = window_process_keeping(program.clone(), permissions.clone());
@@ -357,12 +351,12 @@ async fn a_question_of_macos_whose_app_goes_first_leaves_the_permission_as_it_wa
 
 #[tokio::test]
 async fn macos_permission_is_read_again_only_in_an_app_that_runs() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, _readings) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let program = notifications_through(&window_processes, &permissions, &folder, &printed);
     launches.until(1).await;
     let in_apps = AppNotifications::new(Arc::clone(&window_processes), permissions.clone());
     in_apps.read_system_permissions();
@@ -392,12 +386,12 @@ async fn macos_permission_is_read_again_only_in_an_app_that_runs() {
 
 #[tokio::test]
 async fn a_notification_whose_app_never_comes_fails_with_why() {
-    let (_folder, store) = store();
+    let folder = tempfile::tempdir().unwrap();
     let launches = Launches::default();
     let window_processes = launches.window_processes();
     let printed = Arc::new(Printed::default());
     let (permissions, _readings) = NotificationPermissions::new();
-    let program = notifications_through(&window_processes, &permissions, &store, &printed);
+    let program = notifications_through(&window_processes, &permissions, &folder, &printed);
     launches.until(1).await;
     launches.fail(0, "Launch Services: no app").await;
     launches.fail(1, "Launch Services: no app").await;

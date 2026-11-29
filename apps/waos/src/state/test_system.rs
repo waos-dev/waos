@@ -20,12 +20,14 @@ use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
 use waft_test::TestPlatform;
 use waos::{
-    AppInstances, OpenConfiguration, OpenPlace, OpenedFor, Stores,
+    OpenConfiguration, OpenPlace, OpenedFor, WaOS,
+    testing::InstalledInMemory,
     testing::Setup,
     testing::engine::{self, NoWindows},
     testing::installs,
     testing::start_asking_nobody,
 };
+use waos_capabilities::ProgramFolders;
 use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_engine::{
     AppInstance, Device, DeviceImageCodecs, DeviceVideoFrameReaders, EngineTime, ManualTime,
@@ -34,14 +36,11 @@ use waos_engine::{
 };
 use waos_package::ProgramId;
 use waos_program_window::WaftCompositor;
-use waos_services::app_storage::AppStorage;
-use waos_services::packages::{InstalledAppsInMemory, InstalledAppsStore};
 
 use super::cameras::Cameras;
 use super::image_codecs::ImageCodecs;
 use super::library::{
-    Library, LibraryDomains, ProgramsOpen, WantsToBeSeen, open_library, take_notification_clicks,
-    work,
+    Library, ProgramsOpen, WantsToBeSeen, open_library, take_notification_clicks, work,
 };
 use super::media_assets::MediaAssets;
 use super::media_players::MediaPlayers;
@@ -65,12 +64,12 @@ pub(crate) struct TestSystem {
     platform: Rc<TestPlatform>,
     /// The app's notifications as the engine reaches them, for a test to call as the engine does.
     pub(crate) notifications: Option<Arc<dyn ShellNotifications>>,
-    pub(crate) storage: AppStorage,
-    pub(crate) permissions: waos_services::permissions::Permissions,
-    packages: Arc<waos_services::packages::PackageManager>,
+    /// WaOS, which the app was started over.
+    pub(crate) waos: Arc<WaOS>,
+    /// Where each app's own folders are.
+    app_folders: PathBuf,
     /// The installed apps, which the test fills with the apps its build made.
-    installed: Arc<InstalledAppsInMemory>,
-    pub(crate) runs: Arc<AppInstances>,
+    installed: InstalledInMemory,
     /// Where the app instances' tasks run, and an open is waited for.
     runtime: tokio::runtime::Handle,
     pub(crate) library: Entity<Library>,
@@ -129,35 +128,23 @@ impl TestSystem {
         });
         let time = ManualTime::new();
         let work = work().unwrap();
-        let installed = Arc::new(InstalledAppsInMemory::default());
-        let stores = Stores {
-            installed_apps: Arc::clone(&installed) as Arc<dyn InstalledAppsStore>,
-            ..Stores::in_memory(Vec::new())
-        };
+        let installed = InstalledInMemory::default();
         let runtime = work.handle().clone();
-        let mut setup = Setup::for_tests(folder.path(), stores, runtime.clone());
+        let mut setup = Setup::for_tests(folder.path(), installed.stores(), runtime.clone());
+        let app_folders = setup.config.app_folders.clone();
         setup.config.time = EngineTime::Manual(time.clone());
-        let waos = start_asking_nobody(setup, device, |_app_management| shell);
-        let domains = LibraryDomains::of(&waos);
-        let runs = Arc::clone(waos.app_instances());
-        let app_management = Arc::clone(waos.app_management());
-        let packages = Arc::clone(waos.packages());
-        let permissions = waos.permissions().clone();
-        let storage = waos.storage().clone();
-        let engine = Arc::clone(waos.engine());
+        let waos = Arc::new(start_asking_nobody(setup, device, |_app_management| shell));
         let started = Rc::new(RefCell::new(None));
-        let served_apps = Arc::clone(&app_management);
-        let kept = Rc::clone(&started);
-        let suspended = Arc::clone(&engine);
+        let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
         let platform = Rc::new(platform);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(waos);
-            super::app_suspension::follow_app_suspension(app, suspended);
+            super::app_suspension::follow_app_suspension(app, Arc::clone(&served));
+            app.set_singleton(Arc::clone(&served));
             if let Some(opener) = opener {
                 opener.serve(app);
             }
             let posted_as_programs =
-                notifications.map(|notifications| notifications.serve(app, served_apps));
+                notifications.map(|notifications| notifications.serve(app, Arc::clone(&served)));
             if let Some(video_decoders) = video_decoders {
                 video_decoders.serve(app);
             }
@@ -173,7 +160,7 @@ impl TestSystem {
             if let Some(cameras) = cameras {
                 cameras.serve(app);
             }
-            let library = open_library(app, domains, copies, ProgramsOpen::InWindows, None, work);
+            let library = open_library(app, served, copies, ProgramsOpen::InWindows, None, work);
             take_notification_clicks(app, &library, posted_as_programs);
             *kept.borrow_mut() = Some(library);
         });
@@ -189,11 +176,9 @@ impl TestSystem {
             shell,
             platform,
             notifications: shell_notifications,
-            storage,
-            permissions,
-            packages,
+            waos,
+            app_folders,
             installed,
-            runs,
             runtime,
             library,
             asked_to_be_seen,
@@ -216,11 +201,16 @@ impl TestSystem {
     /// folders, what it writes to its standard output heard into `output`, as an attach hears it.
     pub(crate) fn run_as(&self, component: &str, id: &str, output: &Arc<Lines>) -> AppInstance {
         let app: ProgramId = id.parse().expect("an id");
-        if self.packages.installed_program(&app).is_none() {
+        if self.waos.packages().get(&app).is_none() {
             self.install(component, id, id);
         }
         let host = self.platform.dispatcher();
-        run_heard(&self.runs, &self.runtime, &app, output, host)
+        run_heard(&self.waos, &self.runtime, &app, output, host)
+    }
+
+    /// The own folders of the app `id`, made where they are not yet, as its first run makes them.
+    pub(crate) fn app_folders(&self, id: &ProgramId) -> ProgramFolders {
+        waos::testing::app_folders(&self.app_folders, id)
     }
 
     /// What the library says went wrong last.
@@ -267,15 +257,16 @@ impl TestSystem {
 
 impl Drop for TestSystem {
     fn drop(&mut self) {
-        self.runtime.block_on(self.runs.stop_all());
+        self.runtime
+            .block_on(waos::testing::stop_every_app(&self.waos));
     }
 }
 
-/// Opens the installed app `app` with `instances` as a developer opens it, waited for on `runtime`,
-/// what it writes to its standard output heard into `output`, as an attach hears it, and `host`
-/// woken as it writes and once it ends.
+/// Opens the installed app `app` in `waos` as a developer opens it, waited for on `runtime`, what
+/// it writes to its standard output heard into `output`, as an attach hears it, and `host` woken
+/// as it writes and once it ends.
 pub(crate) fn run_heard(
-    instances: &Arc<AppInstances>,
+    waos: &WaOS,
     runtime: &tokio::runtime::Handle,
     app: &ProgramId,
     output: &Arc<Lines>,
@@ -287,10 +278,10 @@ pub(crate) fn run_heard(
         ..OpenConfiguration::new(OpenedFor::Development)
     };
     let opened = runtime
-        .block_on(instances.open(app, configuration))
+        .block_on(waos.apps().open(app, configuration))
         .expect("the app opens");
     let running = opened.instance().clone();
-    let attached = (instances.outputs().of(app)).expect("its output").attach();
+    let attached = (waos.apps().output(app)).expect("its output").attach();
     output.wake(Arc::clone(&host));
     let heard = Arc::clone(output);
     runtime.spawn(async move {

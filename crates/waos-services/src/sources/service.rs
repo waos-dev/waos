@@ -1,10 +1,11 @@
 //! [`Sources`]: the list of sources the user added, kept in the store it is handed, and what is
-//! read from a source: its index, its pictures, kept in the store too, and its packages'
-//! downloads.
+//! read from a source: its index, its pictures, kept in the store too while a source lists them,
+//! and its packages' downloads.
 //!
 //! The invariant a later editor will break: every change to the list holds one lock from its read
-//! to its write, so two edits never interleave; and a source's listing of a development id, which
-//! no package takes, is refused before its download.
+//! to its write, so two edits never interleave; a source's listing of a development id, which no
+//! package takes, is refused before its download; and the pictures kept are let go only once every
+//! source on the list has been read, so a source not read yet keeps its own.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -26,6 +27,8 @@ struct Shared {
     http: reqwest::Client,
     /// Held while the list changes, so changes happen one at a time.
     changes: Mutex<()>,
+    /// The pictures each source listed when it was last read; none for one that could not be.
+    listed: Mutex<Vec<(Source, Vec<Url>)>>,
 }
 
 impl Sources {
@@ -36,6 +39,7 @@ impl Sources {
                 store,
                 http: fetch::http_client(proxy)?,
                 changes: Mutex::default(),
+                listed: Mutex::default(),
             }),
         })
     }
@@ -83,20 +87,30 @@ impl Sources {
         if sources.len() == count {
             return Err(SourceListError::NotAdded(source.clone()));
         }
-        Ok(self.shared.store.save(&sources)?)
+        self.shared.store.save(&sources)?;
+        self.keep_the_pictures_listed(&sources);
+        Ok(())
     }
 
     /// The index `source` serves: the programs it offers, each at a version, with its package.
     /// An address that answers but has no index is told apart from one that could not be read:
-    /// it is no source, as a website that lists no apps.
+    /// it is no source, as a website that lists no apps. Once every source on the list has been
+    /// read, the pictures kept that none lists at its last read are let go: an app's older
+    /// version's, and a removed source's.
     pub async fn read_index(&self, source: &Source) -> Result<Index, SourceError> {
         let read = fetch::read_index(&self.shared.http, &source.index_url()).await;
-        read.map_err(|error| match error {
+        let read = read.map_err(|error| match error {
             SourceError::Status { url, status } if status == StatusCode::NOT_FOUND => {
                 SourceError::ListsNothing { url }
             }
             other => other,
-        })
+        });
+        let pictures = read
+            .as_ref()
+            .map_or_else(|_| Vec::new(), |index| pictures_of(source, index));
+        self.listed_at_last_read(source, pictures);
+        self.keep_the_pictures_listed(&self.list());
+        read
     }
 
     /// Starts downloading `program` as `source` lists it: its package's bytes as they arrive,
@@ -134,12 +148,34 @@ impl Sources {
         Ok(bytes)
     }
 
-    /// Removes the pictures kept that are none of `listed`, the addresses the sources read now
-    /// list: an app's older version's, and a removed source's.
-    pub fn retain_pictures(&self, listed: &[Url]) {
-        if let Err(error) = self.shared.store.retain_pictures(listed) {
+    /// Keeps `pictures` as what `source` listed when it was last read.
+    fn listed_at_last_read(&self, source: &Source, pictures: Vec<Url>) {
+        let mut listed = self.lock_listed();
+        listed.retain(|(read, _)| read != source);
+        listed.push((source.clone(), pictures));
+    }
+
+    /// Lets go of the pictures kept that none of `sources`, the list, listed at its last read,
+    /// once every one of them has been read.
+    fn keep_the_pictures_listed(&self, sources: &[Source]) {
+        let listed = self.lock_listed();
+        let mut pictures = Vec::new();
+        for source in sources {
+            let Some((_, each)) = listed.iter().find(|(read, _)| read == source) else {
+                return;
+            };
+            pictures.extend(each.iter().cloned());
+        }
+        if let Err(error) = self.shared.store.retain_pictures(&pictures) {
             tracing::warn!(%error, "a source's picture no longer listed stays");
         }
+    }
+
+    fn lock_listed(&self) -> MutexGuard<'_, Vec<(Source, Vec<Url>)>> {
+        self.shared
+            .listed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_changes(&self) -> MutexGuard<'_, ()> {
@@ -149,4 +185,15 @@ impl Sources {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The pictures `index`, read from `source`, lists: the source's own, or its site's where it names
+/// none, and each app's icon and screenshots; none that is not on the source's own server.
+fn pictures_of(source: &Source, index: &Index) -> Vec<Url> {
+    let logo = index.icon.clone().unwrap_or_else(|| source.site_picture());
+    let apps = (index.programs.iter()).flat_map(|app| app.icon.iter().chain(&app.screenshots));
+    std::iter::once(&logo)
+        .chain(apps)
+        .filter_map(|picture| source.picture_url(picture).ok())
+        .collect()
 }

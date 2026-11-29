@@ -21,7 +21,7 @@
 //! calls (`logic::menu_calls`), the notifications' calls
 //! (`logic::notification_calls`), each view's calls (`waos-program-window`'s), on macOS what
 //! the programs' apps send (`logic::macos_shell`), the presence of each of their windows among
-//! it, what the package manager is doing (`waos_services::packages`), and the calls posted to a value
+//! it, what the package manager is doing (`waos::packages`), and the calls posted to a value
 //! on the main thread that serves them (`app_thread_bound`): the players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
 
@@ -33,7 +33,6 @@ mod app_suspension;
 mod app_thread_bound;
 pub(crate) mod cameras;
 pub(crate) mod clipboard;
-mod days_kept;
 pub(crate) mod deck;
 #[cfg(desktop)]
 pub(crate) mod desktop_host;
@@ -86,13 +85,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
-use waft::{App, Entity, Handle, IntoWidget, run_widget};
+#[cfg(desktop)]
+use waft::Handle;
+use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
-use waos::{
-    AppInstances, AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS,
-};
+use waos::permissions::Prompts;
+use waos::sources::SourceProxy;
+use waos::{AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
 use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
@@ -100,13 +101,11 @@ use waos_engine::{
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 use waos_program_window::{PromptWindows, WaftCompositor};
-use waos_services::permissions::Prompts;
-use waos_services::sources::SourceProxy;
 
 use crate::logic::asking_now::AskingNow;
 use crate::logic::command_line::LibraryPlace;
 #[cfg(desktop)]
-use crate::logic::dev_server::{DevServer, ServedDomains};
+use crate::logic::dev_server::DevServer;
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::AppFolders;
@@ -140,10 +139,9 @@ use launcher::Launcher;
 #[cfg(desktop)]
 use library::offer_developer_access;
 use library::{
-    FirstWindowWanted, Library, LibraryDomains, ProgramOpened, ProgramsOpen,
-    follow_notification_permissions, keep_system_shortcuts, open_library, open_settings_when_asked,
-    request_to_open_with_waos, show_phone_files, take_files_opened_with_waos,
-    take_notification_clicks,
+    FirstWindowWanted, Library, ProgramOpened, ProgramsOpen, follow_notification_permissions,
+    keep_system_shortcuts, open_library, open_settings_when_asked, request_to_open_with_waos,
+    show_phone_files, take_files_opened_with_waos, take_notification_clicks,
 };
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
@@ -265,16 +263,8 @@ pub(crate) fn start(
         },
         device,
     )?;
-    let waos = app.set_singleton(waos);
-    let domains = LibraryDomains::of(app.get(waos));
-    let (instances, app_management, engine) = {
-        let waos = app.get(waos);
-        (
-            Arc::clone(waos.app_instances()),
-            Arc::clone(waos.app_management()),
-            Arc::clone(waos.engine()),
-        )
-    };
+    let waos = app.set_singleton(Arc::new(waos));
+    let running = Arc::clone(app.get(waos));
     let MadeWithTheShell {
         view_windows,
         prompt_windows,
@@ -303,26 +293,20 @@ pub(crate) fn start(
         video_decoders,
         cameras,
     } = waft;
-    if let Err(error) = domains.sources.start_with(&library::first_sources()) {
-        tracing::warn!("the sources WaOS comes with are not added: {error}");
-    }
-    days_kept::keep_every_day_when_paused(app, Arc::clone(&engine));
-    app_suspension::follow_app_suspension(app, Arc::clone(&engine));
+    app_suspension::follow_app_suspension(app, Arc::clone(&running));
     if let Some(clipboard) = clipboard {
         clipboard.serve(app);
     }
     let posted_as_programs =
-        notifications.map(|notifications| notifications.serve(app, Arc::clone(&app_management)));
-    // What a tab closed on a phone stops its app's instance among.
-    let tabs_runs = Arc::clone(&instances);
+        notifications.map(|notifications| notifications.serve(app, Arc::clone(&running)));
     #[cfg(desktop)]
     let developer_access = DeveloperAccess::at(folders.developer_access.clone());
     #[cfg(desktop)]
     listen_for_the_command(app, waos, asking, developer_access.clone())?;
-    let recordings = Recordings::listen(app, recording_changes, Arc::clone(&app_management));
+    let recordings = Recordings::listen(app, recording_changes, Arc::clone(&running));
     let library = open_library(
         app,
-        domains,
+        Arc::clone(&running),
         package_copies,
         programs_open,
         preferences,
@@ -360,7 +344,7 @@ pub(crate) fn start(
         place,
         library.clone(),
         recordings,
-        tabs_runs,
+        Arc::clone(&running),
         tab_requests,
         &view_windows,
     );
@@ -372,7 +356,7 @@ pub(crate) fn start(
     if let Some(shortcuts) = shortcuts {
         keep_system_shortcuts(app, &library, shortcuts);
     }
-    Questions::listen(app, prompted.questions, prompts.placement, app_management);
+    Questions::listen(app, prompted.questions, prompts.placement, running);
     let program_windows = program_windows(&view_windows, &prompt_windows);
     let prompt_windows_for_dialogs = Rc::clone(&prompt_windows);
     let windows = every_window(
@@ -438,6 +422,7 @@ fn desktop_config(
         install_compiler: Arc::new(EngineCompiler(compiler.clone())),
         compiler,
         source_proxy: SourceProxy::System,
+        first_sources: library::first_sources(),
         http_proxy: HttpProxy::System,
         freeze: crate::os::freeze_policy(),
         time: EngineTime::Real,
@@ -672,12 +657,12 @@ fn shared_shell(
 #[cfg(desktop)]
 fn listen_for_the_command(
     app: &mut App,
-    waos: Handle<WaOS>,
+    waos: Handle<Arc<WaOS>>,
     asking: Arc<AskingNow>,
     access: DeveloperAccess,
 ) -> Result<()> {
     let socket = waos_dev_protocol::listener_path();
-    let served = ServedDomains::of(app.get(waos));
+    let served = Arc::clone(app.get(waos));
     let server = DevServer::start(served, asking, &socket, access)
         .with_context(|| format!("listening for waos at {}", socket.display()))?;
     tracing::info!(socket = %socket.display(), "WaOS listens for waos");
@@ -771,14 +756,14 @@ fn local_capabilities(home: Option<ThisComputerHome>) -> LocalCapabilities {
 
 /// WaOS's own window, the library shown in it with the programs recording, in `place`: the
 /// launcher's, shown from launch or closed, which hands the focus back to the programs' windows
-/// among `view_windows`, or a phone's, with the deck's tabs, whose closing stops a program among `runs`,
+/// among `view_windows`, or a phone's, with the deck's tabs, whose closing stops a program in `waos`,
 /// and the programs' windows the platform gives WaOS kept among `view_windows`.
 fn library_window(
     app: &mut App,
     place: LibraryPlace,
     library: Entity<Library>,
     recordings: Entity<Recordings>,
-    runs: Arc<AppInstances>,
+    waos: Arc<WaOS>,
     tab_requests: UnboundedReceiver<TabRequest>,
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
@@ -799,11 +784,11 @@ fn library_window(
         // Android and iOS have no desktop, whose launcher WaOS is there: the library is a phone's.
         #[cfg(mobile)]
         LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let tabs = Tabs::listen(app, runs, tab_requests);
+            let tabs = Tabs::listen(app, waos, tab_requests);
             phone_deck(app, library, recordings, tabs, view_windows)
         }
         LibraryPlace::Phone => {
-            let tabs = Tabs::listen(app, runs, tab_requests);
+            let tabs = Tabs::listen(app, waos, tab_requests);
             phone_deck(app, library, recordings, tabs, view_windows)
         }
     }

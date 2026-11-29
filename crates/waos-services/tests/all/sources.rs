@@ -92,9 +92,18 @@ async fn a_source_is_read_from_its_index() {
 #[tokio::test]
 async fn a_sources_picture_is_read_from_its_server_and_kept_while_a_source_lists_it() {
     let scratch = tempfile::tempdir().unwrap();
-    let server = Server::serve(vec![("waos/icon.png".to_owned(), b"an icon".to_vec())]).await;
+    let index = Index {
+        icon: Some("icon.png".to_owned()),
+        ..Index::default()
+    };
+    let server = Server::serve(vec![
+        ("waos/index.json".to_owned(), index.to_json().into_bytes()),
+        ("waos/icon.png".to_owned(), b"an icon".to_vec()),
+    ])
+    .await;
     let sources = sources_in_file(&scratch.path().join("store"));
     let from = source(&server.url("waos"));
+    sources.add(from.clone()).unwrap();
     let kept = || -> Vec<Vec<u8>> {
         std::fs::read_dir(scratch.path().join("store/pictures"))
             .map(|files| {
@@ -105,15 +114,16 @@ async fn a_sources_picture_is_read_from_its_server_and_kept_while_a_source_lists
             .unwrap_or_default()
     };
     assert!(kept().is_empty());
+    sources.read_index(&from).await.unwrap();
     assert_eq!(
         sources.picture(&from, "icon.png").await.unwrap(),
         b"an icon"
     );
     assert_eq!(kept(), [b"an icon".to_vec()], "kept as read");
 
-    sources.retain_pictures(&[from.picture_url("icon.png").unwrap()]);
+    sources.read_index(&from).await.unwrap();
     assert_eq!(kept().len(), 1, "a source lists it still");
-    sources.retain_pictures(&[]);
+    sources.remove(&from).unwrap();
     assert!(kept().is_empty(), "no source lists it any more");
 }
 

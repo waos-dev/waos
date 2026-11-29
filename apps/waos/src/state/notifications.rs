@@ -27,7 +27,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt, StreamExt};
 use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
 use waft::{App, AsyncApp};
-use waos::AppManagement;
+use waos::WaOS;
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
 use waos_engine::{AppInstance, Notification, ShellNotifications};
 
@@ -63,17 +63,17 @@ impl Notifications {
     }
 
     /// From now on, each call of a program's is carried out through Waft's notifications, the
-    /// program named as `apps` names it to its user. Answers where the clicks on the
+    /// program named as `waos` names it to its user. Answers where the clicks on the
     /// notifications posted as a program arrive, which WaOS's own handler never hears.
     pub(crate) fn serve(
         self,
         app: &mut App,
-        apps: Arc<dyn AppManagement>,
+        waos: Arc<WaOS>,
     ) -> UnboundedReceiver<NotificationActivation> {
         let (clicks, arriving_clicks) = mpsc::unbounded();
         let mut serving = Serving {
             platform: app.platform(),
-            apps,
+            waos,
             permission_asked: false,
             as_programs: HashMap::new(),
             clicks,
@@ -92,7 +92,7 @@ impl Notifications {
 struct Serving {
     platform: PlatformRef,
     /// Where an installed program's name is read.
-    apps: Arc<dyn AppManagement>,
+    waos: Arc<WaOS>,
     /// Whether the system was asked for WaOS's permission.
     permission_asked: bool,
     /// The notifications posted as each program, by its identity, made at its first; none for a
@@ -167,7 +167,7 @@ impl Serving {
                 None => return failed("the system has no notifications"),
             },
         };
-        let name = program_name(self.apps.as_ref(), program);
+        let name = program_name(program, |id| self.waos.packages().get(id));
         let shown = system_notification(
             program.name(),
             &name,
@@ -186,7 +186,7 @@ impl Serving {
     /// The notifications `program`'s are posted as it through, where it is installed and the
     /// system lets WaOS post as it; none where they are WaOS's, titled after the program.
     fn posted_as(&mut self, program: &AppInstance) -> Option<Rc<dyn ui::Notifications>> {
-        let (_, app_id) = installed_app_id(self.apps.as_ref(), program.name())?;
+        let (_, app_id) = installed_app_id(program.name(), |id| self.waos.packages().get(id))?;
         self.notifications_as(&app_id)
     }
 
@@ -263,9 +263,9 @@ mod tests {
 
     use waft::ui::{EmbedderClient, NotificationActivation, PermissionState};
     use waft_test::{MockNotifications, TestPlatform};
+    use waos::permissions::Setting;
     use waos_engine::{Answer, Question};
     use waos_package::ProgramId;
-    use waos_services::permissions::Setting;
 
     use super::*;
     use crate::state::test_system::{Lines, TestSystem};
@@ -283,7 +283,7 @@ mod tests {
             "Notifications",
         );
         let id: ProgramId = NOTIFICATIONS.parse().unwrap();
-        let granted = system.permissions.change_app_settings(&id, |own| {
+        let granted = system.waos.settings().change(&id, |own| {
             own.answers
                 .set(Question::Notifications, Setting::Own(Answer::Granted));
         });
@@ -413,7 +413,7 @@ mod tests {
         system.run_tasks_until("the program started, posting its greeting", || {
             !notifications.shown().is_empty()
         });
-        let running = futures::executor::block_on(system.runs.names());
+        let running = waos::testing::apps_running(&system.waos);
         assert_eq!(running, [NOTIFICATIONS]);
         assert_eq!(system.problem(), None);
     }

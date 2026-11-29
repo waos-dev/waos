@@ -11,6 +11,7 @@
 //! starts and ends, to a watch made first in startup, so what follows them can be made before the
 //! app instances: the macOS shell keeps each app's window process while its instance runs.
 //!
+//! An open made while the app installs waits for the install to end, then opens what it installed.
 //! An open loads the app's program under its lock from the package manager, then starts its
 //! instance with this computer's capabilities, the grants of its own settings and its own folders,
 //! its output to WaOS's log and to whoever attaches (`launch_outputs`), its views going where its
@@ -162,6 +163,8 @@ impl Opened {
 /// Why an app did not open.
 #[derive(Debug)]
 pub enum OpenError {
+    /// It is not installed.
+    NotInstalled(ProgramId),
     /// It is a tool, which the user opened from an icon: there is nowhere for its input and output
     /// to go.
     Tool(ProgramId),
@@ -174,6 +177,7 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            OpenError::NotInstalled(id) => write!(f, "{id} is not installed"),
             OpenError::Tool(id) => write!(f, "{id} could not be opened: {NO_TERMINAL}"),
             OpenError::ShuttingDown(id) => {
                 write!(f, "{id} could not be opened: WaOS is shutting down")
@@ -291,13 +295,17 @@ impl AppInstances {
     }
 
     /// Opens the installed app `id` as `configuration` asks; answers its instance once it has
-    /// started, or the one running where the configuration leaves it, or why it did not open. Its
-    /// end is waited for on a task of the app instances' runtime.
+    /// started, or the one running where the configuration leaves it, or why it did not open: an
+    /// app not installed is an error. Its end is waited for on a task of the app instances'
+    /// runtime.
     pub async fn open(
         self: &Arc<Self>,
         id: &ProgramId,
         configuration: OpenConfiguration,
     ) -> Result<Opened, OpenError> {
+        if self.packages.installed_program(id).is_none() {
+            return Err(OpenError::NotInstalled(id.clone()));
+        }
         let open = Open::begin(&self.opens, id);
         let opened_for = configuration.opened_for;
         let opened = self.open_now(id, configuration, &open).await;
@@ -329,6 +337,7 @@ impl AppInstances {
         {
             return Ok(Opened::RunningAlready(instance));
         }
+        self.installs_of(id).await;
         let optimizing = open.set_later(OpenStage::Optimizing);
         let lock = self.packages.lock(id).await;
         let (engine, name) = (Arc::clone(&self.engine), id.clone());
@@ -357,6 +366,16 @@ impl AppInstances {
         drop(lock);
         self.take_out_once_ended(run, output);
         Ok(Opened::Started { instance, held })
+    }
+
+    /// Resolves once no install of the app `id` is under way, so an open made while it installs
+    /// opens what it installed, rather than the version it replaces, which the install would stop.
+    async fn installs_of(&self, id: &ProgramId) {
+        let mut installing = self.packages.sessions();
+        // A package manager gone has nothing under way.
+        let _ = installing
+            .wait_for(|sessions| !sessions.iter().any(|session| &session.app == id))
+            .await;
     }
 
     /// Starts `program`, the installed app `id`'s, as `configuration` asks: its views going where
@@ -412,10 +431,15 @@ impl AppInstances {
         self.list.instance(id)
     }
 
-    /// What each instance writes, which an attach reads; a phone has no dev server yet, but a
-    /// test attaches there too.
-    pub fn outputs(&self) -> &Arc<LaunchOutputs> {
-        &self.outputs
+    /// What the last run of `id` writes, and how it ended, while it runs, and after it ended
+    /// until one attach heard how: an ended run's output is let go as it is handed out, its end
+    /// what its attach hears first.
+    pub fn output(&self, id: &ProgramId) -> Option<Arc<LaunchOutput>> {
+        let output = self.outputs.of(id)?;
+        if output.has_ended() {
+            self.outputs.heard(id, &output);
+        }
+        Some(output)
     }
 
     /// The instances running now, in no order: what a quit asks, which a phone's system never
@@ -440,17 +464,6 @@ impl AppInstances {
     pub async fn shut_down(&self) {
         self.list.close().await;
         self.stop_all().await;
-    }
-
-    /// The ids running now, as text, in no order: the tests' window.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn names(&self) -> Vec<String> {
-        self.list
-            .instances_running()
-            .borrow()
-            .keys()
-            .map(ToString::to_string)
-            .collect()
     }
 
     /// What the installed app `id` declares it is, an app or a tool; an app where its manifest

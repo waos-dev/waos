@@ -6,6 +6,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Placement};
 use waos::testing::engine::{self, WITHIN};
+use waos::testing::{AppManagementCall, app_management_mailbox};
 use waos_engine::bindings::wasdk::platform::views::{
     Insets, KeyDevice, KeyKind, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent,
     PointerSignalKind,
@@ -39,6 +40,8 @@ pub(crate) struct Served {
     pub(crate) dialog_reports: UnboundedReceiver<DialogReport>,
     /// Whether each of its windows is in sight.
     pub(crate) window_presences: UnboundedReceiver<WindowPresence>,
+    /// The calls it made to app management.
+    pub(crate) app_management_calls: UnboundedReceiver<AppManagementCall>,
 }
 
 /// The window process of `program`'s app, as WaOS serves it once it said hello, `program` attached
@@ -81,14 +84,19 @@ fn window_process_of_keeping(
     let (canvases, canvas_calls) = CanvasesOnRequest::new();
     let (dialog_reports, reported) = mpsc::unbounded();
     let (window_presences, presence) = mpsc::unbounded();
-    let process = WindowProcess::new(
-        app,
-        send,
-        Arc::new(canvases),
+    let (app_management, calls) = app_management_mailbox(&std::env::temp_dir());
+    let routes = Routes {
+        canvases: Arc::new(canvases),
         dialog_reports,
         notification_permissions,
         window_presences,
+    };
+    let process = WindowProcess::new(
+        app,
+        send,
+        &routes,
         tokio::runtime::Handle::current(),
+        app_management,
     );
     Served {
         process,
@@ -96,6 +104,7 @@ fn window_process_of_keeping(
         canvas_calls,
         dialog_reports: reported,
         window_presences: presence,
+        app_management_calls: calls.calls,
     }
 }
 
@@ -1055,7 +1064,10 @@ async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_a
     let (app_menus, printed) = (AppMenus::default(), Arc::new(Printed::default()));
     let (program, _request) = menus(&app_menus, &printed).await;
     let Served {
-        process, mut sent, ..
+        process,
+        mut sent,
+        mut app_management_calls,
+        ..
     } = window_process(program.clone());
 
     process.received(FromWindow::QuitRequested, Vec::new());
@@ -1067,7 +1079,11 @@ async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_a
         matches!(answered, ToWindow::QuitAnswered(AppExitResponse::Exit)),
         "a program that hears no exit request agrees at once: {answered:?}"
     );
-    tokio::time::timeout(WITHIN, program.ended())
+    let call = tokio::time::timeout(WITHIN, app_management_calls.next())
         .await
-        .expect("a program that agreed to end is stopped");
+        .expect("app management is called");
+    assert!(
+        matches!(call, Some(AppManagementCall::Stop { app, .. }) if app.as_str() == program.name()),
+        "a program that agreed to end is stopped"
+    );
 }

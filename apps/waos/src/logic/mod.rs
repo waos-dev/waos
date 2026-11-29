@@ -135,8 +135,6 @@ pub(crate) mod program_name;
 pub(crate) mod program_places;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
-#[cfg(desktop)]
-pub(crate) mod quit_question;
 pub(crate) mod recording_indicator;
 pub(crate) mod setting_changes;
 #[cfg(any(target_os = "macos", target_os = "android"))]

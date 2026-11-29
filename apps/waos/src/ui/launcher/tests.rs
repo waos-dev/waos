@@ -207,16 +207,16 @@ fn enter_opens_the_first_program_shown_and_dismisses_the_launcher() {
     desktop.type_text(view, "tri");
     desktop.press_enter();
     assert!(!is_on_screen(&desktop));
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
+        waos::testing::apps_running(&runs) == [TRIANGLE]
     });
     assert_eq!(
         desktop.read(|library| library.search().to_owned()),
         "",
         "the launcher comes back with nothing searched"
     );
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -227,11 +227,11 @@ fn a_click_on_a_program_opens_it_and_dismisses_the_launcher() {
     let view = launcher_view(&desktop);
     desktop.tap(view, "Triangle");
     assert!(!is_on_screen(&desktop));
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
+        waos::testing::apps_running(&runs) == [TRIANGLE]
     });
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn a_running_program_has_its_dot() {
     desktop.settle_until("the running dot", |desktop| {
         desktop.count::<RunningDot>(|_| true) == 1
     });
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 /// Whether the launcher's search field draws its caret at any moment of a blink: over a second
@@ -653,11 +653,11 @@ fn enter_opens_the_highlighted_app_and_typing_clears_the_highlight() {
     press_arrow(&mut desktop, Arrow::Right);
     assert_eq!(highlighted(&desktop).as_deref(), Some("Bravo"));
     desktop.press_enter();
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the highlighted app runs", |_| {
-        futures::executor::block_on(runs.names()) == [id_of("Bravo")]
+        waos::testing::apps_running(&runs) == [id_of("Bravo")]
     });
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 /// The grid lists the apps from A to Z by the names their user reads, whatever their case, not

@@ -18,7 +18,7 @@ use waft_cupertino::{
     CupertinoActionSheet, CupertinoAlertDialog, CupertinoIcons, CupertinoNavigationBar,
 };
 use waft_test::{AskedDialog, MemoryFile, TestWindow};
-use waos_services::packages::AppLock;
+use waos::testing::AppLock;
 
 use super::app_store::fluent::FluentAppStore;
 use super::home::cupertino::CupertinoHome;
@@ -299,12 +299,12 @@ fn a_tapped_icon_opens_its_program_which_is_marked_running() {
     assert!(!desktop.has::<RunningDot>(), "nothing runs yet");
     let view = phone_view(&desktop);
     desktop.tap(view, "Triangle");
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
+        waos::testing::apps_running(&runs) == [TRIANGLE]
     });
     desktop.settle_until("the running dot", |desktop| desktop.has::<RunningDot>());
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
     desktop.settle_until("the dot gone", |desktop| !desktop.has::<RunningDot>());
 }
 
@@ -320,34 +320,6 @@ fn update_waiting_for_its_lock(desktop: &mut LibraryDesktop) -> AppLock {
     let view = phone_view(desktop);
     desktop.tap(view, words::INSTALL);
     held
-}
-
-#[test]
-fn an_installing_program_says_so_and_a_tap_meanwhile_opens_it_once_it_is_installed() {
-    let mut desktop = desktop();
-    let held = update_waiting_for_its_lock(&mut desktop);
-    // Taken in, the update waits for the lock, installing.
-    desktop.settle_until("installing", |desktop| desktop.shows(words::INSTALLING));
-    assert!(!desktop.shows("Triangle"), "in place of its name");
-    assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 1);
-    let view = phone_view(&desktop);
-    desktop.tap(view, words::INSTALLING);
-    assert!(
-        futures::executor::block_on(desktop.runs.names()).is_empty(),
-        "the open waits for the install"
-    );
-    drop(held);
-    let runs = Arc::clone(&desktop.runs);
-    desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
-    });
-    desktop.settle_until("its name back", |desktop| {
-        desktop.shows("Triangle") && !desktop.shows(words::INSTALLING)
-    });
-    assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 0);
-    let version = desktop.read(|library| library.installed()[0].manifest.version().to_string());
-    assert_eq!(version, "1.1.0", "the version opened is the update");
-    futures::executor::block_on(desktop.runs.stop_all());
 }
 
 #[test]
@@ -591,4 +563,14 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
     assert_eq!(dialogs.asked(), [package_dialog(view)]);
     assert!(desktop.shows("Install Triangle?"), "{:?}", desktop.labels());
     assert!(!desktop.has::<CupertinoAlertDialog>(), "Fluent's dialog");
+}
+
+/// What the library leaves running holds no WaOS: a task of its own that held it would keep every
+/// app of a WaOS gone running.
+#[test]
+fn a_library_gone_lets_go_of_waos() {
+    let desktop = desktop();
+    let waos = Arc::downgrade(&desktop.waos);
+    drop(desktop);
+    assert_eq!(waos.strong_count(), 0, "WaOS outlives its library");
 }

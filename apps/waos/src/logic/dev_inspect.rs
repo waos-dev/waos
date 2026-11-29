@@ -9,30 +9,24 @@
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
-use waos::AppInstances;
+use waos::WaOS;
 use waos_dev_protocol::{InspectAnswer, Inspection, ServerConnection, TracedCapability};
-use waos_engine::{AppInstance, Engine, TraceKind};
+use waos_engine::{AppInstance, TraceKind};
 use waos_package::ProgramId;
 
 use super::dev_refusal;
 use super::dev_server::BUILD;
 
-/// What an inspection reads of the app.
-pub(crate) struct InspectionContext<'a> {
-    pub(crate) runs: &'a AppInstances,
-    pub(crate) engine: &'a Engine,
-}
-
 /// Answers a connection's `Inspect`: what `asked` asks of the program `id`.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    context: InspectionContext<'_>,
+    waos: &WaOS,
     id: &ProgramId,
     asked: Inspection,
 ) {
-    let running = context.runs.instance(id);
+    let running = waos.apps().instance(id);
     let answered = match asked {
-        Inspection::Summary { days } => Ok(summary(context.engine, id, days)),
+        Inspection::Summary { days } => Ok(summary(waos, id, days)),
         Inspection::ActiveUses => match running.as_ref().and_then(AppInstance::active_uses) {
             Some((now, changes)) => {
                 let changes = changes.map(|change| json(&change)).boxed();
@@ -70,9 +64,9 @@ pub(crate) async fn answer(
 }
 
 /// The program's last `days` days, newest first, today's as the engine counts it now.
-fn summary(engine: &Engine, id: &ProgramId, days: u32) -> Vec<String> {
-    engine
-        .days_of(id.as_str())
+fn summary(waos: &WaOS, id: &ProgramId, days: u32) -> Vec<String> {
+    waos.activity()
+        .days_of(id)
         .iter()
         .take(usize::try_from(days).unwrap_or(usize::MAX))
         .map(|day| json(&waos_engine::inspection::day_of(day)))

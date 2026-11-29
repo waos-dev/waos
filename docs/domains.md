@@ -43,6 +43,7 @@ WaOSPackages::changes(&self)
 WaOSPackages::install_file(&self, package)
 WaOSPackages::install_listed(&self, source, app) // downloads it, then installs it
 WaOSPackages::install_development(&self, component)
+WaOSPackages::holds_component(&self, app, sha256, length) // whether a development install holds this component, so it need not be sent
 WaOSPackages::remove(&self, app)
 WaOSPackages::installing(&self)                  // the installs under way
 WaOSPackages::removing(&self)
@@ -69,7 +70,7 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it. The outside reaches the services themselves (`packages()`, `permissions()`, `sources()`, `app_instances()`, `engine()`) and `AppManagement`; there are no groups, and an app is stopped three ways. An open says where the app shows (`OpenPlace`).
+- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it; the shell's parts made there reach WaOS through that `AppManagement`. The shell reads where each app's views go from `WaOS::places`. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 

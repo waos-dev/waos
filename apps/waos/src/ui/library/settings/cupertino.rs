@@ -32,12 +32,10 @@ use waft_cupertino::{
     CupertinoNavigationBar, CupertinoPageScaffold, CupertinoSwitch, CupertinoTextField,
     ObstructingPreferredSizeWidgetRef,
 };
+use waos::permissions::{Answer, DomainRule, FileSystemGrant, NetworkGrant, Question, Role};
 use waos_activity::Activity;
 use waos_engine::{FileDialog, SimulatedSound};
 use waos_package::ProgramId;
-use waos_services::permissions::{
-    Answer, DomainRule, FileSystemGrant, NetworkGrant, Question, Role,
-};
 
 use super::cupertino_root::{
     ICON_SIDE, PERMISSION_ICON_SIDE, detail_icon, footnote, link_row, permission_icon,

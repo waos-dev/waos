@@ -8,7 +8,6 @@ use waos::{
     Opened,
     testing::engine,
     testing::engine::WITHIN,
-    testing::installs,
     testing::{AppManagementCall, app_management_mailbox},
 };
 use waos_engine::{OpenRequest, ProgramEnd, ProgramEnvironment};
@@ -89,8 +88,7 @@ impl Launches {
             window_presences,
         };
         let bundles = Arc::clone(&self.0) as Arc<dyn Bundles>;
-        let packages = installs::domains_never_run(&std::env::temp_dir()).packages;
-        let (app_management, calls) = app_management_mailbox(packages);
+        let (app_management, calls) = app_management_mailbox(&std::env::temp_dir());
         let window_processes =
             WindowProcesses::start(runtime, bundles, app_management, routes, &name)
                 .expect("the window processes listen");

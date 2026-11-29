@@ -36,7 +36,7 @@ use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver,
 };
-use waos::{AppInstances, Opened};
+use waos::{Opened, WaOS};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
 use waos_package::ProgramId;
@@ -60,8 +60,8 @@ pub(crate) struct Tabs {
     /// The screen of each tab whose program has not asked for its first view yet, which that
     /// request takes.
     screens: HashMap<TabId, (TabView, PlacedView)>,
-    /// The programs running, which a tab closed stops.
-    runs: Arc<AppInstances>,
+    /// What runs, which a tab closed stops.
+    waos: Arc<WaOS>,
 }
 
 /// One tab, as the deck shows it.
@@ -97,12 +97,12 @@ pub(crate) enum TabStage {
 }
 
 impl Tabs {
-    /// The home alone, closing a tab's program among `runs`, following what Waft reports of the
+    /// The home alone, closing a tab's program in `waos`, following what Waft reports of the
     /// deck's view from now on, and opening a tab for each of `requests`, a request of a program
     /// in the deck after its first.
     pub(crate) fn listen(
         app: &mut App,
-        runs: Arc<AppInstances>,
+        waos: Arc<WaOS>,
         requests: UnboundedReceiver<TabRequest>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
@@ -112,7 +112,7 @@ impl Tabs {
             focused: true,
             views: HashMap::new(),
             screens: HashMap::new(),
-            runs,
+            waos,
         });
         let reports = Rc::new(DeckViewReports {
             tabs: tabs.downgrade(),
@@ -286,7 +286,7 @@ impl Tabs {
         };
         let Some(tab) = self.list.tab_of(id) else {
             tracing::info!(%id, "its tab was closed as it started: stopped");
-            program.stop();
+            self.stop(id, cx);
             return;
         };
         if starting == Some(tab) {
@@ -311,7 +311,7 @@ impl Tabs {
                 ?tab,
                 "the deck lost its view as the program asked: the tab goes"
             );
-            program.stop();
+            self.stop_program_of(&program, cx);
             self.did_not_start(Some(tab), cx);
             return;
         };
@@ -390,9 +390,9 @@ impl Tabs {
         }
         if let Some(TabStage::Running(_) | TabStage::Waiting) = stage {
             let last = self.list.tab_of(&id).is_none();
-            let runs = Arc::clone(&self.runs);
+            let waos = Arc::clone(&self.waos);
             cx.spawn(async move |_cx| {
-                let Some(program) = runs.instance(&id) else {
+                let Some(program) = waos.apps().instance(&id) else {
                     return;
                 };
                 match view {
@@ -402,12 +402,25 @@ impl Tabs {
                     }
                     _ => {
                         tracing::info!(%id, "its last tab was closed: stopped");
-                        program.stop();
+                        waos.apps().stop(&id).await;
                     }
                 }
             });
         }
         self.changed(cx);
+    }
+
+    /// Stops the program `id`, without waiting for it to end.
+    fn stop(&self, id: &ProgramId, cx: &mut Context<Tabs>) {
+        let (waos, id) = (Arc::clone(&self.waos), id.clone());
+        cx.spawn(async move |_cx| waos.apps().stop(&id).await);
+    }
+
+    /// Stops `program`, the instance of the program it runs as, without waiting for it to end.
+    fn stop_program_of(&self, program: &AppInstance, cx: &mut Context<Tabs>) {
+        if let Ok(id) = program.name().parse::<ProgramId>() {
+            self.stop(&id, cx);
+        }
     }
 
     /// Closes every tab of the program `id`, which stops it.
