@@ -9,6 +9,10 @@
 //! `Installing`) holds the compiler ([`HeldCompiler`]), so the compile waits for the test rather
 //! than the test guessing with a timer how long it lasts.
 //!
+//! What a test means to compile during its run, its helpers compile beforehand
+//! ([`TestCompiler::precompile`]): the first compile of a large program takes 20 s on a slow
+//! machine, past the time a test waits for an answer, while a copy takes none of it.
+//!
 //! The invariant: a test that installs an app installs it through a package manager handed the
 //! tests' compiler, a test's WaOS's (`startup::Setup::for_tests`) or one made here, so no test
 //! waits on a compile another already did, and every test runs the package manager's real
@@ -80,10 +84,22 @@ fn link_whole(file: &Path, linked: &Path) -> Result<()> {
 }
 
 impl TestCompiler {
+    /// Compiles the content of the component at `component` now, where the compiler holds none of
+    /// its code: what a test's helper does before the test's install or launch compiles it, so
+    /// the test's wait covers a copy, never a first compile. Content that does not compile is left
+    /// for the install to refuse, as fast as it would be refused here.
+    pub fn precompile(&self, component: &Path) {
+        let _refused_at_the_install = self.compiled(component);
+    }
+
+    /// Whether the compiler holds the code of the content of the component at `component`.
+    pub fn holds(&self, component: &Path) -> bool {
+        fs::read(component).is_ok_and(|content| self.0.is_compiled(&shared_code(&content).1))
+    }
+
     /// The folder of the code of the component at `component`, compiled there once per content.
     fn compiled(&self, component: &Path) -> Result<PathBuf> {
-        let sha256 = hex::encode(Sha256::digest(fs::read(component)?));
-        let code = std::env::temp_dir().join("waos-test-code").join(&sha256);
+        let (sha256, code) = shared_code(&fs::read(component)?);
         let turn = turn_of(&sha256);
         let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.0.is_compiled(&code) {
@@ -91,6 +107,13 @@ impl TestCompiler {
         }
         Ok(code)
     }
+}
+
+/// The SHA-256 of `content`, in hex, and the folder the tests' compiler keeps its code in.
+fn shared_code(content: &[u8]) -> (String, PathBuf) {
+    let sha256 = hex::encode(Sha256::digest(content));
+    let code = std::env::temp_dir().join("waos-test-code").join(&sha256);
+    (sha256, code)
 }
 
 /// The turn of the content `sha256`: one compile of it at a time in this process.
@@ -185,6 +208,19 @@ pub fn compiled_code_of(component: &str) -> PathBuf {
             .expect("a test program compiles");
     }
     code
+}
+
+/// An empty component, written in `folder`, whose content no test compiled before, in this run
+/// or another: for a test of what the tests' compiler holds.
+pub fn component_never_compiled(folder: &Path) -> PathBuf {
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock past 1970");
+    let nonce = format!("{}-{}", std::process::id(), since_epoch.as_nanos());
+    let component = folder.join(format!("never-compiled-{nonce}.wasm"));
+    fs::create_dir_all(folder).unwrap();
+    fs::write(&component, format!("(component) ;; {nonce}")).unwrap();
+    component
 }
 
 /// The app `id`, named `name`, at 1.0.0, published with a key of the test's own.

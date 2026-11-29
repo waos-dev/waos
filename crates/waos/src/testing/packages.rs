@@ -49,7 +49,8 @@ pub fn write_package_of(
     write_package_showing(folder, manifest, component, &icon(), key)
 }
 
-/// `component` packaged under `manifest` with the PNG `icon`, signed with `key`, in `folder`.
+/// `component` packaged under `manifest` with the PNG `icon`, signed with `key`, in `folder`, its
+/// code compiled by the tests' compiler already, so the test's install of it copies the code.
 pub fn write_package_showing(
     folder: &Path,
     manifest: &Manifest,
@@ -60,9 +61,41 @@ pub fn write_package_showing(
     let (id, version) = (manifest.id(), manifest.version());
     let component_file = folder.join(format!("{id}-{version}.wasm"));
     fs::write(&component_file, component).unwrap();
+    super::installs::test_compiler().precompile(&component_file);
     let icon_file = folder.join("icon.png");
     fs::write(&icon_file, icon).unwrap();
     let path = folder.join(format!("{id}-{version}.wapk"));
     waos_package::write(&path, manifest, &component_file, &icon_file, key).unwrap();
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::installs::{component_never_compiled, test_compiler};
+
+    #[test]
+    fn a_written_packages_component_is_compiled_by_the_tests_compiler_already() {
+        let folder = tempfile::tempdir().unwrap();
+        let component = component_never_compiled(folder.path());
+        let manifest = Manifest::new(
+            "dev.example.never".parse().unwrap(),
+            "Never",
+            "1.0.0".parse().unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !test_compiler().holds(&component),
+            "compiled by no test before"
+        );
+
+        write_package_of(
+            folder.path(),
+            &manifest,
+            &fs::read(&component).unwrap(),
+            &SigningKey::generate(),
+        );
+
+        assert!(test_compiler().holds(&component));
+    }
 }

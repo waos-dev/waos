@@ -813,8 +813,10 @@ pub(crate) mod tests {
 
         /// Installs the test program at `component` as the program `id`'s development install,
         /// in the store in memory, with no code of this engine's, as after an update of WaOS
-        /// that changed it: its first launch compiles it, into the server's folder.
+        /// that changed it: its first launch compiles it, into the server's folder, copying what
+        /// the tests' compiler compiled of it now.
         pub(crate) fn install_not_compiled(&self, id: &str, component: &str) {
+            installs::test_compiler().precompile(Path::new(component));
             let installed = self.installed.as_ref().expect("a store in memory");
             let code = self.folder.join("code").join(id);
             installed.put(development_build(development_manifest(id), component, code));
@@ -842,7 +844,8 @@ pub(crate) mod tests {
         }
 
         /// Every answer WaOS gives an install of `component` as the program `id`, from a `waos`
-        /// that reads `Compiling`, sent in parts of `parts` bytes.
+        /// that reads `Compiling`, sent in parts of `parts` bytes: its compile copies what the
+        /// tests' compiler compiled of it before it was sent.
         pub(crate) async fn install_answers(
             &self,
             id: &str,
@@ -850,6 +853,7 @@ pub(crate) mod tests {
             parts: usize,
             digest: [u8; 32],
         ) -> Vec<InstallAnswer> {
+            self.precompile(id, component);
             let mut client = self.client().await;
             client
                 .send(&Request::Install(Install {
@@ -885,6 +889,16 @@ pub(crate) mod tests {
                     return answers;
                 }
             }
+        }
+
+        /// Has the tests' compiler compile `component`, the program `id`, written in the server's
+        /// folder to be compiled.
+        fn precompile(&self, id: &str, component: &[u8]) {
+            let sent = self.folder.join("sent");
+            fs::create_dir_all(&sent).unwrap();
+            let file = sent.join(format!("{id}.wasm"));
+            fs::write(&file, component).unwrap();
+            installs::test_compiler().precompile(&file);
         }
 
         /// What WaOS answers a launch of the installed program `id`, with `arguments` and
@@ -1204,6 +1218,20 @@ pub(crate) mod tests {
             .launch(&development(FOREVER), Vec::new(), Vec::new())
             .await;
         assert_eq!(launched, [LaunchAnswer::Compiling, LaunchAnswer::Launched]);
+    }
+
+    #[tokio::test]
+    async fn a_program_installed_not_compiled_is_compiled_by_the_tests_compiler_already() {
+        let server = TestServer::start("not-compiled-held");
+        let component = installs::component_never_compiled(&server.folder);
+        assert!(
+            !installs::test_compiler().holds(&component),
+            "compiled by no test before"
+        );
+
+        server.install_not_compiled(FOREVER, component.to_str().unwrap());
+
+        assert!(installs::test_compiler().holds(&component));
     }
 
     #[tokio::test]
