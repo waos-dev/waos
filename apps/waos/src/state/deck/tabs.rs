@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use waft::ui::{ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewRef};
+use waft::ui::{ViewFocusEvent, ViewFocusState, ViewRef};
 use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver,
@@ -169,11 +169,11 @@ impl Tabs {
     }
 
     /// Brings the deck's window forward, as Android brings WaOS's own task forward while a
-    /// window of WaOS's is in sight; nothing before the platform gives the deck its view.
+    /// window of WaOS's is in sight; nothing before the platform gives the deck its view, nor
+    /// where the deck's view is in no window the app manages, as an iPhone's screen.
     pub(crate) fn bring_forward(&self) {
-        if let Some(view) = &self.view {
-            view.host()
-                .request_focus_change(ViewFocusState::Focused, ViewFocusDirection::Undefined);
+        if let Some(window) = self.view.as_ref().and_then(|view| view.window()) {
+            window.activate();
         }
     }
 

@@ -26,8 +26,7 @@
 use std::rc::Rc;
 
 use waft::ui::{
-    RequestId, TargetPlatform, ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState,
-    ViewId, ViewRef,
+    RequestId, TargetPlatform, ViewError, ViewFocusEvent, ViewFocusState, ViewId, ViewRef,
 };
 use waft::{
     App, Context, Entity, EventEmitter, Size, WeakEntity, WidgetsBinding, WidgetsBindingObserver,
@@ -298,8 +297,8 @@ fn do_step(window: &WindowRef, step: WindowStep, cx: &mut Context<Launcher>) {
     }
 }
 
-/// Shows `window` in the middle of the screen the user is on, restored where it was minimized,
-/// and gives it the focus.
+/// Shows `window` in the middle of the screen the user is on and activates it: displayed, restored
+/// where it was minimized, and brought to the front with the focus as far as the system lets.
 fn show_in_the_middle(app: &App, window: &WindowRef) {
     let frame = app.platform().screens().and_then(|screens| {
         launcher_frame(
@@ -311,12 +310,8 @@ fn show_in_the_middle(app: &App, window: &WindowRef) {
     if let Some(frame) = frame {
         window.set_frame(frame, None);
     }
-    window.set_minimized(false);
     window.show();
-    window
-        .view()
-        .host()
-        .request_focus_change(ViewFocusState::Focused, ViewFocusDirection::Undefined);
+    window.activate();
 }
 
 /// How the launcher goes on a desktop of `platform`, with WaOS kept in its Dock or taskbar where

@@ -47,9 +47,7 @@ use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt, StreamExt};
-use waft::ui::{
-    ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewId, ViewMetrics, ViewRef,
-};
+use waft::ui::{ViewError, ViewFocusEvent, ViewFocusState, ViewId, ViewMetrics, ViewRef};
 use waft::{
     App, AppLifecycleState, Context, Entity, Subscription, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver, WindowRef,
@@ -219,12 +217,12 @@ impl<P: ProgramLink> ViewWindows<P> {
     }
 
     /// Brings the front window of the program `which` picks forward, its focused one or else the
-    /// one that arrived last, as the system brings a window forward for the focus, which on
-    /// Android brings its task forward; nothing where it has none.
+    /// one that arrived last, with the focus as far as the system lets, which on Android brings
+    /// its task forward; nothing where it has none.
     pub fn bring_forward(&self, which: impl Fn(&P) -> bool) {
         let windows = self.shown.iter().filter(|window| which(&window.program));
         if let Some(window) = front_of(windows) {
-            request_focus(window);
+            window.window.activate();
         }
     }
 
@@ -243,8 +241,8 @@ impl<P: ProgramLink> ViewWindows<P> {
             .filter(|window| window.program.name() == program);
         let front = front_of(windows);
         match (front, activation_token) {
-            (Some(window), Some(token)) if activate(cx, &window.window, &token) => {}
-            (Some(window), _) => request_focus(window),
+            (Some(window), Some(token)) if activate_with_token(cx, &window.window, &token) => {}
+            (Some(window), _) => window.window.activate(),
             (None, Some(token)) => {
                 self.activation_tokens.insert(program.to_owned(), token);
             }
@@ -768,7 +766,8 @@ impl<P: ProgramLink> ShownWindow<P> {
                     .set_fullscreen(*fullscreen, screen.map(waft::ui::ScreenId));
                 self.window_changed(app);
             }
-            WindowCall::Activate => ask_to_activate(self),
+            // The system decides by its own rule; the outcome arrives as the window's focus.
+            WindowCall::Activate => self.window.activate(),
         }
     }
 
@@ -869,33 +868,10 @@ fn front_of<'a, P: ProgramLink + 'a>(
     focused.next().or_else(|| windows.last())
 }
 
-/// Asks for the focus for `window`'s view, as the system gives it to a window brought forward.
-fn request_focus<P: ProgramLink>(window: &ShownWindow<P>) {
-    window
-        .waft_view
-        .host()
-        .request_focus_change(ViewFocusState::Focused, ViewFocusDirection::Undefined);
-}
-
-/// Asks the system to bring `window` forward with the focus, as the program asked; the system
-/// decides by its own rule, and the outcome arrives as the window's focus. Not on Windows, where
-/// Waft's focus request takes the foreground past Windows' rule, by a key press winit simulates.
-#[cfg(not(windows))]
-fn ask_to_activate<P: ProgramLink>(window: &ShownWindow<P>) {
-    request_focus(window);
-}
-
-#[cfg(windows)]
-fn ask_to_activate<P: ProgramLink>(_window: &ShownWindow<P>) {
-    tracing::info!(
-        "an app asked to bring its window forward, which WaOS does not do on Windows yet"
-    );
-}
-
 /// Brings `window` forward with the activation token `token`, through Waft's desktop host on Linux;
 /// answers whether it could, which it cannot elsewhere.
 #[cfg(target_os = "linux")]
-fn activate(app: &App, window: &WindowRef, token: &str) -> bool {
+fn activate_with_token(app: &App, window: &WindowRef, token: &str) -> bool {
     let platform = app.platform();
     let linux = platform
         .downcast_ref::<waft_embedder_winit::WinitPlatform>()
@@ -907,7 +883,7 @@ fn activate(app: &App, window: &WindowRef, token: &str) -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn activate(_app: &App, _window: &WindowRef, _token: &str) -> bool {
+fn activate_with_token(_app: &App, _window: &WindowRef, _token: &str) -> bool {
     false
 }
 

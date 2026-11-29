@@ -9,7 +9,7 @@
 //! tab, as in the deck's own tests.
 
 use waft::Offset;
-use waft::ui::{HostWindow, View, ViewFocusState};
+use waft::ui::{HostWindow, View};
 use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
 use waos_engine::Question;
 use waos_program_window::{WindowRestoration, WindowRole};
@@ -116,17 +116,10 @@ fn a_program_opened_again_brings_its_window_forward() {
     let mut phone = with_triangle_installed();
     open_in_a_window(&mut phone, TRIANGLE);
     let window = phone.windows_of(TRIANGLE).remove(0);
-    let focused = || {
-        let requests = window.test_view().test_host().focus_requests();
-        requests
-            .iter()
-            .filter(|(state, _)| *state == ViewFocusState::Focused)
-            .count()
-    };
-    let before = focused();
+    let before = window.activations();
     phone.start_opening(TRIANGLE);
     phone.settle();
-    assert_eq!(focused(), before + 1, "its window asked forward once");
+    assert_eq!(window.activations(), before + 1, "its window activated once");
     assert_eq!(phone.windows_of(TRIANGLE).len(), 1, "no second window");
 }
 
