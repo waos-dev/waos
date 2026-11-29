@@ -15,7 +15,7 @@ async fn an_app_kept_in_memory_is_stopped_before_each_change() {
             .unwrap();
     }
     assert_eq!(manager.installed(), triangle_at("1.1.0"));
-    manager.packages.remove(&triangle()).await.unwrap();
+    manager.remove(&triangle()).await.unwrap();
     assert!(manager.installed().is_empty());
     assert_eq!(
         *manager.stops.stops.lock().unwrap(),
@@ -61,7 +61,7 @@ async fn a_removal_of_an_app_kept_in_memory_cancels_its_update_under_way() {
     sending
         .unbounded_send(Ok(manager.package("1.1.0", &key)))
         .unwrap();
-    manager.packages.remove(&triangle()).await.unwrap();
+    manager.remove(&triangle()).await.unwrap();
     drop(sending);
     assert!(matches!(
         update.finished().await,

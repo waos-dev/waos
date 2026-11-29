@@ -105,7 +105,7 @@ async fn a_sources_picture_is_read_from_its_server_and_kept_while_a_source_lists
     let from = source(&server.url("waos"));
     sources.add(from.clone()).unwrap();
     let kept = || -> Vec<Vec<u8>> {
-        std::fs::read_dir(scratch.path().join("store/pictures"))
+        std::fs::read_dir(scratch.path().join("store/sources/pictures"))
             .map(|files| {
                 files
                     .map(|file| std::fs::read(file.unwrap().path()).unwrap())

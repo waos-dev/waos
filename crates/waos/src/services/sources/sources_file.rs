@@ -1,17 +1,24 @@
-//! The sources the user added, kept in `sources.toml` at the top of WaOS's store directory
-//! ([`SourcesFile`]) as the text each source shows as, in the order they were added:
+//! The sources the user added, kept in the sources' own folder of WaOS's store directory,
+//! `sources/`, which nothing else writes in ([`SourcesFile`]): the list in `sources.toml`, as the
+//! text each source shows as, in the order they were added,
 //!
 //! ```toml
 //! sources = ["github.com/example/triangle", "example.com"]
 //! ```
 //!
-//! Each picture read from a source is kept beside it, in `pictures/`, as a file named by the
-//! SHA-256 of its address, in hex.
+//! and each picture read from a source beside it, in `pictures/`, as a file named by the SHA-256
+//! of its address, in hex:
+//!
+//! ```text
+//! <directory>/
+//!   sources/
+//!     sources.toml
+//!     pictures/
+//! ```
 //!
 //! The invariants: the file, once made, is the list, whatever it holds; an empty list is the
-//! user's, never a reason to make it again. And these are the files and the places WaOS has
-//! always kept the sources and their pictures in, which people have; a change of either loses
-//! what they added, or every picture kept.
+//! user's, never a reason to make it again. And the file's key is what people added, so a change
+//! of it loses what they added.
 
 use std::collections::HashSet;
 use std::fs;
@@ -25,25 +32,29 @@ use url::Url;
 use crate::services::files::write_whole;
 use crate::services::sources::{Source, SourcesStore};
 
-/// The file of sources, in the directory.
+/// The sources' own folder, in WaOS's store directory.
+const FOLDER: &str = "sources";
+
+/// The file of sources, in the sources' folder.
 const SOURCES: &str = "sources.toml";
 
-/// The folder of the sources' pictures, in the directory.
+/// The folder of the sources' pictures, in the sources' folder.
 const PICTURES: &str = "pictures";
 
-/// The list of sources as a file in a directory, WaOS's own, and their pictures in a folder
-/// beside it.
+/// The list of sources as a file in the sources' folder, and their pictures in a folder beside
+/// it.
 pub struct SourcesFile {
     path: PathBuf,
     pictures: PathBuf,
 }
 
 impl SourcesFile {
-    /// The list and the pictures in `directory`.
+    /// The list and the pictures in the sources' folder of `directory`, WaOS's store directory.
     pub fn new(directory: &Path) -> SourcesFile {
+        let folder = directory.join(FOLDER);
         SourcesFile {
-            path: directory.join(SOURCES),
-            pictures: directory.join(PICTURES),
+            path: folder.join(SOURCES),
+            pictures: folder.join(PICTURES),
         }
     }
 
@@ -175,7 +186,7 @@ mod tests {
         let url: Url = "https://example.com/waos/icon.png".parse().unwrap();
         file.keep_picture(&url, b"an icon").unwrap();
         let name = hex::encode(Sha256::digest(url.as_str().as_bytes()));
-        let kept = fs::read(scratch.path().join(PICTURES).join(name)).unwrap();
+        let kept = fs::read(scratch.path().join(FOLDER).join(PICTURES).join(name)).unwrap();
         assert_eq!(kept, b"an icon");
     }
 
@@ -183,8 +194,9 @@ mod tests {
     fn a_file_that_is_not_a_list_of_sources_is_unreadable() {
         let scratch = tempfile::tempdir().unwrap();
         let file = SourcesFile::new(scratch.path());
+        fs::create_dir_all(scratch.path().join(FOLDER)).unwrap();
         for text in ["sources = 7", "sources = [\"ftp://example.com\"]"] {
-            fs::write(scratch.path().join(SOURCES), text).unwrap();
+            fs::write(scratch.path().join(FOLDER).join(SOURCES), text).unwrap();
             let error = file.load().unwrap_err();
             assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
         }

@@ -1,21 +1,28 @@
 //! App storage: each app's own folders, `data` and `cache`, which it sees at `/data` and `/cache`
-//! ([`AppStorage`]), kept in its folder under `programs/` in WaOS's store directory, beside its
-//! installed versions, which are the package manager's.
+//! ([`AppStorage`]), as Android keeps each app's data directory. They are files by their nature,
+//! so app storage has no store of its own: it keeps them in its own folder of WaOS's store
+//! directory, `app-storage/`, which nothing else writes in.
 //!
-//! The invariant a later editor will break: an app's own folders are made at its first run,
-//! installed or run in development, and an install of its id keeps them; they go only with the
-//! app's folder, which the package manager removes whole, so nothing else removes what an app
-//! kept.
+//! ```text
+//! <directory>/
+//!   app-storage/
+//!     dev.example.triangle/
+//!       data/  cache/
+//! ```
+//!
+//! The invariant a later editor will break: an app's own folders are made at its first run, and
+//! nothing but [`AppStorage::forget`] removes them, as the app is removed: an install of its id
+//! keeps them, and no other owner reaches into this folder.
 
 use std::fs;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use waos_capabilities::ProgramFolders;
 use waos_package::ProgramId;
 
-/// The folder of the apps' folders, in the directory.
-const PROGRAMS: &str = "programs";
+/// App storage's own folder, in WaOS's store directory.
+const APP_STORAGE: &str = "app-storage";
 
 /// The app's own folders, in its folder: what it keeps, and what it keeps that may be thrown
 /// away.
@@ -25,34 +32,51 @@ const CACHE: &str = "cache";
 /// Each app's own folders, in WaOS's store directory. Clones are the same.
 #[derive(Clone)]
 pub struct AppStorage {
-    programs: PathBuf,
+    apps: PathBuf,
 }
 
 impl AppStorage {
-    /// The apps' own folders in `directory`, WaOS's store directory.
+    /// The apps' own folders in app storage's folder of `directory`, WaOS's store directory.
     pub fn new(directory: &Path) -> AppStorage {
         AppStorage {
-            programs: directory.join(PROGRAMS),
+            apps: directory.join(APP_STORAGE),
         }
     }
 
     /// The app `id`'s own folders, made where they are not yet: at its first run.
     pub fn folders(&self, id: &ProgramId) -> io::Result<ProgramFolders> {
-        let program = self.programs.join(id.as_str());
+        let app = self.app_folder(id);
         let folders = ProgramFolders {
-            data: program.join(DATA),
-            cache: program.join(CACHE),
+            data: app.join(DATA),
+            cache: app.join(CACHE),
         };
         for folder in [&folders.data, &folders.cache] {
-            fs::create_dir_all(folder).map_err(|error| {
-                io::Error::new(error.kind(), format!("{}: {error}", folder.display()))
-            })?;
+            fs::create_dir_all(folder).map_err(|error| at(folder, error))?;
         }
         Ok(folders)
     }
 
-    /// Whether the app `id` has a folder its own folders are kept in: it is installed, or ran.
+    /// Whether the app `id` has its own folders: it ran.
     pub fn keeps_folders_of(&self, id: &ProgramId) -> bool {
-        self.programs.join(id.as_str()).is_dir()
+        self.app_folder(id).is_dir()
     }
+
+    /// Removes the app `id`'s own folders, with everything it kept in them, as it is removed;
+    /// nothing for an app that never ran.
+    pub fn forget(&self, id: &ProgramId) -> io::Result<()> {
+        let app = self.app_folder(id);
+        match fs::remove_dir_all(&app) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(at(&app, error)),
+            _ => Ok(()),
+        }
+    }
+
+    fn app_folder(&self, id: &ProgramId) -> PathBuf {
+        self.apps.join(id.as_str())
+    }
+}
+
+/// `error`, naming the folder `folder` it happened at.
+fn at(folder: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", folder.display()))
 }

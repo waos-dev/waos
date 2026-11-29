@@ -12,7 +12,7 @@ repository.workspace = true
 [features]
 # What a test of WaOS, or of an app over it, starts it with: the tests' compilers and installs, a
 # shell that makes no windows, and packages written as a publisher writes them.
-test-support = ["dep:waos-headless", "dep:waos-test-programs", "dep:png"]
+test-support = ["dep:waos-headless", "dep:png"]
 
 [dependencies]
 waos-engine.workspace = true
@@ -54,7 +54,6 @@ futures.workspace = true
 tracing.workspace = true
 # For `test-support` alone.
 waos-headless = { workspace = true, optional = true }
-waos-test-programs = { path = "../waos-engine/tests/programs", optional = true }
 png = { workspace = true, optional = true }
 
 [dev-dependencies]

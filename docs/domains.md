@@ -178,4 +178,4 @@ Each thing WaOS keeps has one owner, which keeps every rule about it. None is re
   - *Today:* the engine counts the day and hands it over.
 - **Sources** own the app listings and their downloads. ([sources](/crates/waos/src/services/sources/mod.rs))
 - **Inspection and an app's entries in the system** own nothing: they follow. ([inspection.rs](/crates/waos-capabilities/src/inspection.rs))
-- **Removing an app** takes everything that is its. ([manager.rs](/crates/waos/src/services/packages/manager.rs))
+- **Removing an app** takes everything that is its. ([waos_packages.rs](/crates/waos/src/waos_packages.rs))

@@ -1,0 +1,121 @@
+//! A removal over WaOS's files: each owner forgets its part of the app, and the record goes last.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use waos_capabilities::{AuditDay, Setting};
+use waos_package::{ProgramId, SigningKey};
+
+use crate::WaOS;
+use crate::packages::RemoveError;
+use crate::testing::packages::write_package;
+use crate::testing::{self, Setup, installs};
+
+const NOTES: &str = "dev.example.notes";
+
+fn notes() -> ProgramId {
+    NOTES.parse().unwrap()
+}
+
+/// A WaOS over files in `folder`'s `store`, with notes installed, and something of it kept by
+/// every other owner: its own folders, a setting of its own, and a day.
+fn with_notes_kept_everywhere(folder: &Path) -> WaOS {
+    let setup = Setup::on_files(folder, tokio::runtime::Handle::current());
+    let app_folders = setup.config.app_folders.clone();
+    let waos = testing::start_with_no_windows(setup);
+    let key = SigningKey::generate();
+    let package = write_package(
+        folder,
+        NOTES,
+        "Notes",
+        "1.0.0",
+        installs::EMPTY_COMPONENT,
+        &key,
+    );
+    installs::install_package(&waos.handle(), &package);
+    let folders = testing::app_folders(&app_folders, &notes());
+    fs::write(folders.data.join("notes.txt"), "the app's").unwrap();
+    (waos.handle().settings().unwrap())
+        .change(&notes(), |settings| {
+            settings.clipboard_read = Setting::Own(true)
+        })
+        .unwrap();
+    let day = AuditDay::starting(UNIX_EPOCH + Duration::from_secs(20_407 * 24 * 60 * 60));
+    testing::keep_day(&waos.handle(), &notes(), &day);
+    assert!(
+        !testing::days_kept(&waos.handle(), &notes()).is_empty(),
+        "a day is kept"
+    );
+    waos
+}
+
+/// Every file and folder under `folder` whose path names `app`.
+fn paths_naming(folder: &Path, app: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut named = Vec::new();
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.to_string_lossy().contains(app) {
+            named.push(path.clone());
+        }
+        if path.is_dir() {
+            named.extend(paths_naming(&path, app));
+        }
+    }
+    named
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_leaves_nothing_of_the_app_in_any_owners_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let waos = with_notes_kept_everywhere(folder.path());
+    let store = folder.path().join("store");
+    assert!(
+        !paths_naming(&store, NOTES).is_empty(),
+        "each owner keeps its part"
+    );
+
+    waos.handle()
+        .packages()
+        .unwrap()
+        .remove(&notes())
+        .await
+        .expect("it is removed");
+
+    assert!(waos.handle().packages().unwrap().get(&notes()).is_none());
+    assert_eq!(paths_naming(&store, NOTES), Vec::<PathBuf>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_cut_short_leaves_the_app_installed_to_remove_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let waos = with_notes_kept_everywhere(folder.path());
+    let own_settings = folder
+        .path()
+        .join("store/settings/apps")
+        .join(format!("{NOTES}.toml"));
+    // A folder where the app's settings file is, which removing a file cannot take.
+    fs::remove_file(&own_settings).unwrap();
+    fs::create_dir_all(own_settings.join("in the way")).unwrap();
+
+    let cut_short = waos.handle().packages().unwrap().remove(&notes()).await;
+
+    assert!(
+        matches!(cut_short, Err(RemoveError::Forgetting(_))),
+        "{cut_short:?}"
+    );
+    assert!(
+        waos.handle().packages().unwrap().get(&notes()).is_some(),
+        "still installed"
+    );
+    fs::remove_dir_all(&own_settings).unwrap();
+    waos.handle()
+        .packages()
+        .unwrap()
+        .remove(&notes())
+        .await
+        .expect("removed again");
+    assert!(waos.handle().packages().unwrap().get(&notes()).is_none());
+}

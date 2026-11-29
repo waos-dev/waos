@@ -6,23 +6,30 @@
 //! is made, and WaOS's start (`crate`) puts them together; the app instances, what runs, sit
 //! beside them, since they need the engine.
 //!
-//! Each domain keeps its files in WaOS's store directory, where they always were, which people
-//! have; nothing on disk moves or changes format:
+//! Each domain keeps its files in a folder of its own in WaOS's store directory, which no other
+//! writes in, and removes only what it wrote; WaOS's removal of an app asks each to forget its
+//! part:
 //!
 //! ```text
 //! <directory>/
-//!   programs/
+//!   packages/
+//!     installed/
+//!       dev.example.triangle/
+//!         current, 1.2.0-Xk3q9a/ packages: what is installed
+//!     removing/                  packages: an app being removed, moved here whole first
+//!   settings/
+//!     global.toml                permissions: the global settings
+//!     apps/
+//!       dev.example.triangle.toml  permissions: what the user lets the app use
+//!   app-storage/
 //!     dev.example.triangle/
-//!       current, 1.2.0-Xk3q9a/   packages: what is installed
-//!       settings.toml            permissions: what the user lets the app use
 //!       data/  cache/            app storage: the app's own folders, its /data and /cache
-//!   removing/                    packages: an app being removed, moved here whole first
-//!   audit/
+//!   sources/
+//!     sources.toml               sources: the sources the user added, in the order added
+//!     pictures/                  sources: their icons and screenshots, kept as read
+//!   activity/
 //!     dev.example.triangle/
 //!       2026-11-15.postcard      the activity record: what the app did that day
-//!   pictures/                    sources: their icons and screenshots, kept as read
-//!   sources.toml                 sources: the sources the user added, in the order added
-//!   settings.toml                permissions: the global settings
 //! ```
 //!
 //! The invariant a later editor will break: module privacy is the wall between domains. A

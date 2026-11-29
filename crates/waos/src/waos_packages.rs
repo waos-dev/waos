@@ -176,8 +176,11 @@ impl WaOSPackages {
         Ok(Some(self.install(content, Caller::DeveloperTools)))
     }
 
-    /// Removes the installed app `app`, with its settings and its own folders: its instance,
-    /// where one runs, is stopped first. An app not installed is refused.
+    /// Removes the installed app `app`, with everything WaOS keeps of it, each owner forgetting
+    /// its part: its instance, where one runs, is stopped first; its own folders and its settings
+    /// go; then it goes out of the record, last, so a removal cut short leaves it installed, to
+    /// remove again. Its days go after, since they are kept only of an app installed: what a
+    /// crash left of them goes as the activity record opens next. An app not installed is refused.
     pub fn remove(
         &self,
         app: &ProgramId,
@@ -185,7 +188,22 @@ impl WaOSPackages {
         if self.get(app).is_none() {
             return Either::Left(ready(Err(RemoveError::NotInstalled(app.clone()))));
         }
-        Either::Right(self.waos.packages.remove(app))
+        let removal = self.waos.packages.begin_removal(app);
+        let (storage, permissions) = (self.waos.storage.clone(), self.waos.permissions.clone());
+        let (activity, app) = (self.waos.activity.clone(), app.clone());
+        Either::Right(async move {
+            let removal = removal.await?;
+            let forgotten = app.clone();
+            blocking(move || {
+                storage.forget(&forgotten)?;
+                permissions.forget(&forgotten)
+            })
+            .await
+            .map_err(RemoveError::Forgetting)?;
+            removal.commit().await?;
+            blocking(move || activity.forget(&app)).await;
+            Ok(())
+        })
     }
 
     /// The installs in flight now, and each change of them from now on.
@@ -204,3 +222,14 @@ impl WaOSPackages {
         self.waos.packages.install(content, caller)
     }
 }
+
+/// What `work`, which removes files, answers, run on tokio's threads for blocking work; a panic
+/// there goes on here.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
+}
+
+#[cfg(test)]
+mod tests;

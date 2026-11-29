@@ -708,8 +708,8 @@ pub(crate) mod tests {
         }
 
         /// Installs the test program at `component` as the program `id`'s development install,
-        /// as [`install`](Self::install) would, with its code compiled already: in the store in
-        /// memory, the build's own, or on files, compiled once in a test run.
+        /// as [`install`](Self::install) would, with its code compiled already, once in a test
+        /// run: put in the store in memory, or installed on files.
         pub(crate) fn install_compiled(&self, id: &str, component: &str) {
             let manifest = development_manifest(id);
             let Some(installed) = &self.installed else {

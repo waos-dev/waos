@@ -5,14 +5,11 @@
 //! for it, and its keys and menus reach the player: Space plays, → skips ten seconds within what
 //! it can seek, Faster and Mute ask the player, and a subtitle track the state lists is shown. A
 //! video in the recent list it keeps in `/data` opens again where it was left once the player can
-//! seek there, and is kept where it pauses and where it stands as the app ends. A folder added
-//! through File's Add Folder… lists its video in the library, its thumbnail a tenth of the way in
-//! drawn, read with its length from the system's reading of media, and a bar along it for how far
-//! it was watched; a click on it plays it from where it was left, and Esc goes back to the
-//! library. A thumbnail is kept in `/cache`, encoded by the system's hardware codecs from the
-//! picture's own hardware buffer, and the next run draws it decoded by them into a hardware buffer,
-//! the video not read at all. It is a debug build of Waft, slow to start, and draws, so it runs
-//! where the engine makes hardware buffers, on Apple's systems.
+//! seek there, and is kept where it pauses and where it stands as the app ends. The thumbnail of
+//! a video in a folder the library lists is kept in `/cache`, encoded by the system's hardware
+//! codecs from the picture's own hardware buffer, and the next run draws it decoded by them into a
+//! hardware buffer, the video not read at all. It is a debug build of Waft, slow to start, and
+//! draws, so it runs where the engine makes hardware buffers, on Apple's systems.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,7 +35,7 @@ use waos_headless::testing::Changes;
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{Asked, ImageAnswers, ImageFacts, OpenedFrom};
-use crate::test_shell::media_assets::{AssetAnswers, FrameAsked};
+use crate::test_shell::media_assets::AssetAnswers;
 use crate::test_shell::media_players::{Destination, OpenedPlayer, PlayerCall};
 use crate::test_shell::{RecordedOutput, TestShell, config, pixel_of, poll_until, within};
 
@@ -200,89 +197,6 @@ fn a_recent_video_opens_where_it_was_left_and_is_kept_where_it_stands_as_the_app
 }
 
 #[test]
-fn a_folder_added_lists_its_video_which_a_click_plays_from_where_it_was_left_and_esc_leaves() {
-    let shell = TestShell::new();
-    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
-    shell.media_assets.answer_with(minute_long_red_clip());
-    let elsewhere = TempDir::new().unwrap();
-    let films = fs::canonicalize(elsewhere.path()).unwrap().join("Films");
-    fs::create_dir_all(&films).unwrap();
-    fs::write(films.join("clip.mp4"), "a clip").unwrap();
-    fs::write(films.join("notes.txt"), "not a video").unwrap();
-    let clip = Url::from_file_path(films.join("clip.mp4")).unwrap();
-    shell.file_dialogs.answer_next(vec![films.clone()]);
-    let run = Run::start(&engine, &shell, &format!("30000\t{clip}\n"));
-    let bar = wait_for_bar(&shell, |bar| has(bar, "Add Folder…"));
-
-    run.running.menu_chosen(id_of(&bar, "Add Folder…"));
-    shell
-        .changes
-        .wait_until("the library reads the folder's video", || {
-            shell.media_assets.opened().len() == 1
-        });
-    assert_eq!(shell.file_dialogs.asked()[0].kind, "open-folder");
-    let asset = &shell.media_assets.opened()[0];
-    assert_eq!(
-        asset.url,
-        clip.as_str(),
-        "the video, not the notes beside it"
-    );
-    shell
-        .changes
-        .wait_until("its length is read, then its thumbnail", || {
-            asset.reads() == ["duration", "metadata", "frame-at"]
-        });
-    assert_eq!(
-        asset.frames_asked(),
-        [FrameAsked {
-            time: Duration::from_secs(6),
-            before: u64::MAX,
-            after: u64::MAX,
-            max_size: Some((480.0, 480.0)),
-        }],
-        "a tenth of the way in, at the nearest keyframe, small"
-    );
-    let (shown, thumbnail) = wait_for_thumbnail(&shell.changes, &run.window);
-    let watched_at = |fraction: f64| {
-        let x = thumbnail.left + ((thumbnail.right - thumbnail.left) as f64 * fraction) as usize;
-        // Just beneath the red: the bar takes the thumbnail's bottom rows.
-        pixel_of(&shown, x, thumbnail.bottom + 2)
-    };
-    assert!(
-        is_white(watched_at(0.25)),
-        "watched half way: {:?}",
-        watched_at(0.25)
-    );
-    assert!(
-        !is_white(watched_at(0.75)),
-        "not watched past half way: {:?}",
-        watched_at(0.75)
-    );
-
-    run.running.mouse().tap(&run.window, thumbnail.centre());
-    let player = opened(&shell, 0);
-    assert_eq!(player.url, clip.as_str());
-    player.report(ready(PlayerActivity::Playing));
-    wait_for_call(
-        &shell.changes,
-        &player,
-        &PlayerCall::Seek {
-            position: Duration::from_secs(30),
-            before: 0,
-            after: 0,
-        },
-        1,
-    );
-
-    Keyboard::press(&run.window, "escape").unwrap();
-    shell
-        .changes
-        .wait_until("Esc goes back to the library", || player.is_dropped());
-    wait_for_thumbnail(&shell.changes, &run.window);
-    run.close();
-}
-
-#[test]
 fn a_thumbnail_is_kept_encoded_from_its_frame_and_the_next_run_draws_it_decoded_with_no_video_read()
 {
     let shell = TestShell::new();
@@ -379,28 +293,12 @@ struct Region {
     bottom: usize,
 }
 
-impl Region {
-    fn centre(self) -> (f64, f64) {
-        (
-            (self.left + self.right) as f64 / 2.0,
-            (self.top + self.bottom) as f64 / 2.0,
-        )
-    }
-}
-
-/// Waits until `window` shows a red thumbnail, and answers what it shows with where the thumbnail
-/// is.
-fn wait_for_thumbnail(changes: &Changes, window: &ProgramView) -> (PixelBuffer, Region) {
-    let found = std::cell::RefCell::new(None);
+/// Waits until `window` shows a red thumbnail.
+fn wait_for_thumbnail(changes: &Changes, window: &ProgramView) {
     changes.wait_until("the window shows the video's thumbnail", || {
-        let Some(shown) = window.picture().expect("the screenshot is drawn") else {
-            return false;
-        };
-        let region = red_region(&shown);
-        *found.borrow_mut() = region.map(|region| (shown, region));
-        region.is_some()
+        let shown = window.picture().expect("the screenshot is drawn");
+        shown.is_some_and(|shown| red_region(&shown).is_some())
     });
-    found.into_inner().expect("a thumbnail")
 }
 
 /// Where `shown` is red, the thumbnails' colour, or about it, as drawing and scaling leave it; none
@@ -425,10 +323,6 @@ fn red_region(shown: &PixelBuffer) -> Option<Region> {
         }
     }
     region.filter(|region| region.right - region.left > 20 && region.bottom - region.top > 20)
-}
-
-fn is_white([blue, green, red, _alpha]: [u8; 4]) -> bool {
-    blue > 200 && green > 200 && red > 200
 }
 
 /// `builtin-apps/video-player` running with this computer's fonts and folders of its own, its

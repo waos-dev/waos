@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use crate::services::packages::{
     ByteStream, Caller, CodeCompiler, DevelopmentBuild, InstallError, InstalledAppsFiles,
     InstalledAppsInMemory, InstalledProgram, PackageChange, PackageContent, PackageManager,
-    StopApp,
+    RemoveError, StopApp,
 };
 use futures::FutureExt as _;
 use futures::channel::mpsc;
@@ -132,6 +132,12 @@ impl Manager {
             .await
     }
 
+    /// Removes the app `id`, with nothing of another owner's to forget: the removal begun, then
+    /// committed at once.
+    pub async fn remove(&self, id: &ProgramId) -> Result<(), RemoveError> {
+        self.packages.begin_removal(id).await?.commit().await
+    }
+
     /// The versions installed, by id.
     pub fn installed(&self) -> Vec<(String, String)> {
         self.packages
@@ -144,9 +150,9 @@ impl Manager {
             .collect()
     }
 
-    /// The folder of the app `id`.
+    /// The folder of the app `id`, in the package manager's.
     pub fn program_folder(&self, id: &ProgramId) -> PathBuf {
-        self.folder.join("programs").join(id.as_str())
+        self.folder.join("packages/installed").join(id.as_str())
     }
 }
 
