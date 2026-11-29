@@ -16,8 +16,6 @@
 //! change of layout drops. Only the readers know the library.
 
 pub(crate) mod app_store;
-#[cfg(test)]
-mod app_store_tests;
 mod category_chips;
 pub(crate) mod cupertino;
 pub(crate) mod fluent;
@@ -40,9 +38,14 @@ use std::rc::Rc;
 
 use waft::{
     App, BuildContext, Context, Entity, IntoWidget, KeyRef, Listener, MediaQuery, PageRef,
-    StatelessWidget, ValueChanged, ValueKey, WidgetRef,
+    StatelessWidget, ValueChanged, ValueKey, View, WidgetRef,
 };
+use waos::sources::Source;
 use waos_package::{Category, ProgramId};
+
+use crate::logic::app_store::{AppStorePlace, CatalogApp};
+use crate::state::library::picks_packages;
+use app_store::StoreCallbacks;
 
 use crate::logic::library_layout::LibraryLayout;
 use crate::logic::setting_changes::SettingsOf;
@@ -166,5 +169,55 @@ pub(crate) fn icon_action(library: &Entity<Library>) -> ValueChanged<(ProgramId,
     let library = library.clone();
     Rc::new(move |app, (id, action): (ProgramId, IconAction)| {
         action.carry_out(&library, &id, app);
+    })
+}
+
+/// What the store's controls do, as `library` does it; Install from file shows the system's file
+/// picker on the window `context` builds in, where the system has one.
+pub(crate) fn store_callbacks(
+    library: &Entity<Library>,
+    app: &App,
+    context: BuildContext,
+) -> StoreCallbacks {
+    let on_install_from_file = picks_packages(app).then(|| {
+        let parent = View::maybe_id_of(app, context);
+        library_listener(library, move |library, cx| library.pick_package(parent, cx))
+    });
+    let adding = library.clone();
+    StoreCallbacks {
+        on_back: library_listener(library, Library::go_back),
+        on_show_page: library_call(library, Library::show_page),
+        on_place: library_call(library, |library, place: AppStorePlace, cx| {
+            library.show_app_store_place(place, cx);
+        }),
+        on_search: library_call(library, |library, typed: String, cx| {
+            library.search_app_store_for(&typed, cx);
+        }),
+        on_category: library_call(library, |library, category: Option<Category>, cx| {
+            library.show_app_store_category(category, cx);
+        }),
+        on_source: library_call(library, |library, source: Option<Source>, cx| {
+            library.show_app_store_source(source, cx);
+        }),
+        on_widen: library_listener(library, |library, cx| {
+            library.widen_app_store(cx);
+        }),
+        on_install: install(library),
+        on_update_all: library_listener(library, Library::update_all),
+        on_add_source: Rc::new(move |app, typed: String| {
+            adding.update(app, |library, cx| library.add_source(&typed, cx));
+            adding.read(app).problem().is_none()
+        }),
+        on_remove_source: library_call(library, |library, source: Source, cx| {
+            library.remove_source(&source, cx);
+        }),
+        on_install_from_file,
+    }
+}
+
+/// What Get and Update do: `library` installs the app as its source lists it.
+pub(crate) fn install(library: &Entity<Library>) -> ValueChanged<CatalogApp> {
+    library_call(library, |library, app: CatalogApp, cx| {
+        library.install_from(&app.source, &app.listed, cx);
     })
 }

@@ -9,29 +9,28 @@
 //! on the source's address and Remove.
 //!
 //! What the page keeps of its own is the text being typed, a search or a source to add; what it
-//! shows is the library's, read through the store's shared rows (`app_store`).
+//! shows is what it is handed (`StorePlaces`), and what its controls do its callbacks
+//! (`StoreCallbacks`).
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    App, BorderRadiusGeometry, BoxDecoration, BuildContext, Center, Column, CrossAxisAlignment,
-    DecoratedBox, EdgeInsetsGeometry, Entity, Expanded, Focus, FocusNode, FocusNodeLeaf,
-    FrameCallback, Handle, IntoWidget, KeyEventResult, ListView, Listenable, Listener,
-    MainAxisSize, Padding, Ref, Row, SchedulerBinding, SizedBox, State, StateData, StatefulWidget,
-    Subscription, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow, WidgetRef,
+    AnyModalRoute, App, BorderRadiusGeometry, BoxDecoration, BuildContext, Center, Column,
+    CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, Focus, FocusNode,
+    FocusNodeLeaf, FrameCallback, Handle, IntoWidget, KeyEventResult, ListView, Listenable,
+    Listener, MainAxisSize, Padding, Ref, Row, SchedulerBinding, SizedBox, State, StateData,
+    StatefulWidget, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow,
+    WidgetRef,
 };
 use waft_winui::{
     Button, ButtonStyle, Expander, FluentSymbol, FontIcon, InfoBadge, SelectorBar, SelectorBarItem,
     TextBlockStyle, TextBox, ThemeResources,
 };
 
-use super::{
-    Discover, PackagePicker, RowAction, SourceRow, StoreApp, discover, source_name, source_rows,
-    updates,
-};
+use super::{Discover, RowAction, SourceRow, StoreApp, StoreCallbacks, StorePlaces};
 use crate::logic::app_store::AppStorePlace;
-use crate::state::library::{Library, LibraryPage};
+use crate::state::library::LibraryPage;
 use crate::ui::library::category_chips::category_chips;
 use crate::ui::library::home::fluent::MARGIN;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -65,10 +64,12 @@ const PLACES: [AppStorePlace; 3] = [
     AppStorePlace::Sources,
 ];
 
-/// The app store, in Fluent's controls.
+/// The app store, in Fluent's controls: what its `places` show, its controls telling
+/// `callbacks`.
 #[derive(Debug)]
 pub(crate) struct FluentAppStore {
-    pub(crate) library: Entity<Library>,
+    pub(crate) places: StorePlaces,
+    pub(crate) callbacks: StoreCallbacks,
 }
 
 impl StatefulWidget for FluentAppStore {
@@ -78,7 +79,6 @@ impl StatefulWidget for FluentAppStore {
         FluentAppStoreState {
             state: StateData::new(),
             typed: None,
-            followed: None,
             discover_in_sight: false,
             opened_source: None,
         }
@@ -88,10 +88,8 @@ impl StatefulWidget for FluentAppStore {
 pub(crate) struct FluentAppStoreState {
     state: StateData<FluentAppStore>,
     typed: Option<Typed>,
-    /// The library's changes, heard while the page shows.
-    followed: Option<Subscription>,
-    /// Whether Discover was in sight when the library last changed: the store the page shown,
-    /// on that place.
+    /// Whether Discover was in sight at the last build: the store the page on top, on that
+    /// place.
     discover_in_sight: bool,
     /// The source whose row is opened on its address, on Sources; none while every row is shut.
     opened_source: Option<Source>,
@@ -113,15 +111,18 @@ impl State for FluentAppStoreState {
     waft_widgets::state_accessors!();
 
     fn init_state(self: Handle<Self>, app: &mut App) {
-        let library = self.widget(app).library.clone();
         let search = TextEditingController::new(app);
-        search.set_text(app, library.read(app).app_store_search().to_owned());
-        let (typed_in, searched) = (search.handle(), library.clone());
+        search.set_text(app, self.widget(app).places.search.clone());
+        let typed_in = search.handle();
         search.add_listener(
             app,
             Listener::new(move |app| {
                 let typed = typed_in.text_value(app).to_owned();
-                searched.update(app, |library, cx| library.search_app_store_for(&typed, cx));
+                let widget = self.widget(app);
+                if typed != widget.places.search {
+                    let on_search = Rc::clone(&widget.callbacks.on_search);
+                    on_search(app, typed);
+                }
             }),
         );
         let typed = Typed {
@@ -129,15 +130,21 @@ impl State for FluentAppStoreState {
             search_focus: FocusNode::new(app),
             source: TextEditingController::new(app),
         };
-        let followed = app.observe(&library, move |app| self.library_changed(app));
-        let state = app.get_mut(self);
-        state.typed = Some(typed);
-        state.followed = Some(followed);
-        self.library_changed(app);
+        app.get_mut(self).typed = Some(typed);
+    }
+
+    /// A search handed from elsewhere is put in the field.
+    fn did_update_widget(self: Handle<Self>, app: &mut App, _old: &FluentAppStore) {
+        let searched = self.widget(app).places.search.clone();
+        let Some(typed) = app.get(self).typed.clone() else {
+            return;
+        };
+        if typed.search.text_value(app) != searched {
+            typed.search.set_text(app, searched);
+        }
     }
 
     fn dispose(self: Handle<Self>, app: &mut App) {
-        app.get_mut(self).followed = None;
         if let Some(typed) = app.get_mut(self).typed.take() {
             typed.search.dispose(app);
             typed.search_focus.dispose(app);
@@ -146,26 +153,27 @@ impl State for FluentAppStoreState {
     }
 
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
-        let library = self.widget(app).library.clone();
+        let widget = self.widget(app);
         let page = Page {
             page: self,
             opened_source: app.get(self).opened_source.clone(),
-            package_picker: PackagePicker::of(&library, app, context),
-            library,
+            places: widget.places.clone(),
+            callbacks: widget.callbacks.clone(),
             typed: app.get(self).typed.clone().expect("an initialized page"),
             resources: ThemeResources::of(app, context),
         };
-        let place = page.library.read(app).app_store_place();
+        let place = page.places.shown;
+        self.follow_discover_into_sight(app, context, place);
         let shown = match place {
-            AppStorePlace::Discover => page.discover(app),
-            AppStorePlace::Updates => page.updates(app),
-            AppStorePlace::Sources => page.sources(app),
+            AppStorePlace::Discover => page.discover(),
+            AppStorePlace::Updates => page.updates(),
+            AppStorePlace::Sources => page.sources(),
         };
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .children([
                 page.title_bar(),
-                page.places(app, place),
+                page.places(place),
                 Expanded::new(shown).into_widget(),
             ])
             .into_widget()
@@ -173,16 +181,17 @@ impl State for FluentAppStoreState {
 }
 
 impl FluentAppStoreState {
-    /// The library changed: where Discover came into sight, the store shown again or its
-    /// place chosen, the search field takes the keyboard, so typing searches at once, as the
-    /// home's does.
-    fn library_changed(self: Handle<Self>, app: &mut App) {
-        if !self.mounted(app) {
-            return;
-        }
-        let library = self.widget(app).library.read(app);
-        let in_sight = *library.page() == LibraryPage::AppStore
-            && library.app_store_place() == AppStorePlace::Discover;
+    /// Where Discover came into sight, the store's page back on top or the place chosen, the
+    /// search field takes the keyboard, so typing searches at once, as the home's does. Whether
+    /// the page is on top is its route's, which builds the page again when that changes.
+    fn follow_discover_into_sight(
+        self: Handle<Self>,
+        app: &mut App,
+        context: BuildContext,
+        place: AppStorePlace,
+    ) {
+        let on_top = AnyModalRoute::is_current_of(app, context).unwrap_or(true);
+        let in_sight = on_top && place == AppStorePlace::Discover;
         let was_in_sight = std::mem::replace(&mut app.get_mut(self).discover_in_sight, in_sight);
         if in_sight && !was_in_sight {
             self.give_search_the_keyboard_after_this_frame(app);
@@ -208,20 +217,16 @@ struct Page {
     /// The page's own state, which a source's row opens and shuts.
     page: Handle<FluentAppStoreState>,
     opened_source: Option<Source>,
-    library: Entity<Library>,
+    places: StorePlaces,
+    callbacks: StoreCallbacks,
     typed: Typed,
-    /// What Install from file… shows; none where the system has no file picker.
-    package_picker: Option<PackagePicker>,
     resources: Rc<ThemeResources>,
 }
 
 impl Page {
     /// Back to the home, and the page's title.
     fn title_bar(&self) -> WidgetRef {
-        let library = self.library.clone();
-        let back = Listener::new(move |app| {
-            library.update(app, |library, cx| library.show_page(LibraryPage::Home, cx));
-        });
+        let back = self.callbacks.on_back.clone();
         Padding::new(EdgeInsetsGeometry::from_ltrb(
             MARGIN - 8.0,
             16.0,
@@ -242,8 +247,8 @@ impl Page {
 
     /// The selector bar of the store's places, `place` the one shown; Updates says how many
     /// there are, where there are any.
-    fn places(&self, app: &App, place: AppStorePlace) -> WidgetRef {
-        let waiting = self.library.read(app).updates().len();
+    fn places(&self, place: AppStorePlace) -> WidgetRef {
+        let waiting = self.places.updates.len();
         let items = PLACES
             .iter()
             .map(|place| match place {
@@ -265,10 +270,10 @@ impl Page {
             })
             .collect();
         let selected = PLACES.iter().position(|shown| *shown == place);
-        let library = self.library.clone();
+        let on_place = Rc::clone(&self.callbacks.on_place);
         let bar = SelectorBar::new(items, selected, move |app, chosen| {
             if let Some(place) = chosen.and_then(|index| PLACES.get(index)) {
-                library.update(app, |library, cx| library.show_app_store_place(*place, cx));
+                on_place(app, *place);
             }
         });
         Padding::new(EdgeInsetsGeometry::from_ltrb(
@@ -283,21 +288,18 @@ impl Page {
 
     /// The first place: the search field, the categories' chips while none is chosen, then the
     /// apps put forward and every app.
-    fn discover(&self, app: &App) -> WidgetRef {
-        let library = self.library.read(app);
+    fn discover(&self) -> WidgetRef {
         let Discover {
             featured,
             categories,
             apps,
-        } = discover(library);
-        let mut over = vec![self.search_row(app)];
+        } = self.places.discover.clone();
+        let mut over = vec![self.search_row()];
         // A category chosen is a token in the search field; the chips are what chooses one.
-        if !categories.is_empty() && library.app_store_category().is_none() {
-            let chosen = self.library.clone();
+        if !categories.is_empty() && self.places.category.is_none() {
+            let on_category = Rc::clone(&self.callbacks.on_category);
             over.push(category_chips(&categories, MARGIN, move |app, category| {
-                chosen.update(app, |library, cx| {
-                    library.show_app_store_category(Some(category), cx);
-                });
+                on_category(app, Some(category));
             }));
         }
         let mut rows = Vec::new();
@@ -307,7 +309,7 @@ impl Page {
             rows.push(self.heading(words::ALL_APPS));
         }
         if apps.is_empty() {
-            let nothing = if library.catalog().is_empty() {
+            let nothing = if !self.places.lists_apps {
                 words::NO_APPS_LISTED
             } else {
                 words::NO_PROGRAMS_FOUND
@@ -320,15 +322,12 @@ impl Page {
 
     /// The second place: the apps with a newer version, under Update all; one line where every
     /// app is up to date.
-    fn updates(&self, app: &App) -> WidgetRef {
-        let waiting = updates(self.library.read(app));
+    fn updates(&self) -> WidgetRef {
+        let waiting = self.places.updates.clone();
         if waiting.is_empty() {
             return self.under(Vec::new(), vec![self.caption(words::UP_TO_DATE)]);
         }
-        let library = self.library.clone();
-        let update_all = Listener::new(move |app| {
-            library.update(app, |library, cx| library.update_all(cx));
-        });
+        let update_all = self.callbacks.on_update_all.clone();
         let over = Padding::new(EdgeInsetsGeometry::from_ltrb(MARGIN, 0.0, MARGIN, 8.0)).child(
             Row::new().children([
                 Expanded::new(SizedBox::shrink()).into_widget(),
@@ -342,9 +341,8 @@ impl Page {
     }
 
     /// The third place: what adds a source or installs from a file, then each source.
-    fn sources(&self, app: &App) -> WidgetRef {
-        let mut rows: Vec<WidgetRef> = source_rows(self.library.read(app))
-            .into_iter()
+    fn sources(&self) -> WidgetRef {
+        let mut rows: Vec<WidgetRef> = (self.places.sources.iter().cloned())
             .map(|source| self.source(source))
             .collect();
         if rows.is_empty() {
@@ -368,16 +366,11 @@ impl Page {
 
     /// The magnifier, a token for the source shown alone and one for the category chosen, and
     /// the field the apps are searched in.
-    fn search_row(&self, app: &App) -> WidgetRef {
-        let library = self.library.read(app);
+    fn search_row(&self) -> WidgetRef {
         let magnifier = FontIcon::symbol(FluentSymbol::Search)
             .font_size(SEARCH_ICON_SIZE)
             .foreground(self.resources.text_fill_color_secondary);
-        let source = library.app_store_source().map(source_name);
-        let category = library
-            .app_store_category()
-            .map(|category| words::category(category).to_owned());
-        let narrowed_to: Vec<String> = source.into_iter().chain(category).collect();
+        let narrowed_to = self.places.narrowed_to();
         let tokens = narrowed_to
             .iter()
             .map(|name| search_token(name, SEARCH_FONT_SIZE, &self.resources));
@@ -403,20 +396,21 @@ impl Page {
             .focus_node(self.typed.search_focus.erase())
             .placeholder_text(placeholder)
             .font_size(SEARCH_FONT_SIZE);
-        let (library, typed) = (self.library.clone(), self.typed.search.handle());
+        let typed = self.typed.search.handle();
+        let (on_widen, narrowed) = (
+            self.callbacks.on_widen.clone(),
+            !self.places.narrowed_to().is_empty(),
+        );
         Focus::new(with_no_box(field))
             .skip_traversal(true)
             .can_request_focus(false)
             .on_key_event(Rc::new(move |app, _, event| {
                 let typed = typed.text_value(app).to_owned();
-                if !takes_back_a_token(event, &typed) {
+                if !narrowed || !takes_back_a_token(event, &typed) {
                     return KeyEventResult::Ignored;
                 }
-                if library.update(app, |library, cx| library.widen_app_store(cx)) {
-                    KeyEventResult::Handled
-                } else {
-                    KeyEventResult::Ignored
-                }
+                on_widen.call(app);
+                KeyEventResult::Handled
             }))
             .into_widget()
     }
@@ -486,11 +480,11 @@ impl Page {
                 self.text(&app.app.listed.name, TextBlockStyle::Body),
                 self.caption(&app.line),
             ]);
-        let (library, id) = (self.library.clone(), app.app.listed.id.clone());
-        let open_page = Listener::new(move |ui| {
-            let page = LibraryPage::App(id.clone());
-            library.update(ui, |library, cx| library.show_page(page, cx));
-        });
+        let (on_show_page, id) = (
+            Rc::clone(&self.callbacks.on_show_page),
+            app.app.listed.id.clone(),
+        );
+        let open_page = Listener::new(move |ui| on_show_page(ui, LibraryPage::App(id.clone())));
         // A button for what it does, pressed or reached by the keyboard, drawn as the row it is.
         let named = Button::new(
             Row::new()
@@ -514,12 +508,8 @@ impl Page {
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
         };
-        let (library, app) = (self.library.clone(), app.app.clone());
-        let install = Listener::new(move |ui| {
-            library.update(ui, |library, cx| {
-                library.install_from(&app.source, &app.listed, cx);
-            });
-        });
+        let (on_install, app) = (Rc::clone(&self.callbacks.on_install), app.app.clone());
+        let install = Listener::new(move |ui| on_install(ui, app.clone()));
         Button::text(label, install)
             .style(ButtonStyle::Accent)
             .into_widget()
@@ -528,11 +518,13 @@ impl Page {
     /// The field a source is typed in, Add, and Install from file… where the system has a file
     /// picker.
     fn add_row(&self) -> WidgetRef {
-        let (library, text) = (self.library.clone(), self.typed.source.clone());
+        let (on_add_source, text) = (
+            Rc::clone(&self.callbacks.on_add_source),
+            self.typed.source.clone(),
+        );
         let add = Listener::new(move |app| {
             let typed = text.text_value(app).to_owned();
-            library.update(app, |library, cx| library.add_source(&typed, cx));
-            if library.read(app).problem().is_none() {
+            if on_add_source(app, typed) {
                 text.clear(app);
             }
         });
@@ -551,8 +543,7 @@ impl Page {
     /// Install from file…, which shows the system's file picker for a package; none where the
     /// system has no file picker.
     fn install_from_file(&self) -> Option<WidgetRef> {
-        let picker = self.package_picker.clone()?;
-        let pick = Listener::new(move |app| picker.show(app));
+        let pick = self.callbacks.on_install_from_file.clone()?;
         Some(Button::text(words::INSTALL_FROM_FILE, pick).into_widget())
     }
 
@@ -575,12 +566,8 @@ impl Page {
             Expanded::new(text).into_widget(),
         ];
         if row.lists.as_ref().is_ok_and(|apps| *apps > 0) {
-            let (library, shown) = (self.library.clone(), row.source.clone());
-            let show = Listener::new(move |app| {
-                library.update(app, |library, cx| {
-                    library.show_app_store_source(Some(shown.clone()), cx);
-                });
-            });
+            let (on_source, shown) = (Rc::clone(&self.callbacks.on_source), row.source.clone());
+            let show = Listener::new(move |app| on_source(app, Some(shown.clone())));
             header.push(Button::text(words::SHOW_APPS, show).into_widget());
         }
         let opened = self.opened_source.as_ref() == Some(&row.source);
@@ -626,10 +613,11 @@ impl Page {
 
     /// What a source's row says once opened: its address, and Remove.
     fn source_details(&self, row: &SourceRow) -> WidgetRef {
-        let (library, removed) = (self.library.clone(), row.source.clone());
-        let remove = Listener::new(move |app| {
-            library.update(app, |library, cx| library.remove_source(&removed, cx));
-        });
+        let (on_remove_source, removed) = (
+            Rc::clone(&self.callbacks.on_remove_source),
+            row.source.clone(),
+        );
+        let remove = Listener::new(move |app| on_remove_source(app, removed.clone()));
         let address = Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .children([

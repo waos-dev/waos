@@ -24,6 +24,7 @@ use crate::logic::permissions::Permission;
 use crate::state::library::{AppDetail, Library, LibraryPage, SettingsPage};
 use crate::ui::library::cupertino::{back_to_home, back_to_page_beneath, under_bar};
 use crate::ui::library::home::cupertino::resolved;
+use crate::ui::library::library_listener;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::words;
 
@@ -75,7 +76,11 @@ impl StatelessWidget for CupertinoSettingsRoot {
                     .into_widget(),
             );
         }
-        page(back_to_home(&self.library), words::SETTINGS, sections)
+        page(
+            back_to_home(&library_listener(&self.library, Library::go_back)),
+            words::SETTINGS,
+            sections,
+        )
     }
 }
 
@@ -108,7 +113,10 @@ impl StatelessWidget for CupertinoPermissions {
                 .footer(footnote(words::PERMISSIONS_DETAIL))
                 .into_widget(),
         ];
-        let back = back_to_page_beneath(&self.library, words::SETTINGS);
+        let back = back_to_page_beneath(
+            &library_listener(&self.library, Library::go_back),
+            words::SETTINGS,
+        );
         page(back, words::PERMISSIONS, sections)
     }
 }

@@ -27,6 +27,7 @@ use crate::logic::developer_access::PairedComputer;
 use crate::logic::window_manager::LaunchContainer;
 use crate::state::library::Library;
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
+use crate::ui::library::library_listener;
 use crate::ui::library::words;
 
 /// WaOS's own settings, in Cupertino's widgets.
@@ -48,7 +49,10 @@ impl StatelessWidget for CupertinoGeneralSettings {
         let sections = sections.chain(self.developer_access(app));
         let sections: Vec<WidgetRef> = sections.collect();
         let bar = CupertinoNavigationBar::new()
-            .leading(back_to_page_beneath(&self.library, words::SETTINGS))
+            .leading(back_to_page_beneath(
+                &library_listener(&self.library, Library::go_back),
+                words::SETTINGS,
+            ))
             .middle(Text::new(words::WAOS_SETTINGS));
         CupertinoPageScaffold::new(under_bar(move |top| {
             ListView::new()

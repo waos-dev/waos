@@ -52,6 +52,7 @@ use crate::logic::setting_changes::{
 use crate::state::library::{AppDetail, DeniedBySystem, Library, SettingsPage};
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
 use crate::ui::library::home::cupertino::resolved;
+use crate::ui::library::library_listener;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::words;
 
@@ -184,7 +185,10 @@ impl State for CupertinoSettingsState {
             sections.push(page.of_the_app_as_a_whole(id, info));
         }
         let bar = CupertinoNavigationBar::new()
-            .leading(back_to_page_beneath(&page.library, &beneath))
+            .leading(back_to_page_beneath(
+                &library_listener(&page.library, Library::go_back),
+                &beneath,
+            ))
             .middle(Text::new(title));
         CupertinoPageScaffold::new(under_bar(move |top| {
             ListView::new()

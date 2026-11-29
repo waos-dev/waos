@@ -10,8 +10,8 @@
 //! removes it.
 //!
 //! What the page keeps of its own is the text being typed, a search or a source to add, and
-//! the tab its bar is on, which follows the library's place; what it shows is the library's,
-//! read through the store's shared rows (`app_store`).
+//! the tab its bar is on, which follows the place it is handed; what it shows is what it is
+//! handed (`StorePlaces`), and what its controls do its callbacks (`StoreCallbacks`).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,11 +20,11 @@ use waft::ui::FontWeight;
 use waft::{
     App, Axis, BorderRadius, BorderRadiusGeometry, BottomNavigationBarItem, BoxDecoration,
     BoxShape, BuildContext, Builder, Clip, Column, CrossAxisAlignment, DecoratedBox,
-    EdgeInsetsGeometry, Entity, Expanded, Focus, GestureDetector, Handle, Icon, IntoWidget,
-    KeyEventResult, ListView, Listenable, Listener, MainAxisSize, MediaQuery, Padding, Positioned,
-    Ref, Row, SingleChildScrollView, SizedBox, Stack, State, StateData, StatefulWidget,
-    StatelessWidget, Subscription, Task, Text, TextEditingController, TextEditingControllerLeaf,
-    TextOverflow, TextStyle, WidgetRef,
+    EdgeInsetsGeometry, Expanded, Focus, GestureDetector, Handle, Icon, IntoWidget, KeyEventResult,
+    ListView, Listenable, Listener, MainAxisSize, MediaQuery, Padding, Positioned, Ref, Row,
+    SingleChildScrollView, SizedBox, Stack, State, StateData, StatefulWidget, StatelessWidget,
+    Task, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow, TextStyle,
+    WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoButtonSize, CupertinoColors, CupertinoIcons, CupertinoListSection,
@@ -35,12 +35,9 @@ use waft_cupertino::{
 use waft_rendering::HitTestBehavior;
 use waos_package::Category;
 
-use super::{
-    Discover, PackagePicker, RowAction, SourceRow, StoreApp, discover, source_name, source_rows,
-    updates,
-};
+use super::{Discover, RowAction, SourceRow, StoreApp, StoreCallbacks, StorePlaces};
 use crate::logic::app_store::AppStorePlace;
-use crate::state::library::{Library, LibraryPage};
+use crate::state::library::LibraryPage;
 use crate::ui::library::cupertino::back_to_home;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -76,10 +73,12 @@ const PLACES: [AppStorePlace; 3] = [
     AppStorePlace::Sources,
 ];
 
-/// The app store, in Cupertino's widgets.
+/// The app store, in Cupertino's widgets: what its `places` show, its controls telling
+/// `callbacks`.
 #[derive(Debug)]
 pub(crate) struct CupertinoAppStore {
-    pub(crate) library: Entity<Library>,
+    pub(crate) places: StorePlaces,
+    pub(crate) callbacks: StoreCallbacks,
 }
 
 impl StatefulWidget for CupertinoAppStore {
@@ -89,7 +88,6 @@ impl StatefulWidget for CupertinoAppStore {
         CupertinoAppStoreState {
             state: StateData::new(),
             kept: None,
-            followed: None,
         }
     }
 }
@@ -97,8 +95,6 @@ impl StatefulWidget for CupertinoAppStore {
 pub(crate) struct CupertinoAppStoreState {
     state: StateData<CupertinoAppStore>,
     kept: Option<Kept>,
-    /// The library's changes, heard while the page shows.
-    followed: Option<Subscription>,
 }
 
 /// What the page keeps of its own.
@@ -125,31 +121,46 @@ impl State for CupertinoAppStoreState {
     waft_widgets::state_accessors!();
 
     fn init_state(self: Handle<Self>, app: &mut App) {
-        let library = self.widget(app).library.clone();
         let search = TextEditingController::new(app);
-        search.set_text(app, library.read(app).app_store_search().to_owned());
-        let (typed_in, searched) = (search.handle(), library.clone());
+        search.set_text(app, self.widget(app).places.search.clone());
+        let typed_in = search.handle();
         search.add_listener(
             app,
             Listener::new(move |app| {
                 let typed = typed_in.text_value(app).to_owned();
-                searched.update(app, |library, cx| library.search_app_store_for(&typed, cx));
+                let widget = self.widget(app);
+                if typed != widget.places.search {
+                    let on_search = Rc::clone(&widget.callbacks.on_search);
+                    on_search(app, typed);
+                }
             }),
         );
-        let place = library.read(app).app_store_place();
+        let place = self.widget(app).places.shown;
         let kept = Kept {
             search,
             source: TextEditingController::new(app),
             tabs: CupertinoTabController::initial_index(app, tab_of(place)),
         };
-        let followed = app.observe(&library, move |app| self.follow_the_place(app));
-        let state = app.get_mut(self);
-        state.kept = Some(kept);
-        state.followed = Some(followed);
+        app.get_mut(self).kept = Some(kept);
+    }
+
+    /// The bar goes to the tab of the place handed, as when Show apps of a source takes the
+    /// store to Discover; and a search handed from elsewhere is put in the field.
+    fn did_update_widget(self: Handle<Self>, app: &mut App, _old: &CupertinoAppStore) {
+        let (place, searched) = {
+            let places = &self.widget(app).places;
+            (places.shown, places.search.clone())
+        };
+        let Some(kept) = app.get(self).kept.clone() else {
+            return;
+        };
+        kept.tabs.handle().set_index(app, tab_of(place));
+        if kept.search.text_value(app) != searched {
+            kept.search.set_text(app, searched);
+        }
     }
 
     fn dispose(self: Handle<Self>, app: &mut App) {
-        app.get_mut(self).followed = None;
         if let Some(kept) = app.get_mut(self).kept.take() {
             kept.search.dispose(app);
             kept.source.dispose(app);
@@ -158,22 +169,26 @@ impl State for CupertinoAppStoreState {
     }
 
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
-        let library = self.widget(app).library.clone();
+        let (places, callbacks) = {
+            let widget = self.widget(app);
+            (widget.places.clone(), widget.callbacks.clone())
+        };
         let kept = app.get(self).kept.clone().expect("an initialized page");
-        let waiting = library.read(app).updates().len();
+        let waiting = places.updates.len();
         let badge = resolved(CupertinoColors::SYSTEM_RED, app, context);
-        let chosen = library.clone();
+        let on_place = Rc::clone(&callbacks.on_place);
         let bar = CupertinoTabBar::new(tabs(waiting, badge))
             .icon_size(TAB_ICON_SIDE)
             .on_tap(move |app, tab| {
                 if let Some(place) = PLACES.get(tab) {
-                    chosen.update(app, |library, cx| library.show_app_store_place(*place, cx));
+                    on_place(app, *place);
                 }
             });
         let tabs = kept.tabs.clone();
         CupertinoTabScaffold::new(bar, move |_, _, tab| {
             StorePlace {
-                library: library.clone(),
+                places: places.clone(),
+                callbacks: callbacks.clone(),
                 kept: kept.clone(),
                 place: PLACES[tab as usize],
             }
@@ -181,20 +196,6 @@ impl State for CupertinoAppStoreState {
         })
         .controller(tabs)
         .into_widget()
-    }
-}
-
-impl CupertinoAppStoreState {
-    /// The library changed: the bar goes to the tab of the place the library is on, as when
-    /// Show apps of a source takes the store to Discover.
-    fn follow_the_place(self: Handle<Self>, app: &mut App) {
-        if !self.mounted(app) {
-            return;
-        }
-        let place = self.widget(app).library.read(app).app_store_place();
-        if let Some(kept) = &app.get(self).kept {
-            kept.tabs.handle().set_index(app, tab_of(place));
-        }
     }
 }
 
@@ -248,7 +249,8 @@ fn count_badge(count: usize, color: waft::Color) -> WidgetRef {
 /// One of the store's places, as the page of its tab.
 #[derive(Clone)]
 struct StorePlace {
-    library: Entity<Library>,
+    places: StorePlaces,
+    callbacks: StoreCallbacks,
     kept: Kept,
     place: AppStorePlace,
 }
@@ -264,18 +266,18 @@ impl std::fmt::Debug for StorePlace {
 impl StatelessWidget for StorePlace {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let page = Page {
-            package_picker: PackagePicker::of(&self.library, app, context),
-            library: self.library.clone(),
+            places: self.places.clone(),
+            callbacks: self.callbacks.clone(),
             kept: self.kept.clone(),
             colors: Colors::of(app, context),
         };
         let parts = match self.place {
-            AppStorePlace::Discover => page.discover(app),
-            AppStorePlace::Updates => page.updates(app),
-            AppStorePlace::Sources => page.sources(app),
+            AppStorePlace::Discover => page.discover(),
+            AppStorePlace::Updates => page.updates(),
+            AppStorePlace::Sources => page.sources(),
         };
         let bar = CupertinoNavigationBar::new()
-            .leading(back_to_home(&self.library))
+            .leading(back_to_home(&self.callbacks.on_back))
             .middle(Text::new(words::GET_PROGRAMS));
         CupertinoPageScaffold::new(between_bars(move |top, bottom| {
             ListView::new()
@@ -328,26 +330,24 @@ impl Colors {
 
 /// What one build of a place reads and writes.
 struct Page {
-    library: Entity<Library>,
+    places: StorePlaces,
+    callbacks: StoreCallbacks,
     kept: Kept,
-    /// What Install from file shows; none where the system has no file picker.
-    package_picker: Option<PackagePicker>,
     colors: Colors,
 }
 
 impl Page {
     /// The first place: the search field, the categories' chips while none is chosen, then the
     /// apps put forward and every app.
-    fn discover(&self, app: &App) -> Vec<WidgetRef> {
-        let library = self.library.read(app);
+    fn discover(&self) -> Vec<WidgetRef> {
         let Discover {
             featured,
             categories,
             apps,
-        } = discover(library);
-        let mut parts = vec![self.search_field(library)];
+        } = self.places.discover.clone();
+        let mut parts = vec![self.search_field()];
         // A category chosen is a token in the search field; the chips are what chooses one.
-        if !categories.is_empty() && library.app_store_category().is_none() {
+        if !categories.is_empty() && self.places.category.is_none() {
             parts.push(self.category_chips(&categories));
         }
         // Every app has a heading only where the apps put forward stand over it.
@@ -357,7 +357,7 @@ impl Page {
             parts.push(self.shelf(featured));
         }
         let rows: Vec<WidgetRef> = if apps.is_empty() {
-            let nothing = if library.catalog().is_empty() {
+            let nothing = if !self.places.lists_apps {
                 words::NO_APPS_LISTED
             } else {
                 words::NO_PROGRAMS_FOUND
@@ -372,14 +372,14 @@ impl Page {
 
     /// The second place: Update all, then the apps with a newer version; one line where every
     /// app is up to date.
-    fn updates(&self, app: &App) -> Vec<WidgetRef> {
-        let waiting = updates(self.library.read(app));
+    fn updates(&self) -> Vec<WidgetRef> {
+        let waiting = self.places.updates.clone();
         if waiting.is_empty() {
             return vec![section(None, vec![note(words::UP_TO_DATE)])];
         }
-        let library = self.library.clone();
+        let on_update_all = self.callbacks.on_update_all.clone();
         let update_all = Rc::new(move |app: &mut App| {
-            library.update(app, |library, cx| library.update_all(cx));
+            on_update_all.call(app);
             Task::ready(())
         });
         let all = CupertinoListTile::new(self.acting(words::UPDATE_ALL, self.colors.tint))
@@ -390,10 +390,10 @@ impl Page {
     }
 
     /// The third place: what adds a source or installs from a file, then each source.
-    fn sources(&self, app: &App) -> Vec<WidgetRef> {
+    fn sources(&self) -> Vec<WidgetRef> {
         let mut parts = vec![self.add_source()];
         parts.extend(self.install_from_file());
-        let sources = source_rows(self.library.read(app));
+        let sources = self.places.sources.clone();
         if sources.is_empty() {
             parts.push(section(None, vec![note(words::NO_SOURCES)]));
         }
@@ -403,25 +403,21 @@ impl Page {
 
     /// The field the apps are searched in, with a token before what is typed for the source
     /// shown alone and for the category chosen.
-    fn search_field(&self, library: &Library) -> WidgetRef {
+    fn search_field(&self) -> WidgetRef {
         let mut before = vec![
             Icon::new(Some(CupertinoIcons::search()))
                 .size(20.0)
                 .color(self.colors.secondary)
                 .into_widget(),
         ];
-        if let Some(only) = library.app_store_source() {
-            let shown = self.library.clone();
-            before.push(self.token(&source_name(only), move |app| {
-                shown.update(app, |library, cx| library.show_app_store_source(None, cx));
-            }));
+        if let Some(only) = &self.places.source {
+            let on_source = Rc::clone(&self.callbacks.on_source);
+            before.push(self.token(only, move |app| on_source(app, None)));
         }
-        if let Some(category) = library.app_store_category() {
-            let shown = self.library.clone();
+        if let Some(category) = self.places.category {
+            let on_category = Rc::clone(&self.callbacks.on_category);
             before.push(self.token(words::category(category), move |app| {
-                shown.update(app, |library, cx| {
-                    library.show_app_store_category(None, cx);
-                });
+                on_category(app, None);
             }));
         }
         // A token says what is searched already: no placeholder after it.
@@ -441,15 +437,18 @@ impl Page {
             );
         // A keyboard with a Backspace key takes the last token back, as on the desktop; a touch
         // keyboard sends none in an empty field, where a tap on the token does.
-        let (library, typed) = (self.library.clone(), self.kept.search.handle());
+        let typed = self.kept.search.handle();
+        let (on_widen, narrowed) = (
+            self.callbacks.on_widen.clone(),
+            !self.places.narrowed_to().is_empty(),
+        );
         let field = Focus::new(field)
             .skip_traversal(true)
             .can_request_focus(false)
             .on_key_event(Rc::new(move |app, _, event| {
                 let typed = typed.text_value(app).to_owned();
-                if takes_back_a_token(event, &typed)
-                    && library.update(app, |library, cx| library.widen_app_store(cx))
-                {
+                if narrowed && takes_back_a_token(event, &typed) {
+                    on_widen.call(app);
                     KeyEventResult::Handled
                 } else {
                     KeyEventResult::Ignored
@@ -499,12 +498,8 @@ impl Page {
         let chips: Vec<WidgetRef> = categories
             .iter()
             .map(|&category| {
-                let library = self.library.clone();
-                let choose = Listener::new(move |app| {
-                    library.update(app, |library, cx| {
-                        library.show_app_store_category(Some(category), cx);
-                    });
-                });
+                let on_category = Rc::clone(&self.callbacks.on_category);
+                let choose = Listener::new(move |app| on_category(app, Some(category)));
                 CupertinoButton::new(
                     Text::new(words::category(category)).into_widget(),
                     Some(choose),
@@ -629,11 +624,11 @@ impl Page {
 
     /// What shows the page of `app`.
     fn opens_the_page_of(&self, app: &StoreApp) -> Listener {
-        let (library, id) = (self.library.clone(), app.app.listed.id.clone());
-        Listener::new(move |app| {
-            let page = LibraryPage::App(id.clone());
-            library.update(app, |library, cx| library.show_page(page, cx));
-        })
+        let (on_show_page, id) = (
+            Rc::clone(&self.callbacks.on_show_page),
+            app.app.listed.id.clone(),
+        );
+        Listener::new(move |app| on_show_page(app, LibraryPage::App(id.clone())))
     }
 
     /// What can be done with `app`: Get or Update as a button; Installing… or Installed as a
@@ -645,12 +640,8 @@ impl Page {
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
         };
-        let (library, listed) = (self.library.clone(), app.app.clone());
-        let install = Listener::new(move |app| {
-            library.update(app, |library, cx| {
-                library.install_from(&listed.source, &listed.listed, cx);
-            });
-        });
+        let (on_install, listed) = (Rc::clone(&self.callbacks.on_install), app.app.clone());
+        let install = Listener::new(move |app| on_install(app, listed.clone()));
         CupertinoButton::tinted(Text::new(label).into_widget(), Some(install))
             .size_style(CupertinoButtonSize::Small)
             .into_widget()
@@ -658,11 +649,13 @@ impl Page {
 
     /// The field a source is typed in, and Add.
     fn add_source(&self) -> WidgetRef {
-        let (library, text) = (self.library.clone(), self.kept.source.clone());
+        let (on_add_source, text) = (
+            Rc::clone(&self.callbacks.on_add_source),
+            self.kept.source.clone(),
+        );
         let add = Listener::new(move |app| {
             let typed = text.text_value(app).to_owned();
-            library.update(app, |library, cx| library.add_source(&typed, cx));
-            if library.read(app).problem().is_none() {
+            if on_add_source(app, typed) {
                 text.clear(app);
             }
         });
@@ -681,9 +674,9 @@ impl Page {
     /// The row that shows the system's file picker for a package, in the tint colour, in a
     /// section of its own; none where the system has no file picker.
     fn install_from_file(&self) -> Option<WidgetRef> {
-        let picker = self.package_picker.clone()?;
+        let picker = self.callbacks.on_install_from_file.clone()?;
         let pick = Rc::new(move |app: &mut App| {
-            picker.show(app);
+            picker.call(app);
             Task::ready(())
         });
         let row = self.acting(words::INSTALL_FROM_FILE_ROW, self.colors.tint);
@@ -704,11 +697,9 @@ impl Page {
             .leading(self.source_logo(row.logo.clone()))
             .leading_size(SOURCE_LOGO_SIDE);
         let named = if row.lists.as_ref().is_ok_and(|apps| *apps > 0) {
-            let (library, shown) = (self.library.clone(), row.source.clone());
+            let (on_source, shown) = (Rc::clone(&self.callbacks.on_source), row.source.clone());
             let show = Rc::new(move |app: &mut App| {
-                library.update(app, |library, cx| {
-                    library.show_app_store_source(Some(shown.clone()), cx);
-                });
+                on_source(app, Some(shown.clone()));
                 Task::ready(())
             });
             named.trailing(CupertinoListTileChevron::new()).on_tap(show)
@@ -717,9 +708,9 @@ impl Page {
         };
         let address = CupertinoListTile::new(Text::new(words::SOURCE_ADDRESS))
             .additional_info(Text::new(row.address.clone()));
-        let (library, removed) = (self.library.clone(), row.source);
+        let (on_remove_source, removed) = (Rc::clone(&self.callbacks.on_remove_source), row.source);
         let remove = Rc::new(move |app: &mut App| {
-            library.update(app, |library, cx| library.remove_source(&removed, cx));
+            on_remove_source(app, removed.clone());
             Task::ready(())
         });
         let remove =

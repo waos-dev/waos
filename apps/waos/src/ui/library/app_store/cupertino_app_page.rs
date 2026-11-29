@@ -5,16 +5,18 @@
 //! scrolls sideways, what its source says of it at length, and what else is known of it, as an
 //! inset list of labels and values.
 //!
-//! What the page shows is the library's, read through the store's shared page (`app_page`).
+//! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
+use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::ui::FontWeight;
 use waft::{
     App, Axis, BorderRadiusGeometry, BoxDecoration, BoxFit, BuildContext, ClipRRect, Column,
-    CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Entity, Expanded, Image, IntoWidget,
-    ListView, Listener, MainAxisAlignment, Padding, Row, SingleChildScrollView, SizedBox,
-    StatelessWidget, Text, TextOverflow, TextStyle, WidgetRef,
+    CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, Image, IntoWidget, ListView,
+    Listener, MainAxisAlignment, Padding, Row, SingleChildScrollView, SizedBox, StatelessWidget,
+    Text, TextOverflow, TextStyle, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoButtonSize, CupertinoColors, CupertinoListSection, CupertinoListTile,
@@ -22,8 +24,8 @@ use waft_cupertino::{
 };
 use waos_package::ProgramId;
 
-use super::{AppPage, RowAction, StoreApp, app_page};
-use crate::state::library::Library;
+use super::{AppPage, RowAction, StoreApp};
+use crate::logic::app_store::CatalogApp;
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -44,26 +46,37 @@ const UNREAD_SCREENSHOT_SHAPE: f64 = 0.46;
 /// The room between two parts of the page.
 const PART_GAP: f64 = 20.0;
 
-/// The page of the app `id`, in Cupertino's widgets.
-#[derive(Debug)]
+/// An app's `page` in the store, in Cupertino's widgets; none for an app no source lists any
+/// more. Back tells `on_back`, Open `on_open` and Get or Update `on_install`.
 pub(crate) struct CupertinoAppPage {
-    pub(crate) library: Entity<Library>,
-    pub(crate) id: ProgramId,
+    pub(crate) page: Option<AppPage>,
+    pub(crate) on_back: Listener,
+    pub(crate) on_open: ValueChanged<ProgramId>,
+    pub(crate) on_install: ValueChanged<CatalogApp>,
+}
+
+impl fmt::Debug for CupertinoAppPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CupertinoAppPage")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatelessWidget for CupertinoAppPage {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let shown = Shown {
-            library: self.library.clone(),
+            on_open: Rc::clone(&self.on_open),
+            on_install: Rc::clone(&self.on_install),
             secondary: resolved(CupertinoColors::SECONDARY_LABEL, app, context),
             unread: resolved(CupertinoColors::TERTIARY_SYSTEM_FILL, app, context),
         };
-        let parts = match app_page(self.library.read(app), &self.id) {
+        let parts = match self.page.clone() {
             Some(page) => shown.parts(&page),
             None => vec![shown.aside(Text::new(words::NO_LONGER_LISTED).into_widget())],
         };
         let bar = CupertinoNavigationBar::new()
-            .leading(back_to_page_beneath(&self.library, words::GET_PROGRAMS));
+            .leading(back_to_page_beneath(&self.on_back, words::GET_PROGRAMS));
         CupertinoPageScaffold::new(under_bar(move |top| {
             ListView::new()
                 .padding(EdgeInsetsGeometry::from_ltrb(0.0, top + 12.0, 0.0, 24.0))
@@ -78,7 +91,8 @@ impl StatelessWidget for CupertinoAppPage {
 
 /// What one build of the page reads and writes.
 struct Shown {
-    library: Entity<Library>,
+    on_open: ValueChanged<ProgramId>,
+    on_install: ValueChanged<CatalogApp>,
     /// The colour of what the page says beside its main text.
     secondary: waft::Color,
     /// The colour of the frame a screenshot not read yet keeps.
@@ -157,13 +171,14 @@ impl Shown {
     /// What can be done with the app: Get or Update, which install what its source lists;
     /// Installing… while that goes on; Open once it is installed.
     fn action(&self, app: &StoreApp) -> WidgetRef {
-        let (library, listed) = (self.library.clone(), app.app.clone());
+        let listed = app.app.clone();
+        let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
         let button = match app.action {
             RowAction::Installing => return self.said(words::INSTALLING),
             RowAction::Installed => CupertinoButton::tinted(
                 Text::new(words::OPEN).into_widget(),
                 Some(Listener::new(move |ui| {
-                    library.update(ui, |library, cx| library.open(&listed.listed.id, cx));
+                    on_open(ui, listed.listed.id.clone());
                 })),
             ),
             RowAction::Get | RowAction::Update => {
@@ -174,11 +189,7 @@ impl Shown {
                 };
                 CupertinoButton::filled(
                     Text::new(label).into_widget(),
-                    Some(Listener::new(move |ui| {
-                        library.update(ui, |library, cx| {
-                            library.install_from(&listed.source, &listed.listed, cx);
-                        });
-                    })),
+                    Some(Listener::new(move |ui| on_install(ui, listed.clone()))),
                 )
             }
         };

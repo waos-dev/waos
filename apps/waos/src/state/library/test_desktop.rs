@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use waft::ui::{
     Contact, EmbedderClient, KeyData, KeyEventDeviceType, KeyEventType, Offset, PointerDeviceKind,
-    PointerReport, Rect, ReportedChange, TextAffinity, TextEditingValue, TextSelection, ViewId,
+    PointerReport, Rect, ReportedChange, ViewId,
 };
 use waft::{
     AnyElement, App, Curves, ScrollPositionAlignmentPolicy, Scrollable, State as _, Text,
@@ -145,25 +145,6 @@ impl LibraryDesktop {
             });
         }
         self.settle();
-    }
-
-    /// The keyboard makes what is edited in the window of `view` read `text`, the caret after it,
-    /// as typing it does.
-    pub(crate) fn type_text(&mut self, view: ViewId, text: &str) {
-        self.type_text_in_motion(view, text);
-        self.settle();
-    }
-
-    /// Types as [`type_text`](Self::type_text) does, leaving what the typing starts in motion,
-    /// for [`frames`](Self::frames) to show it move.
-    pub(crate) fn type_text_in_motion(&mut self, view: ViewId, text: &str) {
-        let typed = TextEditingValue::new()
-            .text(text)
-            .selection(TextSelection::collapsed(
-                text.chars().count() as i32,
-                TextAffinity::Downstream,
-            ));
-        self.shell.shell.text_input_editing_value(view, typed);
     }
 
     /// Taps the label `text` shows in the window of `view`, with the mouse.

@@ -17,9 +17,11 @@ use waft::{
 use waft_services::{KeyEvent, LogicalKeyboardKey};
 use waft_widgets::{PageRouteBuilder, RouteSettingsRef};
 use waft_winui::{AccentPalette, FluentRoutePage, ThemeResources};
+use waos_package::ProgramId;
 
 use super::app_store::fluent::FluentAppStore;
 use super::app_store::fluent_app_page::FluentAppPage;
+use super::app_store::{StorePlaces, app_page};
 use super::home::fluent::FluentHome;
 use super::questions::fluent::FluentAsked;
 use super::questions::{confirm, dismiss, said_now};
@@ -27,7 +29,9 @@ use super::settings::fluent::FluentSettings;
 use super::settings::fluent_general::FluentGeneralSettings;
 use super::settings::fluent_root::{FluentPermissions, FluentSettingsRoot};
 use super::{back_once_removed, page_key, words};
-use super::{fluent_home_body, library_listener, program_name};
+use super::{
+    fluent_home_body, install, library_call, library_listener, program_name, store_callbacks,
+};
 use crate::logic::setting_changes::SettingsOf;
 use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
@@ -135,12 +139,12 @@ impl LibraryPages {
     fn page(&self, app: &mut App, context: BuildContext, page: LibraryPage) -> PageRef {
         let background = ThemeResources::of(app, context).solid_background_fill_color_base;
         let key = page_key(&page);
-        let shown = ColoredBox::new(background).child(self.content(app, page));
+        let shown = ColoredBox::new(background).child(self.content(app, context, page));
         Rc::new(FluentRoutePage::new(shown).key(key))
     }
 
     /// What `page` shows.
-    fn content(&self, app: &mut App, page: LibraryPage) -> WidgetRef {
+    fn content(&self, app: &mut App, context: BuildContext, page: LibraryPage) -> WidgetRef {
         let library = self.library.clone();
         match page {
             LibraryPage::Home => self.home.clone().unwrap_or_else(|| {
@@ -149,8 +153,18 @@ impl LibraryPages {
                 }
                 .into_widget()
             }),
-            LibraryPage::AppStore => FluentAppStore { library }.into_widget(),
-            LibraryPage::App(id) => FluentAppPage { library, id }.into_widget(),
+            LibraryPage::AppStore => FluentAppStore {
+                places: StorePlaces::of(library.read(app)),
+                callbacks: store_callbacks(&library, app, context),
+            }
+            .into_widget(),
+            LibraryPage::App(id) => FluentAppPage {
+                page: app_page(library.read(app), &id),
+                on_back: library_listener(&library, Library::go_back),
+                on_open: library_call(&library, |library, id: ProgramId, cx| library.open(&id, cx)),
+                on_install: install(&library),
+            }
+            .into_widget(),
             LibraryPage::Settings(SettingsPage::Root) => {
                 FluentSettingsRoot { library }.into_widget()
             }

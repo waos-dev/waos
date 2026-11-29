@@ -19,6 +19,7 @@ use waos_package::ProgramId;
 
 use super::app_store::cupertino::CupertinoAppStore;
 use super::app_store::cupertino_app_page::CupertinoAppPage;
+use super::app_store::{StorePlaces, app_page};
 use super::home::HomeApps;
 use super::home::cupertino::CupertinoHome;
 use super::icon_actions::cupertino::show_icon_actions;
@@ -29,7 +30,7 @@ use super::settings::cupertino::CupertinoSettings;
 use super::settings::cupertino_general::CupertinoGeneralSettings;
 use super::settings::cupertino_root::{CupertinoPermissions, CupertinoSettingsRoot};
 use super::{back_once_removed, page_key, words};
-use super::{library_call, library_listener, program_name};
+use super::{install, library_call, library_listener, program_name, store_callbacks};
 use crate::logic::setting_changes::SettingsOf;
 use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
@@ -189,8 +190,18 @@ impl LibraryPages {
                 }
                 .into_widget()
             }
-            LibraryPage::AppStore => CupertinoAppStore { library }.into_widget(),
-            LibraryPage::App(id) => CupertinoAppPage { library, id }.into_widget(),
+            LibraryPage::AppStore => CupertinoAppStore {
+                places: StorePlaces::of(library.read(app)),
+                callbacks: store_callbacks(&library, app, context),
+            }
+            .into_widget(),
+            LibraryPage::App(id) => CupertinoAppPage {
+                page: app_page(library.read(app), &id),
+                on_back: library_listener(&library, Library::go_back),
+                on_open: library_call(&library, |library, id: ProgramId, cx| library.open(&id, cx)),
+                on_install: install(&library),
+            }
+            .into_widget(),
             LibraryPage::Settings(SettingsPage::Root) => {
                 CupertinoSettingsRoot { library }.into_widget()
             }
@@ -253,17 +264,15 @@ pub(crate) fn under_bar(build: impl Fn(f64) -> WidgetRef + 'static) -> WidgetRef
 }
 
 /// The navigation bar's way back to the home, named after it, as iOS names a back button after
-/// the page it goes back to.
-pub(crate) fn back_to_home(library: &Entity<Library>) -> WidgetRef {
-    back_to_page_beneath(library, words::HOME_TITLE)
+/// the page it goes back to; a tap tells `back`.
+pub(crate) fn back_to_home(back: &Listener) -> WidgetRef {
+    back_to_page_beneath(back, words::HOME_TITLE)
 }
 
-/// The navigation bar's way back to the page the one shown was opened over, which `named` names.
-pub(crate) fn back_to_page_beneath(library: &Entity<Library>, named: &str) -> WidgetRef {
-    let library = library.clone();
-    let back = Listener::new(move |app| {
-        library.update(app, |library, cx| library.go_back(cx));
-    });
+/// The navigation bar's way back to the page the one shown was opened over, which `named` names;
+/// a tap tells `back`.
+pub(crate) fn back_to_page_beneath(back: &Listener, named: &str) -> WidgetRef {
+    let back = back.clone();
     let label = Row::new()
         .main_axis_size(MainAxisSize::Min)
         .spacing(2.0)
