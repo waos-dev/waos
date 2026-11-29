@@ -18,7 +18,6 @@ use waos_package::ProgramId;
 use waos_services::app_storage::AppStorage;
 use waos_services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 
-pub use waos_services::packages::AppLock;
 use waos_services::permissions::{NoPrompts, Prompts};
 use waos_services::sources::SourceProxy;
 
@@ -178,10 +177,4 @@ pub fn apps_running(waos: &WaOS) -> Vec<String> {
     (waos.apps().running().borrow().keys())
         .map(ToString::to_string)
         .collect()
-}
-
-/// Waits for the lock of `app` in `waos`, which its installs, updates, removals and starts take:
-/// the app stays as it is until the answer is dropped.
-pub async fn lock(waos: &WaOS, app: &ProgramId) -> AppLock {
-    waos.packages.lock(app).await
 }
