@@ -481,15 +481,10 @@ pub(crate) mod tests {
         component: &str,
         code: PathBuf,
     ) -> AppInMemory {
-        let build = DevelopmentBuild {
-            manifest,
-            component: fs::read(component).unwrap(),
-            icon: None,
-        };
         let program = InstalledProgram {
-            manifest: DevelopmentBuild::installed_manifest(&build.manifest),
+            manifest: DevelopmentBuild::installed_manifest(&manifest),
             origin: Origin::Development {
-                component_sha256: component_digest(&build.component),
+                component_sha256: installs::test_program_sha256(Path::new(component)),
             },
         };
         AppInMemory {
@@ -715,8 +710,11 @@ pub(crate) mod tests {
             {
                 self.install_compiled(id, path);
             }
+            let digest = installs::test_program_sha256(component);
             let component = fs::read(component).unwrap();
-            let installed = self.install(id, &component).await;
+            let installed = self
+                .install_in_parts_of(id, &component, component.len().max(1), digest)
+                .await;
             assert_eq!(
                 installed,
                 InstallAnswer::Installed {
@@ -1150,7 +1148,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_component_the_development_install_holds_is_answered_have_and_nothing_is_sent() {
         let server = TestServer::start("have");
-        let component = fs::read(waos_test_programs::FOREVER).unwrap();
+        let forever = Path::new(waos_test_programs::FOREVER);
         server.install_compiled(FOREVER, waos_test_programs::FOREVER);
         let mut again = server.client().await;
         again
@@ -1162,8 +1160,8 @@ pub(crate) mod tests {
                 icon: None,
                 category: None,
                 file_associations: Vec::new(),
-                length: component.len() as u64,
-                digest: component_digest(&component),
+                length: fs::metadata(forever).unwrap().len(),
+                digest: installs::test_program_sha256(forever),
                 compiling_answer: false,
             }))
             .await

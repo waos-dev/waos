@@ -9,6 +9,10 @@
 //! `Installing`) holds the compiler ([`HeldCompiler`]), so the compile waits for the test rather
 //! than the test guessing with a timer how long it lasts.
 //!
+//! A test program's SHA-256, which a development install records and its upload announces, is
+//! taken once in a test run too ([`test_program_sha256`]): the debug builds are up to 120 MB, and
+//! test after test installs the same ones.
+//!
 //! The invariant: a test that installs an app installs it through a package manager handed the
 //! tests' compiler, a test's WaOS's (`startup::Setup::for_tests`) or one made here, so no test
 //! waits on a compile another already did, and every test runs the package manager's real
@@ -94,15 +98,39 @@ impl TestCompiler {
     }
 }
 
-/// The turn of `key`, a content's SHA-256 or a code folder's path: one compile of it at a time in
-/// this process.
-fn turn_of(key: &str) -> Arc<Mutex<()>> {
-    static TURNS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    let mut turns = TURNS
+/// Values kept one per key for the whole process.
+type PerKey<T> = OnceLock<Mutex<HashMap<String, Arc<T>>>>;
+
+/// The value of `key` in `values`, made the first time `key` is asked for in this process.
+fn value_of<T: Default>(values: &'static PerKey<T>, key: &str) -> Arc<T> {
+    let mut values = values
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Arc::clone(turns.entry(key.to_owned()).or_default())
+    Arc::clone(values.entry(key.to_owned()).or_default())
+}
+
+/// The turn of `key`, a content's SHA-256 or a code folder's path: one compile of it at a time in
+/// this process.
+fn turn_of(key: &str) -> Arc<Mutex<()>> {
+    static TURNS: PerKey<Mutex<()>> = OnceLock::new();
+    value_of(&TURNS, key)
+}
+
+/// The SHA-256 of the test program at `component`, as a development install records it and its
+/// upload announces it (`waos_dev_protocol::component_digest`), read and hashed once in this
+/// process: a test program does not change while the tests run.
+pub fn test_program_sha256(component: &Path) -> [u8; 32] {
+    sha256_once(component, |component| {
+        Sha256::digest(fs::read(component).expect("a test program")).into()
+    })
+}
+
+/// The SHA-256 of `component` that `sha256` takes, taken once per component in this process:
+/// whoever asks first takes it, and whoever asks meanwhile waits for it.
+fn sha256_once(component: &Path, sha256: impl FnOnce(&Path) -> [u8; 32]) -> [u8; 32] {
+    static SHA256S: PerKey<OnceLock<[u8; 32]>> = OnceLock::new();
+    *value_of(&SHA256S, &component.to_string_lossy()).get_or_init(|| sha256(component))
 }
 
 /// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`).
@@ -343,7 +371,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::{CodeCompiler, MarkerCompiler, compile_once};
+    use super::{CodeCompiler, MarkerCompiler, compile_once, sha256_once};
 
     /// How many threads ask for one component's code at once.
     const ASKERS: usize = 8;
@@ -403,5 +431,30 @@ mod tests {
         }
         assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
         assert!(compiler.is_usable(&code));
+    }
+
+    #[test]
+    fn many_threads_asking_for_one_components_sha256_at_once_hash_it_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let component = folder.path().join("app.wasm");
+        let hashes = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(ASKERS));
+        let askers: Vec<_> = (0..ASKERS)
+            .map(|_| {
+                let (hashes, start, component) =
+                    (Arc::clone(&hashes), Arc::clone(&start), component.clone());
+                thread::spawn(move || {
+                    start.wait();
+                    sha256_once(&component, |_| {
+                        hashes.fetch_add(1, Ordering::SeqCst);
+                        [7; 32]
+                    })
+                })
+            })
+            .collect();
+        for asker in askers {
+            assert_eq!(asker.join().unwrap(), [7; 32]);
+        }
+        assert_eq!(hashes.load(Ordering::SeqCst), 1);
     }
 }
