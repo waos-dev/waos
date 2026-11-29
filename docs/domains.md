@@ -8,20 +8,23 @@ The whole: the services and the engine, started in order. As an operating system
 
 - **Everything outside asks `WaOS`, and nothing inside it:** the shell, the library, the dev server. Its calls are the things they do; a rule that spans services lives here.
 - **Called by** the shell and the dev server. **Calls** its services and the engine.
+- **Its host keeps `WaOS` and shuts it down; everyone else holds a `WaOSHandle`,** on any thread, which keeps no WaOS running: after the shut-down each call answers `ShutDown`. *Why:* a part that held WaOS itself kept a whole WaOS alive.
 
 ```rust
 WaOS::start(config, stores, device) -> Result<WaOS>
 WaOS::set_shell(&self, shell)                    // once
-WaOS::suspend(&self)                             // the system suspends WaOS
-WaOS::resume(&self)
-WaOS::request_exit(&self) -> AppExitResponse     // asks every app whether WaOS may quit
-WaOS::shut_down(&self)
+WaOS::handle(&self) -> WaOSHandle
+WaOS::shut_down(self)
 
-WaOS::apps(&self) -> WaOSApps
-WaOS::packages(&self) -> WaOSPackages
-WaOS::sources(&self) -> WaOSSources
-WaOS::settings(&self) -> WaOSSettings
-WaOS::activity(&self) -> WaOSActivity
+WaOSHandle::suspend(&self)                       // the system suspends WaOS
+WaOSHandle::resume(&self)
+WaOSHandle::request_exit(&self) -> AppExitResponse // asks every app whether WaOS may quit
+
+WaOSHandle::apps(&self) -> Result<WaOSApps, ShutDown>
+WaOSHandle::packages(&self) -> Result<WaOSPackages, ShutDown>
+WaOSHandle::sources(&self) -> Result<WaOSSources, ShutDown>
+WaOSHandle::settings(&self) -> Result<WaOSSettings, ShutDown>
+WaOSHandle::activity(&self) -> Result<WaOSActivity, ShutDown>
 ```
 
 Each group holds the calls of one domain. A call is a plain verb, and does not repeat its group's noun.
@@ -70,7 +73,7 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it; the shell's parts made there reach WaOS through that `AppManagement`. The shell reads where each app's views go from `WaOS::places`. An open says where the app shows (`OpenPlace`).
+- *Today:* the shell reads where each app's views go from `WaOSHandle::places`. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 
@@ -97,7 +100,7 @@ AppInstance::notification_activated(&self, activation)
 AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
 ```
 
-- *Today:* the engine is made with its shell (`Engine::new(config, shell, device)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
+- *Today:* the engine decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
 
 ## The shell
 
@@ -130,7 +133,7 @@ Shell {
 }
 ```
 
-- *Today:* the questions are handed apart from it. The library decides where an app shows before it opens it.
+- *Today:* the library decides where an app shows before it opens it.
 
 ## The device
 
