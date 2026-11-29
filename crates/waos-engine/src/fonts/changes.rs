@@ -22,12 +22,12 @@ pub(super) struct FontChanges {
 
 impl FontChanges {
     /// Counts the changes `manager` reports from now on.
-    pub(super) fn watching(manager: Option<&Mutex<dyn FontManager + 'static>>) -> FontChanges {
+    pub(super) fn watching(manager: Option<&dyn FontManager>) -> FontChanges {
         let counts = Arc::new(Channel::default());
         let watch = manager.and_then(|manager| {
             let counted = Arc::clone(&counts);
             let count = Mutex::new(0);
-            super::lock(manager).watch(Box::new(move || {
+            manager.watch(Box::new(move || {
                 let mut count = locked(&count);
                 *count += 1;
                 // Sent under the lock, so two changes the platform reports from two threads

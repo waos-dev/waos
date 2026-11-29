@@ -151,7 +151,7 @@ Device {
     media_assets: Option<Box<dyn DeviceMediaAssets>>,
     clipboard: Option<Box<dyn DeviceClipboard>>,
     opener: Option<Box<dyn DeviceOpener>>,
-    fonts,                                       // the machine's installed fonts
+    fonts: Option<Box<dyn FontManager>>,         // the machine's installed fonts
     // settings, each with its changes
     locales,
     time_zone,
@@ -160,7 +160,7 @@ Device {
 }
 ```
 
-- *Today:* the fonts are shared behind a lock (`Arc<Mutex<dyn FontManager>>`). The sound devices do not say when their list changes.
+- *Today:* the sound devices do not say when their list changes.
 
 ## Inside WaOS
 

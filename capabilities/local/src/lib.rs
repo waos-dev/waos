@@ -9,7 +9,7 @@
 //! computer as a machine, `waos-local-processes`', its commands run in the user's login
 //! environment, read once for every program.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use waos_capabilities::valo_fontmgr::{self, FontManager};
 use waos_capabilities::{AudioDevices, Machines};
@@ -21,7 +21,7 @@ pub use waos_local_processes::{HomeFolder, THIS_COMPUTER};
 /// This computer's providers, made once and shared by every program they serve.
 pub struct LocalCapabilities {
     /// This computer's fonts: valo's font manager for this platform.
-    fonts: Arc<Mutex<dyn FontManager>>,
+    fonts: Arc<dyn FontManager>,
     /// This computer's sound devices, through the system's audio.
     audio: Arc<dyn AudioDevices>,
     /// This computer, as a machine a program's user may pick for it.
@@ -43,7 +43,7 @@ impl LocalCapabilities {
 
     fn with_audio(audio: LocalAudio) -> LocalCapabilities {
         LocalCapabilities {
-            fonts: Arc::new(Mutex::new(valo_fontmgr::platform())),
+            fonts: Arc::from(valo_fontmgr::platform()),
             audio: Arc::new(audio),
             machines: Arc::new(LocalMachines::new(LoginEnvironment::of_login_shell())),
         }
@@ -58,8 +58,8 @@ impl LocalCapabilities {
     }
 
     /// This computer's fonts: valo's font manager for this platform, one for every program.
-    pub fn fonts(&self) -> Arc<Mutex<dyn FontManager>> {
-        Arc::clone(&self.fonts)
+    pub fn fonts(&self) -> Box<dyn FontManager> {
+        Box::new(Arc::clone(&self.fonts))
     }
 
     /// This computer's sound devices.

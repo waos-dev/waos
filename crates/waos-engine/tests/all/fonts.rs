@@ -7,7 +7,7 @@
 //! On a machine with no fonts installed the first says so and passes.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use waos_capabilities::valo_fontmgr::{FontManager, Style};
 use waos_engine::{Device, Engine, ProgramEnd, ProgramEnvironment, ProgramOutput};
@@ -17,18 +17,14 @@ use crate::test_shell::{RecordedOutput, TestShell, config, this_computers_fonts,
 #[test]
 fn a_program_given_this_computers_fonts_draws_a_glyph_of_the_system_font() {
     let fonts = this_computers_fonts();
-    let installed = fonts.lock().unwrap().face_count();
+    let installed = fonts.face_count();
     if installed == 0 {
         eprintln!("SKIP: no fonts installed on this machine");
         return;
     }
     // A system whose font manager names no face as its own, as Linux's does not, has none for
     // the program to draw, and every answer about it is empty: say so and pass.
-    let names_a_system_font = fonts
-        .lock()
-        .unwrap()
-        .system_font(13.0, Style::default())
-        .is_some();
+    let names_a_system_font = fonts.system_font(13.0, Style::default()).is_some();
     if !names_a_system_font {
         eprintln!("SKIP: this system names no system font");
         return;
@@ -99,7 +95,7 @@ fn a_program_given_no_fonts_gets_empty_answers() {
 }
 
 /// What `examples/fonts` printed, run to its end on a machine whose installed fonts are `fonts`.
-fn run_fonts(fonts: Option<Arc<Mutex<dyn FontManager>>>) -> Vec<String> {
+fn run_fonts(fonts: Option<Box<dyn FontManager>>) -> Vec<String> {
     let shell = TestShell::new();
     let device = Device {
         fonts,

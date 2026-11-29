@@ -28,7 +28,7 @@ fn a_waft_app_draws_its_window_serves_its_extensions_follows_its_resize_and_quit
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
         ..ProgramEnvironment::default()
     };
-    let installed = this_computers_fonts().lock().unwrap().face_count();
+    let installed = this_computers_fonts().face_count();
     if installed == 0 {
         eprintln!("SKIP: no fonts installed on this machine");
         return;
