@@ -15,13 +15,13 @@ use std::sync::Arc;
 use futures::FutureExt;
 use waft::ui::{View as _, ViewId};
 use waft_test::TestWindow;
+use waos::permissions::{App, Prompts};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
     Answer, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice, Question,
     ShellAudioOutputPicker, ShellMachinePicker,
 };
 use waos_package::ProgramId;
-use waos_services::permissions::{App, Prompts};
 
 use crate::logic::prompts::{Asking, ProgramQuestion, Reply};
 use crate::state::library::test_desktop::LibraryDesktop;
@@ -151,10 +151,10 @@ fn start_console_program(desktop: &mut LibraryDesktop, id: &str, name: &str, com
         reply: None,
     };
     desktop.update(|library, cx| library.notification_activated(&id, click, cx));
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     let named = id.to_string();
     desktop.settle_until("the program runs", move |_| {
-        futures::executor::block_on(runs.names()).contains(&named)
+        waos::testing::apps_running(&runs).contains(&named)
     });
 }
 
@@ -173,9 +173,9 @@ fn view_of(window: &TestWindow) -> ViewId {
 
 /// The one program running.
 fn the_program(desktop: &LibraryDesktop) -> AppInstance {
-    let programs = desktop.runs.instances();
+    let programs = desktop.waos.apps().running().borrow().clone();
     assert_eq!(programs.len(), 1);
-    programs.into_iter().next().unwrap()
+    programs.into_values().next().unwrap()
 }
 
 /// The one program running, as its permissions ask about it.
@@ -208,7 +208,7 @@ fn a_programs_question_about_a_link_scheme_is_put_as_the_others_are() {
         answered.as_mut().now_or_never(),
         Some(Some(Answer::Granted))
     );
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn a_programs_question_about_a_role_says_what_the_role_sees() {
     desktop.tap(view_of(&window), "Don't allow");
     desktop.settle_until("the answer", |_| true);
     assert_eq!(answered.as_mut().now_or_never(), Some(Some(Answer::Denied)));
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn a_picker_of_outputs_answers_the_output_tapped() {
         Some(Some("headphones".to_owned()))
     );
     assert_eq!(window.closes(), 1, "closed once picked");
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn a_picker_cancelled_picks_nothing() {
     desktop.tap(view_of(&window), "Cancel");
     desktop.settle_until("the cancel", |_| true);
     assert_eq!(picked.as_mut().now_or_never(), Some(None));
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -304,7 +304,7 @@ fn a_picker_of_machines_answers_the_machine_tapped_or_none_when_cancelled() {
         desktop.settle_until("the pick", |_| true);
         assert_eq!(answered.as_mut().now_or_never(), Some(picked), "{tapped}");
     }
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 /// The one program running asks its user to pick one of two outputs, as the engine asks for it.

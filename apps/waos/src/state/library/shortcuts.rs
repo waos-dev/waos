@@ -49,7 +49,7 @@ impl Library {
     ) {
         self.shortcuts = Some(system);
         self.match_shortcuts(cx);
-        let changes = self.packages.installed_changes();
+        let changes = self.waos.packages().changes();
         follow(
             changes,
             |library, changes, cx| {

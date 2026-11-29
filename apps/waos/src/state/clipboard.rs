@@ -30,8 +30,9 @@ use futures::stream::{self, StreamExt};
 use waft::ui::{ClipboardError as WaftError, ClipboardReadFuture, DataTransferItem, Platform};
 use waft::{App, AsyncApp, ListenableObject, Listener};
 use waft_services::ServicesBinding;
+use waos::WaOS;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos_engine::{CopiedItem, CopyOptions, Engine, ShellClipboard};
+use waos_engine::{CopiedItem, CopyOptions, ShellClipboard};
 
 use crate::logic::clipboard::{program_error, waft_items, waft_options};
 use crate::logic::clipboard_calls::{
@@ -58,9 +59,9 @@ impl Clipboard {
         Arc::new(self.calls.clone())
     }
 
-    /// From now on, the engine's calls are carried out through Waft's clipboard, and `engine` is
+    /// From now on, the engine's calls are carried out through Waft's clipboard, and `waos` is
     /// told what is on it: now, and at each change Waft tells.
-    pub(crate) fn serve(self, app: &mut App, engine: Arc<Engine>) {
+    pub(crate) fn serve(self, app: &mut App, waos: Arc<WaOS>) {
         let calls = self.arriving.map(Arrival::Call);
         let changes = changes_told(app).map(|()| Arrival::Changed);
         let mut arrivals = stream::select(calls, changes);
@@ -69,9 +70,9 @@ impl Clipboard {
             listings: Listings::default(),
         };
         app.spawn(async move |cx| {
-            engine.set_clipboard(served.list(cx).await);
+            waos.set_clipboard(served.list(cx).await);
             while let Some(arrival) = arrivals.next().await {
-                served.take(cx, &engine, arrival).await;
+                served.take(cx, &waos, arrival).await;
             }
         });
     }
@@ -114,8 +115,8 @@ struct Listings {
 impl Served {
     /// Carries out what arrived: a listing and a write answered once done, a read beside this
     /// task, a listing the engine is done with forgotten, and a change Waft tells told to
-    /// `engine`.
-    async fn take(&mut self, cx: &mut AsyncApp, engine: &Engine, arrival: Arrival) {
+    /// `waos`.
+    async fn take(&mut self, cx: &mut AsyncApp, waos: &WaOS, arrival: Arrival) {
         match arrival {
             Arrival::Call(ClipboardCall::List { listed }) => {
                 let _ = listed.send(self.list(cx).await);
@@ -133,7 +134,7 @@ impl Served {
                 content,
             }) => self.read(cx, item, &mime, content),
             Arrival::Call(ClipboardCall::Forget { listing }) => self.listings.forget(listing),
-            Arrival::Changed => engine.set_clipboard(self.list(cx).await),
+            Arrival::Changed => waos.set_clipboard(self.list(cx).await),
         }
     }
 

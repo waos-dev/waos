@@ -191,7 +191,7 @@ mod tests {
     use waft_services::ServicesBinding;
     use waft_test::TestPlatform;
     use waos::{
-        OpenConfiguration, OpenedFor, testing::Setup, testing::installs,
+        OpenConfiguration, OpenedFor, WaOS, testing::Setup, testing::installs,
         testing::start_with_no_windows,
     };
     use waos_engine::{
@@ -214,6 +214,7 @@ mod tests {
         on_request: PhoneFilesOnRequest,
         told: UnboundedReceiver<Asked>,
         program: AppInstance,
+        waos: WaOS,
         work: Arc<tokio::runtime::Runtime>,
         _folder: tempfile::TempDir,
     }
@@ -229,7 +230,7 @@ mod tests {
             let configuration = OpenConfiguration::new(OpenedFor::User);
             let opened = work.block_on(
                 started
-                    .app_instances()
+                    .apps()
                     .open(&forever.parse().unwrap(), configuration),
             );
             let program = opened.expect("it opens").instance().clone();
@@ -249,6 +250,7 @@ mod tests {
                 on_request,
                 told: prompted.questions,
                 program,
+                waos: started,
                 work,
                 _folder: folder,
             }
@@ -280,8 +282,8 @@ mod tests {
 
     impl Drop for PhoneFilesTest {
         fn drop(&mut self) {
-            self.program.stop();
-            self.work.block_on(self.program.ended());
+            self.work
+                .block_on(waos::testing::stop_every_app(&self.waos));
         }
     }
 

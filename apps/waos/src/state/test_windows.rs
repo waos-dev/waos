@@ -28,16 +28,16 @@ use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockPopupMenus, MockTrayIcons, TestPlatform,
     TestWindows,
 };
+use waos::permissions::Prompts;
 use waos::{
-    AppInstances, Stores, WaOS,
+    WaOS,
+    testing::InstalledInMemory,
     testing::Setup,
     testing::engine::{self, NoWindows},
     testing::installs,
 };
 use waos_engine::AppInstance;
 use waos_program_window::WaftCompositor;
-use waos_services::packages::{InstalledAppsInMemory, InstalledAppsStore};
-use waos_services::permissions::Prompts;
 
 use super::ViewWindows;
 use super::clipboard::Clipboard;
@@ -64,11 +64,11 @@ pub(crate) struct Desktop {
     pub(crate) platform: Rc<DesktopPlatform>,
     pub(crate) clipboard: MockClipboard,
     /// The installed apps, which the test fills with the apps its build made.
-    installed: Arc<InstalledAppsInMemory>,
-    pub(crate) instances: Arc<AppInstances>,
+    installed: InstalledInMemory,
+    /// WaOS, which the app was started over.
+    pub(crate) waos: Arc<WaOS>,
     /// What WaOS asks its user through, for a test to ask as an app's permissions do.
     pub(crate) prompts: Arc<PromptsOnRequest>,
-    pub(crate) permissions: waos_services::permissions::Permissions,
     pub(crate) view_windows: Entity<ViewWindows>,
     pub(crate) questions: Entity<Questions>,
     /// How many of the windows made the app has heard of, and which closed ones.
@@ -99,18 +99,14 @@ impl Desktop {
         let vsync = Arc::new(WaftVsync::new(
             Arc::clone(&platform.vsync) as Arc<dyn VsyncWaiter>
         ));
-        let installed = Arc::new(InstalledAppsInMemory::default());
-        let stores = Stores {
-            installed_apps: Arc::clone(&installed) as Arc<dyn InstalledAppsStore>,
-            ..Stores::in_memory(Vec::new())
-        };
+        let installed = InstalledInMemory::default();
         let work = work().unwrap();
-        let setup = Setup::for_tests(folder.path(), stores, work.handle().clone());
+        let setup = Setup::for_tests(folder.path(), installed.stores(), work.handle().clone());
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let capabilities = waos_local::LocalCapabilities::new();
         let audio = capabilities.environment().audio;
-        let (waos, requests) = WaOS::start(
+        let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
@@ -134,31 +130,24 @@ impl Desktop {
                     file_dialogs: Some(file_dialogs.shell()),
                     ..engine::shell(Arc::new(NoWindows))
                 };
-                Ok((shell, requests))
+                Ok((shell, (requests, Arc::clone(app_management))))
             },
         )
         .expect("WaOS starts");
-        let instances = Arc::clone(waos.app_instances());
-        let app_management = Arc::clone(waos.app_management());
-        let permissions = waos.permissions().clone();
-        let engine = Arc::clone(waos.engine());
+        let waos = Arc::new(waos);
         let kept = Rc::new(RefCell::new(None));
-        let shown = Rc::clone(&kept);
+        let (shown, started) = (Rc::clone(&kept), Arc::clone(&waos));
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(waos);
-            served.serve(app, engine);
+            served.serve(app, Arc::clone(&started));
+            app.set_singleton(Arc::clone(&started));
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 windows.clone(),
-                ProgramFaces::new(Arc::clone(&app_management), None),
+                ProgramFaces::new(app_management, None),
             );
-            let questions = Questions::listen(
-                app,
-                prompted.questions,
-                prompt_windows.clone(),
-                app_management,
-            );
+            let questions =
+                Questions::listen(app, prompted.questions, prompt_windows.clone(), started);
             let program_windows = program_windows(&windows, &prompt_windows);
             run_widget(
                 app,
@@ -174,9 +163,8 @@ impl Desktop {
             platform,
             clipboard,
             installed,
-            instances,
+            waos,
             prompts,
-            permissions,
             view_windows,
             questions,
             reported_made: 0,
@@ -213,7 +201,7 @@ impl Desktop {
         self.installed.put(installs::built_app(component, id, name));
         let host = self.platform.inner.dispatcher();
         let app = id.parse().expect("an id");
-        run_heard(&self.instances, self.work.handle(), &app, output, host)
+        run_heard(&self.waos, self.work.handle(), &app, output, host)
     }
 
     /// Plays the host until `done`, failing after `WITHIN`: a turn follows at once while the app
@@ -306,7 +294,8 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
-        self.work.block_on(self.instances.stop_all());
+        self.work
+            .block_on(waos::testing::stop_every_app(&self.waos));
     }
 }
 

@@ -70,8 +70,8 @@ mod tests {
         let setup = Setup::in_memory(folder.path(), vec![forever], runtime);
         let started = testing::start_with_no_windows(setup);
         let (runs, packages) = (
-            Arc::clone(started.app_instances()),
-            Arc::clone(started.packages()),
+            Arc::clone(&started.app_instances),
+            Arc::clone(&started.packages),
         );
         let starts = HeldStarts {
             instances: Arc::clone(&runs),
@@ -79,8 +79,8 @@ mod tests {
         };
         // What an inspector sees, as its instance is handed it.
         let programs = AppsOnThisComputer::new(
-            started.storage().clone(),
-            started.permissions().clone(),
+            started.storage.clone(),
+            started.permissions.clone(),
             starts,
             tokio::runtime::Handle::current(),
         );

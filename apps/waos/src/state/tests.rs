@@ -28,6 +28,7 @@ use waft::ui::{
     ViewFocusEvent, ViewFocusState,
 };
 use waft_test::{AskedDialog, MockTrayIcons};
+use waos::permissions::Setting;
 use waos_engine::{AppInstance, ProgramEnd};
 
 use crate::state::test_system::Lines;
@@ -414,7 +415,10 @@ fn a_programs_file_dialogs_go_through_wafts_and_their_picks_are_mounted() {
         &asked[2],
         AskedDialog::SaveFile(None, options) if options.suggested_name.as_deref() == Some("saved.txt")
     ));
-    let kept = desktop.permissions.of(&id.parse().unwrap()).file_system();
+    let own = desktop.waos.settings().of(&id.parse().unwrap()).unwrap();
+    let Setting::Own(kept) = own.file_system else {
+        panic!("a pick is the program's own: {:?}", own.file_system);
+    };
     assert!(
         kept.mounts
             .iter()

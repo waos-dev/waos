@@ -67,10 +67,9 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// The package manager of a store with nothing installed, in `folder`, for apps never run.
+    /// App management over a store with nothing installed, in `folder`, for apps never run.
     pub(crate) fn apps_in(folder: &Path) -> Arc<dyn waos::AppManagement> {
-        let packages = waos::testing::installs::domains_never_run(&folder.join("store")).packages;
-        waos::testing::app_management_mailbox(packages).0
+        waos::testing::app_management_mailbox(&folder.join("store")).0
     }
 
     /// Runs survey, which asks for a view as it starts, on `engine`.

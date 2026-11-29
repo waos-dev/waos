@@ -16,7 +16,7 @@ use waos_package::ProgramId;
 use waos_services::permissions::{App, Prompts};
 
 use crate::testing::{Setup, installs, start_with_no_windows_asking};
-use crate::{AppInstances, OpenConfiguration, Opened, OpenedFor, WaOS};
+use crate::{OpenConfiguration, Opened, OpenedFor, WaOS};
 
 const INSPECTOR: &str = "dev.example.inspector";
 
@@ -28,10 +28,9 @@ fn inspector_id() -> ProgramId {
 async fn a_role_refused_at_an_apps_start_is_refused_at_its_next_start_unasked() {
     let folder = tempfile::tempdir().unwrap();
     let (prompts, mut asked) = RolePrompts::new();
-    let waos = with_the_inspector(folder.path(), prompts);
-    let instances = Arc::clone(waos.app_instances());
+    let waos = Arc::new(with_the_inspector(folder.path(), prompts));
 
-    let first = tokio::spawn(open(Arc::clone(&instances)));
+    let first = tokio::spawn(open(Arc::clone(&waos)));
     let (role, answer) = tokio::time::timeout(WITHIN, asked.recv())
         .await
         .expect("the user is asked at its start")
@@ -41,9 +40,9 @@ async fn a_role_refused_at_an_apps_start_is_refused_at_its_next_start_unasked() 
     let end = tokio::time::timeout(WITHIN, first.await.unwrap());
     let end = end.await.expect("it ends refused");
     assert_eq!(not_granted(end), Some(Role::Inspector));
-    gone(&instances).await;
+    gone(&waos).await;
 
-    let again = open(Arc::clone(&instances)).await;
+    let again = open(Arc::clone(&waos)).await;
     let end = tokio::time::timeout(WITHIN, async {
         tokio::select! {
             end = again => end,
@@ -65,9 +64,9 @@ fn with_the_inspector(folder: &Path, prompts: RolePrompts) -> WaOS {
 }
 
 /// Opens the inspector for the user, a start of its own, and answers its end.
-async fn open(instances: Arc<AppInstances>) -> impl Future<Output = ProgramEnd> {
+async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
     let configuration = OpenConfiguration::new(OpenedFor::User);
-    let opened = instances.open(&inspector_id(), configuration).await;
+    let opened = waos.apps().open(&inspector_id(), configuration).await;
     let Ok(Opened::Started { instance, .. }) = opened else {
         panic!("it starts anew");
     };
@@ -75,8 +74,8 @@ async fn open(instances: Arc<AppInstances>) -> impl Future<Output = ProgramEnd> 
 }
 
 /// Resolves once the inspector no longer runs.
-async fn gone(instances: &AppInstances) {
-    let mut running = instances.running();
+async fn gone(waos: &WaOS) {
+    let mut running = waos.apps().running();
     let id = inspector_id();
     let waited = running.wait_for(|running| !running.contains_key(&id));
     tokio::time::timeout(WITHIN, waited)

@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use waos::AppInstances;
+use waos::WaOS;
 use waos_dev_protocol::{Refusal, ResizeAnswer, Resized, ServerConnection, WindowId};
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_package::ProgramId;
@@ -29,12 +29,12 @@ const REPORT_WAIT: Duration = Duration::from_secs(2);
 /// `size` logical points, then `Resized` with the size it took, or why it reached none.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    runs: &AppInstances,
+    waos: &WaOS,
     id: &ProgramId,
     window: Option<WindowId>,
     size: Size,
 ) {
-    let answer = match resize(runs, id, window, size).await {
+    let answer = match resize(waos, id, window, size).await {
         Ok(resized) => ResizeAnswer::Done(resized),
         Err(refusal) => {
             tracing::info!(%id, ?window, ?refusal, "a resize reached no window");
@@ -48,12 +48,12 @@ pub(crate) async fn answer(
 /// Sizes the window `window` (or the program's first open window) of the program `id` so its
 /// view is `size`; answers the size the view then reports.
 async fn resize(
-    runs: &AppInstances,
+    waos: &WaOS,
     id: &ProgramId,
     window: Option<WindowId>,
     size: Size,
 ) -> Result<Resized, Refusal> {
-    let run = DrivenProgram::of(runs, id).ok_or_else(|| dev_refusal::not_running(id))?;
+    let run = DrivenProgram::of(waos, id).ok_or_else(|| dev_refusal::not_running(id))?;
     let (window, view) = run.window(window)?;
     tracing::info!(%id, %window, size.width, size.height, "a resize from waos");
     let reported = view

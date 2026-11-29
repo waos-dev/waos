@@ -8,8 +8,8 @@
 
 use std::cmp::Ordering;
 
+use waos::sources::Source;
 use waos_package::{Category, ListedProgram, ProgramId};
-use waos_services::sources::Source;
 
 use super::offers::Offer;
 

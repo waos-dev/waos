@@ -7,8 +7,8 @@
 
 use std::cmp::Ordering;
 
+use waos::packages::InstalledProgram;
 use waos_package::ListedProgram;
-use waos_services::packages::InstalledProgram;
 
 /// What the library offers to do with a listed program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,8 +45,8 @@ pub(crate) fn offer_of(listed: &ListedProgram, installed: &[InstalledProgram]) -
 
 #[cfg(test)]
 mod tests {
+    use waos::packages::Origin;
     use waos_package::{Manifest, SigningKey};
-    use waos_services::packages::Origin;
 
     use super::*;
 

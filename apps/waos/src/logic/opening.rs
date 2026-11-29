@@ -1,75 +1,56 @@
 //! Handing a program what its user does to it from outside it: files opened with it, as `waos open
 //! <file> --program <id>` asks until programs register what opens them, and a click on one of its
-//! notifications. Each goes to the app the id names (`program_named`), its instance running,
-//! whether `waos launch` started it or the library opened it, or else the installed app, opened by
-//! app management (`waos::AppManagement`); the program hears it once it listens
-//! (`AppInstance::open_requested`, `AppInstance::notification_activated`), as a shell hands an
-//! app it opened what it was opened for (`hand_over`).
+//! notifications. Each goes to the installed app the id names, its instance running, whether
+//! `waos launch` started it or the library opened it, or else opened by WaOS (`WaOSApps::open`);
+//! the program hears it once it listens (`AppInstance::open_requested`,
+//! `AppInstance::notification_activated`), as a shell hands an app it opened what it was opened
+//! for (`hand_over`).
 //!
 //! The invariant: a request or a click reaches a program, or the caller hears why not; nothing is
 //! started for an id that names no installed program.
 
-use std::sync::Arc;
-
-use anyhow::{Context, Result};
-use waos::{AppManagement, OpenConfiguration, OpenedFor};
+use anyhow::Result;
+use waos::{OpenConfiguration, OpenError, OpenedFor, WaOS};
 #[cfg(desktop)]
 use waos_dev_protocol::{OpenAnswer, Refusal, RefusalKind, ServerConnection};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
-use waos_services::packages::PackageManager;
 
-/// Hands `request` to the app `id`: its instance running, or else the installed app, opened
-/// first; fails for an id neither installed nor running.
-pub(crate) async fn open_with(
-    instances: &Arc<dyn AppManagement>,
-    packages: &PackageManager,
-    id: &ProgramId,
-    request: OpenRequest,
-) -> Result<()> {
-    let program = program_named(instances, packages, id)
-        .await?
-        .with_context(|| format!("{id} is neither installed nor running"))?;
+/// Hands `request` to the installed app `id` in `waos`, opened first where it does not run; fails
+/// for an id not installed.
+pub(crate) async fn open_with(waos: &WaOS, id: &ProgramId, request: OpenRequest) -> Result<()> {
+    let program = opened(waos, id).await?;
     tracing::info!(%id, ?request, "files opened with the program");
     program.open_requested(request);
     Ok(())
 }
 
-/// Hands the click `activation` on a notification to the program `id`, as files are handed: the one
-/// running under it, or else the installed one, opened first; fails, saying so, for an id neither
-/// installed nor running, as a removed program leaves its notifications as they are.
+/// Hands the click `activation` on a notification to the program `id` in `waos`, as files are
+/// handed: the one running, or else the installed one, opened first; fails, saying so, for an id
+/// not installed, as a removed program leaves its notifications as they are.
 pub(crate) async fn notification_activated(
-    instances: &Arc<dyn AppManagement>,
-    packages: &PackageManager,
+    waos: &WaOS,
     id: &ProgramId,
     activation: Activation,
 ) -> Result<()> {
-    let program = program_named(instances, packages, id)
-        .await?
-        .with_context(|| {
-            format!("{id} is no longer installed, so its notification has nothing to open")
-        })?;
+    let program = opened(waos, id).await.map_err(|error| match error {
+        OpenError::NotInstalled(id) => {
+            anyhow::anyhow!("{id} is no longer installed, so its notification has nothing to open")
+        }
+        error => error.into(),
+    })?;
     tracing::info!(%id, ?activation, "a click on the program's notification");
     program.notification_activated(activation);
     Ok(())
 }
 
-/// The instance of the app `id` names: the installed app's, opened unless it runs already, or else
-/// the one running under it, as `waos` runs one; none for an id neither installed nor running.
-pub(crate) async fn program_named(
-    instances: &Arc<dyn AppManagement>,
-    packages: &PackageManager,
-    id: &ProgramId,
-) -> Result<Option<AppInstance>> {
-    if packages.installed_program(id).is_none() {
-        return Ok(instances.running().borrow().get(id).cloned());
-    }
+/// The instance of the installed app `id` in `waos`, opened to be handed what the user did unless
+/// it runs already.
+async fn opened(waos: &WaOS, id: &ProgramId) -> Result<AppInstance, OpenError> {
     let configuration = OpenConfiguration::new(OpenedFor::HandOver);
-    let opened = Arc::clone(instances)
-        .open(id.clone(), configuration)
-        .await?;
-    Ok(Some(opened.instance().clone()))
+    let opened = waos.apps().open(id, configuration).await?;
+    Ok(opened.instance().clone())
 }
 
 /// Hands `instance` what the user opened its app for: the files and links the system opened it
@@ -99,12 +80,11 @@ pub(crate) fn hand_over(
 #[cfg(desktop)]
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    instances: &Arc<dyn AppManagement>,
-    packages: &PackageManager,
+    waos: &WaOS,
     id: &ProgramId,
     request: OpenRequest,
 ) {
-    let answer = match open_with(instances, packages, id, request).await {
+    let answer = match open_with(waos, id, request).await {
         Ok(()) => OpenAnswer::Opened,
         Err(why) => {
             tracing::info!("an opening refused: {why:#}");

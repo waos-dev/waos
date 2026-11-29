@@ -13,7 +13,7 @@
 //! The invariant: a program is read only while it runs, through its view's own picture, never a
 //! window of the app's reached around the engine.
 
-use waos::AppInstances;
+use waos::WaOS;
 use waos_dev_protocol::{
     Asked, Refusal, RefusalKind, ScreenshotAnswer, ServerConnection, WindowId, WindowPicture,
 };
@@ -29,12 +29,12 @@ use crate::logic::driven::DrivenProgram;
 /// `window` alone, or why neither was taken.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    runs: &AppInstances,
+    waos: &WaOS,
     asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
 ) {
-    let answer = match DrivenProgram::of(runs, id) {
+    let answer = match DrivenProgram::of(waos, id) {
         Some(run) => {
             let asked = asking.of(id.as_str());
             let id = id.clone();

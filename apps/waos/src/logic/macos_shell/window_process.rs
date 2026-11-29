@@ -55,6 +55,7 @@ use std::time::SystemTime;
 use futures::FutureExt;
 use futures::channel::mpsc::UnboundedSender;
 
+use waos::AppManagement;
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
@@ -78,6 +79,7 @@ use super::awaited_answers::{APP_GONE, AppGone, AwaitedAnswer, AwaitedAnswers};
 use super::canvas_pictures::CanvasPictures;
 use super::canvases::{CanvasKey, CanvasesOnRequest};
 use super::file_dialogs::failed;
+use super::window_processes::Routes;
 use crate::logic::notification_permissions::NotificationPermissions;
 
 /// What sends messages to the window process, until WaOS closes it: nothing is sent after, and the
@@ -140,6 +142,8 @@ pub(crate) struct WindowProcess {
     canvases: Arc<CanvasesOnRequest>,
     /// Where a key's reply is awaited.
     runtime: tokio::runtime::Handle,
+    /// What stops the app's instance once it agreed to quit.
+    app_management: Arc<dyn AppManagement>,
     /// What WaOS keeps of the window process while it is there; none once it is gone, after which
     /// a canvas made is let go at once, its request failed, a prompt shown is closed at once, and
     /// whatever else is asked answers at once as an app that is gone.
@@ -206,29 +210,29 @@ struct AppWindow {
 }
 
 impl WindowProcess {
-    /// `app`'s window process, which `send` reaches, serving no instance yet, its views' canvases
-    /// kept by `canvases`, what its prompts' dialogs report sent to `dialog_reports`, what it says
-    /// macOS said of the app's notifications kept in `notification_permissions`, and whether each
-    /// of its windows is in sight to `window_presences`; key replies are awaited on `runtime`.
+    /// `app`'s window process, which `send` reaches, serving no instance yet, what it reports
+    /// going by `routes`: its views' canvases, its prompts' dialogs' reports, what it says macOS
+    /// said of the app's notifications and whether each of its windows is in sight; key replies
+    /// are awaited on `runtime`, and the app's instance stopped by `app_management` once it agreed
+    /// to quit.
     pub(crate) fn new(
         app: ProgramId,
         send: SendToWindow,
-        canvases: Arc<CanvasesOnRequest>,
-        dialog_reports: DialogReports,
-        notification_permissions: NotificationPermissions,
-        window_presences: WindowPresences,
+        routes: &Routes,
         runtime: tokio::runtime::Handle,
+        app_management: Arc<dyn AppManagement>,
     ) -> Arc<WindowProcess> {
         Arc::new(WindowProcess {
             app,
             instance: OnceLock::new(),
             send,
-            canvases,
+            canvases: Arc::clone(&routes.canvases),
             runtime,
+            app_management,
             connected: Mutex::new(Some(Connected::default())),
-            dialog_reports,
-            notification_permissions,
-            window_presences,
+            dialog_reports: routes.dialog_reports.clone(),
+            notification_permissions: routes.notification_permissions.clone(),
+            window_presences: routes.window_presences.clone(),
             menu_bar_sending: Mutex::default(),
             asking: Mutex::default(),
         })
@@ -559,12 +563,13 @@ impl WindowProcess {
             return;
         };
         let asked = program.request_exit();
-        let send = self.send.clone();
+        let (send, app_management) = (self.send.clone(), Arc::clone(&self.app_management));
+        let app = self.app.clone();
         self.runtime.spawn(async move {
             let response = asked.await;
             send.send(ToWindow::QuitAnswered(response));
             if response == AppExitResponse::Exit {
-                program.stop();
+                app_management.stop(app).await;
             }
         });
     }

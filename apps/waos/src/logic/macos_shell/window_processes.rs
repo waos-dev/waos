@@ -160,6 +160,7 @@ impl WindowProcesses {
         let running = app_management.running();
         let table = Arc::new(ProcessTable {
             bundles: Arc::clone(&bundles),
+            app_management: Arc::clone(&app_management),
             runtime: runtime.handle().clone(),
             routes,
             running: running.clone(),
@@ -274,6 +275,8 @@ const ANOTHER_INSTANCE: &str = "another instance of the app took its window proc
 /// by `WindowProcesses` with the threads and tasks that serve the window processes.
 pub(crate) struct ProcessTable {
     bundles: Arc<dyn Bundles>,
+    /// What stops an app whose window process is gone.
+    app_management: Arc<dyn AppManagement>,
     /// Where launches and endings are awaited, and a key's reply.
     runtime: tokio::runtime::Handle,
     routes: Routes,
@@ -621,15 +624,12 @@ impl ProcessTable {
         instance: Option<AppInstance>,
         send: SendToWindow,
     ) -> Arc<WindowProcess> {
-        let routes = &self.routes;
         let process = WindowProcess::new(
             id.clone(),
             send,
-            Arc::clone(&routes.canvases),
-            routes.dialog_reports.clone(),
-            routes.notification_permissions.clone(),
-            routes.window_presences.clone(),
+            &self.routes,
             self.runtime.clone(),
+            Arc::clone(&self.app_management),
         );
         if let Some(instance) = instance {
             process.attach(instance);
@@ -707,8 +707,9 @@ impl ProcessTable {
         tracing::info!(app = %id, "the app's window process is gone: its instance ends with it");
         process.gone();
         self.forget(id, process);
-        if let Some(instance) = process.instance() {
-            instance.stop();
+        if process.instance().is_some() {
+            let stopping = Arc::clone(&self.app_management).stop(id.clone());
+            self.runtime.spawn(stopping);
         }
     }
 

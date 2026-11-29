@@ -11,9 +11,14 @@ pub mod packages;
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
+use waos_capabilities::{AuditLog as _, ProgramFolders};
+use waos_engine::{AuditDay, Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
 use waos_local::LocalCapabilities;
-use waos_services::packages::{AppInMemory, PackageManager};
+use waos_package::ProgramId;
+use waos_services::app_storage::AppStorage;
+use waos_services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
+
+pub use waos_services::packages::AppLock;
 use waos_services::permissions::{NoPrompts, Prompts};
 use waos_services::sources::SourceProxy;
 
@@ -38,6 +43,7 @@ impl Setup {
             compiler: Compiler::new(false).expect("a compiler"),
             install_compiler: Arc::new(installs::test_compiler()),
             source_proxy: SourceProxy::None,
+            first_sources: Vec::new(),
             http_proxy: HttpProxy::None,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
@@ -114,11 +120,68 @@ fn start(
     waos
 }
 
-/// App management over `packages` for a test of a shell, and its other end, which the test reads
-/// for the calls the shell makes.
-pub fn app_management_mailbox(
-    packages: Arc<PackageManager>,
-) -> (Arc<dyn AppManagement>, AppManagementCalls) {
+/// App management for a test of a shell, over apps installed in memory that never run, their own
+/// folders in `folder`, and its other end, which the test reads for the calls the shell makes.
+pub fn app_management_mailbox(folder: &Path) -> (Arc<dyn AppManagement>, AppManagementCalls) {
+    let packages = installs::domains_never_run(folder).packages;
     let (mailbox, calls) = crate::app_management::mailbox(packages);
     (mailbox, calls)
+}
+
+/// Stops every app running in `waos`, and resolves once each has ended.
+pub async fn stop_every_app(waos: &WaOS) {
+    waos.app_instances.stop_all().await;
+}
+
+/// Keeps `day` as what `app` did that day in `waos`' activity record, as if the app had done it.
+pub fn keep_day(waos: &WaOS, app: &ProgramId, day: &AuditDay) {
+    waos.activity.keep(app.as_str(), day);
+}
+
+/// The days `waos`' activity record keeps of what `app` did, as it kept them.
+pub fn days_kept(waos: &WaOS, app: &ProgramId) -> Vec<AuditDay> {
+    waos.activity.days(app.as_str())
+}
+
+/// The own folders of `app` in a WaOS whose apps' folders are in `app_folders`
+/// (`Config::app_folders`), made where they are not yet, as its first run makes them.
+pub fn app_folders(app_folders: &Path, app: &ProgramId) -> ProgramFolders {
+    AppStorage::new(app_folders)
+        .folders(app)
+        .expect("the app's folders are made")
+}
+
+/// What is installed in a test's WaOS, kept in memory, with a hand to put an app among it behind
+/// the package manager, as one installed before WaOS started is.
+#[derive(Clone, Default)]
+pub struct InstalledInMemory {
+    apps: Arc<InstalledAppsInMemory>,
+}
+
+impl InstalledInMemory {
+    /// Puts `app` among what is installed, in place of the one of its id.
+    pub fn put(&self, app: AppInMemory) {
+        self.apps.put(app);
+    }
+
+    /// Stores that keep everything in memory, what is installed among this.
+    pub fn stores(&self) -> Stores {
+        Stores {
+            installed_apps: Arc::clone(&self.apps) as Arc<dyn InstalledAppsStore>,
+            ..Stores::in_memory(Vec::new())
+        }
+    }
+}
+
+/// The ids of the apps running in `waos` now, as text, in no order.
+pub fn apps_running(waos: &WaOS) -> Vec<String> {
+    (waos.apps().running().borrow().keys())
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Waits for the lock of `app` in `waos`, which its installs, updates, removals and starts take:
+/// the app stays as it is until the answer is dropped.
+pub async fn lock(waos: &WaOS, app: &ProgramId) -> AppLock {
+    waos.packages.lock(app).await
 }

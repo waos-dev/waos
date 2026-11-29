@@ -14,16 +14,16 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use waos::AppEnvironments;
+use waos::WaOSSettings;
+use waos::permissions::{
+    Answer, AnswerWith, AppSettings, Domain, DomainRule, FileSystemGrant, GlobalSettings, Mount,
+    NetworkGrant, PerQuestion, Question, Role, Setting,
+};
 use waos_engine::SimulatedSound;
 use waos_engine::{
     AudioOutput, FileDialog, MachineChoice, file_dialog_answer_refusal, machine_paths,
 };
 use waos_package::ProgramId;
-use waos_services::permissions::{
-    Answer, AnswerWith, AppSettings, Domain, DomainRule, FileSystemGrant, GlobalSettings, Mount,
-    NetworkGrant, PerQuestion, Question, Role, Setting,
-};
 
 /// Whose settings a page shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -87,11 +87,11 @@ pub(crate) struct Offered {
 }
 
 impl Offered {
-    /// What the apps' pickers offer now in `environments`: the machines and the sound outputs.
-    pub(crate) fn of(environments: &AppEnvironments) -> Offered {
+    /// What the apps' pickers offer now in `settings`: the machines and the sound outputs.
+    pub(crate) fn of(settings: &WaOSSettings<'_>) -> Offered {
         Offered {
-            machines: environments.machines_offered(),
-            outputs: environments.outputs_offered(),
+            machines: settings.machines_offered(),
+            outputs: settings.outputs_offered(),
         }
     }
 }
