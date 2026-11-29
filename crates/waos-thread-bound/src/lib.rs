@@ -57,6 +57,15 @@ impl<T: 'static> ThreadBound<T> {
         }))
     }
 
+    /// Calls the value on its thread, in the order posted; the thread finishes the work the call
+    /// starts there, which answers whoever waits for it in its own way.
+    pub fn post_then<F: Future<Output = ()> + 'static>(
+        &self,
+        call: impl FnOnce(&mut T) -> F + Send + 'static,
+    ) -> Result<(), ThreadEnded> {
+        self.send(Box::new(|value| Some(call(value).boxed_local())))
+    }
+
     /// Calls the value on its thread, in the order posted, and answers what the call returns.
     pub fn call<R: Send + 'static>(
         &self,

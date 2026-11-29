@@ -1,25 +1,25 @@
-//! The programs' video decoders on the main thread, over Waft's: the engine's calls arrive here
-//! and are carried out on the decoders of the GPU each names (`logic::open_video_decoders`), the
+//! The programs' video decoders on the main thread, over Waft's: the engine's calls are posted
+//! here and carried out on the decoders of the GPU each names (`logic::open_video_decoders`), the
 //! one a program's device is on, which Waft's platform hands out by its id and keeps, so a
-//! decoded picture opens where it is drawn. Each wait for an answer is a task of the app's. The
-//! engine's shell has GPUs only where Waft's platform has decoders at all, as its default GPU
-//! does; a GPU without them answers that it decodes nothing.
+//! decoded picture opens where it is drawn. The engine's shell has GPUs only where Waft's
+//! platform has decoders at all, as its default GPU does; a GPU without them answers that it
+//! decodes nothing.
 
 use std::sync::Arc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
 use waft::App;
 use waft::ui::Platform;
 use waos_engine::DeviceGpus;
+use waos_thread_bound::ThreadBoundCalls;
 
+use super::main_thread::serve_on_main_thread;
 use crate::logic::open_video_decoders::OpenVideoDecoders;
-use crate::logic::video_decoder_calls::{DecoderCall, GpusOnRequest};
+use crate::logic::video_decoder_calls::WaftGpus;
 
 /// Waft's video decoders of every GPU, served to the engine as its shell's GPUs.
 pub(crate) struct VideoDecoders {
-    shell: Arc<GpusOnRequest>,
-    arriving: UnboundedReceiver<DecoderCall>,
+    shell: Arc<WaftGpus>,
+    calls: ThreadBoundCalls<OpenVideoDecoders>,
 }
 
 impl VideoDecoders {
@@ -27,15 +27,15 @@ impl VideoDecoders {
     /// none, as a platform that decodes no video.
     pub(crate) fn of(platform: &dyn Platform) -> Option<VideoDecoders> {
         platform.gpu(None)?.video_decoders()?;
-        let (shell, arriving) = GpusOnRequest::new();
+        let (shell, calls) = WaftGpus::new();
         Some(VideoDecoders {
             shell: Arc::new(shell),
-            arriving,
+            calls,
         })
     }
 
-    /// The GPUs as the engine's shell has them: each of their decoders' calls goes to the main
-    /// thread, where [`serve`](Self::serve) carries it out.
+    /// The GPUs as the engine's shell has them: each of their decoders' calls is posted to the
+    /// main thread, where [`serve`](Self::serve) carries it out.
     pub(crate) fn shell(&self) -> Box<dyn DeviceGpus> {
         Box::new(Arc::clone(&self.shell))
     }
@@ -43,24 +43,10 @@ impl VideoDecoders {
     /// From now on, each decoder a program opens is one of Waft's, of the GPU its device is on,
     /// handed the program's chunks.
     pub(crate) fn serve(self, app: &mut App) {
-        let mut arriving = self.arriving;
-        app.spawn(async move |cx| {
-            let open = OpenVideoDecoders::default();
-            while let Some(call) = arriving.next().await {
-                cx.update(|app| take(app, &open, call));
-            }
-        });
+        let platform = app.platform();
+        let decoders_of = Box::new(move |gpu| platform.gpu(gpu)?.video_decoders());
+        serve_on_main_thread(app, self.calls, OpenVideoDecoders::new(decoders_of));
     }
-}
-
-/// Carries out `call`, from the engine, on Waft's decoders of the GPU it names.
-fn take(app: &mut App, open: &OpenVideoDecoders, call: DecoderCall) {
-    let platform = app.platform();
-    let decoders_of = |gpu| platform.gpu(gpu)?.video_decoders();
-    let mut start_task = |task| {
-        app.spawn(async move |_cx| task.await);
-    };
-    open.take(&decoders_of, &mut start_task, call);
 }
 
 // The test decodes for real, with VideoToolbox, and reads the frames' planes on the GPU.
