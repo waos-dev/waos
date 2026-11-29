@@ -104,13 +104,13 @@ pub async fn stop_every_app(waos: &WaOSHandle) {
 /// Keeps `day` as what `app` did that day in `waos`' activity record, as if the app had done it.
 pub fn keep_day(waos: &WaOSHandle, app: &ProgramId, day: &AuditDay) {
     let services = waos.services().expect("WaOS runs");
-    services.activity.keep(app.as_str(), day);
+    services.audit_log.keep(app.as_str(), day);
 }
 
 /// The days `waos`' activity record keeps of what `app` did, as it kept them.
 pub fn days_kept(waos: &WaOSHandle, app: &ProgramId) -> Vec<AuditDay> {
     let services = waos.services().expect("WaOS runs");
-    services.activity.days(app.as_str())
+    services.audit_log.days(app.as_str())
 }
 
 /// The own folders of `app` in a WaOS whose apps' folders are in `app_folders`

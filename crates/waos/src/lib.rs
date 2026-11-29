@@ -1,7 +1,7 @@
 //! WaOS, the whole, as Android's `SystemServer` starts the system: the services opened over the
 //! stores it is handed, in the order each needs the others, each handed what it needs as it is
-//! made; the engine started over the device it is handed, keeping its days in the activity
-//! record; and the one owner of what runs, the app instances (`app_instances`). The mailbox the
+//! made; the engine started over the device it is handed, keeping its days through WaOS's audit
+//! log (`waos_activity`), in the activity record of the apps recorded; and the one owner of what runs, the app instances (`app_instances`). The mailbox the
 //! package manager stops an app's instance through is made first, so neither end needs the other.
 //! The shell comes after, as a desktop starts once the system runs: it is made with a handle of
 //! WaOS in hand and registers ([`WaOS::set_shell`]); the engine places views with it and the
@@ -60,7 +60,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::services::activity::ActivityRecord;
 use crate::services::app_storage::AppStorage;
-use crate::services::packages::{CodeCompiler, InstalledApps, PackageManager};
+use crate::services::packages::{CodeCompiler, PackageManager};
 use crate::services::permissions::Permissions;
 use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
@@ -84,6 +84,7 @@ pub use waos_sources::WaOSSources;
 
 use app_instances::{AppInstances, MailboxTask, StopMailbox, stop_mailbox};
 use environments::AppEnvironments;
+use waos_activity::WaOSAuditLog;
 
 /// What is installed, in the words WaOS's calls about packages use.
 pub mod packages {
@@ -191,6 +192,8 @@ pub(crate) struct Services {
     storage: AppStorage,
     /// What each app did, which a removal forgets.
     activity: ActivityRecord,
+    /// The engine's audit log, which keeps an app's days only while it is recorded.
+    audit_log: Arc<WaOSAuditLog>,
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
     places: AppPlaces,
@@ -215,13 +218,19 @@ impl WaOS {
         if let Err(error) = domains.sources.start_with(&config.first_sources) {
             tracing::warn!("the sources WaOS comes with are not added: {error}");
         }
+        let audit_log = Arc::new(WaOSAuditLog::new(
+            domains.activity.clone(),
+            Arc::clone(&domains.packages),
+            domains.permissions.clone(),
+        ));
+        audit_log.forget_unrecorded();
         let engine_config = EngineConfig {
             freeze: config.freeze,
             compiler: config.compiler,
             http_proxy: config.http_proxy,
             time: config.time,
             temporary_folders: config.temporary_folders,
-            audit: Some(Arc::new(domains.activity.clone())),
+            audit: Some(Arc::clone(&audit_log) as Arc<dyn waos_capabilities::AuditLog>),
         };
         let engine = Engine::new(engine_config, device).context("starting the engine")?;
         let engine = Arc::new(engine);
@@ -254,6 +263,7 @@ impl WaOS {
             sources,
             storage,
             activity,
+            audit_log,
             engine,
             environments,
             places: config.places,
@@ -350,7 +360,7 @@ impl Inner {
 }
 
 /// The services, gone however they go, let go of the shell and of the task answering the
-/// package manager's stops: the permissions' prompts, which the activity record's writer may hold
+/// package manager's stops: the permissions' prompts, which the engine's audit log may hold
 /// through the permissions a moment after the engine is gone, and the task, which holds the app
 /// instances.
 impl Drop for Services {
@@ -450,8 +460,8 @@ pub(crate) struct Domains {
 
 /// The services over `stores`, opened in the order each needs the other: the package manager,
 /// compiling with `compiler` and stopping an app's instance through `stops`; Permissions; the
-/// sources, read through `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
-/// recording as Permissions say, of the apps the package manager holds. The first steps of
+/// sources, read through `proxy`; app storage, making the apps' own folders in `app_folders`; and
+/// the activity record. The first steps of
 /// [`WaOS::start`], which a test that never runs an app takes alone.
 pub(crate) fn open_domains(
     stores: Stores,
@@ -467,12 +477,7 @@ pub(crate) fn open_domains(
     ));
     let permissions = Permissions::open(stores.settings);
     let sources = Sources::open(stores.sources, proxy).context("opening the sources")?;
-    let activity = ActivityRecord::open(
-        stores.activity,
-        permissions.clone(),
-        Arc::clone(&packages) as Arc<dyn InstalledApps>,
-    )
-    .context("opening the activity record")?;
+    let activity = ActivityRecord::open(stores.activity);
     Ok(Domains {
         packages,
         permissions,

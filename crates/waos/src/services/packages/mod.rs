@@ -15,9 +15,10 @@
 //! 5. Compiled code is a cache, compiled again whenever it cannot be used.
 //! 6. An app is stopped before it changes, and does not start while it changes
 //!    ([`AppLock`](manager::AppLock)).
-//! 7. Removing takes everything the store keeps with the app.
-//! 8. Every change is announced: [`PackageManager::installed_changes`], the sessions, and each
-//!    removal.
+//! 7. Removing takes everything the store keeps with the app; what other owners keep of it, they
+//!    forget as WaOS's removal asks them.
+//! 8. Every change is announced: [`PackageManager::installed_changes`], the sessions, and the
+//!    removals under way.
 //! 9. Each session records who asked for it ([`Caller`]).
 //!
 //! Sessions of different callers do not touch each other, and the update check decides at commit;
@@ -26,7 +27,6 @@
 
 mod error;
 mod installed;
-mod installed_apps;
 #[cfg(any(test, feature = "test-support"))]
 mod installed_apps_in_memory;
 mod manager;
@@ -36,7 +36,6 @@ mod store;
 
 pub use error::{FolderError, InstallError, RemoveError};
 pub use installed::{DevelopmentBuild, InstalledProgram, InstalledVersion, Origin};
-pub use installed_apps::InstalledApps;
 #[cfg(any(test, feature = "test-support"))]
 pub use installed_apps_in_memory::{AppInMemory, InstalledAppsInMemory};
 #[cfg(test)]

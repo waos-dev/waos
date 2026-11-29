@@ -23,12 +23,15 @@ impl WaOSSettings {
         self.waos.permissions.global_settings()
     }
 
-    /// Changes the global settings as `change` does; every app without its own hears it.
+    /// Changes the global settings as `change` does; every app without its own hears it. The days
+    /// of an app whose record it turns off go.
     pub fn change_global(
         &self,
         change: impl FnOnce(&mut GlobalSettings),
     ) -> Result<(), SettingsError> {
-        self.waos.permissions.change_global_settings(change)
+        self.waos.permissions.change_global_settings(change)?;
+        self.waos.audit_log.forget_unrecorded();
+        Ok(())
     }
 
     /// The app's own settings, each the global one until the user sets it: those of an app
@@ -38,7 +41,8 @@ impl WaOSSettings {
     }
 
     /// Changes the app's own settings as `change` does, installed or not yet; the app hears it. An
-    /// app being removed is refused, since its settings go with it.
+    /// app being removed is refused, since its settings go with it. Its days go where the change
+    /// turns its record off.
     pub fn change(
         &self,
         app: &ProgramId,
@@ -47,7 +51,9 @@ impl WaOSSettings {
         if self.waos.packages.removing().borrow().contains(app) {
             return Err(SettingsError::Removing(app.clone()));
         }
-        self.waos.permissions.change_app_settings(app, change)
+        self.waos.permissions.change_app_settings(app, change)?;
+        self.waos.audit_log.forget_unrecorded();
+        Ok(())
     }
 
     /// Resolves at the next change of any settings, the global ones or an app's own.
@@ -72,3 +78,6 @@ impl WaOSSettings {
         self.waos.environments.outputs_offered()
     }
 }
+
+#[cfg(test)]
+mod tests;
