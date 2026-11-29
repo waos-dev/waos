@@ -119,7 +119,11 @@ fn a_program_opened_again_brings_its_window_forward() {
     let before = window.activations();
     phone.start_opening(TRIANGLE);
     phone.settle();
-    assert_eq!(window.activations(), before + 1, "its window activated once");
+    assert_eq!(
+        window.activations(),
+        before + 1,
+        "its window activated once"
+    );
     assert_eq!(phone.windows_of(TRIANGLE).len(), 1, "no second window");
 }
 
