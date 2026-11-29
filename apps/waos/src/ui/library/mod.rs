@@ -27,8 +27,6 @@ pub(crate) mod recording;
 pub(crate) mod search_field;
 mod settings;
 #[cfg(test)]
-pub(crate) mod test_steps;
-#[cfg(test)]
 mod tests;
 pub(crate) mod words;
 

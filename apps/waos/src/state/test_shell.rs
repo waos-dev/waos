@@ -12,8 +12,8 @@
 //! what the app asked Waft's mocks, what WaOS has), and its time is its own. A test of what needs
 //! the widgets draws the frames the views ask for, as a host does
 //! ([`TestShell::run_drawing_until`]): what reaches an app through its window's widget (a key, an
-//! edit command, the close request, the window covered), and what shows (`LibraryDesktop` and
-//! `TestPhone`, which read the widgets).
+//! edit command, the close request, the window covered), and what shows (`TestPhone`, which
+//! reads the widgets). A page's own rules are tests of the page over values (`ui::test_pages`).
 //!
 //! The invariant an editor could break: [`TestShell::run_until`] draws no frame, so a rule that
 //! holds only once a frame has built the widgets belongs to a test that draws.
@@ -36,7 +36,7 @@ use waft::ui::{
     TrayIcons, View, ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewHost,
     ViewId, ViewMetrics, ViewPadding, ViewRef, VsyncObserver, VsyncWaiter, WindowConfig,
 };
-use waft::{App, Context, Entity, Shell, run_widget};
+use waft::{Context, Entity, Shell, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockOpener, MockPopupMenus, MockTrayIcons,
@@ -62,7 +62,7 @@ use super::file_dialogs::FileDialogs;
 use super::launcher::Launcher;
 use super::library::{Library, open_library, open_settings_when_asked, work};
 use super::menus::Menus;
-use super::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
+use super::prompts::WaosPrompts;
 use super::questions::{self, Questions};
 use super::recordings::{RecordingIndicator, Recordings};
 use super::test_system::{Lines, run_heard};
@@ -78,7 +78,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
-use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
+use crate::ui::every_window::{every_window, program_windows};
 use crate::ui::launcher::launcher_window;
 
 /// A desktop's one screen, which every window is made on.
@@ -129,25 +129,12 @@ pub(crate) struct Environment {
     /// The apps installed, each a test app's component under an id and a name, from the test's
     /// build (`waos::testing::installs`), with a package's icon.
     pub(crate) installed: Vec<(&'static str, &'static str, &'static str)>,
-    /// Where WaOS keeps what it installs.
-    pub(crate) store: Store,
     /// Whether the screens refresh, pacing the apps that draw; they never do unless a test asks,
     /// so an app drawing costs a test nothing.
     pub(crate) refreshes: bool,
     /// Waft's tray, as the test makes it of the mock's, whose icons offer both menus, as macOS's
     /// do, and whose menus answer [`CHOSEN`].
     pub(crate) tray: fn(MockTrayIcons) -> MockTrayIcons,
-}
-
-/// Where WaOS keeps what it installs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Store {
-    /// In memory, with the environment's apps from the test's build, which run; an app installed
-    /// later from a package is listed and has no version to run (`waos::testing`'s stores).
-    InMemory,
-    /// On files in the test's folder, as the app keeps them, so an app installed from a package
-    /// runs; nothing is installed at the start.
-    OnFiles,
 }
 
 /// Where WaOS shows its library.
@@ -157,14 +144,7 @@ pub(crate) enum LibraryPlacement {
     /// Where the app shows it in `place`: the launcher, summoned at launch or closed, or a
     /// phone's deck.
     At(LibraryPlace),
-    /// In the window `show` makes of the library and the apps recording: for a test of a page
-    /// alone.
-    InWindow(Box<ShowLibrary>),
 }
-
-/// What a test shows the library in, for [`LibraryPlacement::InWindow`].
-pub(crate) type ShowLibrary =
-    dyn FnOnce(&mut App, &Entity<Library>, &Entity<Recordings>) -> LibraryWindow;
 
 impl Environment {
     /// macOS's desktop, its library nowhere, nothing installed.
@@ -173,7 +153,6 @@ impl Environment {
             system: TargetPlatform::MacOS,
             library: LibraryPlacement::Nowhere,
             installed: Vec::new(),
-            store: Store::InMemory,
             refreshes: false,
             tray: |tray| tray,
         }
@@ -241,14 +220,10 @@ pub(crate) struct TestShell {
     pub(crate) waos: WaOSHandle,
     /// WaOS, which the shell keeps and lets go of as it ends.
     _owner: WaOS,
-    /// The installed apps, which a test adds to, where WaOS keeps them in memory.
-    installed: Option<InstalledInMemory>,
+    /// The installed apps, kept in memory, which a test adds to.
+    installed: InstalledInMemory,
     /// What WaOS asks its user through, for a test to ask as an app's permissions do.
     pub(crate) prompts: Arc<WaosPrompts>,
-    /// What the engine shows its picker of outputs through, for a test to pick as an app does.
-    pub(crate) output_picker: Arc<WaosOutputPicker>,
-    /// What the engine shows its picker of machines through, for a test to pick as an app does.
-    pub(crate) machine_picker: Arc<WaosMachinePicker>,
     pub(crate) view_windows: Entity<ViewWindows>,
     pub(crate) questions: Entity<Questions>,
     pub(crate) library: Entity<Library>,
@@ -280,24 +255,11 @@ impl TestShell {
         let folder = tempfile::tempdir().unwrap();
         let platform = Rc::new(ShellPlatform::new(&environment, &folder));
         let work = work().unwrap();
-        let (setup, installed) = match environment.store {
-            Store::InMemory => {
-                let installed = InstalledInMemory::default();
-                for (component, id, name) in &environment.installed {
-                    installed.put(built_app(component, id, name));
-                }
-                let stores = installed.stores();
-                let setup = Setup::for_tests(folder.path(), stores, work.handle().clone());
-                (setup, Some(installed))
-            }
-            Store::OnFiles => {
-                assert!(
-                    environment.installed.is_empty(),
-                    "a store on files starts empty; install from a package"
-                );
-                (Setup::on_files(folder.path(), work.handle().clone()), None)
-            }
-        };
+        let installed = InstalledInMemory::default();
+        for (component, id, name) in &environment.installed {
+            installed.put(built_app(component, id, name));
+        }
+        let setup = Setup::for_tests(folder.path(), installed.stores(), work.handle().clone());
         let served = Clipboard::of(platform.as_ref());
         let menus = Menus::of(platform.as_ref());
         let file_dialogs = FileDialogs::of(platform.as_ref());
@@ -316,9 +278,6 @@ impl TestShell {
         let waos = owner.handle();
         let (prompts, prompted) = WaosPrompts::new();
         let prompts = Arc::new(prompts);
-        let asking = crate::logic::asking_now::AskingNow::new();
-        let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
-        let machine_picker = Arc::new(prompts.machine_picker(asking, None));
         let policy = PlacementPolicy::new(environment.system_container(), LaunchContainer::Window);
         let (own_windows, window_requests) =
             WaosWindows::new(ProgramFaces::new(waos.clone(), None));
@@ -415,7 +374,6 @@ impl TestShell {
                     launcher = Some(shown.clone());
                     Some(launcher_window(&shown, &library, &recordings))
                 }
-                LibraryPlacement::InWindow(show) => Some(show(app, &library, &recordings)),
             };
             let program_windows = program_windows(&view_windows, &prompt_windows);
             run_widget(
@@ -450,8 +408,6 @@ impl TestShell {
             _owner: owner,
             installed,
             prompts,
-            output_picker,
-            machine_picker,
             view_windows,
             questions,
             library,
@@ -508,12 +464,9 @@ impl TestShell {
         self.update(&library, act)
     }
 
-    /// Adds the test app at `component` as the app `id`, named `name`, from the test's build, to
-    /// a store in memory.
+    /// Adds the test app at `component` as the app `id`, named `name`, from the test's build.
     pub(crate) fn install(&self, component: &str, id: &str, name: &str) {
-        (self.installed.as_ref())
-            .expect("a store in memory, which a test adds to")
-            .put(built_app(component, id, name));
+        self.installed.put(built_app(component, id, name));
     }
 
     /// A package of `id` at `version`, named `name`, made of `component`, signed with the test's

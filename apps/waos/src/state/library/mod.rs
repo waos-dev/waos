@@ -39,8 +39,6 @@ mod phone_files;
 mod settings;
 mod shortcuts;
 #[cfg(test)]
-pub(crate) mod test_desktop;
-#[cfg(test)]
 pub(crate) mod test_server;
 #[cfg(test)]
 mod tests;

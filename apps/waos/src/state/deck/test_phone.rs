@@ -15,13 +15,12 @@ use waft::ui::{
     Contact, EmbedderClient, PointerDeviceKind, PointerReport, ReportedChange, TargetPlatform,
     View, ViewId, slices,
 };
-use waft::{AnyElement, App, Offset, Opacity, Rect, WidgetsBinding, downcast_widget};
+use waft::{AnyElement, App, Offset, Opacity, Rect, Text, WidgetsBinding, downcast_widget};
 use waft_test::BarsShown;
 use waos_engine::{ExitStatus, ProgramView};
 use waos_package::ProgramId;
 
 use super::tabs::{TabContent, TabStage, Tabs};
-use crate::state::library::test_desktop::label_of;
 use crate::state::test_shell::{
     Environment, FRAME_INTERVAL, PHONE_PIXEL_RATIO, PhoneScreen, TestShell,
 };
@@ -352,4 +351,11 @@ pub(crate) fn with_triangle_running() -> TestPhone {
     let mut phone = TestPhone::iphone(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
     phone.open(TRIANGLE);
     phone
+}
+
+/// The text `element` shows, when it is a `Text` of plain text.
+fn label_of(app: &App, element: AnyElement) -> Option<String> {
+    downcast_widget::<Text>(element.widget(app).as_ref())?
+        .data
+        .clone()
 }
