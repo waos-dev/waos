@@ -181,6 +181,43 @@ fn the_app_suspending_pauses_every_program_and_frozen_they_stop_until_it_resumes
     assert!(matches!(within(survey.wait()), ExitStatus::Stopped));
 }
 
+/// Run frozen while the app is suspended, a program stands at its freeze before its first
+/// instruction: `examples/environment`, which says its variables as it starts, says nothing,
+/// however long time moves, until it is unfrozen.
+#[test]
+fn a_program_run_frozen_while_the_app_is_suspended_runs_no_instruction_until_unfrozen() {
+    let (engine, _shell, time) = engine();
+    within(engine.suspend());
+    let environment = engine
+        .load(
+            Path::new(waos_test_programs::ENVIRONMENT),
+            &waos_test_programs::code_of(waos_test_programs::ENVIRONMENT),
+        )
+        .unwrap();
+    let output = Arc::new(RecordedOutput::default());
+    let running = engine
+        .run_frozen(&environment, printing_to(&output))
+        .unwrap();
+    within(running.frozen());
+    time.elapse(A_WHILE);
+    within(running.frozen());
+    assert_eq!(
+        output.lines(),
+        Vec::<String>::new(),
+        "frozen before its first instruction, it said nothing"
+    );
+
+    running.unfreeze();
+    assert!(matches!(
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
+    ));
+    assert!(
+        !output.lines().is_empty(),
+        "unfrozen, it says its variables"
+    );
+}
+
 #[test]
 fn a_program_asked_to_exit_while_frozen_answers_and_is_frozen_again_once_it_has() {
     let (engine, shell, time) = engine();
