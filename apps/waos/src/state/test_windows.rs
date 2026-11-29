@@ -47,8 +47,8 @@ use super::menus::Menus;
 use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::prompts::PromptsOnRequest;
 use crate::logic::vsync_waiter::WaftVsync;
+use crate::state::prompts::WaosPrompts;
 use crate::state::questions::{self, Questions};
 use crate::state::test_system::{Lines, run_heard};
 use crate::state::test_turns::{Turn, turn_until};
@@ -70,7 +70,7 @@ pub(crate) struct Desktop {
     /// WaOS, which the desktop keeps and lets go of as it ends.
     _owner: WaOS,
     /// What WaOS asks its user through, for a test to ask as an app's permissions do.
-    pub(crate) prompts: Arc<PromptsOnRequest>,
+    pub(crate) prompts: Arc<WaosPrompts>,
     pub(crate) view_windows: Entity<ViewWindows>,
     pub(crate) questions: Entity<Questions>,
     /// How many of the windows made the app has heard of, and which closed ones.
@@ -103,7 +103,7 @@ impl Desktop {
         let installed = InstalledInMemory::default();
         let work = work().unwrap();
         let setup = Setup::for_tests(folder.path(), installed.stores(), work.handle().clone());
-        let (prompts, prompted) = PromptsOnRequest::new();
+        let (prompts, prompted) = WaosPrompts::new();
         let prompts = Arc::new(prompts);
         let local = waos_local::LocalCapabilities::new();
         let owner = waos::testing::start(

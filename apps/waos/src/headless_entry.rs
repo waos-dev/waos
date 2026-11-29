@@ -3,24 +3,30 @@
 //! no display (`waos_headless`) with no `winit`, Wayland, X11, or `waft-single-instance`. Used on headless Linux
 //! servers/CI and whenever `waos --headless` is invoked.
 //!
-//! The invariant: every question Permissions asks stays open through `PromptsOnRequest` until
+//! The invariant: every question Permissions asks stays open through `HeldPrompts` until
 //! answered via `waos settings set` (or the program ends), listed among what Permissions asks,
 //! identically to desktop WaOS.
 //! When `idle_timeout` is non-zero, the daemon exits cleanly once no programs are running and no
 //! dev-server connections are active for that duration, dropping `DevServer` so the socket file is
 //! removed.
 
+use std::future::{pending, ready};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use futures::StreamExt;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
+use waos::permissions::{AppInfo, Prompts};
 use waos::sources::SourceProxy;
 use waos::{Config, EngineCompiler, FreezePolicy, Stores, WaOS, WaOSHandle};
+use waos_dev_protocol::Asked as AskedNow;
 use waos_engine::bindings::wasdk::platform::system::Locale;
-use waos_engine::{Compiler, Device, EngineTime, HttpProxy, Shell};
+use waos_engine::{
+    AnswerFuture, AppInstance, AudioOutput, AudioOutputPickedFuture, Compiler, Device, EngineTime,
+    HttpProxy, MachineChoice, MachinePickedFuture, Question, Role, SettingsClosedFuture, Shell,
+    ShellAudioOutputPicker, ShellMachinePicker, Switch,
+};
 use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
 use waos_local::LocalCapabilities;
 
@@ -28,7 +34,6 @@ use crate::logic::asking_now::AskingNow;
 use crate::logic::dev_server::DevServer;
 use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::{self, AppFolders};
-use crate::logic::prompts::{PromptRequests, PromptsOnRequest};
 use crate::logic::video_decoder_thread;
 use crate::os;
 use crate::write_traces;
@@ -95,11 +100,10 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
     Ok(())
 }
 
-/// A running headless WaOS daemon: WaOS, its prompt waiter, and the dev server.
+/// A running headless WaOS daemon: WaOS and the dev server.
 struct HeadlessDaemon {
     waos: WaOS,
     server: DevServer,
-    stop_prompts: Option<oneshot::Sender<()>>,
 }
 
 impl HeadlessDaemon {
@@ -120,19 +124,14 @@ impl HeadlessDaemon {
             runtime: runtime.clone(),
             machines: vec![capabilities.machines()],
         };
-        let (prompts, prompted) = PromptsOnRequest::new();
-        let prompts = Arc::new(prompts);
         let headless = HeadlessShell::new(config.display, Refreshes::Every(REFRESH_INTERVAL));
         let waos = WaOS::start(
             waos_config,
             Stores::files(&config.folders.store)?,
             headless_device(&capabilities),
         )?;
-        let (shell, asking) = headless_shell(&headless, &prompts);
+        let (shell, asking) = headless_shell(&headless);
         waos.set_shell(shell)?;
-
-        let (stop_prompts, stop_prompts_rx) = oneshot::channel();
-        runtime.spawn(hold_prompts(prompted, stop_prompts_rx));
 
         // Developer access stays off: a headless WaOS is reached from this machine alone.
         let access = DeveloperAccess::at(config.folders.developer_access.clone());
@@ -142,27 +141,16 @@ impl HeadlessDaemon {
             })?;
         tracing::info!(socket = %config.socket.display(), "headless WaOS listening");
 
-        Ok(HeadlessDaemon {
-            waos,
-            server,
-            stop_prompts: Some(stop_prompts),
-        })
+        Ok(HeadlessDaemon { waos, server })
     }
 
     /// Stops the server, which removes the socket file and lets go of its handle of WaOS; then
     /// shuts WaOS down, which stops every run, each attach hearing its end, and keeps every app's
-    /// day; then stops the prompts' task.
+    /// day.
     async fn stop(self) {
-        let HeadlessDaemon {
-            waos,
-            server,
-            stop_prompts,
-        } = self;
+        let HeadlessDaemon { waos, server } = self;
         drop(server);
         waos.shut_down().await;
-        if let Some(stop) = stop_prompts {
-            let _ = stop.send(());
-        }
     }
 }
 
@@ -180,44 +168,63 @@ fn headless_device(local: &LocalCapabilities) -> Device {
     }
 }
 
-/// A headless WaOS's shell: `headless`'s, with no window system, and the pickers put to its user
-/// through `prompts`; with what its users are asked now kept.
-fn headless_shell(
-    headless: &HeadlessShell,
-    prompts: &Arc<PromptsOnRequest>,
-) -> (Shell, Arc<AskingNow>) {
+/// A headless WaOS's shell: `headless`'s, with no window system, and its prompts and pickers
+/// held open (`HeldPrompts`); with what its users are asked now kept.
+fn headless_shell(headless: &HeadlessShell) -> (Shell, Arc<AskingNow>) {
     let asking = AskingNow::new();
+    let held = HeldPrompts {
+        asking: Arc::clone(&asking),
+    };
     let mut shell = headless.shell();
-    shell.prompts = Box::new(Arc::clone(prompts));
-    shell.audio_output_picker = Some(Box::new(prompts.output_picker(Arc::clone(&asking))));
-    shell.machine_picker = Some(Box::new(prompts.machine_picker(Arc::clone(&asking), None)));
+    shell.prompts = Box::new(held.clone());
+    shell.audio_output_picker = Some(Box::new(held.clone()));
+    shell.machine_picker = Some(Box::new(held));
     (shell, asking)
 }
 
-/// Holds each pending prompt alive until the engine cancels it (for example when `waos settings
-/// set` answers the permission or the program stops), so `ask` permissions never spuriously deny
-/// in headless mode.
-async fn hold_prompts(mut prompted: PromptRequests, mut stop: oneshot::Receiver<()>) {
-    loop {
-        tokio::select! {
-            _ = &mut stop => break,
-            asked = prompted.questions.next() => match asked {
-                Some(asked) => {
-                    tokio::spawn(async move {
-                        let _asking = asked.asking;
-                        let _ = asked.cancelled.await;
-                    });
-                }
-                None => break,
-            },
-            opened = prompted.settings.next() => match opened {
-                Some(opened) => {
-                    // No GUI settings window exists in headless mode; finish immediately.
-                    let _ = opened.left.send(());
-                }
-                None => break,
-            },
-        }
+/// A headless WaOS's prompts and pickers, with nobody to show them to: each question stays open
+/// until whoever asked lets go of it, as when `waos settings set` answers a permission or the
+/// program stops, so an `ask` permission never denies on its own; a picker's is noted as asked of
+/// the app's user meanwhile, for an attach to say; and a settings page, there being none, is left
+/// at once.
+#[derive(Clone)]
+struct HeldPrompts {
+    asking: Arc<AskingNow>,
+}
+
+impl Prompts for HeldPrompts {
+    fn ask(&self, _app: &AppInfo, _question: Question) -> AnswerFuture {
+        Box::pin(pending())
+    }
+
+    fn ask_to_open_links(&self, _app: &AppInfo, _scheme: &str) -> AnswerFuture {
+        Box::pin(pending())
+    }
+
+    fn ask_for_role(&self, _app: &AppInfo, _role: Role) -> AnswerFuture {
+        Box::pin(pending())
+    }
+
+    fn open_settings(&self, _app: &AppInfo, _switch: Switch) -> SettingsClosedFuture {
+        Box::pin(ready(()))
+    }
+}
+
+impl ShellAudioOutputPicker for HeldPrompts {
+    fn pick(&self, program: &AppInstance, _outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
+        Box::pin(
+            self.asking
+                .while_asked(program, AskedNow::AudioOutput, pending()),
+        )
+    }
+}
+
+impl ShellMachinePicker for HeldPrompts {
+    fn pick(&self, program: &AppInstance, _machines: Vec<MachineChoice>) -> MachinePickedFuture {
+        Box::pin(
+            self.asking
+                .while_asked(program, AskedNow::Machine, pending()),
+        )
     }
 }
 

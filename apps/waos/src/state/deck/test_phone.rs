@@ -50,11 +50,11 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::prompts::PromptsOnRequest;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
 use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
 use crate::state::library::{Library, open_library, work};
+use crate::state::prompts::WaosPrompts;
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::RecordingIndicator;
 use crate::state::recordings::Recordings;
@@ -225,7 +225,7 @@ impl TestPhone {
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
         let policy = PlacementPolicy::new(fixed, LaunchContainer::Window);
         let (tabs_on_request, tab_requests) = DeckTabs::new();
-        let (prompts, prompted) = PromptsOnRequest::new();
+        let (prompts, prompted) = WaosPrompts::new();
         let prompts = Arc::new(prompts);
         let local = waos_local::LocalCapabilities::new();
         let owner = waos::testing::start(

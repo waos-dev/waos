@@ -16,12 +16,13 @@
 //! what the programs' commands read of it, This computer's home, is kept for them
 //! (`logic::phone_files`). What reaches it from the programs'
 //! threads and the dev server's comes through a queue a task of the main thread's empties: the view
-//! requests (`logic::placement`), the questions (`logic::prompts`), the clipboard's calls,
+//! requests (`logic::placement`), the clipboard's calls,
 //! which keep their order (`logic::clipboard_calls`), each view's calls (`waos-program-window`'s),
 //! on macOS what the programs' apps send (`logic::macos_shell`), the presence of each of their
 //! windows among it, what the package manager is doing (`waos::packages`), and the calls posted to
-//! a value on the main thread that serves them (`waos_thread_bound`): who records (`recordings`), the
-//! menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications' (`notifications`), the
+//! a value on the main thread that serves them (`waos_thread_bound`): the questions and the
+//! settings' pages the apps ask for (`prompts`), the phone's files' (`phone_files`), who records
+//! (`recordings`), the menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications' (`notifications`), the
 //! players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
 
@@ -59,6 +60,7 @@ pub(crate) mod phone_files;
 pub(crate) mod phone_window;
 #[cfg(target_os = "macos")]
 pub(crate) mod prompt_dialogs;
+pub(crate) mod prompts;
 pub(crate) mod questions;
 #[cfg(desktop)]
 pub(crate) mod quitting;
@@ -111,14 +113,14 @@ use crate::logic::notification_permissions::{
     NotificationPermissionReading, NotificationPermissions,
 };
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::phone_files::{PhoneFilesAccess, PhoneFilesOnRequest, ThisComputerHome};
+use crate::logic::phone_files::{PhoneFilesAccess, ThisComputerHome};
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
-use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
+use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 #[cfg(desktop)]
@@ -145,7 +147,7 @@ use media_players::MediaPlayers;
 use menus::Menus;
 use notifications::Notifications;
 use opener::Opener;
-use phone_files::{PhoneFiles, follow_phone_files, phone_files_on_request};
+use phone_files::{PhoneFiles, PhoneFilesPermission, follow_phone_files, phone_files_on_request};
 use phone_window::in_phone_window;
 use questions::Questions;
 use recordings::{RecordingIndicator, Recordings};
@@ -229,7 +231,7 @@ pub(crate) fn start(
     let work = library::work()?;
     let waft = WaftParts::of(app);
     let (recording_indicator, recording_changes) = RecordingIndicator::new();
-    let (prompts, prompted) = PromptsOnRequest::new();
+    let (prompts, prompted) = WaosPrompts::new();
     let prompts = Arc::new(prompts);
     let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
     let policy = PlacementPolicy::new(fixed, chosen.unwrap_or_default());
@@ -428,7 +430,7 @@ fn desktop_config(
 /// The phone's files, where WaOS reaches them only as the user allows: what a pick of This
 /// computer asks for them through, where they are, and what follows the user's leave.
 struct PhoneFilesReached {
-    on_request: Option<PhoneFilesOnRequest>,
+    on_request: Option<PhoneFilesPermission>,
     storage: Option<PathBuf>,
     followed: Option<Entity<PhoneFiles>>,
 }
@@ -445,7 +447,7 @@ impl PhoneFilesReached {
 fn reach_phone_files(
     app: &mut App,
     access: Option<Rc<dyn PhoneFilesAccess>>,
-    prompts: &PromptsOnRequest,
+    prompts: &WaosPrompts,
 ) -> PhoneFilesReached {
     let (on_request, followed) = (access.as_ref())
         .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))
@@ -525,8 +527,8 @@ struct ShellParts<'a> {
     waft: &'a WaftParts,
     indicator: RecordingIndicator,
     policy: &'a PlacementPolicy,
-    prompts: &'a Arc<PromptsOnRequest>,
-    phone_files: Option<PhoneFilesOnRequest>,
+    prompts: &'a Arc<WaosPrompts>,
+    phone_files: Option<PhoneFilesPermission>,
     /// The screens, and each change of them.
     screens: watch::Receiver<Vec<Screen>>,
 }
@@ -594,9 +596,9 @@ fn shell(
 /// What asks the apps' users: their questions, and the pickers they pick a sound's output and a
 /// machine with, on sheets put as their questions are.
 struct Dialogs {
-    prompts: Arc<PromptsOnRequest>,
-    output_picker: OutputPickerOnRequest,
-    machine_picker: MachinePickerOnRequest,
+    prompts: Arc<WaosPrompts>,
+    output_picker: WaosOutputPicker,
+    machine_picker: WaosMachinePicker,
 }
 
 /// The engine's shell as every system has it: `views` its placement, `screens` its screens, `waft`'s parts, the dialogs,

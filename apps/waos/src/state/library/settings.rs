@@ -14,8 +14,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::ui::OpenFuture;
-use waft::{App, Context, Entity, WeakEntity};
+use waft::{App, Context, Entity};
 use waos_engine::{Switch, SystemPermissionState};
+use waos_thread_bound::ThreadBoundCalls;
 
 use crate::logic::activity::activity_of;
 use crate::logic::permissions::Permission;
@@ -31,6 +32,7 @@ use crate::logic::setting_changes::{
     program_page,
 };
 use crate::os::notification_settings_link;
+use crate::state::main_thread::{AppEntity, serve_on_main_thread};
 
 /// What the system denies of what a settings page shows, whatever the page allows: the user's
 /// answer in WaOS is one layer, the system's another.
@@ -336,7 +338,7 @@ impl Library {
     /// An app asks its user to change `switch`, and waits on `left` for the user to leave the
     /// page: its own page of the switch's kind opens, under its name once installed and its id
     /// before.
-    fn settings_asked(&mut self, asked: SettingsOpened, cx: &mut Context<Library>) {
+    pub(crate) fn settings_asked(&mut self, asked: SettingsOpened, cx: &mut Context<Library>) {
         let name = self
             .installed_program(&asked.app)
             .map_or_else(|| asked.app.to_string(), |program| program.name());
@@ -366,30 +368,16 @@ impl Library {
     }
 }
 
-/// From now on, a program asking its user to change a switch reaches `library`, from `opened`;
-/// and the library hears each change of the settings, which may come from a program's answer.
+/// From now on, a program asking its user to change a switch reaches `library`, posted through
+/// `opened`; and the library hears each change of the settings, which may come from a program's
+/// answer.
 pub(crate) fn open_settings_when_asked(
     app: &mut App,
     library: &Entity<Library>,
-    opened: UnboundedReceiver<SettingsOpened>,
+    opened: ThreadBoundCalls<AppEntity<Library>>,
 ) {
-    take_settings_requests(app, library.downgrade(), opened);
+    serve_on_main_thread(app, opened, AppEntity::new(app, library.clone()));
     notify_settings_changes(app, library);
-}
-
-fn take_settings_requests(
-    app: &mut App,
-    library: WeakEntity<Library>,
-    mut opened: UnboundedReceiver<SettingsOpened>,
-) {
-    app.spawn(async move |cx| {
-        while let Some(asked) = opened.next().await {
-            let Some(library) = library.upgrade() else {
-                break;
-            };
-            cx.update(|app| library.update(app, |library, cx| library.settings_asked(asked, cx)));
-        }
-    });
 }
 
 /// The library notifies at each change of the settings, so a page shows the change.

@@ -11,7 +11,7 @@
 //! against what is installed, each installed program's shortcut on Android's home screen and WaOS's
 //! icon's menu, made to match what is installed (`program_shortcuts`), and a settings
 //! page and what the user changes on it (`setting_changes`); when the desktop's launcher shows and
-//! goes (`launcher_rules`), and where it shows (`launcher_placement`); where the programs' prompts go (`prompts`), their questions
+//! goes (`launcher_rules`), and where it shows (`launcher_placement`); what the programs ask their users, and the replies (`prompts`), their questions
 //! and the picker of their sound's output among them, with a program's name as its user knows it
 //! (`program_name`), and whether WaOS may reach the phone's files, which a pick of This computer
 //! asks for on Android (`phone_files`);

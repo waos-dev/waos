@@ -49,10 +49,10 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::ViewWindows;
+use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::RecordingIndicator;
 use crate::state::recordings::Recordings;
@@ -84,11 +84,11 @@ pub(crate) struct LibraryDesktop {
     /// WaOS, which the desktop keeps and lets go of as it ends.
     _owner: WaOS,
     /// What the engine asks the user through, for a test to ask as a program does.
-    pub(crate) prompts: Arc<PromptsOnRequest>,
+    pub(crate) prompts: Arc<WaosPrompts>,
     /// What the engine shows its picker of outputs through, for a test to pick as a program does.
-    pub(crate) output_picker: Arc<OutputPickerOnRequest>,
+    pub(crate) output_picker: Arc<WaosOutputPicker>,
     /// What the engine shows its picker of machines through, for a test to pick as a program does.
-    pub(crate) machine_picker: Arc<MachinePickerOnRequest>,
+    pub(crate) machine_picker: Arc<WaosMachinePicker>,
     pub(crate) folder: TempDir,
     key: SigningKey,
     /// How many of the windows made the app has heard of.
@@ -154,7 +154,7 @@ impl LibraryDesktop {
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
         let setup = Setup::on_files(folder.path(), work.handle().clone());
-        let (prompts, prompted) = PromptsOnRequest::new();
+        let (prompts, prompted) = WaosPrompts::new();
         let prompts = Arc::new(prompts);
         let owner = waos::testing::start(
             setup,
