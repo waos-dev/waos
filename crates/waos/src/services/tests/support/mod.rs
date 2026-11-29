@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::services::packages::{
-    Caller, CodeCompiler, InstallError, InstalledAppsFiles, InstalledProgram, PackageChange,
-    PackageContent, PackageManager, StopApp,
+    Caller, CodeCompiler, InstallError, InstallSession, InstalledAppsFiles, InstalledProgram,
+    PackageChange, PackageContent, PackageManager, StopApp,
 };
 use crate::services::sources::{Source, SourceProxy, Sources, SourcesInMemory};
 use futures::future::BoxFuture;
@@ -69,7 +69,7 @@ pub async fn install(
         bytes: stream::iter([Ok(bytes)]).boxed(),
         size,
     };
-    packages.install(content, Caller::User).finished().await
+    install_now(packages, content, Caller::User).await
 }
 
 /// Installs `program` with `packages` as `source` lists it, downloaded by `sources`.
@@ -85,7 +85,7 @@ pub async fn install_from(
         bytes: download.bytes,
         size: download.size,
     };
-    packages.install(content, Caller::User).finished().await
+    install_now(packages, content, Caller::User).await
 }
 
 /// The sources, kept in memory with their pictures, read straight from each server.
@@ -94,6 +94,34 @@ pub fn sources() -> Sources {
 }
 
 /// What `future` comes to, on a runtime of its own: for a test that is not async.
+/// Installs `content` with `packages` for `caller`, its session's work run here, with nothing to
+/// do after it, and answers what it came to.
+pub async fn install_now(
+    packages: &PackageManager,
+    content: PackageContent,
+    caller: Caller,
+) -> Result<InstalledProgram, InstallError> {
+    let (session, work) = packages.install(&content, caller);
+    let installed = work.install(content).await;
+    work.answer(installed);
+    session.finished().await
+}
+
+/// Begins installing `content` with `packages` for `caller`, its session's work on a task of the
+/// tokio runtime this is called on, with nothing to do after it; answers the session.
+pub fn begin_install(
+    packages: &PackageManager,
+    content: PackageContent,
+    caller: Caller,
+) -> InstallSession {
+    let (session, work) = packages.install(&content, caller);
+    tokio::spawn(async move {
+        let installed = work.install(content).await;
+        work.answer(installed);
+    });
+    session
+}
+
 pub fn block_on<T>(future: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

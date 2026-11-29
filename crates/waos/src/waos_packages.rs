@@ -218,8 +218,25 @@ impl WaOSPackages {
 
     /// Begins installing `content` for `caller`, its work on WaOS's own runtime.
     fn install(&self, content: PackageContent, caller: Caller) -> InstallSession {
-        let _entered = self.waos.runtime.enter();
-        self.waos.packages.install(content, caller)
+        let (session, installing) = self.begin_install(content, caller);
+        self.waos.runtime.spawn(installing);
+        session
+    }
+
+    /// Begins installing `content` for `caller`: answers the session, among
+    /// [`installing`](Self::installing) at once, and the install, which runs once awaited and
+    /// answers the session once it has ended.
+    pub(crate) fn begin_install(
+        &self,
+        content: PackageContent,
+        caller: Caller,
+    ) -> (InstallSession, impl Future<Output = ()> + Send + 'static) {
+        let (session, work) = self.waos.packages.install(&content, caller);
+        let installing = async move {
+            let installed = work.install(content).await;
+            work.answer(installed);
+        };
+        (session, installing)
     }
 }
 

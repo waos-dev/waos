@@ -206,11 +206,15 @@ impl PackageManager {
 
     /// Begins installing `content` for `caller`, a new app or an update, in a session that is
     /// among [`sessions`](Self::sessions) at once; a newer session of the same caller for the
-    /// same app cancels its older one. Its work runs on a task of the tokio runtime this is
-    /// called on: the package taken into the package manager's own folder, checked, unpacked and
-    /// compiled; then, under the app's lock, the app stopped and the version installed. A
-    /// component that does not compile is refused, and the app stays as it was.
-    pub fn install(&self, content: PackageContent, caller: Caller) -> InstallSession {
+    /// same app cancels its older one. Answers the session, for whoever waits for it, and its
+    /// work, which the caller runs ([`SessionWork::install`]) and answers
+    /// ([`SessionWork::answer`]) once it has done what follows the install: until then the
+    /// session is under way.
+    pub fn install(
+        &self,
+        content: &PackageContent,
+        caller: Caller,
+    ) -> (InstallSession, SessionWork) {
         let app = content.app();
         let first = content.first_progress();
         let Begun {
@@ -228,26 +232,17 @@ impl PackageManager {
             progress,
             size: sized,
             cancelled,
+            answer: Some(answer),
         };
-        tokio::spawn(async move {
-            let installed = work.install(content).await;
-            match &installed {
-                Ok(program) => {
-                    tracing::info!(app = %work.app, version = %program.manifest.version(), "installed");
-                }
-                Err(error) => tracing::info!(app = %work.app, "not installed: {error}"),
-            }
-            drop(work);
-            let _ = answer.send(installed);
-        });
-        InstallSession {
+        let session = InstallSession {
             app,
             caller,
             progress: watched,
             size: Arc::new(size),
             cancel,
             answer: Mutex::new(Some(answered)),
-        }
+        };
+        (session, work)
     }
 
     /// The installs in flight now, and each change of them from now on.
@@ -395,8 +390,9 @@ impl Drop for RemovingEntry {
     }
 }
 
-/// A session's work, which ends the session when it is dropped.
-struct SessionWork {
+/// A session's work, run by the caller that began it, which ends the session when it is answered
+/// or dropped.
+pub struct SessionWork {
     shared: Arc<Shared>,
     session_id: u64,
     app: ProgramId,
@@ -404,11 +400,33 @@ struct SessionWork {
     /// The package's size, where its caller has told it.
     size: watch::Receiver<Option<u64>>,
     cancelled: watch::Receiver<bool>,
+    /// Where the session's answer goes, until it is answered.
+    answer: Option<oneshot::Sender<Result<InstalledProgram, InstallError>>>,
 }
 
 impl SessionWork {
-    /// Installs `content`: staged and compiled, then committed under the app's lock.
-    async fn install(&self, content: PackageContent) -> Result<InstalledProgram, InstallError> {
+    /// Answers the session with `outcome`, what its install came to and what followed it: the
+    /// session ends, then whoever waits for it hears.
+    pub fn answer(mut self, outcome: Result<InstalledProgram, InstallError>) {
+        match &outcome {
+            Ok(program) => {
+                tracing::info!(app = %self.app, version = %program.manifest.version(), "installed");
+            }
+            Err(error) => tracing::info!(app = %self.app, "not installed: {error}"),
+        }
+        let answer = self.answer.take();
+        drop(self);
+        if let Some(answer) = answer {
+            // A session nobody waits for has nobody to tell.
+            let _ = answer.send(outcome);
+        }
+    }
+
+    /// Installs `content`, the session's: the package taken into the package manager's own
+    /// folder, checked, unpacked and compiled; then, under the app's lock, the app stopped and the
+    /// version installed. A component that does not compile is refused, and the app stays as it
+    /// was.
+    pub async fn install(&self, content: PackageContent) -> Result<InstalledProgram, InstallError> {
         let staged = match content {
             PackageContent::Package { app, bytes, .. } => {
                 let received = self.receive_until_cancelled(bytes).await?;

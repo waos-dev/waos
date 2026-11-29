@@ -2,6 +2,7 @@
 
 use super::support::{Manager, TRIANGLE, content, sent, triangle, triangle_at};
 use crate::services::packages::{Caller, InstallError, PackageChange};
+use crate::services::tests::support::begin_install;
 use waos_package::SigningKey;
 
 #[tokio::test]
@@ -35,9 +36,7 @@ async fn an_update_kept_in_memory_is_refused_from_another_publisher() {
         .await
         .unwrap();
     let other = manager.package("1.1.0", &SigningKey::generate());
-    let error = manager
-        .packages
-        .install(content(TRIANGLE, other), Caller::User)
+    let error = begin_install(&manager.packages, content(TRIANGLE, other), Caller::User)
         .finished()
         .await
         .unwrap_err();
@@ -57,7 +56,7 @@ async fn a_removal_of_an_app_kept_in_memory_cancels_its_update_under_way() {
         .await
         .unwrap();
     let (update, sending) = sent(None);
-    let update = manager.packages.install(update, Caller::User);
+    let update = begin_install(&manager.packages, update, Caller::User);
     sending
         .unbounded_send(Ok(manager.package("1.1.0", &key)))
         .unwrap();

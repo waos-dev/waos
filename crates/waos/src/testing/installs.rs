@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::services::packages::{
     AppInMemory, Caller, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion,
-    Origin, PackageContent, PackageManager,
+    Origin, PackageContent,
 };
 use crate::services::permissions::AppSettings;
 use crate::services::sources::SourceProxy;
@@ -294,8 +294,7 @@ pub fn install_package(waos: &WaOSHandle, file: &Path) -> InstalledProgram {
         bytes: futures::stream::iter([Ok(bytes)]).boxed(),
         size,
     };
-    let services = waos.services().expect("WaOS runs");
-    wait_installed(&services.packages, content, Caller::User)
+    wait_installed(waos, content, Caller::User)
 }
 
 /// Installs the build of `manifest`, its component the test program at `component`, as its
@@ -310,21 +309,18 @@ pub fn install_development(
         component: fs::read(component).unwrap(),
         icon: None,
     };
-    let services = waos.services().expect("WaOS runs");
     wait_installed(
-        &services.packages,
+        waos,
         PackageContent::Development(build),
         Caller::DeveloperTools,
     )
 }
 
-/// What `content` comes to, installed for `caller`, waited for on a thread and a runtime of its
-/// own.
-fn wait_installed(
-    packages: &PackageManager,
-    content: PackageContent,
-    caller: Caller,
-) -> InstalledProgram {
+/// What `content` comes to, installed in `waos` for `caller` as its installs are, run and waited
+/// for on a thread and a runtime of its own.
+fn wait_installed(waos: &WaOSHandle, content: PackageContent, caller: Caller) -> InstalledProgram {
+    let packages = waos.packages().expect("WaOS runs");
+    let (session, installing) = packages.begin_install(content, caller);
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -332,7 +328,10 @@ fn wait_installed(
                     .enable_all()
                     .build()
                     .unwrap()
-                    .block_on(async { packages.install(content, caller).finished().await })
+                    .block_on(async {
+                        installing.await;
+                        session.finished().await
+                    })
             })
             .join()
             .unwrap()

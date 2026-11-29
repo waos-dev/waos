@@ -13,6 +13,7 @@ use crate::services::packages::{
     InstalledAppsInMemory, InstalledProgram, PackageChange, PackageContent, PackageManager,
     RemoveError, StopApp,
 };
+use crate::services::tests::support::install_now;
 use futures::FutureExt as _;
 use futures::channel::mpsc;
 use futures::future::BoxFuture;
@@ -126,10 +127,7 @@ impl Manager {
 
     /// Installs `bytes`, a package of the triangle, for the user, and waits for the answer.
     pub async fn install(&self, bytes: Vec<u8>) -> Result<InstalledProgram, InstallError> {
-        self.packages
-            .install(content(TRIANGLE, bytes), Caller::User)
-            .finished()
-            .await
+        install_now(&self.packages, content(TRIANGLE, bytes), Caller::User).await
     }
 
     /// Removes the app `id`, with nothing of another owner's to forget: the removal begun, then
