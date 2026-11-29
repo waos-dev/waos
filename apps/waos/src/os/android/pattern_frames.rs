@@ -15,7 +15,7 @@ use ndk::hardware_buffer::{
     HardwareBuffer as AHardwareBuffer, HardwareBufferDesc, HardwareBufferUsage,
 };
 use ndk::hardware_buffer_format::HardwareBufferFormat;
-use waos::{HardwareBuffer, VideoPicture};
+use waos_engine::{HardwareBuffer, VideoPicture};
 
 /// Bytes one pixel occupies.
 const BYTES_PER_PIXEL: usize = 4;

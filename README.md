@@ -41,7 +41,8 @@ What each folder is:
 |---|---|
 | `wit/` | The interface apps see, in WIT |
 | `sdk/` | `wasdk`, what apps are written with, and its adapters for Waft and GPUI |
-| `crates/waos` | The engine any app can embed to run WaOS apps |
+| `crates/waos-engine` | The engine any app can embed to run WaOS apps |
+| `crates/waos` | WaOS, the whole: the services and the engine, started in order |
 | `crates/waos-cli` | `waos` |
 | `apps/waos` | The WaOS app |
 | `builtin-apps/` | Apps that come with WaOS: Notes, Video Player, Camera and Inspector |

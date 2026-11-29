@@ -3,10 +3,9 @@
 //! on this machine asks for, which only one here may have, and the connection from the network of
 //! a computer not paired.
 
+use waos::OpenError;
 use waos_dev_protocol::{Asked, Locality, OpenAnswer, Refusal, RefusalKind, WindowId};
 use waos_package::ProgramId;
-
-use super::app_instances::OpenError;
 
 /// `id` does not run now.
 pub(crate) fn not_running(id: &ProgramId) -> Refusal {

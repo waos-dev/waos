@@ -10,14 +10,14 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use waos::{Mouse, Presence};
+use waos::testing::engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
 use waos_dev_protocol::{
     ClientConnection, Input, InputAnswer, InputDone, Refusal, RefusalKind, Request, RunEvent,
     WindowId,
 };
+use waos_engine::{Mouse, Presence};
 
 use crate::logic::dev_server::tests::{TestServer, development, next, stdout_of};
-use crate::logic::test_engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
 
 /// The id `examples/input` is installed as.
 pub(crate) const INPUT: &str = "dev.waos.examples.input";

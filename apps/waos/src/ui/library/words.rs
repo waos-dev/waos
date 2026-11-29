@@ -1,10 +1,10 @@
 //! What the library says, in every layout.
 
 use waft::ui::TargetPlatform;
-use waos::{RecordingDevice, Switch};
+use waos::OpenStage;
+use waos_engine::{RecordingDevice, Switch};
 use waos_package::Category;
 
-use crate::logic::app_instances::OpenStage;
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{SettingsOf, ShownSettings};
 use crate::state::library::AppDetail;
@@ -440,22 +440,22 @@ pub(crate) fn switch_asked(name: &str, switch: Switch) -> String {
 }
 
 /// A file dialog's answer row, as its setting names it.
-pub(crate) fn file_dialog_name(dialog: waos::FileDialog) -> &'static str {
+pub(crate) fn file_dialog_name(dialog: waos_engine::FileDialog) -> &'static str {
     match dialog {
-        waos::FileDialog::OpenFile => "Opening a file",
-        waos::FileDialog::OpenFiles => "Opening files",
-        waos::FileDialog::OpenFolder => "Opening a folder",
-        waos::FileDialog::SaveFile => "Saving a file",
+        waos_engine::FileDialog::OpenFile => "Opening a file",
+        waos_engine::FileDialog::OpenFiles => "Opening files",
+        waos_engine::FileDialog::OpenFolder => "Opening a folder",
+        waos_engine::FileDialog::SaveFile => "Saving a file",
     }
 }
 
 /// What a file dialog's answer row's field shows while empty.
-pub(crate) fn file_dialog_placeholder(dialog: waos::FileDialog) -> &'static str {
+pub(crate) fn file_dialog_placeholder(dialog: waos_engine::FileDialog) -> &'static str {
     match dialog {
-        waos::FileDialog::OpenFile => "/Users/you/Documents/file.txt",
-        waos::FileDialog::OpenFiles => "/Users/you/Documents/one-of-them.txt",
-        waos::FileDialog::OpenFolder => "/Users/you/Documents",
-        waos::FileDialog::SaveFile => "/Users/you/Documents/saved.txt",
+        waos_engine::FileDialog::OpenFile => "/Users/you/Documents/file.txt",
+        waos_engine::FileDialog::OpenFiles => "/Users/you/Documents/one-of-them.txt",
+        waos_engine::FileDialog::OpenFolder => "/Users/you/Documents",
+        waos_engine::FileDialog::SaveFile => "/Users/you/Documents/saved.txt",
     }
 }
 

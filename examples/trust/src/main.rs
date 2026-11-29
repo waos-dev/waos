@@ -3,7 +3,7 @@
 //! system trusts, then a chain with no certificate, and then requests a page over HTTPS from a
 //! server presenting that chain, which WaOS refuses with the same check.
 //!
-//! It prints each result as `what: result`. It expects its test (`crates/waos/tests/all/trust.rs`)
+//! It prints each result as `what: result`. It expects its test (`crates/waos-engine/tests/all/trust.rs`)
 //! to write the chain's one certificate, for `trusted.localhost`, in `/data/chain.der`, and to
 //! serve it over TLS on this computer, at the port written in `/data/port`.
 //!

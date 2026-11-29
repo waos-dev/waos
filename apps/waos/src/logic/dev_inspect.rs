@@ -9,18 +9,18 @@
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
-use waos::{AppInstance, TraceKind, WaOS};
+use waos::AppInstances;
 use waos_dev_protocol::{InspectAnswer, Inspection, ServerConnection, TracedCapability};
+use waos_engine::{AppInstance, Engine, TraceKind};
 use waos_package::ProgramId;
 
-use super::app_instances::AppInstances;
 use super::dev_refusal;
 use super::dev_server::BUILD;
 
 /// What an inspection reads of the app.
 pub(crate) struct InspectionContext<'a> {
     pub(crate) runs: &'a AppInstances,
-    pub(crate) engine: &'a WaOS,
+    pub(crate) engine: &'a Engine,
 }
 
 /// Answers a connection's `Inspect`: what `asked` asks of the program `id`.
@@ -70,19 +70,19 @@ pub(crate) async fn answer(
 }
 
 /// The program's last `days` days, newest first, today's as the engine counts it now.
-fn summary(engine: &WaOS, id: &ProgramId, days: u32) -> Vec<String> {
+fn summary(engine: &Engine, id: &ProgramId, days: u32) -> Vec<String> {
     engine
         .days_of(id.as_str())
         .iter()
         .take(usize::try_from(days).unwrap_or(usize::MAX))
-        .map(|day| json(&waos::inspection::day_of(day)))
+        .map(|day| json(&waos_engine::inspection::day_of(day)))
         .collect()
 }
 
 /// Sends each event of `program`'s uses of `kinds` as it comes, until the connection closes or
 /// the program ends.
 async fn trace(connection: ServerConnection, program: &AppInstance, kinds: &[TraceKind]) {
-    let streams: Vec<BoxStream<'static, waos::TraceEvent>> = kinds
+    let streams: Vec<BoxStream<'static, waos_engine::TraceEvent>> = kinds
         .iter()
         .filter_map(|kind| program.trace(*kind))
         .map(StreamExt::boxed)

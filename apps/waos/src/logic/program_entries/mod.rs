@@ -51,8 +51,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use waos::AppManagement;
 use waos_package::{Category, FileAssociation, ProgramId, ProgramKind};
-use waos_services::packages::PackageManager;
 
 #[cfg(any(windows, target_os = "linux"))]
 use super::folders::AppFolders;
@@ -79,11 +79,10 @@ pub(crate) struct ProgramEntry {
 }
 
 impl ProgramEntry {
-    /// The entry of each app installed in `packages` that has an identity; a tool has none, being
+    /// The entry of each app installed in `apps` that has an identity; a tool has none, being
     /// run from a terminal.
-    pub(crate) fn of_installed(packages: &PackageManager) -> Vec<ProgramEntry> {
-        packages
-            .installed()
+    pub(crate) fn of_installed(apps: &dyn AppManagement) -> Vec<ProgramEntry> {
+        apps.installed()
             .into_iter()
             .filter(|program| program.manifest.kind() == ProgramKind::App)
             .filter_map(|program| {
@@ -92,7 +91,7 @@ impl ProgramEntry {
                     app_id: app_id_of(&id)?,
                     name: program.name(),
                     version: program.manifest.version().to_string(),
-                    icon: packages.icon(&id),
+                    icon: apps.icon(&id),
                     category: program.manifest.category(),
                     file_associations: program.manifest.file_associations().to_vec(),
                     id,
@@ -170,40 +169,40 @@ struct KeptEntry {
 }
 
 impl ProgramEntries {
-    /// From now on, the entries `system` writes, among `folders`, match the apps `packages` has
+    /// From now on, the entries `system` writes, among `folders`, match the apps `apps` has
     /// installed, now and at each change it announces; none where WaOS cannot say where it is,
     /// which its entries would start, and a failure to follow is said.
     #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn follow_installed(
         system: Box<dyn SystemEntries>,
         folders: &AppFolders,
-        packages: &Arc<PackageManager>,
+        apps: &Arc<dyn AppManagement>,
     ) {
         let Some(identities) = Identities::of_this_waos(folders.program_icons.clone()) else {
             return;
         };
         let entries = ProgramEntries::open(system, identities, &folders.data);
-        if let Err(error) = entries.follow(Arc::clone(packages)) {
+        if let Err(error) = entries.follow(Arc::clone(apps)) {
             tracing::warn!(%error, "the apps' entries do not follow the store");
         }
     }
 
-    /// From now on, the entries match the installed programs of `packages`, on a thread of their
-    /// own: now, and again at each change the package manager announces.
-    fn follow(self, packages: Arc<PackageManager>) -> io::Result<()> {
+    /// From now on, the entries match the installed programs of `apps`, on a thread of their
+    /// own: now, and again at each change app management announces.
+    fn follow(self, apps: Arc<dyn AppManagement>) -> io::Result<()> {
         std::thread::Builder::new()
             .name("waos-program-entries".to_owned())
-            .spawn(move || self.keep_matching(&packages))?;
+            .spawn(move || self.keep_matching(apps.as_ref()))?;
         Ok(())
     }
 
     /// Matches the store now and at each change it announces, those that came meanwhile as one,
-    /// until the package manager is gone.
-    fn keep_matching(&self, packages: &PackageManager) {
-        let mut changes = packages.installed_changes();
+    /// until app management is gone.
+    fn keep_matching(&self, apps: &dyn AppManagement) {
+        let mut changes = apps.installed_changes();
         loop {
             changes.borrow_and_update();
-            self.match_installed(&ProgramEntry::of_installed(packages));
+            self.match_installed(&ProgramEntry::of_installed(apps));
             if futures::executor::block_on(changes.changed()).is_err() {
                 return;
             }

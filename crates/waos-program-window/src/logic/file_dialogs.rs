@@ -13,8 +13,8 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use waft::ui::{self, FileDialogError, FileDialogFuture, PickedFile, PickedFolder};
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::{FileType, FolderOptions, OpenOptions, SaveOptions};
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::{FileType, FolderOptions, OpenOptions, SaveOptions};
 
 use crate::logic::phone_storage::path_on_phone_storage;
 

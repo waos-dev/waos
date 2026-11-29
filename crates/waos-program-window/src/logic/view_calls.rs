@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     OverlayStyle, PixelRect, SystemBarsBehavior, TextEditingValue, TextInputConfiguration,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, Size};
-use waos::{ShellSystemBars, ShellTextInput, ShellWindow, ShellWindowSizeLimits};
+use waos_engine::bindings::wasdk::platform::windows::{Rect, Size};
+use waos_engine::{ShellSystemBars, ShellTextInput, ShellWindow, ShellWindowSizeLimits};
 use waos_window_messages::{SystemBarsCall, TextInputCall, ViewCall, WindowCall};
 
 /// Where one view's calls go, in the order they were made.
@@ -178,7 +178,7 @@ impl ShellWindowSizeLimits for WindowCalls {
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::views::Cursor;
+    use waos_engine::bindings::wasdk::platform::views::Cursor;
 
     use super::*;
 

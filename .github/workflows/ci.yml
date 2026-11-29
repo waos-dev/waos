@@ -56,7 +56,7 @@ jobs:
         with:
           test-programs: "true"
       - name: Tests of the engine and the command
-        run: cargo test --no-fail-fast -p waos -p waos-cli
+        run: cargo test --no-fail-fast -p waos-engine -p waos-cli
       # Saved even when a test failed, as actions/cache's "Always save cache" does: the programs
       # were built all the same.
       - name: The test programs, for later runs
@@ -133,7 +133,7 @@ jobs:
       - name: Tests of what runs on Linux today and depends on the system
         run: |
           cargo test --no-fail-fast \
-            -p waos \
+            -p waos-engine \
             -p waos-cli \
             -p waos-dev-protocol \
             -p waos-local-processes \
@@ -181,7 +181,7 @@ jobs:
         shell: bash
         run: |
           cargo test --no-fail-fast \
-            -p waos \
+            -p waos-engine \
             -p waos-cli \
             -p waos-dev-protocol \
             -p waos-local-processes \

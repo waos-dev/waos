@@ -2,7 +2,7 @@ use futures::executor::block_on;
 use waos_window_messages::encode;
 
 use super::*;
-use waos::bindings::wasdk::platform::views::Cursor;
+use waos_engine::bindings::wasdk::platform::views::Cursor;
 use waos_window_messages::ViewCall;
 
 use crate::resize_waits::WaitEnd;

@@ -8,7 +8,7 @@
 
 #![allow(unsafe_code)]
 
-use waos::HardwareBuffer;
+use waos_engine::HardwareBuffer;
 
 /// A program's hardware buffer, handed between threads.
 pub(crate) struct CrossThreadBuffer(HardwareBuffer);

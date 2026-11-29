@@ -10,21 +10,22 @@
 //! the input is not given, as a person's click goes to the question first, and the answer says what
 //! is asked.
 
-use waos::{DragPath, Keyboard, ProgramView};
+use waos::AppInstances;
 use waos_dev_protocol::{Input, InputAnswer, InputDone, Refusal, ServerConnection, WindowId};
+use waos_engine::{DragPath, Keyboard, ProgramView};
 use waos_package::ProgramId;
 
-use super::app_instances::{AppInstances, DrivenProgram};
-use super::asking_now::AskingNow;
+use super::asking_now::WhatIsAsked;
 use super::dev_refusal;
 use super::dev_server::BUILD;
+use crate::logic::driven::DrivenProgram;
 
 /// Answers a connection's `Input`: `input` given to the window `window` of the program `id`, then
 /// `InputDone` with whether the window was in sight, or why it reached none.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
     runs: &AppInstances,
-    asking: &AskingNow,
+    asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,
@@ -44,7 +45,7 @@ pub(crate) async fn answer(
 /// answers whether the window was in sight as it was given.
 async fn give(
     runs: &AppInstances,
-    asking: &AskingNow,
+    asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,
@@ -52,9 +53,7 @@ async fn give(
     if matches!(input, Input::Unknown) {
         return Err(dev_refusal::unsupported(BUILD, "input"));
     }
-    let run = runs
-        .driven(id)
-        .ok_or_else(|| dev_refusal::not_running(id))?;
+    let run = DrivenProgram::of(runs, id).ok_or_else(|| dev_refusal::not_running(id))?;
     if let Some(asked) = asking.of(id.as_str()) {
         return Err(dev_refusal::asking(id, &asked, "the input was not given"));
     }

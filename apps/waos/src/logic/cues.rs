@@ -3,7 +3,7 @@
 //! are in them already, as Waft's host merged them.
 
 use waft::ui;
-use waos::bindings::wasdk::media::media_players::{
+use waos_engine::bindings::wasdk::media::media_players::{
     Cue, CueAnchor, CueContent, CueImage, CueLine, CueTextAlignment, CueTextEdge, CueTextRun,
     CueVertical,
 };

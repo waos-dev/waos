@@ -16,7 +16,9 @@ use waft_services::{
     TextEditingValue as WaftEditingValue, TextInput, TextInputAction as WaftAction,
     TextInputClient, TextInputConnection,
 };
-use waos::bindings::wasdk::platform::views::{PixelRect, TextEditingValue, TextInputConfiguration};
+use waos_engine::bindings::wasdk::platform::views::{
+    PixelRect, TextEditingValue, TextInputConfiguration,
+};
 use waos_window_messages::TextInputCall;
 
 use crate::logic::geometry::logical_rect;

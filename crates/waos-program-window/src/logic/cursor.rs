@@ -5,7 +5,7 @@
 //! program's own embedder uses to ask.
 
 use waft_services::{SystemMouseCursor, SystemMouseCursors};
-use waos::bindings::wasdk::platform::views::Cursor;
+use waos_engine::bindings::wasdk::platform::views::Cursor;
 
 /// The application's cursor for the one `cursor` names.
 pub(crate) fn cursor_of(cursor: Cursor) -> SystemMouseCursor {

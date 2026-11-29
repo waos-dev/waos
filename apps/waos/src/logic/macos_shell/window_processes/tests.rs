@@ -4,7 +4,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use futures::{FutureExt, StreamExt};
 use tokio::sync::watch;
-use waos::{OpenRequest, ProgramEnd, ProgramEnvironment};
+use waos::{
+    Opened,
+    testing::engine,
+    testing::engine::WITHIN,
+    testing::installs,
+    testing::{AppManagementCall, app_management_mailbox},
+};
+use waos_engine::{OpenRequest, ProgramEnd, ProgramEnvironment};
 use waos_headless::testing::Changes;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};
 use waos_window_messages::{
@@ -12,12 +19,8 @@ use waos_window_messages::{
 };
 
 use super::*;
-use crate::logic::app_instances::Opened;
-use crate::logic::app_management::{self, AppManagementCall};
 use crate::logic::macos_shell::CanvasCall;
 use crate::logic::macos_shell::window_process::tests::{Served, window_process, window_process_of};
-use crate::logic::test_engine;
-use crate::logic::test_engine::WITHIN;
 
 /// The id survey runs under, as an installed program's.
 const SURVEY: &str = "dev.example.survey";
@@ -86,7 +89,8 @@ impl Launches {
             window_presences,
         };
         let bundles = Arc::clone(&self.0) as Arc<dyn Bundles>;
-        let (app_management, calls) = app_management::mailbox();
+        let packages = installs::domains_never_run(&std::env::temp_dir()).packages;
+        let (app_management, calls) = app_management_mailbox(packages);
         let window_processes =
             WindowProcesses::start(runtime, bundles, app_management, routes, &name)
                 .expect("the window processes listen");
@@ -180,7 +184,7 @@ pub(crate) fn said_hello(
 /// on macOS.
 fn survey_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
     let placement = Arc::clone(window_processes) as Arc<dyn ViewPlacement>;
-    let engine = test_engine::engine(placement);
+    let engine = engine::engine(placement);
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
@@ -202,7 +206,7 @@ fn survey_id() -> ProgramId {
 /// `window_processes`.
 fn forever_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
     let placement = Arc::clone(window_processes) as Arc<dyn ViewPlacement>;
-    let engine = test_engine::engine(placement);
+    let engine = engine::engine(placement);
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -316,7 +320,7 @@ async fn the_window_processes_listen_as_long_as_the_shell_that_holds_them() {
         name,
         ..
     } = Launches::default().listening();
-    let shell = test_engine::shell(window_processes);
+    let shell = engine::shell(window_processes);
     let to_waos = SendRight::look_up(&name).expect("WaOS listens while its shell is held");
 
     drop(shell);

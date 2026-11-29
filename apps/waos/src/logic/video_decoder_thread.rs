@@ -17,7 +17,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::executor::LocalPool;
 use futures::task::LocalSpawnExt;
-use waos::ShellGpus;
+use waos_engine::ShellGpus;
 
 use super::open_video_decoders::OpenVideoDecoders;
 use super::video_decoder_calls::{DecoderCall, GpusOnRequest};

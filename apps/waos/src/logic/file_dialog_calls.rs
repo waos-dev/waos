@@ -12,9 +12,9 @@ use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use waft::ui;
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::views::ViewId;
-use waos::{
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::views::ViewId;
+use waos_engine::{
     AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
 };
 use waos_program_window::{waft_folder_options, waft_open_options, waft_save_options};

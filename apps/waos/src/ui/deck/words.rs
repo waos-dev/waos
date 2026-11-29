@@ -1,6 +1,6 @@
 //! What the deck says.
 
-use waos::{IncompatibleProgram, ProgramEnd, Role, RoleNotGranted};
+use waos_engine::{IncompatibleProgram, ProgramEnd, Role, RoleNotGranted};
 
 /// What names the home, under its card.
 pub(crate) const HOME: &str = "Home";
@@ -69,10 +69,10 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use waos::ProgramEnvironment;
+    use waos::testing::engine::{self, NoWindows};
+    use waos_engine::ProgramEnvironment;
 
     use super::*;
-    use crate::logic::test_engine::{self, NoWindows};
 
     fn said_alone(said: &str) -> Ending {
         Ending {
@@ -141,7 +141,7 @@ mod tests {
 
     /// How the engine ends the component at `path`, run with nothing granted.
     fn end_of(path: &str) -> ProgramEnd {
-        let engine = test_engine::engine(Arc::new(NoWindows));
+        let engine = engine::engine(Arc::new(NoWindows));
         let program = engine
             .load(Path::new(path), &waos_test_programs::code_of(path))
             .expect("it loads");

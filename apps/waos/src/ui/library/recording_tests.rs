@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use waft::IntoWidget;
-use waos::{AppInstance, RecordingDevice, ShellRecordingIndicator};
+use waos_engine::{AppInstance, RecordingDevice, ShellRecordingIndicator};
 use waos_package::ProgramId;
 
 use super::LaidOutLibrary;

@@ -24,9 +24,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::{App, Context, Entity, IntoWidget, WeakEntity};
+use waos::AppManagement;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
-use waos_services::packages::PackageManager;
 
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_name::name_of;
@@ -43,7 +43,7 @@ pub(crate) struct Questions {
     /// The prompt of each app with a question waiting.
     shown: Vec<(ProgramId, ShownPrompt)>,
     /// Where an installed app's name is read.
-    packages: Arc<PackageManager>,
+    apps: Arc<dyn AppManagement>,
 }
 
 /// A question waiting for its reply.
@@ -60,19 +60,19 @@ pub(crate) struct Pending {
 impl Questions {
     /// The questions, which take each arriving on `asked` for as long as questions can
     /// arrive, each app's prompt shown by `placement`; an installed app's name is read from
-    /// `packages`.
+    /// `apps`.
     pub(crate) fn listen(
         app: &mut App,
         asked: UnboundedReceiver<Asked>,
         placement: Rc<dyn PromptPlacement>,
-        packages: Arc<PackageManager>,
+        apps: Arc<dyn AppManagement>,
     ) -> Entity<Questions> {
         let questions = app.new_entity(|_cx| Questions {
             asked: Vec::new(),
             next_id: 1,
             placement,
             shown: Vec::new(),
-            packages,
+            apps,
         });
         take_questions(app, questions.clone(), asked);
         questions
@@ -102,7 +102,7 @@ impl Questions {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let name = name_of(&self.packages, app.as_str());
+        let name = name_of(self.apps.as_ref(), app.as_str());
         self.asked.push(Pending {
             id,
             app,

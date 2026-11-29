@@ -7,14 +7,14 @@
 
 use waft::ui;
 use waft::ui::image_codecs as codecs;
-use waos::bindings::wasdk::media::image_codecs::{
+use waos_engine::bindings::wasdk::media::image_codecs::{
     AnimationFrame, AnimationPlays, DateTime, ImageAnimation, ImageMetadata, ImageOrientation,
     ImagePage, ImagePages, ImagePictures, ImageRotation, Location,
 };
-use waos::bindings::wasdk::platform::hardware_buffers::{
+use waos_engine::bindings::wasdk::platform::hardware_buffers::{
     AlphaType, ImageError, ImageErrorKind, PixelBuffer, PixelFormat,
 };
-use waos::bindings::wasdk::platform::windows::Size;
+use waos_engine::bindings::wasdk::platform::windows::Size;
 
 /// What an image says of itself, in the program's terms, read as it opened.
 pub(crate) struct ImageFacts {

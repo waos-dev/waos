@@ -22,10 +22,10 @@ use waft::ui::{
     Offset, Platform, PopupMenuFuture, TrayIcon, TrayIconError as WaftIconError, TrayIconEvent,
 };
 use waft::{App, Entity, WidgetsBinding};
-use waos::bindings::wasdk::platform::menus::{self, MenuEntry, TrayIconError};
-use waos::bindings::wasdk::platform::views::ViewId;
-use waos::bindings::wasdk::platform::windows::Point;
-use waos::{AppInstance, ShellContextMenus, ShellTrayIcons, TrayIconReports};
+use waos_engine::bindings::wasdk::platform::menus::{self, MenuEntry, TrayIconError};
+use waos_engine::bindings::wasdk::platform::views::ViewId;
+use waos_engine::bindings::wasdk::platform::windows::Point;
+use waos_engine::{AppInstance, ShellContextMenus, ShellTrayIcons, TrayIconReports};
 use waos_program_window::{waft_image, waft_menu};
 
 use crate::logic::menu_bar::waos_bar;

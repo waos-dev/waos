@@ -15,8 +15,8 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
-use waos::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos::{
+use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
+use waos_engine::{
     ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, CopiedItem, CopyOptions,
     ShellClipboard, ShellClipboardItem,
 };

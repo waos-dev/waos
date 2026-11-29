@@ -13,7 +13,7 @@ use std::rc::Rc;
 use waft::Entity;
 use waft::ui::ViewRef;
 use waft::{App, IntoWidget, MultiViewApp, ViewCloseHandler, WidgetRef};
-use waos::AppInstance;
+use waos_engine::AppInstance;
 use waos_program_window::{ProgramWindows, PromptWindows};
 
 use crate::state::ViewWindows;

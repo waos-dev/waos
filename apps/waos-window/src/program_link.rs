@@ -22,13 +22,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use waft::ui::PlatformRef;
-use waos::bindings::wasdk::platform::screens::ScreenId;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::screens::ScreenId;
+use waos_engine::bindings::wasdk::platform::views::{
     EditCommand, KeyEvent, Metrics, PointerEvent, RequestId, TextEditingValue, TextInputAction,
     ViewError, ViewFocusEvent,
 };
-use waos::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
-use waos::{HeldModifiers, KeyHandledFuture, Presence};
+use waos_engine::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
+use waos_engine::{HeldModifiers, KeyHandledFuture, Presence};
 use waos_program_window::{CanvasLayer, OpenedView, ProgramLink, ViewLink};
 use waos_window_messages::os::macos::SendRight;
 use waos_window_messages::{FromWindow, OpenedWindow, ViewReport};

@@ -20,10 +20,17 @@ use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
 use waft_test::TestPlatform;
 use waos::{
+    AppInstances, OpenConfiguration, OpenPlace, OpenedFor, Stores,
+    testing::Setup,
+    testing::engine::{self, NoWindows},
+    testing::installs,
+    testing::start_asking_nobody,
+};
+use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
+use waos_engine::{
     AppInstance, EngineTime, ManualTime, OutputStream, ProgramOutput, RecordingDevice,
     ShellCompositor, ShellNotifications, ShellRecordingIndicator, ShellVideoFrameReaders,
 };
-use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_package::ProgramId;
 use waos_program_window::WaftCompositor;
 use waos_services::app_storage::AppStorage;
@@ -41,20 +48,14 @@ use super::notifications::Notifications;
 use super::opener::Opener;
 use super::shells::this_system;
 use super::video_decoders::VideoDecoders;
-use crate::logic::app_instances::{AppInstances, OpenConfiguration, OpenPlace, OpenedFor};
 use crate::logic::frame_readers::ReadersOnRequest;
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::recording_indicator::{RecordingChanged, RecordingIndicatorOnRequest};
-use crate::logic::startup::tests::start_asking_nobody;
-use crate::logic::startup::{self, Setup};
-use crate::logic::stores::Stores;
-use crate::logic::test_engine::{self, NoWindows};
-use crate::logic::test_installs;
 
 /// `path` as the engine hands it to the system: its links resolved, named as the system's apps
-/// name it (`waos::machine_paths::plain`).
+/// name it (`waos_engine::machine_paths::plain`).
 pub(crate) fn real_path(path: &Path) -> PathBuf {
-    waos::machine_paths::plain(std::fs::canonicalize(path).expect("resolving a test's path"))
+    waos_engine::machine_paths::plain(std::fs::canonicalize(path).expect("resolving a test's path"))
 }
 
 pub(crate) struct TestSystem {
@@ -100,7 +101,7 @@ impl TestSystem {
         let video_decoders = VideoDecoders::of(&platform);
         let cameras = Cameras::of(&platform);
         let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
-        let mut shell = test_engine::shell(Arc::new(NoWindows));
+        let mut shell = engine::shell(Arc::new(NoWindows));
         shell.opener = opener.as_ref().map(Opener::shell);
         shell.notifications = shell_notifications.clone();
         shell.media_players = media_players.as_ref().map(MediaPlayers::shell);
@@ -125,32 +126,29 @@ impl TestSystem {
             ..Stores::in_memory(Vec::new())
         };
         let runtime = work.handle().clone();
-        let setup = Setup {
-            time: EngineTime::Manual(time.clone()),
-            ..Setup::for_tests(folder.path(), stores, runtime.clone())
-        };
-        let started = start_asking_nobody(setup, |_before| (shell, test_engine::no_screens()));
-        let domains = LibraryDomains::of(&started);
-        let startup::Started {
-            instances: runs,
-            packages,
-            permissions,
-            storage,
-            engine,
-            ..
-        } = started;
+        let mut setup = Setup::for_tests(folder.path(), stores, runtime.clone());
+        setup.config.time = EngineTime::Manual(time.clone());
+        let waos = start_asking_nobody(setup, engine::no_screens(), |_app_management| shell);
+        let domains = LibraryDomains::of(&waos);
+        let runs = Arc::clone(waos.app_instances());
+        let app_management = Arc::clone(waos.app_management());
+        let packages = Arc::clone(waos.packages());
+        let permissions = waos.permissions().clone();
+        let storage = waos.storage().clone();
+        let engine = Arc::clone(waos.engine());
         let started = Rc::new(RefCell::new(None));
-        let served_packages = Arc::clone(&packages);
+        let served_apps = Arc::clone(&app_management);
         let kept = Rc::clone(&started);
         let suspended = Arc::clone(&engine);
         let platform = Rc::new(platform);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
+            app.set_singleton(waos);
             super::app_suspension::follow_app_suspension(app, suspended);
             if let Some(opener) = opener {
                 opener.serve(app);
             }
             let posted_as_programs =
-                notifications.map(|notifications| notifications.serve(app, served_packages));
+                notifications.map(|notifications| notifications.serve(app, served_apps));
             if let Some(video_decoders) = video_decoders {
                 video_decoders.serve(app);
             }
@@ -199,10 +197,9 @@ impl TestSystem {
     }
 
     /// Installs the test program at `component` as `id`, named `name`: the store is filled with the
-    /// app the test's build made (`logic::test_installs`).
+    /// app the test's build made (`waos::testing::installs`).
     pub(crate) fn install(&self, component: &str, id: &str, name: &str) {
-        self.installed
-            .put(test_installs::built_app(component, id, name));
+        self.installed.put(installs::built_app(component, id, name));
     }
 
     /// Runs the test program at `component` as the app `id`, installed first where it is not, its

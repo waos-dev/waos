@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use waos::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos::{
+use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
+use waos_engine::{
     ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, ContentFuture,
     CopiedItem, CopyOptions, ShellClipboard, ShellClipboardItem,
 };

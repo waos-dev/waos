@@ -12,7 +12,7 @@ use waft::ui::{
     TextInputType as WaftInputType, TextRange as WaftRange, TextSelection as WaftSelection, ViewId,
 };
 use waft_services::TextCapitalization as WaftCapitalization;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::views::{
     TextAffinity, TextCapitalization, TextEditingValue, TextInputAction, TextInputConfiguration,
     TextInputType, TextRange, TextSelection,
 };
@@ -187,7 +187,7 @@ fn waft_capitalization(capitalization: TextCapitalization) -> WaftCapitalization
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::views::NumberFormat;
+    use waos_engine::bindings::wasdk::platform::views::NumberFormat;
 
     use super::*;
 

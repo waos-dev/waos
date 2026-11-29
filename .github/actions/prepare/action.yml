@@ -29,7 +29,7 @@ runs:
     # `waos-test-programs` into target/test-programs with their compiled code: minutes to make,
     # kept apart from rust-cache, which drops what the workspace's own build scripts make. Named by
     # what they are built with (the dependencies' versions and the toolchain), then by what they
-    # are built from (`crates/waos/tests/programs/build.rs`). A change to what they are built from
+    # are built from (`crates/waos-engine/tests/programs/build.rs`). A change to what they are built from
     # starts from main's last build and rebuilds what changed; a change to what they are built
     # with starts from nothing, as rust-cache does, since every build before it would stay in the
     # folder beside the new one, and the cache would only grow. A job that runs tests saves it on
@@ -40,7 +40,7 @@ runs:
       shell: bash
       env:
         BUILT_WITH: ${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-        BUILT_FROM: ${{ hashFiles('builtin-apps/**', 'examples/**', 'sdk/**', 'wit/**', 'crates/waos/tests/programs/**') }}
+        BUILT_FROM: ${{ hashFiles('builtin-apps/**', 'examples/**', 'sdk/**', 'wit/**', 'crates/waos-engine/tests/programs/**') }}
       run: |
         echo "built-with=test-programs-$RUNNER_OS-$BUILT_WITH-" >> "$GITHUB_OUTPUT"
         echo "key=test-programs-$RUNNER_OS-$BUILT_WITH-$BUILT_FROM" >> "$GITHUB_OUTPUT"

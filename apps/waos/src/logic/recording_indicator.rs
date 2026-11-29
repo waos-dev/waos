@@ -5,7 +5,7 @@
 //! the main thread listens.
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::{AppInstance, RecordingDevice, ShellRecordingIndicator};
+use waos_engine::{AppInstance, RecordingDevice, ShellRecordingIndicator};
 
 /// A program began or stopped recording with a device, on its way to the main thread.
 pub(crate) struct RecordingChanged {

@@ -32,8 +32,8 @@ use std::future::ready;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use waos::bindings::wasdk::platform::notifications::NotificationError;
-use waos::{
+use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
+use waos_engine::{
     AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
     ShellSystemPermissions, SystemPermission, SystemPermissionFuture, SystemPermissionState,
 };

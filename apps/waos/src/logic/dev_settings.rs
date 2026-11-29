@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use waos::AppEnvironments;
 use waos_dev_protocol::{
     ASK, AUDIO_OUTPUT, Answer, FileDialog, LINK_SCHEME, MACHINE, Offered, Question, Refusal,
     RefusalKind, Role, Row, SIMULATED_MICROPHONE, ServerConnection, SettingRow, SettingsAnswer,
@@ -19,7 +20,6 @@ use waos_services::permissions::Permissions;
 
 use super::dev_refusal;
 use super::dev_server::BUILD;
-use super::environments::ProgramEnvironments;
 use super::setting_changes::{
     self, SettingChange, Shown, ShownSettings, Which, change_program, program_page,
 };
@@ -27,7 +27,7 @@ use super::setting_changes::{
 /// What reading and setting a program's settings needs of the app.
 pub(crate) struct SettingsContext {
     pub(crate) permissions: Permissions,
-    pub(crate) environments: Arc<ProgramEnvironments>,
+    pub(crate) environments: Arc<AppEnvironments>,
 }
 
 /// Answers a connection's `Settings`, with `set` none, or its `Set`: the rows of the program
@@ -54,7 +54,7 @@ async fn rows_after(
 ) -> Result<Vec<SettingRow>, Refusal> {
     let environments = Arc::clone(&context.environments);
     // Listing the sound outputs waits for the system's audio.
-    let offered = tokio::task::spawn_blocking(move || environments.offered())
+    let offered = tokio::task::spawn_blocking(move || setting_changes::Offered::of(&environments))
         .await
         .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
     if let Some(row) = set {
@@ -333,18 +333,18 @@ fn store_answer(answer: Answer) -> Option<waos_services::permissions::Answer> {
     })
 }
 
-fn store_sound(sound: SimulatedSound) -> Option<waos::SimulatedSound> {
+fn store_sound(sound: SimulatedSound) -> Option<waos_engine::SimulatedSound> {
     Some(match sound {
-        SimulatedSound::Tone => waos::SimulatedSound::Tone,
-        SimulatedSound::Silence => waos::SimulatedSound::Silence,
+        SimulatedSound::Tone => waos_engine::SimulatedSound::Tone,
+        SimulatedSound::Silence => waos_engine::SimulatedSound::Silence,
         SimulatedSound::Unknown => return None,
     })
 }
 
-fn sound_key(sound: waos::SimulatedSound) -> &'static str {
+fn sound_key(sound: waos_engine::SimulatedSound) -> &'static str {
     match sound {
-        waos::SimulatedSound::Tone => SimulatedSound::Tone.key(),
-        waos::SimulatedSound::Silence => SimulatedSound::Silence.key(),
+        waos_engine::SimulatedSound::Tone => SimulatedSound::Tone.key(),
+        waos_engine::SimulatedSound::Silence => SimulatedSound::Silence.key(),
     }
 }
 
@@ -357,12 +357,12 @@ fn answer_key(answer: waos_services::permissions::Answer) -> &'static str {
     }
 }
 
-fn store_dialog(dialog: FileDialog) -> Option<waos::FileDialog> {
+fn store_dialog(dialog: FileDialog) -> Option<waos_engine::FileDialog> {
     Some(match dialog {
-        FileDialog::OpenFile => waos::FileDialog::OpenFile,
-        FileDialog::OpenFiles => waos::FileDialog::OpenFiles,
-        FileDialog::OpenFolder => waos::FileDialog::OpenFolder,
-        FileDialog::SaveFile => waos::FileDialog::SaveFile,
+        FileDialog::OpenFile => waos_engine::FileDialog::OpenFile,
+        FileDialog::OpenFiles => waos_engine::FileDialog::OpenFiles,
+        FileDialog::OpenFolder => waos_engine::FileDialog::OpenFolder,
+        FileDialog::SaveFile => waos_engine::FileDialog::SaveFile,
         FileDialog::Unknown => return None,
     })
 }

@@ -11,7 +11,7 @@
 //! first one ends it, and the program's own id may hold any.
 
 use waft::ui::{self, NotificationActivation, NotificationReplies};
-use waos::bindings::wasdk::platform::notifications::Activation;
+use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_package::ProgramId;
 use waos_program_window::{activation_of, waft_notification};
 
@@ -53,7 +53,7 @@ pub(crate) fn system_notification(
     program: &str,
     name: &str,
     titled: Titled,
-    notification: &waos::Notification,
+    notification: &waos_engine::Notification,
     replies: Option<&dyn NotificationReplies>,
 ) -> ui::Notification {
     let own = waft_notification(notification, replies);
@@ -76,13 +76,13 @@ mod tests {
 
     impl NotificationReplies for Replies {}
 
-    fn notification() -> waos::Notification {
-        waos::Notification {
+    fn notification() -> waos_engine::Notification {
+        waos_engine::Notification {
             id: "greeting".to_owned(),
             title: "Hello".to_owned(),
             body: Some("From a program".to_owned()),
             image: None,
-            actions: vec![waos::NotificationAction {
+            actions: vec![waos_engine::NotificationAction {
                 id: "answer".to_owned(),
                 label: "Answer".to_owned(),
                 reply_placeholder: Some("Say something".to_owned()),

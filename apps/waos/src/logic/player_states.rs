@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use waft::ui;
-use waos::bindings::wasdk::media::media_players::{
+use waos_engine::bindings::wasdk::media::media_players::{
     EncodedImage, MediaMetadata, MediaTrack, MediaTrackKind, PauseReason, PlayerActivity,
     PlayerError, PlayerErrorKind, PlayerState, PlayerStatus, SeekTolerance, TimeRange, WaitReason,
 };
-use waos::bindings::wasdk::platform::windows::Size;
+use waos_engine::bindings::wasdk::platform::windows::Size;
 
 /// Waft's `state` of a player, as the program reads it.
 pub(crate) fn program_state(state: ui::PlayerState) -> PlayerState {

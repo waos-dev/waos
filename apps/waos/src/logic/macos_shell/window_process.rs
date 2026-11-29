@@ -55,12 +55,14 @@ use std::time::SystemTime;
 use futures::FutureExt;
 use futures::channel::mpsc::UnboundedSender;
 
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::notifications::NotificationError;
-use waos::bindings::wasdk::platform::views::{KeyEvent, Metrics, RequestId, ViewError, ViewId};
-use waos::{
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
+use waos_engine::bindings::wasdk::platform::views::{
+    KeyEvent, Metrics, RequestId, ViewError, ViewId,
+};
+use waos_engine::{
     AppInstance, FileDialogFuture, HeldModifiers, MenuChosenFuture, Notification,
     NotificationFuture, PlacedView, PlacedWindow, ProgramView, SystemPermissionState, ViewRequest,
 };

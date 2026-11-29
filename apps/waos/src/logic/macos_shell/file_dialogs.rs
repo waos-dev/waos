@@ -14,9 +14,9 @@
 use std::path::PathBuf;
 
 use futures::FutureExt;
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::views::ViewId;
-use waos::{
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::views::ViewId;
+use waos_engine::{
     AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
 };
 use waos_window_messages::FileDialog;

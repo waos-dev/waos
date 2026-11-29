@@ -1,6 +1,6 @@
 use futures::channel::mpsc::{self, UnboundedReceiver};
-use waos::bindings::wasdk::platform::views::Insets;
-use waos::bindings::wasdk::platform::windows::WindowBackground;
+use waos_engine::bindings::wasdk::platform::views::Insets;
+use waos_engine::bindings::wasdk::platform::windows::WindowBackground;
 use waos_window_messages::os::macos::ReceiveRight;
 
 use super::super::canvases::CanvasCall;

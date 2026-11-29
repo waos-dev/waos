@@ -22,7 +22,7 @@
 //! when WaOS asks, as WaOS comes to the front.
 //!
 //! A window process the user opens alone, from the Dock or the Finder, finds WaOS, or starts it,
-//! and says hello; WaOS asks app management to open its app (`logic::app_management`), and so it
+//! and says hello; WaOS asks app management to open its app (`waos::AppManagement`), and so it
 //! does for one macOS launched for a click on one of the app's notifications, which the hello
 //! carries and the app's instance then hears. Every hello is checked: the process that sent it must be the
 //! app's bundle as WaOS signed it, by the code hash WaOS kept, which the record's HMAC must vouch
@@ -52,12 +52,11 @@ mod window_processes;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
-use waos_services::packages::PackageManager;
+use waos::AppManagement;
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_window_messages::bootstrap_name;
 
-use crate::logic::app_management::AppManagement;
 use crate::os::check_layer_contexts;
 
 pub(crate) use app_bundles::{AppBundles, AppsFolders};
@@ -76,14 +75,13 @@ pub(crate) use {
 /// How many threads launch the window processes and wait for the apps' answers.
 const THREADS: usize = 2;
 
-/// The apps' window processes, their bundles in `folders`, following what `packages` installs,
+/// The apps' window processes, their bundles in `folders`, following what `app_management` lists,
 /// each lasting while its app's instance runs, as `app_management` tells, what each reports going
 /// by `routes`, listening for them from now on, the apps the user opens through them opened by
 /// `app_management`; why there can be none, as when WaOS's window library or loader is not there
 /// or the system cannot show what a window draws.
 pub(crate) fn start(
     folders: AppsFolders,
-    packages: Arc<PackageManager>,
     app_management: Arc<dyn AppManagement>,
     routes: Routes,
 ) -> Result<Arc<WindowProcesses>> {
@@ -99,7 +97,7 @@ pub(crate) fn start(
     let name = bootstrap_name(&folders.data);
     let bundles = Arc::new(AppBundles::open(
         folders,
-        packages,
+        Arc::clone(&app_management),
         runtime.handle().clone(),
     )?);
     bundles.follow_installed();

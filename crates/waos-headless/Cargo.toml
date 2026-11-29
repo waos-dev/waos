@@ -13,7 +13,7 @@ readme = "README.md"
 futures.workspace = true
 tokio.workspace = true
 url.workspace = true
-waos.workspace = true
+waos-engine.workspace = true
 
 [lints]
 workspace = true

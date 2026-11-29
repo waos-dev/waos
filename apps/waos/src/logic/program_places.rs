@@ -5,71 +5,15 @@
 //! without saying where, as `waos` runs one, goes where this WaOS puts programs unless told
 //! otherwise.
 //!
-//! The invariant: a program's place is set before its instance starts (`app_instances`), so its
-//! first request already goes where its instance is shown; and a request taken for a tab is on its way
+//! The invariant: a request taken for a tab is on its way
 //! to the main thread, which answers it once, so every `Ok` is followed by one answer.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
-use waos_package::ProgramId;
-
-/// Where a program's views go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProgramPlace {
-    /// In tabs of the deck: its first view the tab it was opened in, each later one a tab of its
-    /// own.
-    Tab,
-    /// In windows, made at its request: a desktop's, or a task each on Android.
-    Windows,
-}
-
-/// Where each program opened goes, by its id, and where any other does.
-#[derive(Clone)]
-pub(crate) struct ProgramPlaces {
-    usual: ProgramPlace,
-    opened: Arc<Mutex<HashMap<String, ProgramPlace>>>,
-}
-
-impl ProgramPlaces {
-    /// Places in which a program opened without saying where goes to `usual`.
-    pub(crate) fn new(usual: ProgramPlace) -> ProgramPlaces {
-        ProgramPlaces {
-            usual,
-            opened: Arc::default(),
-        }
-    }
-
-    /// Where a program opened without saying where goes.
-    pub(crate) fn usual(&self) -> ProgramPlace {
-        self.usual
-    }
-
-    /// The program `id` goes to `place` from now on.
-    pub(crate) fn set(&self, id: &ProgramId, place: ProgramPlace) {
-        self.opened
-            .lock()
-            .expect("no thread panics holding the places")
-            .insert(id.as_str().to_owned(), place);
-    }
-
-    /// Where the program `id` goes.
-    pub(crate) fn place_of(&self, id: &ProgramId) -> ProgramPlace {
-        self.of(id.as_str())
-    }
-
-    /// Where the program running as `name` goes.
-    fn of(&self, name: &str) -> ProgramPlace {
-        let opened = self
-            .opened
-            .lock()
-            .expect("no thread panics holding the places");
-        opened.get(name).copied().unwrap_or(self.usual)
-    }
-}
+use waos::{AppPlace, AppPlaces};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 
 /// One request of a program in the deck, for a tab of its own, on its way to the main thread.
 pub(crate) struct TabRequest {
@@ -108,7 +52,7 @@ impl ViewPlacement for TabsOnRequest {
 /// The engine's placement: each program's request handed to `tabs` or to `windows`, by where it
 /// was opened.
 pub(crate) struct PlacedWhereOpened {
-    pub(crate) places: ProgramPlaces,
+    pub(crate) places: AppPlaces,
     pub(crate) tabs: TabsOnRequest,
     pub(crate) windows: Arc<dyn ViewPlacement>,
 }
@@ -116,8 +60,8 @@ pub(crate) struct PlacedWhereOpened {
 impl ViewPlacement for PlacedWhereOpened {
     fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
         match self.places.of(program.name()) {
-            ProgramPlace::Tab => self.tabs.view_requested(program, request),
-            ProgramPlace::Windows => self.windows.view_requested(program, request),
+            AppPlace::Tab => self.tabs.view_requested(program, request),
+            AppPlace::Windows => self.windows.view_requested(program, request),
         }
     }
 }
@@ -127,19 +71,19 @@ mod tests {
     use std::path::Path;
 
     use futures::StreamExt;
-    use waos::{ProgramEnd, ProgramEnvironment, WaOS};
+    use waos::testing::engine::{self, WITHIN};
+    use waos_engine::{Engine, ProgramEnd, ProgramEnvironment};
 
     use super::*;
     use crate::logic::placement::WindowsOnRequest;
-    use crate::logic::placement::tests::packages_in;
+    use crate::logic::placement::tests::apps_in;
     use crate::logic::program_faces::ProgramFaces;
-    use crate::logic::test_engine::{self, WITHIN};
 
     /// Survey's id, as the tests name the program the library opens.
     const SURVEY: &str = "dev.example.survey";
 
     /// Runs survey, which asks for a view as it starts, as `SURVEY`, on `engine`.
-    fn run_survey(engine: &WaOS) -> AppInstance {
+    fn run_survey(engine: &Engine) -> AppInstance {
         let survey = engine
             .load(
                 Path::new(waos_test_programs::SURVEY),
@@ -158,16 +102,16 @@ mod tests {
     async fn a_request_of_a_program_in_a_tab_goes_to_the_deck() {
         let folder = tempfile::tempdir().unwrap();
         let (windows, _windows_asked) =
-            WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
         let (tabs, mut tabs_asked) = TabsOnRequest::new();
-        let places = ProgramPlaces::new(ProgramPlace::Windows);
-        places.set(&SURVEY.parse().unwrap(), ProgramPlace::Tab);
+        let places = AppPlaces::new(AppPlace::Windows);
+        places.set(&SURVEY.parse().unwrap(), AppPlace::Tab);
         let placement = PlacedWhereOpened {
             places,
             tabs,
             windows: Arc::new(windows),
         };
-        let engine = test_engine::engine(Arc::new(placement));
+        let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let arrived = tokio::time::timeout(WITHIN, tabs_asked.next())
             .await
@@ -184,16 +128,16 @@ mod tests {
     async fn with_no_deck_a_request_for_a_tab_is_refused_at_once() {
         let folder = tempfile::tempdir().unwrap();
         let (windows, _windows_asked) =
-            WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
         let (tabs, no_deck) = TabsOnRequest::new();
         drop(no_deck);
-        let places = ProgramPlaces::new(ProgramPlace::Tab);
+        let places = AppPlaces::new(AppPlace::Tab);
         let placement = PlacedWhereOpened {
             places,
             tabs,
             windows: Arc::new(windows),
         };
-        let engine = test_engine::engine(Arc::new(placement));
+        let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let end = tokio::time::timeout(WITHIN, running.ended()).await.unwrap();
         assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
@@ -203,13 +147,13 @@ mod tests {
     async fn a_program_placed_nowhere_goes_where_programs_usually_go() {
         let folder = tempfile::tempdir().unwrap();
         let (windows, mut arriving) =
-            WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
         let placement = PlacedWhereOpened {
-            places: ProgramPlaces::new(ProgramPlace::Windows),
+            places: AppPlaces::new(AppPlace::Windows),
             tabs: TabsOnRequest::new().0,
             windows: Arc::new(windows),
         };
-        let engine = test_engine::engine(Arc::new(placement));
+        let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let arrived = tokio::time::timeout(WITHIN, arriving.next())
             .await

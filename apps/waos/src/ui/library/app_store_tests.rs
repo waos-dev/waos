@@ -63,7 +63,7 @@ fn on_the_store_of(
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     server.publish_saying(TRIANGLE, &triangle, "1.0.0", says_what_a_store_shows);
     server.serve_beside_index(
@@ -172,7 +172,7 @@ fn updates_lists_what_has_a_newer_version_and_updates_them_all() {
         TRIANGLE,
         "Triangle",
         "1.1.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     server.publish_saying(TRIANGLE, &newer, "1.1.0", says_what_a_store_shows);
     desktop.update(|library, cx| library.read_sources(cx));

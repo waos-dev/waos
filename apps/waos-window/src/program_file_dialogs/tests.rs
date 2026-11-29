@@ -10,7 +10,7 @@ use waft::ui::{
     OpenOptions as WaftOpenOptions, PickedFile, PickedFolder, SaveOptions as WaftSaveOptions,
 };
 use waft_test::{AskedDialog, MockFileDialogs, TestPlatform};
-use waos::{FileType, FolderOptions, OpenOptions};
+use waos_engine::{FileType, FolderOptions, OpenOptions};
 
 use super::*;
 use crate::connection::tests::{connection, sent};

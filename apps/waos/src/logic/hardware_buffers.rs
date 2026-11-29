@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use waft::ui;
-use waos::HardwareBuffer;
+use waos_engine::HardwareBuffer;
 
 /// Waft's `buffer` as the engine's: the `IOSurface` behind Waft's surface buffer, which holds it
 /// too; none, said so, for a buffer of another kind.

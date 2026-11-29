@@ -24,10 +24,10 @@ use waft::{
 use waft_gestures::PointerEvent as HostPointerEvent;
 use waft_services::{HardwareKeyboard, KeyEvent as HostKeyEvent, SystemMouseCursor};
 use waft_widgets::{AnnotatedRegion, Listener as PointerListener};
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::views::{
     ViewFocusDirection, ViewFocusEvent, ViewFocusState as ProgramFocusState,
 };
-use waos::{HeldModifiers, KeyHandledFuture};
+use waos_engine::{HeldModifiers, KeyHandledFuture};
 
 use crate::logic::cursor::cursor_of;
 use crate::logic::keys;

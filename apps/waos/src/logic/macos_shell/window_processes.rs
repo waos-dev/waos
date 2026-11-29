@@ -29,7 +29,7 @@
 //! show it any more; and a window process ends when its instance ends. A window process the user
 //! opened, from the Dock or the Finder, or that macOS launched for a click on one of its app's
 //! notifications, says so in its hello: WaOS asks app management to open the app
-//! (`logic::app_management`), and serves the window process with the instance that answers
+//! (`waos::AppManagement`), and serves the window process with the instance that answers
 //! attached.
 //!
 //! [`WindowProcesses`] is what macOS's parts of the engine's shell hold, and the one owner of the
@@ -57,9 +57,10 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tokio::sync::watch;
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::views::{ViewError, ViewId};
-use waos::{
+use waos::{AppManagement, RunningInstances};
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::views::{ViewError, ViewId};
+use waos_engine::{
     AppInstance, MenuChosenFuture, ShellContextMenus, ShellMenuBar, ViewPlacement, ViewRequest,
 };
 use waos_package::ProgramId;
@@ -71,8 +72,6 @@ use super::server::Listener;
 use super::window_process::{
     DialogReport, DialogReports, SendToWindow, WindowPresences, WindowProcess,
 };
-use crate::logic::app_instances::RunningInstances;
-use crate::logic::app_management::AppManagement;
 use crate::logic::notification_permissions::NotificationPermissions;
 use crate::os::yield_activation_to;
 

@@ -1,12 +1,12 @@
 //! What a program did over the days the engine keeps of it, today's as counted now, summed as
 //! `waos-activity` says it, for its settings page to show in short (the inspector's first panels).
 
-use waos::{AuditDay, WaOS};
 use waos_activity::{Activity, Counts, Folder};
+use waos_engine::{AuditDay, Engine};
 use waos_package::ProgramId;
 
 /// What the program `id` did over the days `engine` keeps of it.
-pub(crate) fn activity_of(engine: &WaOS, id: &ProgramId) -> Activity {
+pub(crate) fn activity_of(engine: &Engine, id: &ProgramId) -> Activity {
     let mut activity = Activity::default();
     for day in engine.days_of(id.as_str()) {
         add_day(&mut activity, &day);
@@ -83,14 +83,14 @@ fn last_use(day: &AuditDay) -> Option<i64> {
     uses.chain(sessions).chain(questions).map(seconds_of).max()
 }
 
-fn counts(uses: &waos::Uses) -> Counts {
+fn counts(uses: &waos_engine::Uses) -> Counts {
     Counts {
         allowed: uses.allowed,
         refused: uses.refused,
     }
 }
 
-fn add_counts(counts: &mut Counts, uses: &waos::Uses) {
+fn add_counts(counts: &mut Counts, uses: &waos_engine::Uses) {
     counts.allowed += uses.allowed;
     counts.refused += uses.refused;
 }

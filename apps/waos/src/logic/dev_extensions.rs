@@ -8,15 +8,15 @@
 //! The invariant: WaOS only carries the call; what an extension is and answers is the program's,
 //! so nothing here reads the JSON it carries.
 
-use waos::{AppInstance, ExtensionError};
+use waos::AppInstances;
 use waos_dev_protocol::{
     ExtensionAnswer, Refusal, RefusalKind, ServerConnection, ServingProgram, ServingPrograms,
     ServingProgramsAnswer,
 };
+use waos_engine::{AppInstance, ExtensionError};
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 
-use super::app_instances::AppInstances;
 use super::dev_refusal;
 
 /// Answers a connection's `Extension`: the extension `name` of the program `id` called with
@@ -171,10 +171,10 @@ mod tests {
         use std::path::Path;
         use std::time::Instant;
 
+        use waos::testing::engine::WITHIN;
         use waos_dev_protocol::Request;
 
         use crate::logic::dev_server::tests::{TestServer, development, started};
-        use crate::logic::test_engine::WITHIN;
 
         const NOTES: &str = "dev.waos.notes";
         let server = TestServer::drawing("extensions");

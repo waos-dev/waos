@@ -15,8 +15,8 @@ use waft::ui::{
     ClipboardError as WaftError, ClipboardItem, Content as WaftContent, ContentFuture,
     CopyOptions as WaftOptions, FileSink as WaftSink, WriteFuture,
 };
-use waos::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos::{Content, CopiedItem, CopyOptions, FileSink, FileWriteFuture};
+use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
+use waos_engine::{Content, CopiedItem, CopyOptions, FileSink, FileWriteFuture};
 
 /// `items`, as Waft writes them.
 pub(crate) fn waft_items(items: Vec<CopiedItem>) -> Vec<ClipboardItem> {

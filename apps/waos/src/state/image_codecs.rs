@@ -26,9 +26,11 @@ use futures::FutureExt;
 use waft::App;
 use waft::ui::image_codecs as codecs;
 use waft::ui::{Platform, PlatformRef};
-use waos::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind, PixelBuffer};
-use waos::bindings::wasdk::platform::windows::Size;
-use waos::{
+use waos_engine::bindings::wasdk::platform::hardware_buffers::{
+    ImageError, ImageErrorKind, PixelBuffer,
+};
+use waos_engine::bindings::wasdk::platform::windows::Size;
+use waos_engine::{
     AppInstance, HardwareBuffer, ImageFuture, OpenedImage, ShellHardwareImageCodecs,
     ShellImageCodecs, ShellImageSource,
 };
@@ -338,7 +340,7 @@ mod tests {
 
     use waft::ui;
     use waft_test::{CodecCall as Asked, ImageAnswers, ImageFacts, MockImageCodecs, TestPlatform};
-    use waos::ProgramEnd;
+    use waos_engine::ProgramEnd;
     use waos_package::ProgramId;
 
     use super::*;
@@ -378,7 +380,7 @@ mod tests {
     struct Ran {
         system: TestSystem,
         lines: Arc<Lines>,
-        running: waos::AppInstance,
+        running: waos_engine::AppInstance,
         data: std::path::PathBuf,
     }
 

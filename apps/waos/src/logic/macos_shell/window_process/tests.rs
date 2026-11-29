@@ -5,12 +5,13 @@ use waos_headless::testing::Changes;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Placement};
-use waos::bindings::wasdk::platform::views::{
+use waos::testing::engine::{self, WITHIN};
+use waos_engine::bindings::wasdk::platform::views::{
     Insets, KeyDevice, KeyKind, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent,
     PointerSignalKind,
 };
-use waos::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
-use waos::{
+use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
+use waos_engine::{
     EngineTime, OutputStream, Presence, ProgramEnd, ProgramEnvironment, ProgramOutput,
     ShellContextMenus, ShellMenuBar,
 };
@@ -21,9 +22,8 @@ use waos_window_messages::{ViewCall, WindowCall};
 use super::super::canvases::{CanvasCall, CanvasPlace};
 use super::*;
 use crate::logic::placement::WindowsOnRequest;
-use crate::logic::placement::tests::packages_in;
+use crate::logic::placement::tests::apps_in;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::test_engine::{self, WITHIN};
 
 /// The context id the test's main thread gives every canvas.
 const CONTEXT: u32 = 0x5eed;
@@ -103,8 +103,8 @@ fn window_process_of_keeping(
 async fn survey() -> (AppInstance, ViewRequest) {
     let folder = tempfile::tempdir().unwrap();
     let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
-    let engine = test_engine::engine(Arc::new(placement));
+        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+    let engine = engine::engine(Arc::new(placement));
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
@@ -868,11 +868,11 @@ impl Printed {
 async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, ViewRequest) {
     let folder = tempfile::tempdir().unwrap();
     let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
-    let mut shell = test_engine::shell(Arc::new(placement));
+        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+    let mut shell = engine::shell(Arc::new(placement));
     shell.menu_bar = Some(Arc::new(app_menus.clone()));
     shell.context_menus = Some(Arc::new(app_menus.clone()));
-    let engine = test_engine::engine_over(shell, EngineTime::Real);
+    let engine = engine::engine_over(shell, EngineTime::Real);
     let menus = engine
         .load(
             Path::new(waos_test_programs::MENUS),

@@ -31,8 +31,8 @@ use waft::ui::{
     ViewFocusState, ViewId, ViewMetrics, ViewRef,
 };
 use waft::{App, Context, Entity, EventEmitter, WeakEntity};
-use waos::Presence;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::Presence;
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, OverlayStyle, SystemBarsBehavior, ViewFocusState as ProgramFocusState,
 };
 use waos_window_messages::{SystemBarsCall, TextInputCall, ViewCall, WindowCall};

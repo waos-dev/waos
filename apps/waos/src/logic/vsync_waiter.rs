@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use waft::ui::{Instant, ScreenId, VsyncObserver, VsyncWaiter as WaftVsyncWaiter};
-use waos::{OnRefresh, VsyncWaiter, targets};
+use waos_engine::{OnRefresh, VsyncWaiter, targets};
 
 /// The engine's refreshes, as Waft's waiter serves them.
 pub(crate) struct WaftVsync {

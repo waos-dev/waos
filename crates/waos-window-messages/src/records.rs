@@ -1,6 +1,6 @@
 //! How the program's records, and the engine's values beside them, are written in a message:
 //! serde's remote definitions of the types wasmtime generates from the WIT, which take no derive of
-//! serde's (`waos::bindings`), so the messages carry the records themselves.
+//! serde's (`waos_engine::bindings`), so the messages carry the records themselves.
 //!
 //! Each definition names every field and variant of its record, and serde checks it against the
 //! record when it compiles: a field or variant the WIT gains fails the build here, until it is
@@ -10,25 +10,25 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use waos::bindings::wasdk::platform::file_dialogs::DialogError;
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
-use waos::bindings::wasdk::platform::menus::{
+use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::menus::{
     CheckState, Image, ItemCheck, MenuEntry, MenuEntryKind, MenuItem, Provided, ProvidedItem,
     Shortcut, ShortcutModifiers, Submenu,
 };
-use waos::bindings::wasdk::platform::notifications::{Activation, NotificationError};
-use waos::bindings::wasdk::platform::system::Brightness;
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::bindings::wasdk::platform::notifications::{Activation, NotificationError};
+use waos_engine::bindings::wasdk::platform::system::Brightness;
+use waos_engine::bindings::wasdk::platform::views::{
     Cursor, EditCommand, Insets, KeyDevice, KeyEvent, KeyKind, Metrics, NumberFormat, OverlayStyle,
     PixelRect, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent, PointerSignalKind,
     SystemBarsBehavior, TextAffinity, TextCapitalization, TextEditingValue, TextInputAction,
     TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewError, ViewFocusDirection,
     ViewFocusEvent, ViewFocusState,
 };
-use waos::bindings::wasdk::platform::windows::{
+use waos_engine::bindings::wasdk::platform::windows::{
     MacosTitleBar, Point, Rect, Size, TitleBarAction, WindowBackground, WindowLevel,
 };
-use waos::{
+use waos_engine::{
     FileType, FolderOptions, Notification, NotificationAction, OpenOptions, OpenRequest, Presence,
     SaveOptions, SystemPermissionState, WindowConfig,
 };

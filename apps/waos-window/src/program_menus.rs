@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use waft::ui::{Offset, PopupMenuFuture, ViewId};
 use waft::{App, Entity};
-use waos::bindings::wasdk::platform::menus::MenuEntry;
-use waos::bindings::wasdk::platform::views::RequestId;
+use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
+use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_program_window::{ViewWindows, waft_menu};
 use waos_window_messages::{ContextMenuId, FromWindow};
 

@@ -9,8 +9,9 @@
 //! inspection of a program (`dev_inspect`). While developer access is on, it takes connections
 //! from the network too (`dev_network`), each answered only once its hello carries a paired
 //! computer's token, but for a pairing, which makes one (`dev_pairing`). A connection of another protocol's major, or with a hello this build cannot
-//! read, ends before it asks anything. Stopping the server stops every run, waits for each
-//! connection to say so, and removes the socket file.
+//! read, ends before it asks anything. Stopping the server waits for each connection to end, and
+//! removes the socket file; WaOS stops every run first, as it shuts down
+//! (`waos::WaOS::shut_down`), so an attach hears its run end.
 //!
 //! The invariants: the server's thread owns the listener, so the socket file goes with the
 //! thread, and dropping the server returns only once the thread has: a WaOS that quit leaves no
@@ -24,8 +25,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::app_instances::AppInstances;
-use super::asking_now::AskingNow;
+use super::asking_now::{AskingNow, WhatIsAsked};
 use super::dev_attach::{self, AttachContext};
 use super::dev_extensions;
 use super::dev_inspect::{self, InspectionContext};
@@ -36,16 +36,16 @@ use super::dev_pairing;
 use super::dev_refusal;
 use super::dev_settings::{self, SettingsContext};
 use super::developer_access::DeveloperAccess;
-use super::environments::ProgramEnvironments;
 use super::opening;
 use super::{dev_input, dev_resize, dev_screenshot};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
-use waos::bindings::wasdk::platform::windows::Size;
-use waos::{OpenRequest, WaOS};
+use waos::{AppEnvironments, AppInstances, AppManagement, WaOS};
 use waos_dev_protocol::{
     Hello, Incoming, Listener, Locality, MAJOR, RefusedAnswer, Request, ServerConnection,
 };
+use waos_engine::bindings::wasdk::platform::windows::Size;
+use waos_engine::{Engine, OpenRequest};
 use waos_services::packages::PackageManager;
 use waos_services::permissions::Permissions;
 
@@ -62,11 +62,27 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub(crate) struct ServedDomains {
     pub(crate) instances: Arc<AppInstances>,
+    /// What opens an app to hand it files, as a shell opens one.
+    pub(crate) app_management: Arc<dyn AppManagement>,
     pub(crate) packages: Arc<PackageManager>,
     pub(crate) permissions: Permissions,
-    pub(crate) environments: Arc<ProgramEnvironments>,
+    pub(crate) environments: Arc<AppEnvironments>,
     /// The engine, which counts today's activity of each app, for an inspection.
-    pub(crate) engine: Arc<WaOS>,
+    pub(crate) engine: Arc<Engine>,
+}
+
+impl ServedDomains {
+    /// The parts of `waos` the dev server serves `waos` with.
+    pub(crate) fn of(waos: &WaOS) -> ServedDomains {
+        ServedDomains {
+            instances: Arc::clone(waos.app_instances()),
+            app_management: Arc::clone(waos.app_management()),
+            packages: Arc::clone(waos.packages()),
+            permissions: waos.permissions().clone(),
+            environments: Arc::clone(waos.environments()),
+            engine: Arc::clone(waos.engine()),
+        }
+    }
 }
 
 /// The server, listening until dropped. Dropping it stops every run, waits for the connections
@@ -96,6 +112,7 @@ impl DevServer {
         let (stop, stopped) = oneshot::channel();
         let (bound, binding) = mpsc::channel();
         let (connections_tx, active_connections) = watch::channel(0usize);
+        let asking = Arc::new(WhatIsAsked::new(served.permissions.asking(), asking));
         let context = ServerContext {
             served,
             asking,
@@ -148,7 +165,7 @@ struct ServerContext {
     /// The apps running, installed and started, and the engine they run on.
     served: ServedDomains,
     /// What each program's user is asked now.
-    asking: Arc<AskingNow>,
+    asking: Arc<WhatIsAsked>,
     socket: PathBuf,
     /// Whether computers on the network may connect, and which.
     access: DeveloperAccess,
@@ -223,7 +240,6 @@ async fn serve(mut listener: Listener, context: ServerContext, mut stopped: ones
             _ = &mut stopped => break,
         }
     }
-    context.served.instances.stop_all().await;
     let closing = async { while connections.join_next().await.is_some() {} };
     if tokio::time::timeout(CLOSING_WAIT, closing).await.is_err() {
         tracing::warn!("some connections did not close in time");
@@ -250,7 +266,7 @@ impl Drop for ActiveConnection {
 /// What one connection is served with.
 struct ConnectionContext {
     served: ServedDomains,
-    asking: Arc<AskingNow>,
+    asking: Arc<WhatIsAsked>,
     access: DeveloperAccess,
 }
 
@@ -415,9 +431,9 @@ async fn serve_request(
                 files,
                 links: Vec::new(),
             };
-            let app_management = Arc::clone(runs) as Arc<dyn super::app_management::AppManagement>;
-            let packages = &context.served.packages;
-            opening::answer(connection, &app_management, packages, &id, request).await;
+            let (app_management, packages) =
+                (&context.served.app_management, &context.served.packages);
+            opening::answer(connection, app_management, packages, &id, request).await;
         }
         Request::Screenshot { id, window } => {
             dev_screenshot::answer(connection, runs, &context.asking, &id, window).await;
@@ -462,7 +478,13 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use serde::de::DeserializeOwned;
-    use waos::{AppInstance, PlatformState, Shell};
+    use waos::{
+        RunningInstances, Stores,
+        testing::Setup,
+        testing::engine::{self, NoWindows, REFUSAL, WITHIN},
+        testing::installs,
+    };
+    use waos_engine::{AppInstance, PlatformState, Shell};
 
     use waos_dev_protocol::{
         Answer, Asked, ClientConnection, Component, DeviceAddress, FileDialog, Fingerprint, Hello,
@@ -474,13 +496,8 @@ pub(crate) mod tests {
     use waos_package::ProgramId;
 
     use super::*;
-    use crate::logic::app_instances::RunningInstances;
     use crate::logic::developer_access::Listening;
     use crate::logic::open_command::{self, Sent};
-    use crate::logic::startup::{self, Outside, Setup};
-    use crate::logic::stores::Stores;
-    use crate::logic::test_engine::{self, NoWindows, REFUSAL, WITHIN};
-    use crate::logic::test_installs;
     use waos_services::packages::{
         AppInMemory, CodeCompiler, DevelopmentBuild, InstalledAppsInMemory, InstalledAppsStore,
         InstalledProgram, InstalledVersion, Origin,
@@ -545,17 +562,16 @@ pub(crate) mod tests {
     pub(crate) struct TestServer {
         pub(crate) folder: PathBuf,
         pub(crate) socket: PathBuf,
-        pub(crate) instances: Arc<AppInstances>,
-        pub(crate) permissions: waos_services::permissions::Permissions,
+        /// The WaOS it serves, which the test keeps.
+        pub(crate) waos: WaOS,
         /// What the server's programs' users are asked, which a test notes as the prompts do.
         pub(crate) asking: Arc<AskingNow>,
-        pub(crate) packages: Arc<waos_services::packages::PackageManager>,
         /// The installed apps, kept in memory, which the test fills with the apps its build made;
         /// none for a server whose store is on files.
         installed: Option<Arc<InstalledAppsInMemory>>,
         /// The package manager's compiler, which a test holds to see what happens while it
         /// compiles.
-        pub(crate) compiler: Arc<test_installs::HeldCompiler>,
+        pub(crate) compiler: Arc<installs::HeldCompiler>,
         /// Its developer access, off until a test turns it on, listening on the loopback.
         pub(crate) access: DeveloperAccess,
         server: Option<DevServer>,
@@ -570,8 +586,8 @@ pub(crate) mod tests {
         /// A server whose programs run with no windows, its store in memory.
         pub(crate) fn start(test: &str) -> TestServer {
             TestServer::over(test, Store::InMemory, || {
-                let shell = test_engine::shell(Arc::new(NoWindows));
-                (shell, test_engine::no_screens())
+                let shell = engine::shell(Arc::new(NoWindows));
+                (shell, engine::no_screens())
             })
         }
 
@@ -579,21 +595,21 @@ pub(crate) mod tests {
         /// what an install leaves on disk, its code compiled and its folder.
         pub(crate) fn on_files(test: &str) -> TestServer {
             TestServer::over(test, Store::Files, || {
-                let shell = test_engine::shell(Arc::new(NoWindows));
-                (shell, test_engine::no_screens())
+                let shell = engine::shell(Arc::new(NoWindows));
+                (shell, engine::no_screens())
             })
         }
 
         /// A server whose programs' windows draw.
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         pub(crate) fn drawing(test: &str) -> TestServer {
-            TestServer::drawing_over(test, test_engine::drawing::outside(true))
+            TestServer::drawing_over(test, engine::drawing::outside(true))
         }
 
         /// A server whose programs' views draw in no window, as a phone's deck shows a tab.
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
         pub(crate) fn drawing_in_no_window(test: &str) -> TestServer {
-            TestServer::drawing_over(test, test_engine::drawing::outside(false))
+            TestServer::drawing_over(test, engine::drawing::outside(false))
         }
 
         /// A server over `headless`, whose views it keeps for the test to wait on.
@@ -673,44 +689,31 @@ pub(crate) mod tests {
                 }
                 Store::Files => (Stores::files(&folder.join("store")).unwrap(), None),
             };
-            let compiler = Arc::new(test_installs::HeldCompiler::default());
-            let setup = Setup {
-                install_compiler: Arc::clone(&compiler) as Arc<dyn CodeCompiler>,
-                ..Setup::for_tests(&folder, stores, runtime.handle().clone())
-            };
-            let prompts = || (Arc::new(NoPrompts) as Arc<dyn Prompts>, ());
-            let (started, asking) = startup::start(setup, prompts, |before, ()| {
-                let (shell, platform) = outside();
-                let asking = AskingNow::new(before.permissions.asking());
-                let capabilities = waos_local::LocalCapabilities::new();
-                Ok(Outside::new(shell, platform, capabilities, asking))
-            })
+            let compiler = Arc::new(installs::HeldCompiler::default());
+            let mut setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
+            setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
+            let (shell, platform) = outside();
+            let capabilities = waos_local::LocalCapabilities::new();
+            let audio = capabilities.environment().audio;
+            let (waos, asking) = WaOS::start(
+                setup.config,
+                setup.stores,
+                Arc::new(NoPrompts) as Arc<dyn Prompts>,
+                platform,
+                capabilities,
+                audio,
+                |_app_management| Ok((shell, AskingNow::new())),
+            )
             .expect("WaOS starts");
-            let startup::Started {
-                instances,
-                packages,
-                permissions,
-                engine,
-                environments,
-                ..
-            } = started;
-            let served = ServedDomains {
-                instances: Arc::clone(&instances),
-                packages: Arc::clone(&packages),
-                permissions: permissions.clone(),
-                environments,
-                engine,
-            };
+            let served = ServedDomains::of(&waos);
             let access = DeveloperAccess::on_loopback(folder.join("developer"));
             let server = DevServer::start(served, Arc::clone(&asking), &socket, access.clone())
                 .expect("the server binds");
             TestServer {
                 folder,
                 socket,
-                instances,
-                permissions,
+                waos,
                 asking,
-                packages,
                 installed,
                 compiler,
                 access,
@@ -737,7 +740,7 @@ pub(crate) mod tests {
 
         /// `component` installed, launched and attached to as the program `id`, as `waos run`
         /// runs it: the attach's connection, the program running as `id`'s development id. A test
-        /// program is installed first with its code compiled (`test_installs`), as `waos install`
+        /// program is installed first with its code compiled (`waos::testing::installs`), as `waos install`
         /// would install it, so the install finds it installed as it is.
         pub(crate) async fn run(&self, id: &str, component: &Path) -> ClientConnection {
             self.run_with(id, component, Vec::new(), Vec::new()).await
@@ -794,10 +797,10 @@ pub(crate) mod tests {
         pub(crate) fn install_compiled(&self, id: &str, component: &str) {
             let manifest = development_manifest(id);
             let Some(installed) = &self.installed else {
-                test_installs::install_development(&self.packages, manifest, component);
+                installs::install_development(self.waos.packages(), manifest, component);
                 return;
             };
-            let code = test_installs::compiled_code_of(component);
+            let code = installs::compiled_code_of(component);
             installed.put(development_build(manifest, component, code));
         }
 
@@ -805,7 +808,7 @@ pub(crate) mod tests {
         /// the store in memory, from the test's build.
         pub(crate) fn install_built(&self, component: &str, id: &str, name: &str) {
             let installed = self.installed.as_ref().expect("a store in memory");
-            installed.put(test_installs::built_app(component, id, name));
+            installed.put(installs::built_app(component, id, name));
         }
 
         /// Installs the test program at `component` as the program `id`'s development install,
@@ -1012,12 +1015,12 @@ pub(crate) mod tests {
 
         /// The programs running now, in no order.
         pub(crate) async fn programs(&self) -> Vec<AppInstance> {
-            self.instances.instances()
+            self.waos.app_instances().instances()
         }
 
         /// Waits until the runs are exactly `names`.
         pub(crate) async fn wait_for_runs(&self, names: &[&str]) {
-            let mut running = self.instances.running();
+            let mut running = self.waos.app_instances().running();
             let named = |running: &RunningInstances| {
                 running
                     .keys()
@@ -1033,6 +1036,8 @@ pub(crate) mod tests {
 
     impl Drop for TestServer {
         fn drop(&mut self) {
+            // As a quit does: WaOS's shut-down runs on the server's runtime, not the test's.
+            futures::executor::block_on(self.waos.shut_down());
             drop(self.server.take());
             if let Some(runtime) = self.runtime.take() {
                 // A test drops its server inside its own runtime, which may not wait for another.
@@ -1343,10 +1348,13 @@ pub(crate) mod tests {
         let server = TestServer::start("attach-library");
         server.install_built(waos_test_programs::FOREVER, FOREVER, "Forever");
         let id: ProgramId = FOREVER.parse().unwrap();
-        let configuration = crate::logic::app_instances::OpenConfiguration::new(
-            crate::logic::app_instances::OpenedFor::User,
-        );
-        server.instances.open(&id, configuration).await.unwrap();
+        let configuration = waos::OpenConfiguration::new(waos::OpenedFor::User);
+        server
+            .waos
+            .app_instances()
+            .open(&id, configuration)
+            .await
+            .unwrap();
         let mut client = server.attach(&id).await;
         started(&mut client).await;
         let mut frames = Vec::new();
@@ -1407,7 +1415,7 @@ pub(crate) mod tests {
             (camera.values.as_slice(), camera.follows_global),
             (&["allow".to_owned()][..], false)
         );
-        let own = server.permissions.app_settings(&id).unwrap();
+        let own = server.waos.permissions().app_settings(&id).unwrap();
         assert_eq!(
             own.answers
                 .get(waos_services::permissions::Question::Camera),
@@ -1440,7 +1448,7 @@ pub(crate) mod tests {
         };
         let camera = rows.iter().find(|row| row.key == "camera").unwrap();
         assert_eq!(camera.values, ["deny"]);
-        let own = server.permissions.app_settings(&id).unwrap();
+        let own = server.waos.permissions().app_settings(&id).unwrap();
         assert_eq!(
             own.answers
                 .get(waos_services::permissions::Question::Camera),
@@ -1496,7 +1504,7 @@ pub(crate) mod tests {
         };
         assert_eq!(value("camera"), ["simulated"]);
         assert_eq!(value("simulated-microphone"), ["silence"]);
-        let own = server.permissions.app_settings(&id).unwrap();
+        let own = server.waos.permissions().app_settings(&id).unwrap();
         assert_eq!(
             own.answers
                 .get(waos_services::permissions::Question::Camera),
@@ -1506,7 +1514,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             own.simulated_microphone,
-            waos_services::permissions::Setting::Own(waos::SimulatedSound::Silence)
+            waos_services::permissions::Setting::Own(waos_engine::SimulatedSound::Silence)
         );
     }
 
@@ -1533,7 +1541,7 @@ pub(crate) mod tests {
                 "{answer:?}"
             );
         }
-        let own = server.permissions.app_settings(&id).unwrap();
+        let own = server.waos.permissions().app_settings(&id).unwrap();
         assert_eq!(
             own.answer_with,
             waos_services::permissions::AnswerWith::default()
@@ -1659,7 +1667,7 @@ pub(crate) mod tests {
             panic!("refused");
         };
         assert!(refusal.message.contains("digest"), "{refusal:?}");
-        assert!(server.packages.installed().is_empty());
+        assert!(server.waos.packages().installed().is_empty());
     }
 
     #[tokio::test]
@@ -1698,7 +1706,7 @@ pub(crate) mod tests {
         let id = development(OPENER);
         let sent = open_command::send_to(&server.socket, &id, vec![file.clone()]).await;
         assert_eq!(sent.unwrap(), Sent::Opened);
-        let named = waos::machine_paths::in_program(&file).expect("a path a program names");
+        let named = waos_engine::machine_paths::in_program(&file).expect("a path a program names");
         let heard = format!("opened file {}: my notes", named.display());
         while !stdout_of(&frames).contains(&heard) {
             frames.push(next(&mut client).await);
@@ -1913,19 +1921,25 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn stopping_the_server_stops_every_run_and_removes_the_socket() {
-        let mut server = TestServer::start("stopping");
+    async fn a_shut_down_ends_each_run_as_its_attach_hears() {
+        let server = TestServer::start("shut-down");
         let mut client = server
             .run(FOREVER, Path::new(waos_test_programs::FOREVER))
             .await;
         started(&mut client).await;
+        server.waos.shut_down().await;
+        let frames = frames_until(&mut client, |frame| matches!(frame, RunEvent::Ended(_))).await;
+        assert_eq!(frames.last(), Some(&RunEvent::Ended(RunEnd::Stopped)));
+    }
+
+    #[tokio::test]
+    async fn stopping_the_server_removes_the_socket() {
+        let mut server = TestServer::start("stopping");
         let socket = server.socket.clone();
         let stopping = server.server.take().expect("the server runs");
         tokio::task::spawn_blocking(move || drop(stopping))
             .await
             .unwrap();
-        let frames = frames_until(&mut client, |frame| matches!(frame, RunEvent::Ended(_))).await;
-        assert_eq!(frames.last(), Some(&RunEvent::Ended(RunEnd::Stopped)));
         assert!(!socket.exists(), "the socket file is gone");
     }
 

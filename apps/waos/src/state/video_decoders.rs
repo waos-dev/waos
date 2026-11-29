@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waft::App;
 use waft::ui::Platform;
-use waos::ShellGpus;
+use waos_engine::ShellGpus;
 
 use crate::logic::open_video_decoders::OpenVideoDecoders;
 use crate::logic::video_decoder_calls::{DecoderCall, GpusOnRequest};
@@ -70,7 +70,7 @@ mod tests {
 
     use futures::FutureExt;
     use waft_test::TestPlatform;
-    use waos::ProgramEnd;
+    use waos_engine::ProgramEnd;
     use waos_package::ProgramId;
 
     use crate::state::test_system::{Lines, TestSystem};

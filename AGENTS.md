@@ -1,6 +1,6 @@
 # WaOS
 
-WaOS runs apps: WebAssembly components that draw with WebGPU. `crates/waos` is the engine any app can embed, `apps/waos` the WaOS app, `wit/` the interface apps are built against, `sdk/wasdk` what they are written with. How it works: [docs/waos.md](docs/waos.md).
+WaOS runs apps: WebAssembly components that draw with WebGPU. `crates/waos-engine` is the engine any app can embed, `crates/waos` the whole, `apps/waos` the WaOS app, `wit/` the interface apps are built against, `sdk/wasdk` what they are written with. How it works: [docs/waos.md](docs/waos.md).
 
 The code calls an app a "program", the older word; rename it to "app" in what a change touches anyway.
 

@@ -34,23 +34,25 @@ use waft::{
 use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{BarsShown, MockCompositor, TestPlatform, TestView, TestWindow, TestWindows};
 use waft_winui::install_icon_font;
-use waos::{ProgramEnd, ProgramView, ViewPlacement};
+use waos::{
+    AppInstances, AppPlace, AppPlaces, WaOS,
+    testing::Setup,
+    testing::engine::{self, NoWindows},
+    testing::installs,
+    testing::packages::icon,
+};
+use waos_engine::{ProgramEnd, ProgramView, ViewPlacement};
 use waos_package::{ProgramId, SigningKey};
 use waos_program_window::WindowRestoration;
 
 use super::tabs::{TabContent, TabStage, Tabs};
-use crate::logic::app_instances::AppInstances;
-use crate::logic::opened_package::tests::icon;
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{PlacedWhereOpened, ProgramPlace, TabsOnRequest};
+use crate::logic::program_places::{PlacedWhereOpened, TabsOnRequest};
 use crate::logic::prompts::PromptsOnRequest;
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
-use crate::logic::startup::{self, Outside, Setup};
-use crate::logic::test_engine::{self, NoWindows};
-use crate::logic::test_installs;
 use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
 use crate::state::library::{Library, LibraryDomains, ProgramsOpen, open_library, work};
@@ -207,66 +209,56 @@ pub(crate) struct TestPhone {
 
 impl TestPhone {
     /// A phone of `kind` with `programs` installed, each a test program's component under an id
-    /// and a name, from the test's build (`logic::test_installs`), with a package's icon.
+    /// and a name, from the test's build (`waos::testing::installs`), with a package's icon.
     pub(crate) fn of(kind: PhoneKind, programs: &[(&str, &str, &str)]) -> TestPhone {
         let folder = tempfile::tempdir().unwrap();
         let apps = (programs.iter())
             .map(|(component, id, name)| AppInMemory {
                 icon: Some(Arc::from(icon())),
-                ..test_installs::built_app(component, id, name)
+                ..installs::built_app(component, id, name)
             })
             .collect();
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let (usual, programs_open) = match kind {
-            PhoneKind::Tabs => (ProgramPlace::Tab, ProgramsOpen::InTabs),
-            PhoneKind::Tasks => (ProgramPlace::Windows, ProgramsOpen::AsChosen),
+            PhoneKind::Tabs => (AppPlace::Tab, ProgramsOpen::InTabs),
+            PhoneKind::Tasks => (AppPlace::Windows, ProgramsOpen::AsChosen),
         };
         let preferences = PreferencesFile::at(folder.path().join("preferences.toml"));
         let work = work().unwrap();
-        let setup = Setup {
-            usual_place: usual,
-            ..Setup::in_memory(folder.path(), apps, work.handle().clone())
-        };
-        let ((started, (prompts, prompted, requests)), tab_requests) = {
-            let (tabs_on_request, tab_requests) = TabsOnRequest::new();
-            let started = startup::start(
-                setup,
-                || {
-                    let (prompts, prompted) = PromptsOnRequest::new();
-                    let prompts = Arc::new(prompts);
-                    (
-                        Arc::clone(&prompts) as Arc<dyn Prompts>,
-                        (prompts, prompted),
-                    )
-                },
-                |before, (prompts, prompted)| {
-                    let (own_windows, requests) =
-                        WindowsOnRequest::new(ProgramFaces::new(Arc::clone(before.packages), None));
-                    let windows: Arc<dyn ViewPlacement> = match kind {
-                        PhoneKind::Tabs => Arc::new(NoWindows),
-                        PhoneKind::Tasks => Arc::new(own_windows),
-                    };
-                    let placement = PlacedWhereOpened {
-                        places: before.places.clone(),
-                        tabs: tabs_on_request,
-                        windows,
-                    };
-                    let shell = test_engine::shell(Arc::new(placement));
-                    let capabilities = waos_local::LocalCapabilities::new();
-                    let platform = test_engine::no_screens();
-                    let kept = (prompts, prompted, requests);
-                    Ok(Outside::new(shell, platform, capabilities, kept))
-                },
-            )
-            .expect("WaOS starts");
-            (started, tab_requests)
-        };
-        let domains = LibraryDomains::of(&started);
-        let startup::Started {
-            instances: runs,
-            packages,
-            ..
-        } = started;
+        let mut setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
+        let places = AppPlaces::new(usual);
+        setup.config.places = places.clone();
+        let (tabs_on_request, tab_requests) = TabsOnRequest::new();
+        let (prompts, prompted) = PromptsOnRequest::new();
+        let prompts = Arc::new(prompts);
+        let capabilities = waos_local::LocalCapabilities::new();
+        let audio = capabilities.environment().audio;
+        let (waos, requests) = WaOS::start(
+            setup.config,
+            setup.stores,
+            Arc::clone(&prompts) as Arc<dyn Prompts>,
+            engine::no_screens(),
+            capabilities,
+            audio,
+            |app_management| {
+                let (own_windows, requests) =
+                    WindowsOnRequest::new(ProgramFaces::new(Arc::clone(app_management), None));
+                let windows: Arc<dyn ViewPlacement> = match kind {
+                    PhoneKind::Tabs => Arc::new(NoWindows),
+                    PhoneKind::Tasks => Arc::new(own_windows),
+                };
+                let placement = PlacedWhereOpened {
+                    places,
+                    tabs: tabs_on_request,
+                    windows,
+                };
+                Ok((engine::shell(Arc::new(placement)), requests))
+            },
+        )
+        .expect("WaOS starts");
+        let domains = LibraryDomains::of(&waos);
+        let runs = Arc::clone(waos.app_instances());
+        let app_management = Arc::clone(waos.app_management());
         let screen = Rc::new(PhoneScreen::new());
         let compositor = MockCompositor::new();
         let windows = Rc::new(TestWindows::new());
@@ -281,23 +273,24 @@ impl TestPhone {
         let platform = Rc::new(platform);
         let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
         let deck_runs = Arc::clone(&runs);
-        let served_packages = Arc::clone(&packages);
+        let served_apps = Arc::clone(&app_management);
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
+            app.set_singleton(waos);
             let view_windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(Arc::clone(&served_packages), None),
+                ProgramFaces::new(Arc::clone(&served_apps), None),
             );
             Questions::listen(
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&served_packages),
+                Arc::clone(&served_apps),
             );
-            let recordings = Recordings::listen(app, recording_changes, served_packages);
+            let recordings = Recordings::listen(app, recording_changes, served_apps);
             let library =
                 open_library(app, domains, copies, programs_open, Some(preferences), work);
             bring_opened_programs_forward(app, &library, &view_windows);

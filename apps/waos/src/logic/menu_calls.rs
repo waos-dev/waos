@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
-use waos::bindings::wasdk::platform::menus::{Image, MenuEntry, TrayIconError};
-use waos::bindings::wasdk::platform::views::ViewId;
-use waos::{
+use waos_engine::bindings::wasdk::platform::menus::{Image, MenuEntry, TrayIconError};
+use waos_engine::bindings::wasdk::platform::views::ViewId;
+use waos_engine::{
     AppInstance, MenuChosenFuture, ShellAttachedMenu, ShellContextMenus, ShellMenuAtIcon,
     ShellTrayIcon, ShellTrayIcons, TrayIconAddFuture, TrayIconReports,
 };

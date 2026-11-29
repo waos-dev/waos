@@ -18,7 +18,7 @@ path = "src/bin/waos-program-loader/main.rs"
 
 [dependencies]
 # The program's records, and the engine's values its windows report in.
-waos.workspace = true
+waos-engine.workspace = true
 waos-package.workspace = true
 waos-program-window.workspace = true
 waos-window-messages.workspace = true

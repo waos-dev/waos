@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: The tag names the workspace's version
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "waos") | .version')
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "waos-engine") | .version')
           test "${GITHUB_REF_NAME#v}" = "$version" || { echo "tag $GITHUB_REF_NAME, workspace $version"; exit 1; }
       - name: Tests
         if: ${{ !inputs.skip-tests }}

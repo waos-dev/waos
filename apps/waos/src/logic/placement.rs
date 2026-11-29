@@ -10,8 +10,8 @@
 //! listening, every request is refused.
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use waos::bindings::wasdk::platform::views::ViewError;
-use waos::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::bindings::wasdk::platform::views::ViewError;
+use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_program_window::WindowRequest;
 
 use super::program_faces::ProgramFaces;
@@ -62,18 +62,19 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use futures::StreamExt;
-    use waos::{ProgramEnd, ProgramEnvironment, WaOS};
+    use waos::testing::engine::{self, WITHIN};
+    use waos_engine::{Engine, ProgramEnd, ProgramEnvironment};
 
     use super::*;
-    use crate::logic::test_engine::{self, WITHIN};
 
     /// The package manager of a store with nothing installed, in `folder`, for apps never run.
-    pub(crate) fn packages_in(folder: &Path) -> Arc<waos_services::packages::PackageManager> {
-        crate::logic::test_installs::domains_never_run(&folder.join("store")).packages
+    pub(crate) fn apps_in(folder: &Path) -> Arc<dyn waos::AppManagement> {
+        let packages = waos::testing::installs::domains_never_run(&folder.join("store")).packages;
+        waos::testing::app_management_mailbox(packages).0
     }
 
     /// Runs survey, which asks for a view as it starts, on `engine`.
-    fn run_survey(engine: &WaOS) -> AppInstance {
+    fn run_survey(engine: &Engine) -> AppInstance {
         let survey = engine
             .load(
                 Path::new(waos_test_programs::SURVEY),
@@ -90,8 +91,8 @@ pub(crate) mod tests {
     async fn a_request_reaches_the_main_thread_with_its_program_and_waits_for_its_answer() {
         let folder = tempfile::tempdir().unwrap();
         let (placement, mut arriving) =
-            WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
-        let engine = test_engine::engine(Arc::new(placement));
+            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
+        let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let arrived = tokio::time::timeout(WITHIN, arriving.next())
             .await
@@ -118,9 +119,9 @@ pub(crate) mod tests {
     async fn a_request_is_refused_once_the_main_thread_stopped_listening() {
         let folder = tempfile::tempdir().unwrap();
         let (placement, arriving) =
-            WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+            WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
         drop(arriving);
-        let engine = test_engine::engine(Arc::new(placement));
+        let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
         let end = tokio::time::timeout(WITHIN, running.ended()).await.unwrap();
         assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");

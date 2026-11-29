@@ -13,8 +13,8 @@ use std::process::ExitCode;
 
 use waft::{DefaultEmbedder, LinuxSettings, Shell, WindowsSettings};
 use waft_single_instance::{LaterLaunches, SingleInstance, single_instance};
-use waos::OpenRequest;
 use waos_cli::{DefaultStarter, WaOSStarter};
+use waos_engine::OpenRequest;
 use waos_package::ProgramId;
 
 use crate::headless_entry;

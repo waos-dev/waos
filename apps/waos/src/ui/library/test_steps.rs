@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use waft::IntoWidget;
 use waft::ui::{View as _, ViewId};
-use waos::{AuditDay, AuditLog as _};
+use waos_engine::{AuditDay, AuditLog as _};
 use waos_package::Category;
 
 use super::LaidOutLibrary;

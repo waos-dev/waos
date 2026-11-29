@@ -87,6 +87,12 @@ impl HostWindow for WasdkWindow {
         self.window.hide();
     }
 
+    /// Asks the shell to bring the window to the front with the input focus, which it decides,
+    /// as the WIT's `window.activate` says.
+    fn activate(&self) {
+        self.window.activate();
+    }
+
     fn is_minimized(&self) -> bool {
         false
     }

@@ -14,7 +14,7 @@ use std::future::Future;
 
 use futures::FutureExt;
 use futures::future::join_all;
-use waos::bindings::wasdk::platform::lifecycle::AppExitResponse;
+use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 
 /// Whether every program agreed to end, once every one of `answers` has come: true if every one
 /// is exit, false if any is cancel.

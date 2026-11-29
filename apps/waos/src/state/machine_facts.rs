@@ -13,14 +13,14 @@ use std::sync::Arc;
 
 use waft::ui::Locale as WaftLocale;
 use waft::{App, WidgetsBinding, WidgetsBindingObserver};
-use waos::WaOS;
+use waos_engine::Engine;
 
 use crate::logic::caption_style::caption_style;
 use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::os::{self, TimeZoneChanges};
 
 /// From now on, what Waft reports of the machine reaches `engine`.
-pub(crate) fn keep_current(app: &mut App, engine: Arc<WaOS>) {
+pub(crate) fn keep_current(app: &mut App, engine: Arc<Engine>) {
     let time_zone_changes = watch_time_zone(Arc::clone(&engine));
     let reports = Rc::new(MachineReports {
         engine,
@@ -30,12 +30,12 @@ pub(crate) fn keep_current(app: &mut App, engine: Arc<WaOS>) {
 }
 
 /// From now on, each change of the user's time zone the system announces reaches `engine`.
-fn watch_time_zone(engine: Arc<WaOS>) -> Option<TimeZoneChanges> {
+fn watch_time_zone(engine: Arc<Engine>) -> Option<TimeZoneChanges> {
     os::watch_time_zone(move || engine.set_time_zone(os::time_zone()))
 }
 
 struct MachineReports {
-    engine: Arc<WaOS>,
+    engine: Arc<Engine>,
     /// What hears the time zone change, for as long as the reports are kept.
     _time_zone_changes: Option<TimeZoneChanges>,
 }

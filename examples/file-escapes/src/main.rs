@@ -11,7 +11,7 @@
 //! It prints each result as `what: result`, an error by WASI's name for it, or by its kind for
 //! `std`'s, and `done` at the end. Its calls are WASI 0.3's, `wasdk::filesystem`, on the root its
 //! `preopens` gives, the one interface it binds itself.
-//! It expects the mounts its test gives it (`crates/waos/tests/all/file_escapes.rs`): its own
+//! It expects the mounts its test gives it (`crates/waos-engine/tests/all/file_escapes.rs`): its own
 //! `/data`, with a folder `outside` beside it on the machine, `/mnt/work` writable, holding
 //! `docs-abs`, a symlink to the docs folder's path on the machine, and `/mnt/docs` read-only beside
 //! it, holding `readme.txt`.

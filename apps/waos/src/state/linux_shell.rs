@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use waft::App;
-use waos::{ShellCameras, ShellImageCodecs};
+use waos_engine::{ShellCameras, ShellImageCodecs};
 
 use crate::logic::folders::AppFolders;
 use crate::logic::program_entries::ProgramEntries;
@@ -34,7 +34,11 @@ pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     let desktop_entries = DesktopEntries {
         applications: shared.folders.applications.clone(),
     };
-    ProgramEntries::follow_installed(Box::new(desktop_entries), shared.folders, &shared.packages);
+    ProgramEntries::follow_installed(
+        Box::new(desktop_entries),
+        shared.folders,
+        &shared.app_management,
+    );
     BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
 }
 

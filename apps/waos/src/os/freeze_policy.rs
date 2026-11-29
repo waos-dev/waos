@@ -2,7 +2,7 @@
 //! that left the screen. A phone's system suspends an app seconds after it leaves the screen, so
 //! WaOS does the same to its own apps there; a desktop leaves a hidden window at work.
 
-use waos::FreezePolicy;
+use waos_engine::FreezePolicy;
 
 /// A phone: an app hidden inside WaOS is frozen ten seconds later, as Android freezes one that
 /// left the screen, and one WaOS was suspended with has three seconds, under the five iOS gives

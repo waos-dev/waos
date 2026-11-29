@@ -3,7 +3,7 @@
 
 use waft::Platform;
 use waft::ui;
-use waos::bindings::wasdk::media::caption_settings::{
+use waos_engine::bindings::wasdk::media::caption_settings::{
     CaptionBehavior, CaptionStyle, CaptionTypeface, ColorSetting, EdgeSetting, GenericCaptionFont,
     NumberSetting, TypefaceSetting,
 };

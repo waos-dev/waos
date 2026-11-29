@@ -190,15 +190,17 @@ mod tests {
     use waft::{AppCell, AppLifecycleState};
     use waft_services::ServicesBinding;
     use waft_test::TestPlatform;
-    use waos::{AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState};
+    use waos::{
+        OpenConfiguration, OpenedFor, testing::Setup, testing::installs,
+        testing::start_with_no_windows,
+    };
+    use waos_engine::{
+        AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState,
+    };
 
     use super::*;
-    use crate::logic::app_instances::{OpenConfiguration, OpenedFor};
     use crate::logic::phone_files::TestPhone;
     use crate::logic::prompts::{Asked, Asking, PromptsOnRequest};
-    use crate::logic::startup::Setup;
-    use crate::logic::startup::tests::start_with_no_windows;
-    use crate::logic::test_installs;
     use crate::state::library::work;
     use crate::state::test_turns::{Turn, turn_until};
 
@@ -220,14 +222,14 @@ mod tests {
         fn new() -> PhoneFilesTest {
             let folder = tempfile::tempdir().unwrap();
             let forever = "dev.example.forever";
-            let app = test_installs::built_app(waos_test_programs::FOREVER, forever, "Forever");
+            let app = installs::built_app(waos_test_programs::FOREVER, forever, "Forever");
             let work = work().unwrap();
             let setup = Setup::in_memory(folder.path(), vec![app], work.handle().clone());
             let started = start_with_no_windows(setup);
             let configuration = OpenConfiguration::new(OpenedFor::User);
             let opened = work.block_on(
                 started
-                    .instances
+                    .app_instances()
                     .open(&forever.parse().unwrap(), configuration),
             );
             let program = opened.expect("it opens").instance().clone();
@@ -253,7 +255,7 @@ mod tests {
         }
 
         /// The user picks a file on the phone's storage, which the system keeps from WaOS.
-        fn pick_on_the_storage(&self) -> waos::SystemPermissionFuture {
+        fn pick_on_the_storage(&self) -> waos_engine::SystemPermissionFuture {
             let music = SystemPermission::Path(Path::new("/storage/emulated/0/Music"));
             ShellSystemPermissions::request(&self.on_request, music, &self.program)
         }

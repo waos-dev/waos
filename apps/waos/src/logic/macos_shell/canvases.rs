@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use waft::ui::{Matrix4, Mutator, Placement, Rect};
-use waos::ViewRequest;
-use waos::bindings::wasdk::platform::views::Metrics;
+use waos_engine::ViewRequest;
+use waos_engine::bindings::wasdk::platform::views::Metrics;
 use waos_window_messages::os::macos::SendRight;
 
 use super::canvas_pictures::{CanvasPictures, ToShow};
@@ -161,7 +161,7 @@ impl CanvasPlace {
 
 #[cfg(test)]
 mod tests {
-    use waos::bindings::wasdk::platform::views::Insets;
+    use waos_engine::bindings::wasdk::platform::views::Insets;
 
     use super::*;
 

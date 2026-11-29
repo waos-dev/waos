@@ -8,11 +8,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use waos::bindings::wasdk::platform::views::ViewId;
-use waos::{
+use waos_dev_protocol::{Asked, FileDialog};
+use waos_engine::bindings::wasdk::platform::views::ViewId;
+use waos_engine::{
     AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
 };
-use waos_dev_protocol::{Asked, FileDialog};
 
 use super::asking_now::AskingNow;
 

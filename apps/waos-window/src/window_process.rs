@@ -29,7 +29,7 @@ use waft::ui::{OpenRequest as SystemOpenRequest, PickedFile, PlatformRef};
 use waft::{
     App, DefaultEmbedder, Entity, IntoWidget, MultiViewApp, Shell, SizedBox, WidgetRef, run_widget,
 };
-use waos::OpenRequest;
+use waos_engine::OpenRequest;
 use waos_program_window::{ProgramFace, ProgramLink, ProgramWindows, ViewWindows, WindowRequest};
 use waos_window_messages::bundle::LAUNCHED_BY_WAOS;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};

@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use waft::ui::{CompositionLayer, Compositor};
-use waos::bindings::wasdk::platform::views::Placement;
-use waos::bindings::wasdk::platform::windows::WindowBackground;
-use waos::{HardwareBuffer, ShellCompositionLayer};
+use waos_engine::bindings::wasdk::platform::views::Placement;
+use waos_engine::bindings::wasdk::platform::windows::WindowBackground;
+use waos_engine::{HardwareBuffer, ShellCompositionLayer};
 
 use super::canvas_view::Canvas;
 use super::composition::{children_of, waft_buffer};

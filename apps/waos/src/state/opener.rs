@@ -14,8 +14,8 @@ use std::sync::Arc;
 use futures::FutureExt;
 use waft::App;
 use waft::ui::{self, Platform, PlatformRef};
-use waos::bindings::wasdk::platform::opener::OpenError;
-use waos::{AppInstance, OpenFuture, ShellOpener};
+use waos_engine::bindings::wasdk::platform::opener::OpenError;
+use waos_engine::{AppInstance, OpenFuture, ShellOpener};
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
 

@@ -1,7 +1,7 @@
 use futures::FutureExt;
-use waos::WindowConfig;
-use waos::bindings::wasdk::platform::menus::{MenuEntryKind, Submenu};
-use waos::bindings::wasdk::platform::views::{
+use waos_engine::WindowConfig;
+use waos_engine::bindings::wasdk::platform::menus::{MenuEntryKind, Submenu};
+use waos_engine::bindings::wasdk::platform::views::{
     KeyDevice, KeyKind, ViewFocusDirection, ViewFocusState,
 };
 use waos_window_messages::decode;
@@ -210,9 +210,9 @@ fn a_file_dialog_is_left_for_the_window_process_to_open() {
     let asked = connection.received(ToWindow::OpenFileDialog {
         dialog: 6,
         parent: Some(2),
-        kind: waos_window_messages::FileDialog::SaveFile(waos::SaveOptions {
+        kind: waos_window_messages::FileDialog::SaveFile(waos_engine::SaveOptions {
             suggested_name: Some("saved.txt".to_owned()),
-            ..waos::SaveOptions::default()
+            ..waos_engine::SaveOptions::default()
         }),
     });
     let Carried::FileDialogAsked(asked) = asked else {
@@ -236,7 +236,7 @@ fn a_notification_and_its_removal_are_left_for_the_window_process_to_carry_out()
     let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(60);
     let asked = connection.received(ToWindow::PostNotification {
         post: 5,
-        notification: waos::Notification {
+        notification: waos_engine::Notification {
             id: "reminder".to_owned(),
             title: "Remember".to_owned(),
             body: None,

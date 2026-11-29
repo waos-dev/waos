@@ -9,7 +9,7 @@
 //! It prints each result as `what: result`, an error by its kind. The names of the rule are under
 //! `example`, which no one serves, so a lookup the rule lets through prints `not refused`
 //! whatever the system answers. It expects its test
-//! (`crates/waos/tests/all/network.rs`) to serve an echo on this computer, at the port written in
+//! (`crates/waos-engine/tests/all/network.rs`) to serve an echo on this computer, at the port written in
 //! `/data/port`.
 //!
 //! ```text

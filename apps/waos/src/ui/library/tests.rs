@@ -77,7 +77,7 @@ fn source_listing_triangle(desktop: &mut LibraryDesktop, server: &Server, versio
         TRIANGLE,
         "Triangle",
         version,
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     server.publish(TRIANGLE, &package, version);
     let index = server.source();
@@ -195,7 +195,7 @@ fn a_package_opened_with_waos_is_installed_from_the_alert_once_the_user_says_so(
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     desktop.update(|library, cx| library.open_files(vec![package], cx));
     assert!(
@@ -231,7 +231,7 @@ fn a_package_opened_with_waos_is_installed_from_the_alert_once_the_user_says_so(
 #[test]
 fn a_held_icon_offers_settings_and_remove_and_remove_asks_first() {
     let mut desktop = desktop();
-    install_on_the_phone(&mut desktop, crate::logic::test_installs::EMPTY_COMPONENT);
+    install_on_the_phone(&mut desktop, waos::testing::installs::EMPTY_COMPONENT);
     desktop.settle_until_operations_end();
     let view = phone_view(&desktop);
     desktop.long_press(view, "Triangle");
@@ -271,7 +271,7 @@ fn on_a_phone_the_apps_used_often_stand_in_a_row_over_the_others() {
             &mut desktop,
             &id,
             name,
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
     }
     assert!(!desktop.has::<SectionLine>(), "no row yet, so no line");
@@ -417,7 +417,7 @@ fn the_store_says_installing_until_the_update_is_installed() {
 #[test]
 fn an_update_a_source_lists_is_offered_in_the_store() {
     let mut desktop = desktop();
-    install_on_the_phone(&mut desktop, crate::logic::test_installs::EMPTY_COMPONENT);
+    install_on_the_phone(&mut desktop, waos::testing::installs::EMPTY_COMPONENT);
     let server = Server::start();
     source_listing_triangle(&mut desktop, &server, "2.0.0");
     desktop
@@ -449,7 +449,7 @@ fn a_long_name_is_laid_out_across_its_tile() {
         TRIANGLE,
         name,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     desktop.update(|library, cx| library.open_files(vec![package], cx));
     let view = phone_view(&desktop);
@@ -498,7 +498,7 @@ fn a_package_picked_from_a_file_is_asked_about_and_installed_once_the_user_says_
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let dialogs = desktop.file_dialogs().answering_paths(vec![package]);
     on_the_get_pages_sources(&mut desktop);
@@ -554,7 +554,7 @@ fn a_package_picked_without_a_path_is_copied_and_asked_about() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let document = MemoryFile::new("triangle.wapk", std::fs::read(&package).unwrap());
     desktop
@@ -581,7 +581,7 @@ fn a_package_picked_from_a_file_in_fluents_layout_is_asked_about() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let dialogs = desktop.file_dialogs().answering_paths(vec![package]);
     on_the_get_page(&mut desktop);

@@ -8,9 +8,9 @@
 
 use waft::Platform;
 use waft::ui::Screen as WaftScreen;
-use waos::bindings::wasdk::platform::screens::PixelSize;
-use waos::bindings::wasdk::platform::system::{Brightness, Locale};
-use waos::{PlatformState, Screen};
+use waos_engine::bindings::wasdk::platform::screens::PixelSize;
+use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
+use waos_engine::{PlatformState, Screen};
 use waos_program_window::rect_of;
 
 use crate::logic::caption_style::caption_style;

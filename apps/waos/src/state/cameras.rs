@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures::FutureExt;
 use waft::ui::{self, CameraDevice, CaptureSession, CompositionLayer, Platform, PlatformRef};
 use waft::{App, AsyncApp};
-use waos::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
-use waos::{
+use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
+use waos_engine::{
     AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
     CaptureSessionReports, CaptureStartFuture, OpenedCamera, PhotoFuture, ShellCamera,
     ShellCameras, ShellCaptureSession, StartedSession,
@@ -448,7 +448,7 @@ mod tests {
     use std::sync::Arc;
 
     use waft_test::{MockCameras, MockCompositor, MockVideoFrameReaders, TestPlatform};
-    use waos::{Answer, ProgramEnd, Question, RecordingDevice};
+    use waos_engine::{Answer, ProgramEnd, Question, RecordingDevice};
     use waos_package::ProgramId;
     use waos_services::permissions::Setting;
 

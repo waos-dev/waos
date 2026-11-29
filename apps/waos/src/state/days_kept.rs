@@ -10,10 +10,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{App, AppLifecycleListener};
-use waos::WaOS;
+use waos_engine::Engine;
 
 /// From now on, every time the app goes to the background, the days `engine` counted are kept.
-pub(crate) fn keep_every_day_when_paused(app: &mut App, engine: Arc<WaOS>) {
+pub(crate) fn keep_every_day_when_paused(app: &mut App, engine: Arc<Engine>) {
     let keep = move |app: &mut App| {
         let engine = Arc::clone(&engine);
         app.spawn(async move |cx| {

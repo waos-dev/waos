@@ -32,8 +32,8 @@ use waft::ui::{
     PlatformRef, PostFuture,
 };
 use waft::{App, AsyncApp, WidgetsBinding, WidgetsBindingObserver};
-use waos::bindings::wasdk::platform::notifications::{Activation, NotificationError};
-use waos::{Notification, SystemPermissionState};
+use waos_engine::bindings::wasdk::platform::notifications::{Activation, NotificationError};
+use waos_engine::{Notification, SystemPermissionState};
 use waos_program_window::{activation_of, waft_notification};
 use waos_window_messages::{FromWindow, LaunchReason, PermissionRequestId, PostId};
 

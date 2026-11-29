@@ -17,10 +17,10 @@ use std::sync::Arc;
 
 use waft::ui::{self, CompositionLayer, Compositor, Placement};
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
-use waos::VideoFrame;
-use waos::bindings::wasdk::platform::hardware_buffers::HardwareBufferFormat;
-use waos::bindings::wasdk::platform::views;
-use waos::{
+use waos_engine::VideoFrame;
+use waos_engine::bindings::wasdk::platform::hardware_buffers::HardwareBufferFormat;
+use waos_engine::bindings::wasdk::platform::views;
+use waos_engine::{
     AcceptedBuffers, AcceptedFormat, GpuId, GpuMemory, HardwareBuffer, LayerPicture,
     ShellCompositionLayer, ShellCompositor,
 };
@@ -346,7 +346,7 @@ mod tests {
     use std::sync::Mutex;
 
     use waft::ui::{HardwareBuffer, Rect};
-    use waos::bindings::wasdk::platform::windows;
+    use waos_engine::bindings::wasdk::platform::windows;
 
     use super::*;
 
@@ -389,7 +389,7 @@ mod tests {
     impl ShellCompositionLayer for Foreign {
         fn present(
             &self,
-            _buffer: waos::HardwareBuffer,
+            _buffer: waos_engine::HardwareBuffer,
             released: Box<dyn FnOnce() + Send + Sync>,
         ) {
             released();

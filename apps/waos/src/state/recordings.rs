@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use std::sync::Arc;
 use waft::{App, Context, Entity, WeakEntity};
-use waos::{AppInstance, RecordingDevice};
-use waos_services::packages::PackageManager;
+use waos::AppManagement;
+use waos_engine::{AppInstance, RecordingDevice};
 
 use crate::logic::program_name::program_name;
 use crate::logic::recording_indicator::RecordingChanged;
@@ -21,20 +21,20 @@ pub(crate) struct Recordings {
     /// order they began.
     recording: Vec<Recording>,
     /// Where an installed program's name is read.
-    packages: Arc<PackageManager>,
+    apps: Arc<dyn AppManagement>,
 }
 
 impl Recordings {
     /// The programs recording, which follow each change arriving on `changes`; an installed
-    /// program's name is read from `packages`.
+    /// program's name is read from `apps`.
     pub(crate) fn listen(
         app: &mut App,
         changes: UnboundedReceiver<RecordingChanged>,
-        packages: Arc<PackageManager>,
+        apps: Arc<dyn AppManagement>,
     ) -> Entity<Recordings> {
         let recordings = app.new_entity(|_| Recordings {
             recording: Vec::new(),
-            packages,
+            apps,
         });
         take_changes(app, recordings.downgrade(), changes);
         recordings
@@ -64,7 +64,7 @@ impl Recordings {
         self.recording
             .retain(|listed| listed.program != program || listed.device != device);
         if recording {
-            let name = program_name(&self.packages, &program);
+            let name = program_name(self.apps.as_ref(), &program);
             self.recording.push(Recording {
                 program,
                 device,

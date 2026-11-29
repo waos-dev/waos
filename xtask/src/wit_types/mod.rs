@@ -66,7 +66,7 @@ pub const WORLDS: &[World] = &[
 pub const TYPES: &str = "crates/waos-capabilities/src/wit.rs";
 
 /// The engine's conversions, from the workspace's root.
-pub const CONVERSIONS: &str = "crates/waos/src/wit_conversions.rs";
+pub const CONVERSIONS: &str = "crates/waos-engine/src/wit_conversions.rs";
 
 /// Where the plain types are seen from the code that names them: inside their crate, and from the
 /// engine.
@@ -162,7 +162,7 @@ fn imported_types(resolve: &Resolve, world: WorldId) -> Vec<TypeId> {
 }
 
 /// The packages whose Rust types the engine's `bindgen!` takes from another crate with `with`
-/// (`crates/waos/src/bindings.rs`), by namespace and name, none for the whole namespace:
+/// (`crates/waos-engine/src/bindings.rs`), by namespace and name, none for the whole namespace:
 /// `wasdk:gpu`'s are the GPU host's and WASI's are wasmtime's. The orphan rule forbids the engine
 /// a conversion between another crate's type and the contract's, so none of their types is
 /// generated.
