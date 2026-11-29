@@ -1,9 +1,10 @@
 //! Installing in a test as WaOS installs, through the real package manager, without compiling a
 //! component twice in a test run: the tests' package managers are handed [`TestCompiler`], which
 //! compiles each component's content once, into a folder named by its SHA-256, and links that
-//! code into each version's code folder. A compile is a function of the component's bytes and the
-//! compiler alone, so the code is the code an install would compile; and a code file is never
-//! changed in place, so a link to it is safe.
+//! code into each version's code folder; an app a test keeps in memory ([`built_app`]) has that
+//! folder as its version's. A compile is a function of the component's bytes and the compiler
+//! alone, so the code is the code an install would compile; and a code file is never changed in
+//! place, so a link to it is safe.
 //!
 //! A test that must see what happens while a compile runs ("Optimizing…", an install's
 //! `Installing`) holds the compiler ([`HeldCompiler`]), so the compile waits for the test rather
@@ -13,10 +14,12 @@
 //! taken once in a test run too ([`test_program_sha256`]): the debug builds are up to 120 MB, and
 //! test after test installs the same ones.
 //!
-//! The invariant: a test that installs an app installs it through a package manager handed the
+//! The invariants: a test that installs an app installs it through a package manager handed the
 //! tests' compiler, a test's WaOS's (`startup::Setup::for_tests`) or one made here, so no test
 //! waits on a compile another already did, and every test runs the package manager's real
-//! checks and its one-step install.
+//! checks and its one-step install. And nothing here writes in a test program's build code
+//! folder (`waos_test_programs::code_of`): the engine compiles there as a test loads from it, in
+//! a turn of its own, and Windows refuses to replace a file another test has mapped.
 
 use std::collections::HashMap;
 use std::fs;
@@ -39,7 +42,7 @@ use waos_package::{Manifest, ProgramId, SigningKey};
 
 use crate::app_instances::stop_mailbox;
 use crate::stores::Stores;
-use crate::{Domains, WaOS, open_domains};
+use crate::{Domains, EngineCompiler, WaOS, open_domains};
 
 /// The smallest component, as text, which the engine compiles as it does a binary: what a test
 /// installs where it shows or removes a program but never runs it, since an install compiles, and
@@ -51,7 +54,7 @@ pub struct TestCompiler(pub Compiler);
 
 impl CodeCompiler for TestCompiler {
     fn compile(&self, component: &Path, code: &Path) -> Result<()> {
-        let compiled = self.compiled(component)?;
+        let compiled = self.compiled(component, Sha256::digest(fs::read(component)?).into())?;
         fs::create_dir_all(code)?;
         for file in fs::read_dir(&compiled)? {
             let file = file?.path();
@@ -85,15 +88,13 @@ fn link_whole(file: &Path, linked: &Path) -> Result<()> {
 }
 
 impl TestCompiler {
-    /// The folder of the code of the component at `component`, compiled there once per content.
-    fn compiled(&self, component: &Path) -> Result<PathBuf> {
-        let sha256 = hex::encode(Sha256::digest(fs::read(component)?));
-        let code = std::env::temp_dir().join("waos-test-code").join(&sha256);
-        let turn = turn_of(&sha256);
-        let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.0.is_compiled(&code) {
-            self.0.compile(component, &code)?;
-        }
+    /// The folder of the code of the component at `component`, whose content's SHA-256 is
+    /// `sha256`: compiled there once in this process, where nothing else writes in it.
+    fn compiled(&self, component: &Path, sha256: [u8; 32]) -> Result<PathBuf> {
+        let code = std::env::temp_dir()
+            .join("waos-test-code")
+            .join(hex::encode(sha256));
+        compile_once(&EngineCompiler(self.0.clone()), component, &code)?;
         Ok(code)
     }
 }
@@ -110,11 +111,10 @@ fn value_of<T: Default>(values: &'static PerKey<T>, key: &str) -> Arc<T> {
     Arc::clone(values.entry(key.to_owned()).or_default())
 }
 
-/// The turn of `key`, a content's SHA-256 or a code folder's path: one compile of it at a time in
-/// this process.
-fn turn_of(key: &str) -> Arc<Mutex<()>> {
+/// The turn of the code folder `code`: one compile into it at a time in this process.
+fn turn_of(code: &Path) -> Arc<Mutex<()>> {
     static TURNS: PerKey<Mutex<()>> = OnceLock::new();
-    value_of(&TURNS, key)
+    value_of(&TURNS, &code.to_string_lossy())
 }
 
 /// The SHA-256 of the test program at `component`, as a development install records it and its
@@ -210,8 +210,8 @@ pub fn grants_of(
 }
 
 /// The test program at `component` as an app kept in memory, `id` named `name`, published with a
-/// key of the test's own: its version the component and the code folder the build made, compiled
-/// as an install leaves it, so it runs with nothing installed on disk and compiles at no launch.
+/// key of the test's own: its version the component and its content's code folder, compiled as
+/// an install leaves it, so it runs with nothing installed on disk and compiles at no launch.
 pub fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
     let code = compiled_code_of(component);
     AppInMemory {
@@ -220,22 +220,24 @@ pub fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
     }
 }
 
-/// The code folder the build made for the test program at `component`, compiled now by the tests'
-/// compiler where it holds none of its code: an install compiles an app, so a test's launch never
-/// waits on a compile, which takes seconds for a large program on a slow machine.
+/// The code folder of the test program at `component`'s content, compiled by the tests' compiler
+/// once in this process, the folder installs of it link from: an install compiles an app, so a
+/// test's launch never waits on a compile, which takes seconds for a large program on a slow
+/// machine.
 pub fn compiled_code_of(component: &str) -> PathBuf {
-    let code = waos_test_programs::code_of(component);
-    compile_once(&test_compiler(), Path::new(component), &code).expect("a test program compiles");
-    code
+    let component = Path::new(component);
+    test_compiler()
+        .compiled(component, test_program_sha256(component))
+        .expect("a test program compiles")
 }
 
 /// Compiles the component at `component` into `code` with `compiler`, unless `code` holds usable
 /// code already, one caller at a time per code folder in this process: whoever asks first
 /// compiles, and whoever asks meanwhile waits for that compile and uses its code. Tests on several
-/// threads share a test program's code folder, and a second compile would replace files a test
-/// has mapped, which Windows refuses.
+/// threads share a content's code folder, and a second compile would replace files a test has
+/// mapped, which Windows refuses.
 fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
-    let turn = turn_of(&code.to_string_lossy());
+    let turn = turn_of(code);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     if !compiler.is_usable(code) {
         compiler.compile(component, code)?;
