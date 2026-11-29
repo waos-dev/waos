@@ -603,6 +603,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_that_installs_says_installing_in_place_of_its_name_whatever_its_open() {
+        for stage in [None, Some(OpenStage::Starting), Some(OpenStage::Optimizing)] {
+            let said = status(Some(PackageOperation::Installing), stage);
+            assert_eq!(
+                said.as_deref(),
+                Some(INSTALLING),
+                "while its open is {stage:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_programs_recording_are_named_in_a_sentence_for_each_device() {
         let names = |names: &[&str]| {
             names

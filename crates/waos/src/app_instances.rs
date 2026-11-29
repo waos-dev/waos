@@ -11,6 +11,7 @@
 //! starts and ends, to a watch made first in startup, so what follows them can be made before the
 //! app instances: the macOS shell keeps each app's window process while its instance runs.
 //!
+//! An open made while the app installs waits for the install to end, then opens what it installed.
 //! An open loads the app's program under its lock from the package manager, then starts its
 //! instance with this computer's capabilities, the grants of its own settings and its own folders,
 //! its output to WaOS's log and to whoever attaches (`launch_outputs`), its views going where its
@@ -336,6 +337,7 @@ impl AppInstances {
         {
             return Ok(Opened::RunningAlready(instance));
         }
+        self.installs_of(id).await;
         let optimizing = open.set_later(OpenStage::Optimizing);
         let lock = self.packages.lock(id).await;
         let (engine, name) = (Arc::clone(&self.engine), id.clone());
@@ -364,6 +366,16 @@ impl AppInstances {
         drop(lock);
         self.take_out_once_ended(run, output);
         Ok(Opened::Started { instance, held })
+    }
+
+    /// Resolves once no install of the app `id` is under way, so an open made while it installs
+    /// opens what it installed, rather than the version it replaces, which the install would stop.
+    async fn installs_of(&self, id: &ProgramId) {
+        let mut installing = self.packages.sessions();
+        // A package manager gone has nothing under way.
+        let _ = installing
+            .wait_for(|sessions| !sessions.iter().any(|session| &session.app == id))
+            .await;
     }
 
     /// Starts `program`, the installed app `id`'s, as `configuration` asks: its views going where

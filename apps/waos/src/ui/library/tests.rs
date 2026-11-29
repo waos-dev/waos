@@ -323,34 +323,6 @@ fn update_waiting_for_its_lock(desktop: &mut LibraryDesktop) -> AppLock {
 }
 
 #[test]
-fn an_installing_program_says_so_and_a_tap_meanwhile_opens_it_once_it_is_installed() {
-    let mut desktop = desktop();
-    let held = update_waiting_for_its_lock(&mut desktop);
-    // Taken in, the update waits for the lock, installing.
-    desktop.settle_until("installing", |desktop| desktop.shows(words::INSTALLING));
-    assert!(!desktop.shows("Triangle"), "in place of its name");
-    assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 1);
-    let view = phone_view(&desktop);
-    desktop.tap(view, words::INSTALLING);
-    assert!(
-        waos::testing::apps_running(&desktop.waos).is_empty(),
-        "the open waits for the install"
-    );
-    drop(held);
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the program runs", |_| {
-        waos::testing::apps_running(&runs) == [TRIANGLE]
-    });
-    desktop.settle_until("its name back", |desktop| {
-        desktop.shows("Triangle") && !desktop.shows(words::INSTALLING)
-    });
-    assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 0);
-    let version = desktop.read(|library| library.installed()[0].manifest.version().to_string());
-    assert_eq!(version, "1.1.0", "the version opened is the update");
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-}
-
-#[test]
 fn an_installing_program_says_so_in_fluents_layout_too() {
     let mut desktop = desktop();
     let _held = update_waiting_for_its_lock(&mut desktop);

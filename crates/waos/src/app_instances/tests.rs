@@ -1,8 +1,9 @@
 //! The app instances in a test's WaOS kept in memory, its apps prefilled from the test programs'
 //! builds: an app opened again runs once; a launch replaces the instance running and leaves the
 //! app's place as it was; a tool opened from an icon is refused, one opened for files runs; an
-//! update or a removal of a running app stops its instance first; and an open whose code this
-//! engine has not compiled is told optimizing while it compiles.
+//! update or a removal of a running app stops its instance first; an app opened while it installs
+//! opens once it is installed; and an open whose code this engine has not compiled is told
+//! optimizing while it compiles.
 
 use std::path::Path;
 
@@ -196,6 +197,47 @@ async fn an_open_is_told_optimizing_while_its_code_compiles() {
     open.await.unwrap().expect("it opens once compiled");
     assert!(instances.instance(&id).is_some(), "it runs");
     assert!(instances.opening().borrow().is_empty(), "no open under way");
+}
+
+/// An open made while its app installs waits for the install, and opens what it installed, which
+/// the install then leaves running, rather than the version it replaces, which it would stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_opened_while_it_installs_opens_once_it_is_installed() {
+    let folder = tempfile::tempdir().unwrap();
+    let id = forever_id().development();
+    let compiler = Arc::new(HeldCompiler::default());
+    let mut setup = Setup::on_files(folder.path(), tokio::runtime::Handle::current());
+    setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
+    let started = Arc::new(start_with_no_windows(setup));
+    installs::install_development(&started, forever_at("0.1.0"), waos_test_programs::FOREVER);
+    let held = compiler.hold();
+    let component = std::fs::read(waos_test_programs::FOREVER).unwrap();
+    let (packages, update) = (started.packages(), forever_at("0.2.0"));
+    let installing = packages.install_development(&update, &[0; 32], Some(component), None);
+    let session = installing.await.unwrap().expect("the install begins");
+    let mut opening = started.apps().opening();
+
+    let open = tokio::spawn({
+        let (waos, id) = (Arc::clone(&started), id.clone());
+        async move {
+            let configuration = OpenConfiguration::new(OpenedFor::User);
+            let opened = waos.apps().open(&id, configuration).await;
+            opened.map(|opened| opened.instance().clone())
+        }
+    });
+    opening
+        .wait_for(|stages| stages.contains_key(&id))
+        .await
+        .expect("the open begins");
+    drop(held);
+
+    let installed = session.finished().await.expect("the update installs");
+    let instance = open.await.unwrap().expect("it opens");
+    assert_eq!(installed.manifest.version().to_string(), "0.2.0");
+    assert!(
+        instance.ended().now_or_never().is_none(),
+        "the instance opened is the update's, which the install did not stop"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
