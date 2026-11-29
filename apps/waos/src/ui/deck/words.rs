@@ -16,6 +16,9 @@ pub(crate) fn tab_count(count: usize) -> String {
     }
 }
 
+/// Under a program's name, on its page, while it starts.
+pub(crate) const STARTING: &str = "Starting…";
+
 /// How a program ended, as its tab says it: a plain line, and, for a failure, the engine's own
 /// words beneath, for the user to read and report.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +51,14 @@ pub(crate) fn ended(name: &str, end: &ProgramEnd) -> Ending {
             }
         }
         ProgramEnd::Stopped => plain(format!("{name} was stopped.")),
+    }
+}
+
+/// What a tab says once WaOS could not open `name`, as `error` says.
+pub(crate) fn not_opened(name: &str, error: &anyhow::Error) -> Ending {
+    Ending {
+        said: format!("{name} could not be opened."),
+        detail: Some(format!("{error:#}")),
     }
 }
 

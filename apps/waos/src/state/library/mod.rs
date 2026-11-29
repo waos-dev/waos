@@ -248,6 +248,15 @@ pub(crate) struct ProgramOpened {
 
 impl EventEmitter<WantsToBeSeen> for Library {}
 
+/// WaOS answered the open of the program `id` the user asked for: it runs, or `answer`'s error
+/// says why not; for the shell, which shows it where it showed the open.
+pub(crate) struct OpenAnswered {
+    pub(crate) id: ProgramId,
+    pub(crate) answer: Result<(), Arc<anyhow::Error>>,
+}
+
+impl EventEmitter<OpenAnswered> for Library {}
+
 /// The user changed WaOS's own preferences, which hold from now on.
 pub(crate) struct PreferencesChosen;
 
@@ -806,12 +815,17 @@ impl Library {
         }
         self.opened(id, activation_token, cx);
         let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
+        let id = id.clone();
         self.work_then(
-            async move {
-                opening.await.map(drop)?;
-                Ok(())
+            async move { opening.await.map(drop).map_err(anyhow::Error::from) },
+            move |library, opened, cx| {
+                let answer = opened.map_err(Arc::new);
+                let said = answer
+                    .as_ref()
+                    .map_err(|error| anyhow::anyhow!("{error:#}"));
+                library.program_opened(said.copied(), cx);
+                cx.emit(OpenAnswered { id, answer });
             },
-            Library::program_opened,
             cx,
         );
     }

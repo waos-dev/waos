@@ -138,8 +138,8 @@ use launcher::Launcher;
 #[cfg(desktop)]
 use library::offer_developer_access;
 use library::{
-    Library, ProgramOpened, follow_notification_permissions, keep_system_shortcuts, open_library,
-    open_settings_when_asked, request_to_open_with_waos, show_phone_files,
+    Library, OpenAnswered, ProgramOpened, follow_notification_permissions, keep_system_shortcuts,
+    open_library, open_settings_when_asked, request_to_open_with_waos, show_phone_files,
     take_files_opened_with_waos, take_notification_clicks,
 };
 use media_assets::MediaAssets;
@@ -305,7 +305,7 @@ pub(crate) fn start(
         app,
         running.clone(),
         package_copies,
-        places,
+        places.clone(),
         preferences,
         work,
     )?;
@@ -342,7 +342,7 @@ pub(crate) fn start(
         library.clone(),
         recordings,
         running.clone(),
-        tab_requests,
+        (places, tab_requests),
         &view_windows,
     );
     // Once the panel follows the library: a click on a program's notification that started WaOS
@@ -731,7 +731,7 @@ fn library_window(
     library: Entity<Library>,
     recordings: Entity<Recordings>,
     waos: WaOSHandle,
-    tab_requests: UnboundedReceiver<TabRequest>,
+    (places, tab_requests): (AppPlaces, UnboundedReceiver<TabRequest>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     match place {
@@ -751,11 +751,11 @@ fn library_window(
         // Android and iOS have no desktop, whose launcher WaOS is there: the library is a phone's.
         #[cfg(mobile)]
         LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let tabs = Tabs::listen(app, waos, tab_requests);
+            let tabs = Tabs::listen(app, waos, places, tab_requests);
             phone_deck(app, library, recordings, tabs, view_windows)
         }
         LibraryPlace::Phone => {
-            let tabs = Tabs::listen(app, waos, tab_requests);
+            let tabs = Tabs::listen(app, waos, places, tab_requests);
             phone_deck(app, library, recordings, tabs, view_windows)
         }
     }
@@ -775,7 +775,7 @@ fn phone_deck(
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     library.update(app, |library, _| library.open_in(tabs.clone()));
-    bring_opened_tabs_forward(app, &library, &tabs);
+    show_opened_programs_in_tabs(app, &library, &tabs);
     keep_library_with_the_home(app, &library, &tabs);
     let deck = Deck {
         tabs: tabs.clone(),
@@ -788,12 +788,21 @@ fn phone_deck(
 }
 
 /// A program opened from `library` that has a tab among `tabs` has the deck head to it, as its
-/// windows come forward on a desktop.
-fn bring_opened_tabs_forward(app: &mut App, library: &Entity<Library>, tabs: &Entity<Tabs>) {
-    let tabs = tabs.downgrade();
+/// windows come forward on a desktop, and one that does not, where programs open in tabs, gets
+/// its tab at once, which says what WaOS answered the open.
+fn show_opened_programs_in_tabs(app: &mut App, library: &Entity<Library>, tabs: &Entity<Tabs>) {
+    let opened_in = tabs.downgrade();
     app.subscribe(library, move |app, opened: &ProgramOpened| {
-        if let Some(tabs) = tabs.upgrade() {
-            tabs.update(app, |tabs, cx| tabs.show_program(&opened.id, cx));
+        if let Some(tabs) = opened_in.upgrade() {
+            tabs.update(app, |tabs, cx| tabs.program_opened(&opened.id, cx));
+        }
+    })
+    .detach();
+    let answered_in = tabs.downgrade();
+    app.subscribe(library, move |app, answered: &OpenAnswered| {
+        if let Some(tabs) = answered_in.upgrade() {
+            let answer = answered.answer.clone();
+            tabs.update(app, |tabs, cx| tabs.open_answered(&answered.id, answer, cx));
         }
     })
     .detach();

@@ -242,6 +242,7 @@ impl TestPhone {
             PhoneKind::Tabs => Box::new(NoWindows),
             PhoneKind::Tasks => Box::new(own_windows),
         };
+        let tab_places = places.clone();
         let placement = TabsOrWindows {
             places: places.clone(),
             tabs: tabs_on_request,
@@ -282,11 +283,17 @@ impl TestPhone {
                 served.clone(),
             );
             let recordings = Recordings::listen(app, recording_changes, served.clone());
-            let library =
-                open_library(app, served.clone(), copies, places, Some(preferences), work)
-                    .expect("WaOS runs");
+            let library = open_library(
+                app,
+                served.clone(),
+                copies,
+                places.clone(),
+                Some(preferences),
+                work,
+            )
+            .expect("WaOS runs");
             bring_opened_programs_forward(app, &library, &view_windows);
-            let tabs = Tabs::listen(app, served, tab_requests);
+            let tabs = Tabs::listen(app, served, tab_places, tab_requests);
             let deck = phone_deck(
                 app,
                 library.clone(),
@@ -391,9 +398,13 @@ impl TestPhone {
             .map(read)
     }
 
-    /// How far the tab of `id` got: running or ended; none without a tab.
+    /// How far the tab of `id` got: starting, waiting, running, ended or not opened; none without
+    /// a tab.
     pub(crate) fn stage(&self, id: &str) -> Option<&'static str> {
         self.read_stage(id, |stage| match stage {
+            TabStage::Starting => "starting",
+            TabStage::Waiting => "waiting",
+            TabStage::NotOpened(_) => "not opened",
             TabStage::Running(_) => "running",
             TabStage::Ended { .. } => "ended",
         })

@@ -142,6 +142,7 @@ pub(crate) mod simulated_cameras;
 pub(crate) mod system_notifications;
 pub(crate) mod tab_list;
 pub(crate) mod tab_page;
+pub(crate) mod tab_stages;
 #[cfg(test)]
 pub(crate) mod test_outputs;
 #[cfg(any(target_os = "macos", target_os = "android"))]

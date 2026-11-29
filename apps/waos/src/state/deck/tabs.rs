@@ -1,13 +1,17 @@
 //! The deck's tabs, on the main thread: the list of them (`logic::tab_list`, which has the rules of
 //! what a tab is, their order, the current one and the overview), how far each program's tab got,
-//! and what each program is told of its view. A program's first view the shell puts in the deck
-//! (`logic::program_places`) gets its tab, the home's where the home is open, its screen measured
-//! as a tab's page in the deck's view (`TabView`, `logic::tab_page`); the tab shows the view, and
-//! once the program ends on its own the tab keeps its view, which holds its last picture, and
-//! says how it ended, until the user closes it. Each view the program asks for after its first is
-//! a tab of its own, beside its others; each tab is a window: closing one takes its view away, and
-//! closing a program's last tab stops the program without asking, as a phone's switcher ends an
-//! app. A program opened again has the deck head to its tab.
+//! and what each program is told of its view (`logic::tab_stages`). A program the user opens from
+//! the deck, where programs open in tabs, gets its tab at once, the home's where the home is open,
+//! as a phone shell shows an app it opens: the tab shows the program starting, its screen measured
+//! as a tab's page in the deck's view (`TabView`, `logic::tab_page`) and waiting for the program's
+//! first view, however long that takes; it says why where WaOS could not open the program, and how
+//! it ended where it ends before its first view. A program's first view the shell puts in the deck
+//! without such a tab (`logic::program_places`), as `waos launch` runs one, gets its tab then. Once
+//! the program ends on its own the tab keeps its view, which holds its last picture, and says how
+//! it ended, until the user closes it. Each view the program asks for after its first is a tab of
+//! its own, beside its others; each tab is a window: closing one takes its view away, and closing
+//! a program's last tab stops the program without asking, as a phone's switcher ends an app. A
+//! program opened again has the deck head to its tab.
 //!
 //! The tabs know nothing of how the deck moves: whoever moves it says where it heads
 //! (`show_page`, `set_overview_open`, `go_home`) and that it got there (`arrived`).
@@ -23,8 +27,9 @@
 //! rests on its page. A running tab's view measures the page at every change of the deck's view, and a tab
 //! ended or closed tells its program nothing again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -40,20 +45,28 @@ use waos_package::ProgramId;
 use waos_program_window::ShownView;
 
 use super::tab_view::TabView;
-use crate::logic::program_places::TabRequest;
+use crate::logic::program_places::{AppPlaces, TabRequest};
 use crate::logic::tab_list::{TabId, TabKind, TabList};
 use crate::logic::tab_page::page_metrics;
+use crate::logic::tab_stages::TabStages;
 
 pub(crate) struct Tabs {
     list: TabList,
     /// How far the program of each program's tab got.
-    stages: HashMap<TabId, TabStage>,
+    stages: TabStages<Entity<ShownView>>,
     /// The Waft view the deck is in, once the platform has given it.
     view: Option<ViewRef>,
     /// Whether the deck's view has the input focus, as Waft last said; so until it says.
     focused: bool,
     /// The view each running tab shows, which closing the tab takes away from its program.
     views: HashMap<TabId, ProgramView>,
+    /// The screen of each tab whose program has not asked for its first view yet, which that
+    /// request takes.
+    screens: HashMap<TabId, (TabView, PlacedView)>,
+    /// Where the apps the user opens show, which says whether a program opened gets a tab.
+    places: AppPlaces,
+    /// The programs whose tab the user closed while WaOS opened them, stopped once it answers.
+    unwanted: HashSet<ProgramId>,
     /// What runs, which a tab closed stops.
     waos: WaOSHandle,
 }
@@ -75,32 +88,28 @@ pub(crate) enum TabContent<'a> {
     },
 }
 
-pub(crate) enum TabStage {
-    /// The program runs, its view shown by the tab.
-    Running(Entity<ShownView>),
-    /// The program ended on its own, `end` saying how; the tab keeps its view, which holds its
-    /// last picture, until the user closes it.
-    Ended {
-        shown: Entity<ShownView>,
-        end: ProgramEnd,
-    },
-}
+/// How far a program's tab got, its view shown in the deck.
+pub(crate) type TabStage = crate::logic::tab_stages::TabStage<Entity<ShownView>>;
 
 impl Tabs {
-    /// The home alone, closing a tab's program in `waos`, following what Waft reports of the
-    /// deck's view from now on, and opening a tab for each of `requests`, a request of a program
-    /// in the deck after its first.
+    /// The home alone, closing a tab's program in `waos`, opening a tab at once for a program
+    /// opened where `places` say programs open in tabs, following what Waft reports of the
+    /// deck's view from now on, and answering each of `requests` with a tab.
     pub(crate) fn listen(
         app: &mut App,
         waos: WaOSHandle,
+        places: AppPlaces,
         requests: UnboundedReceiver<TabRequest>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
             list: TabList::new(),
-            stages: HashMap::new(),
+            stages: TabStages::default(),
             view: None,
             focused: true,
             views: HashMap::new(),
+            screens: HashMap::new(),
+            places,
+            unwanted: HashSet::new(),
             waos,
         });
         let reports = Rc::new(DeckViewReports {
@@ -111,8 +120,9 @@ impl Tabs {
         tabs
     }
 
-    /// `program` asked for a view, which is a tab of its own, which the deck heads to: its first
-    /// the home's where the home is open, each later one beside its others; the request fails
+    /// `program` asked for a view: its first takes the screen of the tab it was opened in, where
+    /// it has one; any other is a tab of its own, which the deck heads to, the home's for a first
+    /// view where the home is open, each later one beside the program's others; the request fails
     /// where the program is not an app's, or the deck can show none.
     fn view_requested(
         &mut self,
@@ -120,6 +130,15 @@ impl Tabs {
         request: ViewRequest,
         cx: &mut Context<Tabs>,
     ) {
+        let waiting = (program.name().parse::<ProgramId>().ok())
+            .and_then(|id| self.list.tab_of(&id))
+            .and_then(|tab| Some((tab, self.screens.remove(&tab)?)));
+        if let Some((tab, (tab_view, placed))) = waiting {
+            let view = program.add_view(request.id, placed);
+            tracing::info!(program = program.name(), ?tab, "its first view, in its tab");
+            self.show(tab, tab_view, program, view, cx);
+            return;
+        }
         let opened = (program.name().parse::<ProgramId>())
             .map_err(|_| "it is not an app WaOS installed")
             .map(|id| match self.list.tab_of(&id) {
@@ -151,11 +170,65 @@ impl Tabs {
         self.show(tab, tab_view, program, view, cx);
     }
 
-    /// The program `id` was opened again: the deck heads to its tab, where it has one.
-    pub(crate) fn show_program(&mut self, id: &ProgramId, cx: &mut Context<Tabs>) {
+    /// The user opened the program `id`, from the deck's home or a shortcut: where it has a tab,
+    /// the deck heads to it; where programs open in tabs and it does not run, it gets one now,
+    /// which the deck heads to, showing it starting, its screen waiting for its first view. Why
+    /// not, where the deck has no view yet or the system no compositor; WaOS opens it all the
+    /// same, and its first view gets its tab then.
+    pub(crate) fn program_opened(&mut self, id: &ProgramId, cx: &mut Context<Tabs>) {
+        // Opened again, it is wanted again, whatever tab of it was closed as it opened.
+        self.unwanted.remove(id);
         if let Some(tab) = self.list.tab_of(id) {
             self.show_page(tab, cx);
+            return;
         }
+        let runs = (self.waos.apps().ok()).is_some_and(|apps| apps.instance(id).is_some());
+        if runs || !self.places.open_in_tabs() {
+            return;
+        }
+        let tab = self.list.open_program(id).tab();
+        match self.tab_view(tab, cx) {
+            Ok(screen) => {
+                self.stages.opening(tab);
+                self.screens.insert(tab, screen);
+                tracing::info!(%id, ?tab, "a tab for it, as it opens");
+            }
+            Err(why) => {
+                tracing::warn!(%id, why, "no tab for it yet");
+                self.list.program_did_not_start(tab);
+            }
+        }
+        self.changed(cx);
+    }
+
+    /// WaOS answered the open of the program `id`, as `answer` says: a tab opened for it waits
+    /// for its first view, and says how it ended where it ends before it; or says why it could not
+    /// be opened. A program whose tab was closed meanwhile is stopped.
+    pub(crate) fn open_answered(
+        &mut self,
+        id: &ProgramId,
+        answer: Result<(), Arc<anyhow::Error>>,
+        cx: &mut Context<Tabs>,
+    ) {
+        if self.unwanted.remove(id) {
+            if answer.is_ok() {
+                tracing::info!(%id, "its tab was closed as it opened: stopped");
+                self.stop(id, cx);
+            }
+            return;
+        }
+        let starting = (self.list.tab_of(id))
+            .filter(|tab| matches!(self.stages.get(*tab), Some(TabStage::Starting)));
+        let Some(tab) = starting else {
+            return;
+        };
+        if answer.is_err() {
+            self.screens.remove(&tab);
+        } else if let Some(program) = (self.waos.apps().ok()).and_then(|apps| apps.instance(id)) {
+            end_while_waiting(cx, tab, &program);
+        }
+        self.stages.open_answered(tab, answer);
+        cx.notify();
     }
 
     /// Brings the deck's window forward, as Android brings WaOS's own task forward while a
@@ -182,7 +255,7 @@ impl Tabs {
                     id,
                     stage: self
                         .stages
-                        .get(&listed.id)
+                        .get(listed.id)
                         .expect("a program's tab has a stage"),
                 },
             },
@@ -257,7 +330,7 @@ impl Tabs {
         tracing::info!(?tab, "the program shows in its tab");
         end_when_ended(cx, tab, &program, shown.downgrade());
         shown.update(cx, |shown, cx| shown.set_holds_keyboard(false, cx));
-        self.stages.insert(tab, TabStage::Running(shown));
+        self.stages.shown(tab, shown);
         self.restand_after_the_next_frame(cx);
         cx.notify();
     }
@@ -313,12 +386,16 @@ impl Tabs {
             self.changed(cx);
             return;
         };
-        let stage = self.stages.remove(&tab);
+        let stage = self.stages.remove(tab);
         let view = self.views.remove(&tab);
+        self.screens.remove(&tab);
         if let Some(TabStage::Running(shown)) = &stage {
             shown.read(cx).gone();
         }
-        if let Some(TabStage::Running(_)) = stage {
+        if let Some(TabStage::Starting) = stage {
+            self.unwanted.insert(id.clone());
+        }
+        if let Some(TabStage::Running(_) | TabStage::Waiting) = stage {
             let last = self.list.tab_of(&id).is_none();
             let waos = self.waos.clone();
             cx.spawn(async move |_cx| {
@@ -370,25 +447,23 @@ impl Tabs {
     /// The view of `tab` could not be shown: the tab is the home again, or goes, as the tab list
     /// says.
     fn did_not_show(&mut self, tab: TabId, cx: &mut Context<Tabs>) {
-        self.stages.remove(&tab);
+        self.stages.remove(tab);
+        self.screens.remove(&tab);
         self.list.program_did_not_start(tab);
         self.changed(cx);
     }
 
-    /// The program of `tab`, showing `shown`, ended on its own, `end` saying how.
-    fn ended(&mut self, tab: TabId, shown: &Entity<ShownView>, end: ProgramEnd, app: &App) {
-        if !matches!(self.stages.get(&tab), Some(TabStage::Running(running)) if running == shown) {
-            return;
+    /// The program of `tab`, showing `shown`, or before its first view where it is none, ended
+    /// on its own, `end` saying how.
+    fn ended(&mut self, tab: TabId, shown: Option<&Entity<ShownView>>, end: ProgramEnd, app: &App) {
+        if let (Some(TabStage::Running(running)), Some(shown)) = (self.stages.get(tab), shown)
+            && running == shown
+        {
+            shown.read(app).gone();
         }
-        shown.read(app).gone();
         tracing::info!(?tab, ?end, "the program in a tab ended");
-        self.stages.insert(
-            tab,
-            TabStage::Ended {
-                shown: shown.clone(),
-                end,
-            },
-        );
+        self.screens.remove(&tab);
+        self.stages.ended(tab, shown, end);
     }
 
     /// How the view of `tab`'s program stands now: the module's invariant.
@@ -410,10 +485,10 @@ impl Tabs {
     /// Every running tab's program hears how its view stands now, and its view holds the
     /// keyboard only while the deck rests on its page.
     fn restand(&self, app: &mut App) {
-        for (tab, stage) in &self.stages {
+        for (tab, stage) in self.stages.iter() {
             if let TabStage::Running(shown) = stage {
-                let presence = self.presence(*tab);
-                let rested_on = self.list.rests_on(*tab);
+                let presence = self.presence(tab);
+                let rested_on = self.list.rests_on(tab);
                 shown.update(app, |shown, cx| {
                     shown.set_presence(presence);
                     shown.set_holds_keyboard(rested_on, cx);
@@ -428,7 +503,7 @@ impl Tabs {
             return;
         };
         let metrics = page_metrics(&view.metrics());
-        for stage in self.stages.values() {
+        for (_, stage) in self.stages.iter() {
             if let TabStage::Running(shown) = stage {
                 shown.update(cx, |shown, _| shown.set_metrics(metrics));
             }
@@ -487,9 +562,27 @@ fn end_when_ended(
                 return;
             };
             tabs.update(app, |tabs, cx| {
-                tabs.ended(tab, &shown, end, cx);
+                tabs.ended(tab, Some(&shown), end, cx);
                 cx.notify();
             });
+        });
+    });
+}
+
+/// Marks `tab` ended, with no picture, once `program` ends on its own while the tab waits for its
+/// first view.
+fn end_while_waiting(cx: &mut Context<Tabs>, tab: TabId, program: &AppInstance) {
+    let ended = program.ended();
+    let tabs = cx.weak_entity();
+    cx.spawn(async move |cx| {
+        let end = ended.await;
+        cx.update(|app| {
+            if let Some(tabs) = tabs.upgrade() {
+                tabs.update(app, |tabs, cx| {
+                    tabs.ended(tab, None, end, cx);
+                    cx.notify();
+                });
+            }
         });
     });
 }
