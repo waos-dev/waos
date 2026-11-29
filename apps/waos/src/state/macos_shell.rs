@@ -115,7 +115,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     };
     let views = WindowManager {
         policy: shared.policy,
-        tabs: shared.tabs,
+        tabs: Box::new(shared.tabs),
         windows: Box::new(Arc::clone(&window_processes)),
     };
     let shell = Shell {
@@ -139,7 +139,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
 fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell {
     let views = WindowManager {
         policy: shared.policy,
-        tabs: shared.tabs,
+        tabs: Box::new(shared.tabs),
         windows: Box::new(NoWindowProcesses::new(why)),
     };
     let shell = Shell {

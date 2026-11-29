@@ -25,18 +25,18 @@ use waos_engine::{DeviceVideoFrameReader, DeviceVideoFrameReaders, VideoFrame};
 use crate::os::CrossThreadFrame;
 
 /// The app's frame readers, as the engine reaches them.
-pub(crate) struct ReadersOnRequest;
+pub(crate) struct FrameReaders;
 
-impl DeviceVideoFrameReaders for ReadersOnRequest {
+impl DeviceVideoFrameReaders for FrameReaders {
     fn make_reader(&self) -> Arc<dyn DeviceVideoFrameReader> {
-        Arc::new(ReaderOnRequest::default())
+        Arc::new(FrameReader::default())
     }
 }
 
 /// One reader a program made: Waft's once a player is given it, or WaOS's once its simulated
 /// camera is.
 #[derive(Default)]
-pub(crate) struct ReaderOnRequest {
+pub(crate) struct FrameReader {
     source: OnceLock<Source>,
 }
 
@@ -68,7 +68,7 @@ impl FedFrames {
     }
 }
 
-impl ReaderOnRequest {
+impl FrameReader {
     /// Waft's reader behind this one, made on `readers` the first time it is asked for; none for
     /// a reader WaOS feeds. Called on the main thread, where Waft's readers are.
     pub(crate) fn waft_reader(
@@ -96,7 +96,7 @@ impl ReaderOnRequest {
     }
 }
 
-impl DeviceVideoFrameReader for ReaderOnRequest {
+impl DeviceVideoFrameReader for FrameReader {
     fn frame_for(&self, display_time: Instant) -> Option<VideoFrame> {
         match self.source.get()? {
             Source::Waft(reader) => engine_frame(reader.frame_for(display_time)?.as_ref()),
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn a_reader_is_wafts_once_and_answers_no_frame_before() {
         let readers = MockVideoFrameReaders::new();
-        let reader = ReaderOnRequest::default();
+        let reader = FrameReader::default();
         assert!(reader.frame_for(Instant::now()).is_none(), "fed by nothing");
         let first = reader.waft_reader(&readers).unwrap();
         let again = reader.waft_reader(&readers).unwrap();
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn a_reader_fed_by_waos_is_not_wafts() {
         let readers = MockVideoFrameReaders::new();
-        let reader = ReaderOnRequest::default();
+        let reader = FrameReader::default();
         assert!(reader.fed_by_waos().is_some());
         assert!(reader.waft_reader(&readers).is_none());
         assert!(readers.made().is_empty(), "no Waft reader made");

@@ -39,7 +39,7 @@ use crate::logic::camera_values::{
     program_angles, program_camera, program_error, program_format, program_photo, program_state,
     waft_format, waft_size,
 };
-use crate::logic::frame_readers::ReaderOnRequest;
+use crate::logic::frame_readers::FrameReader;
 
 /// The id the app gives each camera and each session a program opens or starts, which its calls
 /// carry.
@@ -196,7 +196,7 @@ struct SessionOutputs {
     /// Waft's layer behind the program's.
     preview: Option<Arc<dyn CompositionLayer>>,
     /// The program's reader, Waft's once a camera or a player is given it.
-    frames: Option<Arc<ReaderOnRequest>>,
+    frames: Option<Arc<FrameReader>>,
     photos: Option<ui::Size>,
     /// Whether the frames are to come turned and mirrored as they show.
     upright_frames: bool,

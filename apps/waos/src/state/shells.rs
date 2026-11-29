@@ -22,7 +22,8 @@ use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
 use crate::logic::notification_permissions::NotificationPermissions;
 use crate::logic::program_shortcuts::SystemShortcuts;
-use crate::logic::window_manager::{PlacementPolicy, TabsOnRequest};
+use crate::logic::window_manager::PlacementPolicy;
+use crate::state::deck::tabs::DeckTabs;
 use crate::ui::every_window::ViewContent;
 
 #[cfg(target_os = "android")]
@@ -50,7 +51,7 @@ pub(crate) struct SharedParts<'a> {
     /// Where each app's views go, a tab or windows.
     pub(crate) policy: PlacementPolicy,
     /// Where the apps' views in tabs go.
-    pub(crate) tabs: TabsOnRequest,
+    pub(crate) tabs: DeckTabs,
     /// What the apps' users are asked now, a file dialog among it.
     pub(crate) asking: Arc<AskingNow>,
     /// Where WaOS keeps its files, the system's own among them.

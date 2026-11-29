@@ -85,7 +85,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
-use waft::{App, Entity, IntoWidget, run_widget};
+use waft::{App, Entity, IntoWidget, WeakEntity, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
@@ -118,9 +118,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::vsync_waiter::WaftVsync;
-use crate::logic::window_manager::{
-    LaunchContainer, PlacementPolicy, TabRequest, TabsOnRequest, WindowManager,
-};
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 #[cfg(desktop)]
@@ -128,7 +126,7 @@ use crate::ui::launcher::launcher_window;
 use cameras::Cameras;
 use clipboard::Clipboard;
 use deck::home::keep_library_with_the_home;
-use deck::tabs::Tabs;
+use deck::tabs::{DeckTabs, Tabs};
 use file_dialogs::FileDialogs;
 use given_views::follow_given_views;
 use image_codecs::ImageCodecs;
@@ -141,6 +139,7 @@ use library::{
     open_library, open_settings_when_asked, request_to_open_with_waos, show_phone_files,
     take_files_opened_with_waos, take_notification_clicks,
 };
+use main_thread::MainThreadCalls;
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
 use menus::Menus;
@@ -511,7 +510,7 @@ struct MadeWithTheShell {
         NotificationPermissions,
         UnboundedReceiver<NotificationPermissionReading>,
     ),
-    tab_requests: UnboundedReceiver<TabRequest>,
+    tab_requests: MainThreadCalls<WeakEntity<Tabs>>,
     /// What the programs' users are asked now, which the dev server tells; a phone has none.
     #[cfg_attr(mobile, expect(dead_code, reason = "the dev server's alone"))]
     asking: Arc<AskingNow>,
@@ -552,10 +551,10 @@ fn shell(
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
-    let (tabs, tab_requests) = TabsOnRequest::new();
+    let (tabs, tab_requests) = DeckTabs::later();
     let views = Box::new(WindowManager {
         policy: policy.clone(),
-        tabs: tabs.clone(),
+        tabs: Box::new(tabs.clone()),
         windows: Box::new(own_windows),
     });
     let asking = AskingNow::new();
@@ -730,7 +729,7 @@ fn library_window(
     library: Entity<Library>,
     recordings: Entity<Recordings>,
     waos: WaOSHandle,
-    (policy, tab_requests): (PlacementPolicy, UnboundedReceiver<TabRequest>),
+    (policy, tab_requests): (PlacementPolicy, MainThreadCalls<WeakEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     match place {

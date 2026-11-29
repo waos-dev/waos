@@ -31,8 +31,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
 use waft::ui::{ViewFocusEvent, ViewFocusState, ViewRef};
 use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
@@ -40,7 +38,9 @@ use waft::{
 };
 use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, ExitStatus, PlacedView, Presence, ProgramView, ViewRequest};
+use waos_engine::{
+    AppInstance, ExitStatus, PlacedView, Presence, ProgramView, ViewPlacement, ViewRequest,
+};
 use waos_package::ProgramId;
 use waos_program_window::ShownView;
 
@@ -48,7 +48,8 @@ use super::tab_view::TabView;
 use crate::logic::tab_list::{TabId, TabKind, TabList};
 use crate::logic::tab_page::page_metrics;
 use crate::logic::tab_stages::TabStages;
-use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, TabRequest};
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
+use crate::state::main_thread::{MainThread, MainThreadCalls};
 
 pub(crate) struct Tabs {
     list: TabList,
@@ -94,12 +95,12 @@ pub(crate) type TabStage = crate::logic::tab_stages::TabStage<Entity<ShownView>>
 impl Tabs {
     /// The home alone, closing a tab's program in `waos`, opening a tab at once for a program
     /// opened where `policy` says apps open in tabs, following what Waft reports of the
-    /// deck's view from now on, and answering each of `requests` with a tab.
+    /// deck's view from now on, and answering each request posted through `requests` with a tab.
     pub(crate) fn listen(
         app: &mut App,
         waos: WaOSHandle,
         policy: PlacementPolicy,
-        requests: UnboundedReceiver<TabRequest>,
+        requests: MainThreadCalls<WeakEntity<Tabs>>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
             list: TabList::new(),
@@ -116,7 +117,7 @@ impl Tabs {
             tabs: tabs.downgrade(),
         });
         WidgetsBinding::instance(app).add_observer(app, reports);
-        answer_requests(app, &tabs, requests);
+        requests.serve(app, tabs.downgrade());
         tabs
     }
 
@@ -523,27 +524,23 @@ impl Tabs {
     }
 }
 
-/// From now on each of `requests` is answered with a tab of `tabs`, on the main thread.
-fn answer_requests(
-    app: &mut App,
-    tabs: &Entity<Tabs>,
-    mut requests: UnboundedReceiver<TabRequest>,
-) {
-    let tabs = tabs.downgrade();
-    app.spawn(async move |cx| {
-        while let Some(TabRequest { program, request }) = requests.next().await {
-            let answered = cx.update(|app| {
-                let Some(tabs) = tabs.upgrade() else {
-                    return false;
-                };
-                tabs.update(app, |tabs, cx| tabs.view_requested(program, request, cx));
-                true
-            });
-            if !answered {
-                return;
-            }
-        }
-    });
+/// The deck's tabs, as the engine reaches them from any thread: each view an app asks for in a
+/// tab is posted to the main thread, where the deck opens a tab for it; refused where the deck is
+/// gone, or WaOS is quitting.
+pub(crate) type DeckTabs = MainThread<WeakEntity<Tabs>>;
+
+impl ViewPlacement for DeckTabs {
+    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+        let name = program.name().to_owned();
+        let program = program.clone();
+        let posted = self.post(move |tabs, app| match tabs.upgrade() {
+            Some(tabs) => tabs.update(app, |tabs, cx| tabs.view_requested(program, request, cx)),
+            None => program.view_request_failed(request.id, ViewError::Unsupported),
+        });
+        posted.map_err(|_| ViewError::Unsupported)?;
+        tracing::info!(program = name, "a tab was asked for");
+        Ok(())
+    }
 }
 
 /// Marks `tab` ended once `program` ends on its own, while the tab shows `shown`.

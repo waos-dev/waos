@@ -8,14 +8,12 @@
 //! app's. A task Android restores from Recents hands WaOS its first window, which takes the app's
 //! next first view.
 //!
-//! The invariant: a request taken for a tab is on its way to the main thread, which answers it
-//! once, so every `Ok` is followed by one answer; and an app's views go where its first went for
-//! as long as it runs, whatever the user chooses meanwhile.
+//! The invariant: an app's views go where its first went for as long as it runs, whatever the user
+//! chooses meanwhile.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use serde::{Deserialize, Serialize};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
@@ -135,45 +133,11 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One request of an app in the deck, for a tab of its own, on its way to the main thread.
-pub(crate) struct TabRequest {
-    pub(crate) program: AppInstance,
-    pub(crate) request: ViewRequest,
-}
-
-/// The placement in the deck's tabs, as the engine reaches it: every request goes to the main
-/// thread.
-#[derive(Clone)]
-pub(crate) struct TabsOnRequest(UnboundedSender<TabRequest>);
-
-impl TabsOnRequest {
-    /// The placement, and where its requests arrive on the main thread; a WaOS with no deck drops
-    /// the receiver, and a request is refused.
-    pub(crate) fn new() -> (TabsOnRequest, UnboundedReceiver<TabRequest>) {
-        let (requests, arriving) = mpsc::unbounded();
-        (TabsOnRequest(requests), arriving)
-    }
-}
-
-impl ViewPlacement for TabsOnRequest {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
-        let program = program.clone();
-        let name = program.name().to_owned();
-        match self.0.unbounded_send(TabRequest { program, request }) {
-            Ok(()) => {
-                tracing::info!(program = name, "a tab was asked for");
-                Ok(())
-            }
-            Err(_) => Err(ViewError::Unsupported),
-        }
-    }
-}
-
-/// The window manager the engine is handed: each view an app asks for goes to `tabs` or to
-/// `windows`, as `policy` says.
+/// The window manager the engine is handed: each view an app asks for goes to `tabs`, the deck's,
+/// or to `windows`, as `policy` says.
 pub(crate) struct WindowManager {
     pub(crate) policy: PlacementPolicy,
-    pub(crate) tabs: TabsOnRequest,
+    pub(crate) tabs: Box<dyn ViewPlacement>,
     pub(crate) windows: Box<dyn ViewPlacement>,
 }
 

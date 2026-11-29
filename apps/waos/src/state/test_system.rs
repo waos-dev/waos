@@ -46,7 +46,7 @@ use super::notifications::Notifications;
 use super::opener::Opener;
 use super::shells::this_system;
 use super::video_decoders::VideoDecoders;
-use crate::logic::frame_readers::ReadersOnRequest;
+use crate::logic::frame_readers::FrameReaders;
 use crate::logic::package_copies::PackageCopies;
 
 /// `path` as the engine hands it to the system: its links resolved, named as the system's apps
@@ -118,7 +118,7 @@ impl TestSystem {
             cameras: cameras.as_ref().map(Cameras::shell),
             video_frame_readers: platform
                 .video_frame_readers()
-                .map(|_| Box::new(ReadersOnRequest) as Box<dyn DeviceVideoFrameReaders>),
+                .map(|_| Box::new(FrameReaders) as Box<dyn DeviceVideoFrameReaders>),
             ..Device::default()
         };
         shell.compositor = platform.compositor().map(|compositor| {

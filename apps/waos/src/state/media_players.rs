@@ -30,7 +30,7 @@ use waos_program_window::waft_layer;
 
 use super::main_thread::{MainThread, MainThreadCalls};
 use crate::logic::cues::program_cue;
-use crate::logic::frame_readers::ReaderOnRequest;
+use crate::logic::frame_readers::FrameReader;
 use crate::logic::player_states::{program_metadata, program_state, waft_tolerance};
 
 /// The id the app gives each player a program opens, which its calls carry.
@@ -305,7 +305,7 @@ fn waft_output(platform: &dyn Platform, output: VideoOutput) -> Option<ui::Video
         },
         VideoOutput::Frames(reader) => {
             let reader: Arc<dyn Any + Send + Sync> = reader;
-            match reader.downcast::<ReaderOnRequest>() {
+            match reader.downcast::<FrameReader>() {
                 Ok(reader) => {
                     let readers = platform.video_frame_readers()?;
                     reader.waft_reader(readers).map(ui::VideoOutput::Frames)
