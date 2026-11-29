@@ -13,7 +13,7 @@ use std::thread;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
-use crate::reaching::{Run, TestGrants, any};
+use crate::reaching::{Run, any, granting};
 
 #[test]
 fn a_self_signed_chain_is_untrusted_by_the_check_and_by_https() {
@@ -26,7 +26,7 @@ fn a_self_signed_chain_is_untrusted_by_the_check_and_by_https() {
         ("chain.der", chain.to_vec()),
         ("port", port.to_string().into_bytes()),
     ];
-    let grants = TestGrants::new(any(), true);
+    let grants = granting(any(), true);
     let run = Run::start(waos_test_programs::TRUST, &grants, &data);
     run.returned();
     assert_eq!(

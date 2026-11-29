@@ -24,9 +24,9 @@ use waos_engine::bindings::wasdk::media::media_players::{
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
-use crate::reaching::{TestGrants, off};
+use crate::reaching::{granting, off};
 use crate::test_shell::media_players::{Destination, OpenedPlayer, PlayerCall};
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 /// Where the program plays each source from.
 const TWO_SECONDS: Duration = Duration::from_secs(2);
@@ -35,7 +35,7 @@ const TWO_SECONDS: Duration = Duration::from_secs(2);
 fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_program() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
+    let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     let player = opened(&shell, 0);
     let clip = fs::canonicalize(run.data()).unwrap().join("clip.mp4");
     assert_eq!(player.program, "media-players");
@@ -98,7 +98,7 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
         "ftp://example.com/a.mp4",
         "http://localhost/a.m3u8",
     ];
-    let run = Run::start(&engine, &TestGrants::new(off(), true), &sources.join("\n"));
+    let run = Run::start(&engine, &granting(off(), true), &sources.join("\n"));
     run.output.wait_for(
         "/elsewhere/clip.mp4: failed (no file at /elsewhere/clip.mp4 among the program's)",
     );
@@ -145,7 +145,7 @@ fn a_shell_without_players_gives_the_program_none() {
     let mut parts = shell.shell();
     parts.media_players = None;
     let engine = Engine::new(config(), parts, shell.platform()).unwrap();
-    let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
+    let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
         within(run.running.ended()),
         ProgramEnd::Returned(Ok(()))

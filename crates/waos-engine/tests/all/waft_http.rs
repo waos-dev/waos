@@ -20,7 +20,7 @@ use waos_engine::{
     AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, ProgramOutput, ProgramView,
 };
 
-use crate::reaching::{TestGrants, any};
+use crate::reaching::{any, granting};
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
 
 #[test]
@@ -33,7 +33,7 @@ fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("port"), port.to_string()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let grants = TestGrants::new(any(), true);
+    let grants = granting(any(), true);
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_HTTP),

@@ -14,14 +14,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::reaching::{Run, TestGrants, any, off, only, port_of};
+use crate::reaching::{Run, any, granting, off, only, port_of};
 
 /// How long `/closed` waits for the connection of `/never` to close.
 const CLOSE_WITHIN: Duration = Duration::from_secs(5);
 
 #[test]
 fn a_request_goes_to_a_host_the_program_may_reach_and_no_redirect_is_followed() {
-    let grants = TestGrants::new(only(&["allowed.localhost"]), true);
+    let grants = granting(only(&["allowed.localhost"]), true);
     let run = Run::start(waos_test_programs::FETCH, &grants, &port_of(serve_pages()));
     run.returned();
     assert_eq!(
@@ -41,7 +41,7 @@ fn a_request_goes_to_a_host_the_program_may_reach_and_no_redirect_is_followed() 
 
 #[test]
 fn a_name_the_rule_allows_does_not_reach_this_computer_without_the_local_network() {
-    let grants = TestGrants::new(any(), false);
+    let grants = granting(any(), false);
     let run = Run::start(waos_test_programs::FETCH, &grants, &port_of(serve_pages()));
     run.returned();
     let lines = run.output.lines();
@@ -64,7 +64,7 @@ fn a_name_the_rule_allows_does_not_reach_this_computer_without_the_local_network
 
 #[test]
 fn with_both_switches_off_no_request_goes_out() {
-    let grants = TestGrants::new(off(), false);
+    let grants = granting(off(), false);
     let run = Run::start(waos_test_programs::FETCH, &grants, &port_of(serve_pages()));
     run.returned();
     assert_eq!(

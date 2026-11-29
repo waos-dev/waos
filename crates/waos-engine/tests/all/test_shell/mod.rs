@@ -1,7 +1,8 @@
 //! The engine's tests' shell: the headless shell's windowing parts (`waos_headless`), and a
 //! stand-in for every other part of the platform, which a test plays: the user's answers to what
 //! an app's permissions ask (`prompts`), the clipboard, the menus, the dialogs, the cameras and the rest,
-//! each recording what the engine asked of it. A test makes one, makes an engine over it with the
+//! each recording what the engine asked of it; and the permission manager as an app's run sees it
+//! (`grants`), handed to each run a test gives grants. A test makes one, makes an engine over it with the
 //! engine's own calls, and reads back what the engine told it; what a program prints, it reads
 //! from the program's own output (`output`), and whatever else it waits for, it waits for on the
 //! shell's changes (`TestShell::changes`), which every part announces, or with one deadline
@@ -20,6 +21,7 @@ mod engine_log;
 mod events;
 pub mod file_dialogs;
 pub mod gpus;
+pub mod grants;
 pub mod hardware_buffer;
 pub mod image_codecs;
 pub mod machines;
@@ -66,6 +68,7 @@ pub use engine_log::engine_log;
 pub use events::{metrics, mouse};
 use file_dialogs::TestFileDialogs;
 use gpus::TestGpus;
+pub use grants::TestGrants;
 use image_codecs::TestImageCodecs;
 use machines::TestMachinePicker;
 use media_assets::TestMediaAssets;
