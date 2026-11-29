@@ -28,20 +28,14 @@ pub(crate) fn in_launcher_of(kind: DesktopKind) -> (LibraryDesktop, ViewId) {
 
 /// The desktop with the library in a window of a phone's size.
 pub(crate) fn on_phone() -> (LibraryDesktop, ViewId) {
-    on_phone_of(DesktopKind::default())
-}
-
-/// The desktop of `kind` with the library in a window of a phone's size.
-pub(crate) fn on_phone_of(kind: DesktopKind) -> (LibraryDesktop, ViewId) {
-    let show = |app: &mut waft::App, library: &_, recordings: &_, _view_windows: &_| {
+    let (desktop, ()) = LibraryDesktop::new(|app, library, recordings, _view_windows| {
         let page = LaidOutLibrary {
-            library: Clone::clone(library),
-            recordings: Clone::clone(recordings),
+            library: library.clone(),
+            recordings: recordings.clone(),
             questions_here: true,
         };
         (Some(in_phone_window(app, page.into_widget())), ())
-    };
-    let (desktop, ()) = LibraryDesktop::of(kind, Box::new(show));
+    });
     let view = desktop.windows()[0].test_view().id();
     (desktop, view)
 }
@@ -62,17 +56,6 @@ pub(crate) fn installs_showing(
     icon: &[u8],
 ) {
     let package = desktop.package_showing(id, name, category, icon);
-    installs_package(desktop, package);
-}
-
-/// Installs `id` named `name`, filed under `category`.
-pub(crate) fn installs_filed(
-    desktop: &mut LibraryDesktop,
-    id: &str,
-    name: &str,
-    category: Category,
-) {
-    let package = desktop.package_filed(id, name, category);
     installs_package(desktop, package);
 }
 

@@ -1,6 +1,6 @@
 //! A desktop of the tests' own for WaOS's windows: Waft's test platform making a window for each
-//! request at once, on one screen whose Dock keeps 70 points along its bottom, with the pointer
-//! where the test puts it, Waft's test font, an opener that keeps what it is asked to open, a
+//! request at once, on one screen whose Dock keeps 70 points along its bottom, with no pointer
+//! over it, Waft's test font, an opener, a
 //! tray that keeps its icons, file dialogs that answer what the test gives, and composition layers
 //! that show nothing; and the
 //! app as it starts, over a store in a folder of the test's own: the library, the programs'
@@ -10,7 +10,7 @@
 //! does.
 
 use crate::state::test_turns::{Turn, turn_until};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,14 +25,12 @@ use waft::ui::{
     ViewFocusState, ViewId, ViewRef, WindowConfig,
 };
 use waft::{
-    AnyElement, App, AppLifecycleState, Curves, Entity, ScrollPositionAlignmentPolicy, Scrollable,
-    Shell, State as _, Text, WidgetsBinding, downcast_widget, run_widget,
+    AnyElement, App, Curves, Entity, ScrollPositionAlignmentPolicy, Scrollable, Shell, State as _,
+    Text, WidgetsBinding, downcast_widget, run_widget,
 };
 use waft_cupertino::install_cupertino_icon_font;
 use waft_rendering::RenderEditable;
-use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey, ServicesBinding};
-#[cfg(target_os = "macos")]
-use waft_test::Opened;
+use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
 use waft_test::{
     MockFileDialogs, MockOpener, MockTrayIcons, ShownTrayIcon, TestPlatform, TestWindow,
     TestWindows,
@@ -42,15 +40,12 @@ use waos::{
     WaOS,
     testing::Setup,
     testing::engine,
-    testing::packages::{write_package, write_package_of, write_package_showing},
+    testing::packages::{write_package, write_package_showing},
 };
 use waos_package::{Category, Manifest, SigningKey};
 
-use super::{
-    Library, ProgramsOpen, open_library, open_settings_when_asked, show_phone_files, work,
-};
+use super::{Library, ProgramsOpen, open_library, open_settings_when_asked, work};
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::phone_files::PhoneFilesAccess;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
@@ -58,7 +53,6 @@ use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, Promp
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::state::ViewWindows;
-use crate::state::phone_files::{follow_phone_files, phone_files_on_request};
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::Recordings;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
@@ -93,8 +87,6 @@ pub(crate) struct LibraryDesktop {
     pub(crate) output_picker: Arc<OutputPickerOnRequest>,
     /// What the engine shows its picker of machines through, for a test to pick as a program does.
     pub(crate) machine_picker: Arc<MachinePickerOnRequest>,
-    /// What the engine tells who records, for a test to tell as the engine does.
-    pub(crate) recording_indicator: Arc<RecordingIndicatorOnRequest>,
     pub(crate) folder: TempDir,
     key: SigningKey,
     /// How many of the windows made the app has heard of.
@@ -105,23 +97,20 @@ pub(crate) struct LibraryDesktop {
     elapsed: Duration,
 }
 
-/// What a desktop of the tests' own is: the system it plays, whether WaOS keeps its own
-/// preferences there, in the test's folder, and whether it reaches the phone's files only as the
-/// user allows, as on Android.
+/// What a desktop of the tests' own is: the system it plays, and whether WaOS keeps its own
+/// preferences there, in the test's folder.
 #[derive(Clone)]
 pub(crate) struct DesktopKind {
     pub(crate) system: TargetPlatform,
     pub(crate) own_preferences: bool,
-    pub(crate) phone_files: Option<Rc<dyn PhoneFilesAccess>>,
 }
 
 impl Default for DesktopKind {
-    /// macOS, with no preferences of WaOS's own, reaching what its user does.
+    /// macOS, with no preferences of WaOS's own.
     fn default() -> DesktopKind {
         DesktopKind {
             system: TargetPlatform::MacOS,
             own_preferences: false,
-            phone_files: None,
         }
     }
 }
@@ -185,13 +174,9 @@ impl LibraryDesktop {
         let waos = Arc::new(waos);
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
-        let (phone_files_on_request, phone_files_followed) = (kind.phone_files.as_ref())
-            .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))
-            .unzip();
-        let machine_picker = Arc::new(prompts.machine_picker(asking, phone_files_on_request));
-        let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+        let machine_picker = Arc::new(prompts.machine_picker(asking, None));
+        let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
         let platform = Rc::new(LibraryPlatform::new(kind.system));
-        let phone_files = kind.phone_files;
         let started = Rc::new(RefCell::new(None));
         let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
@@ -202,9 +187,6 @@ impl LibraryDesktop {
                 view_windows.clone(),
                 ProgramFaces::new(app_management, None),
             );
-            let phone_files = phone_files
-                .zip(phone_files_followed)
-                .map(|(access, followed)| follow_phone_files(app, access, followed));
             Questions::listen(
                 app,
                 prompted.questions,
@@ -221,9 +203,6 @@ impl LibraryDesktop {
                 work,
             );
             open_settings_when_asked(app, &library, prompted.settings);
-            if let Some(phone_files) = phone_files {
-                show_phone_files(app, &library, phone_files);
-            }
             let (library_window, shown) = show(app, &library, &recordings, &view_windows);
             let program_windows = program_windows(&view_windows, &prompt_windows);
             run_widget(
@@ -243,7 +222,6 @@ impl LibraryDesktop {
             prompts,
             output_picker,
             machine_picker,
-            recording_indicator: Arc::new(recording_indicator),
             folder,
             key: SigningKey::generate(),
             reported_made: 0,
@@ -291,37 +269,6 @@ impl LibraryDesktop {
         )
     }
 
-    /// A package of `id` named `name` at 1.0.0, filed under `category`.
-    pub(crate) fn package_filed(
-        &self,
-        id: &str,
-        name: &str,
-        category: Category,
-    ) -> std::path::PathBuf {
-        let packages = self.folder.path().join("packages");
-        std::fs::create_dir_all(&packages).unwrap();
-        let manifest = Manifest::new(id.parse().unwrap(), name, "1.0.0".parse().unwrap())
-            .unwrap()
-            .with_category(Some(category));
-        write_package_of(
-            &packages,
-            &manifest,
-            waos::testing::installs::EMPTY_COMPONENT,
-            &self.key,
-        )
-    }
-
-    /// WaOS goes to the background and comes back to the front, as the user leaving it for the
-    /// system's settings and coming back does, then the frames it asks for.
-    pub(crate) fn leave_and_come_back(&mut self) {
-        for state in [AppLifecycleState::Paused, AppLifecycleState::Resumed] {
-            let mut app = self.shell.app();
-            ServicesBinding::instance(&mut app).handle_lifecycle_message(&mut app, state);
-        }
-        self.shell.cell().checkpoint();
-        self.settle();
-    }
-
     /// `act` on the library, then the frames it asks for.
     pub(crate) fn update(&mut self, act: impl FnOnce(&mut Library, &mut waft::Context<Library>)) {
         self.library.update(&mut self.shell.app(), act);
@@ -343,11 +290,6 @@ impl LibraryDesktop {
         self.settle_until("the library shows the program", |desktop| {
             desktop.read(|library| library.installed_program(&installed).is_some())
         });
-    }
-
-    /// The version of the program `id` installed now.
-    pub(crate) fn version_of(&self, id: &str) -> waos::packages::InstalledVersion {
-        waos::testing::installs::installed_version(&self.waos, id)
     }
 
     /// Frames until the package manager is done with every program, as after an install, its
@@ -376,20 +318,9 @@ impl LibraryDesktop {
         self.settle();
     }
 
-    /// What the app asked the system's opener to open, in order.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn opened(&self) -> Vec<Opened> {
-        self.platform.opener.asked()
-    }
-
     /// The system's file dialogs, which cancel each dialog until the test gives an answer.
     pub(crate) fn file_dialogs(&self) -> MockFileDialogs {
         self.platform.file_dialogs.clone()
-    }
-
-    /// The pointer is at `pointer` from now on.
-    pub(crate) fn move_pointer(&self, pointer: Option<Offset>) {
-        self.platform.pointer.set(pointer);
     }
 
     /// The window of `view` gained or lost the focus, as the host reports it.
@@ -416,19 +347,6 @@ impl LibraryDesktop {
     /// Escape, pressed and released.
     pub(crate) fn press_escape(&mut self) {
         self.press(PhysicalKeyboardKey::ESCAPE, LogicalKeyboardKey::ESCAPE);
-    }
-
-    /// Backspace, pressed and released.
-    pub(crate) fn press_backspace(&mut self) {
-        self.press(
-            PhysicalKeyboardKey::BACKSPACE,
-            LogicalKeyboardKey::BACKSPACE,
-        );
-    }
-
-    /// Return, pressed and released.
-    pub(crate) fn press_enter(&mut self) {
-        self.press(PhysicalKeyboardKey::ENTER, LogicalKeyboardKey::ENTER);
     }
 
     /// The key `physical`, meaning `logical`, pressed and released.
@@ -742,35 +660,11 @@ impl LibraryDesktop {
         self.click_at(view, bounds.center(), 1);
     }
 
-    /// Taps the label `text` nearest the height of the label `beside`, with the mouse: a row's
-    /// button, by the name on its row, where several rows have a button saying the same.
-    pub(crate) fn tap_beside_label(&mut self, view: ViewId, beside: &str, text: &str) {
-        let row = self.label_at(beside).dy();
-        let away = |at: &Offset| (at.dy() - row).abs();
-        let at = self
-            .every(text)
-            .into_iter()
-            .min_by(|one, other| away(one).total_cmp(&away(other)))
-            .unwrap_or_else(|| panic!("no label {text:?} on screen: {:?}", self.labels()));
-        self.click_at(view, at, 1);
-    }
-
     /// Scrolls what the label `over` is in to its end, with the mouse's wheel.
     pub(crate) fn scroll_to_end(&mut self, view: ViewId, over: &str) {
         let at = self.label_at(over);
         self.wheel_at(view, at, 100_000.0);
         self.settle();
-    }
-
-    /// Taps the last of the labels showing `text`, the lowest on a page of sections that each
-    /// have one, with the mouse.
-    pub(crate) fn tap_last(&mut self, view: ViewId, text: &str) {
-        let at = self
-            .every(text)
-            .into_iter()
-            .max_by(|one, other| one.dy().total_cmp(&other.dy()))
-            .unwrap_or_else(|| panic!("no label {text:?} on screen: {:?}", self.labels()));
-        self.click_at(view, at, 1);
     }
 
     /// Where the middle of each label showing `text` is, in its view.
@@ -940,15 +834,10 @@ pub(crate) fn label_of(app: &App, element: AnyElement) -> Option<String> {
 }
 
 /// Waft's test platform, with windows made on request on its one screen, the screen's Dock and
-/// the pointer, Waft's test font, an opener and file dialogs.
+/// no pointer, Waft's test font, an opener and file dialogs.
 struct LibraryPlatform {
     inner: TestPlatform,
     windows: Rc<TestWindows>,
-    pointer: Cell<Option<Offset>>,
-    /// What the opener was asked, which only macOS's tests read: there alone does the library open
-    /// the system's settings.
-    #[cfg(target_os = "macos")]
-    opener: MockOpener,
     tray: MockTrayIcons,
     file_dialogs: MockFileDialogs,
 }
@@ -956,7 +845,6 @@ struct LibraryPlatform {
 impl LibraryPlatform {
     fn new(system: TargetPlatform) -> LibraryPlatform {
         let windows = Rc::new(TestWindows::new().on_screen(SCREEN));
-        let opener = MockOpener::new();
         let tray = MockTrayIcons::new();
         let file_dialogs = MockFileDialogs::new();
         LibraryPlatform {
@@ -964,13 +852,10 @@ impl LibraryPlatform {
                 .on(system)
                 .with_windows(Rc::clone(&windows))
                 .with_gpu()
-                .with_opener(Rc::new(opener.clone()))
+                .with_opener(Rc::new(MockOpener::new()))
                 .with_tray_icons(Rc::new(tray.clone()))
                 .with_file_dialogs(Rc::new(file_dialogs.clone())),
             windows,
-            pointer: Cell::new(None),
-            #[cfg(target_os = "macos")]
-            opener,
             tray,
             file_dialogs,
         }
@@ -1072,7 +957,7 @@ impl Screens for LibraryPlatform {
     }
 
     fn pointer_location(&self) -> Option<Offset> {
-        self.pointer.get()
+        None
     }
 }
 

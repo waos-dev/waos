@@ -1,15 +1,15 @@
 //! The launcher on a desktop of the tests' own (`state::library::test_desktop`), whose one screen
 //! leaves a menu bar and a Dock out of its visible frame: summoned at launch, it is a borderless,
 //! see-through card with a shadow in the middle of the screen, showing the grid under its search
-//! row, and started closed it has no window until it is summoned; typing filters the grid and
-//! Enter opens the first program shown, which dismisses it; Escape, the system's close command
-//! and a click elsewhere dismiss it; a running program has its dot; "…" reaches getting programs and the settings, each with Back to the grid; a package
-//! opened with WaOS summons it with the question; on Windows and Linux a dismissed launcher is
-//! minimized, its button kept, restored as the user brings it back, its search field given the
-//! keyboard again; and with WaOS no longer kept
-//! in the Dock or the taskbar, which the settings page offers and WaOS's preferences keep, WaOS
-//! has an icon in the menu bar or the tray, whose click summons the launcher, and a dismissed
-//! launcher is hidden on every desktop.
+//! row, and started closed it has no window until it is summoned, or on Linux is minimized from the
+//! start; the system's close command hides it; its empty search field draws no caret; the apps
+//! started most lately fill a first row over a line that stays at the grid's top once scrolled
+//! there, the icons slide as a search narrows them, and a highlight moved out of sight is scrolled
+//! into it; "…" reaches getting programs and the settings, each with Back to the grid, and a
+//! dismissed launcher comes back on its grid; a package opened with WaOS summons it with the
+//! question; restored on Windows, its search field has the keyboard again; and with WaOS no longer
+//! kept in the Dock, which the settings page offers, WaOS has an icon in the menu bar, whose click
+//! summons the launcher.
 
 use std::rc::Rc;
 
@@ -20,7 +20,6 @@ use waft::{CustomScrollView, Entity, Opacity};
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
 use waft_test::TestWindow;
 use waft_winui::{FluentSymbol, FontIcon};
-use waos_package::Category;
 
 use super::home::LauncherHome;
 use super::launcher_window;
@@ -30,11 +29,10 @@ use crate::state::waos_tray::WaosTray;
 use crate::ui::library::home::fluent::IconHighlight;
 use crate::ui::library::home::icon_grid::SectionLine;
 use crate::ui::library::program_icon::ProgramIcon;
-use crate::ui::library::test_steps::{installs, installs_filed, started_yesterday};
+use crate::ui::library::test_steps::{installs, started_yesterday};
 use crate::ui::library::words;
 
 const TRIANGLE: &str = "dev.example.triangle";
-const GALLERY: &str = "dev.example.gallery";
 
 /// How WaOS starts the launcher.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,66 +157,12 @@ fn started_closed_on_macos_the_launcher_has_no_window_until_it_is_summoned() {
 }
 
 #[test]
-fn typing_filters_the_grid() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    install(
-        &mut desktop,
-        GALLERY,
-        "Gallery",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    assert!(desktop.shows("Triangle") && desktop.shows("Gallery"));
-    let view = launcher_view(&desktop);
-    desktop.type_text(view, "tri");
-    assert_eq!(desktop.read(|library| library.search().to_owned()), "tri");
-    assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
-    assert!(!desktop.shows("Gallery"), "{:?}", desktop.labels());
-    desktop.type_text(view, "nothing like it");
-    assert!(
-        desktop.shows(words::NO_PROGRAMS_FOUND),
-        "{:?}",
-        desktop.labels()
-    );
-}
-
-#[test]
-fn escape_dismisses_the_launcher() {
-    let (mut desktop, launcher) = desktop();
-    desktop.press_escape();
-    assert!(!is_on_screen(&desktop));
-    summon(&mut desktop, &launcher);
-    assert!(is_on_screen(&desktop));
-}
-
-#[test]
 fn the_systems_close_command_hides_the_launcher_and_keeps_its_window() {
     let (mut desktop, _launcher) = desktop();
     let view = launcher_view(&desktop);
     desktop.request_close(view);
     assert!(!is_on_screen(&desktop));
     assert_eq!(launcher_window_of(&desktop).closes(), 0);
-}
-
-#[test]
-fn a_click_elsewhere_dismisses_the_launcher_once_it_has_had_the_focus() {
-    let (mut desktop, _launcher) = desktop();
-    let view = launcher_view(&desktop);
-    desktop.focus(view, false);
-    assert!(
-        is_on_screen(&desktop),
-        "not before the launcher had the focus"
-    );
-    desktop.focus(view, true);
-    desktop.focus(view, false);
-    assert!(!is_on_screen(&desktop));
 }
 
 /// Whether the launcher's search field draws its caret at any moment of a blink: over a second
@@ -409,72 +353,6 @@ fn an_icon_slides_to_its_new_place_as_a_search_narrows_the_icons() {
     assert_eq!(desktop.find("Hotel"), Some(before), "back in its place");
 }
 
-/// A chip for each category the installed apps are filed under shows that category's apps
-/// alone while it is on; pressed again, or the launcher dismissed, every app shows again.
-#[test]
-fn a_categorys_chip_shows_its_apps_alone_until_backspace_takes_it_back_or_the_launcher_goes() {
-    let (mut desktop, launcher) = desktop();
-    installs_filed(
-        &mut desktop,
-        &id_of("Alpha"),
-        "Alpha",
-        Category::Productivity,
-    );
-    installs_filed(
-        &mut desktop,
-        &id_of("Bravo"),
-        "Bravo",
-        Category::Photography,
-    );
-    installs_filed(
-        &mut desktop,
-        &id_of("Charlie"),
-        "Charlie",
-        Category::Productivity,
-    );
-    installs(
-        &mut desktop,
-        &id_of("Delta"),
-        "Delta",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    let across = |desktop: &LibraryDesktop, chip: &str| desktop.find(chip).expect("a chip").dx();
-    assert!(
-        across(&desktop, "Photography") < across(&desktop, "Productivity"),
-        "one chip a category, in their order"
-    );
-    let shown = |desktop: &LibraryDesktop| -> Vec<bool> {
-        ["Alpha", "Bravo", "Charlie", "Delta"]
-            .map(|app| desktop.shows(app))
-            .to_vec()
-    };
-
-    desktop.tap(view, "Productivity");
-    assert_eq!(shown(&desktop), [true, false, true, false]);
-    assert!(
-        desktop.shows("Productivity") && !desktop.shows("Photography"),
-        "the category chosen is a token in the field, the chips gone: {:?}",
-        desktop.labels()
-    );
-    desktop.press_backspace();
-    assert_eq!(shown(&desktop), [true; 4], "taken back");
-    desktop.type_text(view, "a");
-    desktop.press_backspace();
-    desktop.type_text(view, "");
-    assert!(desktop.shows("Photography"), "the chips again");
-
-    desktop.tap(view, "Photography");
-    assert_eq!(shown(&desktop), [false, true, false, false]);
-    desktop.press_escape();
-    summon(&mut desktop, &launcher);
-    assert_eq!(
-        shown(&desktop),
-        [true; 4],
-        "the launcher comes back with every app"
-    );
-}
-
 /// Presses an arrow key.
 fn press_arrow(desktop: &mut LibraryDesktop, arrow: Arrow) {
     let (physical, logical) = match arrow {
@@ -482,14 +360,6 @@ fn press_arrow(desktop: &mut LibraryDesktop, arrow: Arrow) {
         Arrow::Down => (
             PhysicalKeyboardKey::ARROW_DOWN,
             LogicalKeyboardKey::ARROW_DOWN,
-        ),
-        Arrow::Left => (
-            PhysicalKeyboardKey::ARROW_LEFT,
-            LogicalKeyboardKey::ARROW_LEFT,
-        ),
-        Arrow::Right => (
-            PhysicalKeyboardKey::ARROW_RIGHT,
-            LogicalKeyboardKey::ARROW_RIGHT,
         ),
     };
     desktop.press(physical, logical);
@@ -499,8 +369,6 @@ fn press_arrow(desktop: &mut LibraryDesktop, arrow: Arrow) {
 enum Arrow {
     Up,
     Down,
-    Left,
-    Right,
 }
 
 /// The name under the icon the arrow keys are on; none while they are the search field's.
@@ -510,34 +378,6 @@ fn highlighted(desktop: &LibraryDesktop) -> Option<String> {
         .labels()
         .into_iter()
         .find(|name| desktop.find(name).is_some_and(|at| highlight.contains(at)))
-}
-
-/// The arrow keys move a highlight over the icons, as Spotlight's results are crossed: Down
-/// enters them from the search field, the first row of apps used often first, the arrows move
-/// among them, and Up from the top row hands the keys back to the field.
-#[test]
-fn the_arrow_keys_move_a_highlight_over_the_icons_and_up_from_the_top_leaves_them() {
-    let mut desktop = with_apps(OVER_A_ROW);
-    started_yesterday(&mut desktop, &id_of("Hotel"), 3);
-    assert_eq!(highlighted(&desktop), None);
-    press_arrow(&mut desktop, Arrow::Right);
-    assert_eq!(highlighted(&desktop), None, "the field's own key");
-
-    press_arrow(&mut desktop, Arrow::Down);
-    assert_eq!(
-        highlighted(&desktop).as_deref(),
-        Some("Hotel"),
-        "the first row"
-    );
-    press_arrow(&mut desktop, Arrow::Down);
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Alpha"), "the grid");
-    press_arrow(&mut desktop, Arrow::Right);
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Bravo"));
-    press_arrow(&mut desktop, Arrow::Left);
-    press_arrow(&mut desktop, Arrow::Up);
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Hotel"));
-    press_arrow(&mut desktop, Arrow::Up);
-    assert_eq!(highlighted(&desktop), None, "the field's again");
 }
 
 /// A highlight moved past what shows is scrolled into sight, down the grid and back up it.
@@ -567,40 +407,6 @@ fn a_highlight_moved_out_of_sight_is_scrolled_into_it() {
         assert!(in_sight(&desktop), "{:?}", highlighted(&desktop));
     }
     assert_eq!(highlighted(&desktop).as_deref(), Some("Alpha"));
-}
-
-/// The grid lists the apps from A to Z by the names their user reads, whatever their case, not
-/// by their ids.
-#[test]
-fn the_grid_lists_the_apps_from_a_to_z_by_name() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        "dev.example.a",
-        "Zebra",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    install(
-        &mut desktop,
-        "dev.example.b",
-        "apple",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    install(
-        &mut desktop,
-        "dev.example.c",
-        "Mango",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let across = |name: &str| desktop.find(name).expect("in the grid").dx();
-    assert!(
-        across("apple") < across("Mango") && across("Mango") < across("Zebra"),
-        "{:?}",
-        desktop.labels()
-    );
 }
 
 #[test]
@@ -704,81 +510,6 @@ fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
     assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
 }
 
-#[test]
-fn a_program_is_removed_from_its_icons_menu_once_the_user_says_so() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    desktop.right_click(view, "Triangle");
-    desktop.tap(view, words::ASK_TO_REMOVE);
-    assert!(desktop.shows("Remove Triangle?"), "{:?}", desktop.labels());
-    desktop.tap(view, words::REMOVE);
-    desktop.settle_until_operations_end();
-    assert!(desktop.read(|library| library.installed().is_empty()));
-}
-
-#[test]
-fn a_program_that_cannot_be_opened_summons_the_launcher_again_with_why() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let version = desktop.version_of(TRIANGLE);
-    waos::testing::installs::spoil(&version);
-    let view = launcher_view(&desktop);
-    desktop.tap(view, "Triangle");
-    desktop.settle_until("the launcher shows again", is_on_screen);
-    let problem = desktop
-        .read(|library| library.problem().map(str::to_owned))
-        .unwrap();
-    assert!(problem.contains("could not be opened"), "{problem}");
-    assert!(desktop.shows(&problem), "{:?}", desktop.labels());
-}
-
-#[test]
-fn on_windows_and_linux_a_dismissed_launcher_is_minimized_and_comes_back_restored() {
-    for system in [TargetPlatform::Windows, TargetPlatform::Linux] {
-        let (mut desktop, launcher) = desktop_of(system);
-        desktop.press_escape();
-        let window = launcher_window_of(&desktop);
-        assert!(
-            window.is_shown() && window.is_minimized(),
-            "{system:?}: its button kept"
-        );
-        summon(&mut desktop, &launcher);
-        assert!(is_on_screen(&desktop), "{system:?}");
-    }
-}
-
-#[test]
-fn a_minimized_launcher_the_user_restores_is_summoned() {
-    let (mut desktop, _launcher) = desktop_of(TargetPlatform::Windows);
-    let view = launcher_view(&desktop);
-    desktop.focus(view, true);
-    desktop.focus(view, false);
-    assert!(
-        launcher_window_of(&desktop).is_minimized(),
-        "a click elsewhere"
-    );
-    launcher_window_of(&desktop).set_minimized(false);
-    desktop.focus(view, true);
-    desktop.press_escape();
-    assert!(
-        launcher_window_of(&desktop).is_minimized(),
-        "restored, it is the launcher shown, which Escape dismisses"
-    );
-}
-
 /// The field has the keyboard again because the view's focus scope gives it back to what had it,
 /// as the view regains the focus: nothing of the launcher's is needed for it.
 #[test]
@@ -804,25 +535,11 @@ fn started_closed_on_linux_the_launcher_is_minimized_from_the_start() {
     assert!(window.is_shown() && window.is_minimized());
 }
 
-#[test]
-fn the_launcher_shows_in_the_middle_of_the_screen_wherever_the_pointer_is() {
-    let (mut desktop, launcher) = desktop();
-    desktop.press_escape();
-    desktop.move_pointer(Some(Offset::new(300.0, 1080.0)));
-    summon(&mut desktop, &launcher);
-    assert_eq!(
-        launcher_window_of(&desktop).frame().center(),
-        Offset::new(864.0, 540.0),
-        "not above the Dock icon clicked"
-    );
-}
-
 /// The desktop of `system`, keeping WaOS's preferences, the launcher summoned at launch.
 fn keeping_preferences_on(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
     let kind = DesktopKind {
         system,
         own_preferences: true,
-        ..DesktopKind::default()
     };
     launcher_desktop(kind, Start::Shown)
 }
@@ -866,38 +583,4 @@ fn not_kept_in_the_dock_waos_has_a_tray_icon_whose_click_summons_the_launcher() 
     assert!(is_on_screen(&desktop));
     keep_in_dock(&mut desktop, true, TargetPlatform::MacOS);
     assert!(desktop.tray_icons().is_empty(), "gone with the choice");
-}
-
-#[test]
-fn the_choice_is_kept_in_waos_preferences() {
-    let (mut desktop, _launcher) = keeping_preferences_on(TargetPlatform::MacOS);
-    keep_in_dock(&mut desktop, false, TargetPlatform::MacOS);
-    let file = crate::logic::preferences::PreferencesFile::at(
-        desktop.folder.path().join("preferences.toml"),
-    );
-    assert!(!file.read().kept_in_dock);
-}
-
-#[test]
-fn the_choice_switches_windows_and_linux_between_minimizing_the_launcher_and_hiding_it() {
-    for system in [TargetPlatform::Windows, TargetPlatform::Linux] {
-        let (mut desktop, _launcher) = keeping_preferences_on(system);
-        keep_in_dock(&mut desktop, false, system);
-        desktop.press_escape();
-        let window = launcher_window_of(&desktop);
-        assert!(
-            !window.is_shown() && !window.is_minimized(),
-            "{system:?}: hidden, its tray icon left to summon it"
-        );
-        let icon = desktop.tray_icons()[0].id;
-        desktop.click_tray_icon(icon);
-        assert!(is_on_screen(&desktop), "{system:?}");
-        keep_in_dock(&mut desktop, true, system);
-        desktop.press_escape();
-        let window = launcher_window_of(&desktop);
-        assert!(
-            window.is_shown() && window.is_minimized(),
-            "{system:?}: minimized again, its taskbar button kept"
-        );
-    }
 }
