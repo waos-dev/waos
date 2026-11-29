@@ -379,32 +379,3 @@ opt-level = 3
 # program they install: unoptimized, deflate was 35% of the CPU of the app's deck tests.
 [profile.dev.package.zlib-rs]
 opt-level = 3
-
-# Waft 0.15.0 at its tag, until its release reaches crates.io: every Waft crate the workspace
-# builds, so none comes twice.
-[patch.crates-io]
-waft = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-animation = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-android = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-apple = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-default = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-ios = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-web = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-embedder-winit = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-foundation = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-gestures = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-macros = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-painting = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-physics = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-rendering = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-scheduler = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-service-protocol = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-services = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-shell = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-single-instance = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-test = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-video-codecs = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
-waft-winui = { git = "https://github.com/waos-dev/waft", tag = "v0.15.0" }
