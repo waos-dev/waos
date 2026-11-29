@@ -83,6 +83,7 @@ Engine::new(config, device) -> Result<Engine>
 Engine::set_shell(&self, shell)                  // once
 Engine::load(&self, component, code) -> Result<Program>
 Engine::run(&self, program, environment) -> Result<AppInstance>
+Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
 
 // one running app
 AppInstance::freeze(&self)
