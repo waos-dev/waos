@@ -8,14 +8,13 @@
 //! The invariant: WaOS only carries the call; what an extension is and answers is the program's,
 //! so nothing here reads the JSON it carries.
 
-use waos::AppInstances;
+use waos::WaOS;
 use waos_dev_protocol::{
     ExtensionAnswer, Refusal, RefusalKind, ServerConnection, ServingProgram, ServingPrograms,
     ServingProgramsAnswer,
 };
 use waos_engine::{AppInstance, ExtensionError};
 use waos_package::ProgramId;
-use waos_services::packages::PackageManager;
 
 use super::dev_refusal;
 
@@ -23,12 +22,12 @@ use super::dev_refusal;
 /// `params`, and its answer, or why there is none.
 pub(crate) async fn call(
     mut connection: ServerConnection,
-    runs: &AppInstances,
+    waos: &WaOS,
     id: &ProgramId,
     name: &str,
     params: Vec<(String, String)>,
 ) {
-    let answer = match runs.instance(id) {
+    let answer = match waos.apps().instance(id) {
         None => ExtensionAnswer::Refused(dev_refusal::not_running(id)),
         Some(program) if !program.service_extensions().serves() => {
             ExtensionAnswer::Refused(not_serving(id))
@@ -43,18 +42,14 @@ pub(crate) async fn call(
     let _ = connection.send(&answer).await;
 }
 
-/// Answers a connection's `ServingPrograms`: each program running that serves extensions, by the
-/// name `packages` gives it, in this WaOS's process.
-pub(crate) async fn serving(
-    mut connection: ServerConnection,
-    runs: &AppInstances,
-    packages: &PackageManager,
-) {
-    let programs = runs
-        .instances()
-        .iter()
+/// Answers a connection's `ServingPrograms`: each program running in `waos` that serves
+/// extensions, by the name it is installed under, in this WaOS's process.
+pub(crate) async fn serving(mut connection: ServerConnection, waos: &WaOS) {
+    let running = waos.apps().running().borrow().clone();
+    let programs = running
+        .values()
         .filter(|program| program.service_extensions().serves())
-        .filter_map(|program| serving_program(program, packages))
+        .filter_map(|program| serving_program(program, waos))
         .collect();
     let answer = ServingProgramsAnswer::Programs(ServingPrograms {
         pid: std::process::id(),
@@ -64,12 +59,13 @@ pub(crate) async fn serving(
     let _ = connection.send(&answer).await;
 }
 
-/// `program` as a tool lists it: its id, the name its user sees, its id's where it is installed
-/// no longer.
-fn serving_program(program: &AppInstance, packages: &PackageManager) -> Option<ServingProgram> {
+/// `program` as a tool lists it: its id, the name its user sees in `waos`, its id's where it is
+/// installed no longer.
+fn serving_program(program: &AppInstance, waos: &WaOS) -> Option<ServingProgram> {
     let id: ProgramId = program.name().parse().ok()?;
-    let name = packages
-        .installed_program(&id)
+    let name = waos
+        .packages()
+        .get(&id)
         .map_or_else(|| id.to_string(), |installed| installed.name());
     Some(ServingProgram {
         id,

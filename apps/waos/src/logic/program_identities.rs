@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use waos::AppManagement;
+use waos::packages::InstalledProgram;
 use waos_package::ProgramId;
 use waos_program_window::ProgramIdentity;
 
@@ -28,14 +28,15 @@ pub(crate) fn app_id_of(id: &ProgramId) -> Option<String> {
     (app_id.len() <= LONGEST).then_some(app_id)
 }
 
-/// The identity of the program that runs as `runs_as`, where `apps` has it installed; none for
-/// a program never installed, whose windows and notifications are WaOS's.
+/// The identity of the program that runs as `runs_as`, where it is installed, as `installed`
+/// answers the app installed under an id; none for a program never installed, whose windows and
+/// notifications are WaOS's.
 pub(crate) fn installed_app_id(
-    apps: &dyn AppManagement,
     runs_as: &str,
+    installed: impl FnOnce(&ProgramId) -> Option<InstalledProgram>,
 ) -> Option<(ProgramId, String)> {
     let id: ProgramId = runs_as.parse().ok()?;
-    apps.installed_app(&id)?;
+    installed(&id)?;
     let app_id = app_id_of(&id)?;
     Some((id, app_id))
 }

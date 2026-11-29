@@ -22,19 +22,20 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
+use waos_capabilities::ProgramGrants;
 use waos_engine::Compiler;
 use waos_headless::testing::{Hold, HoldGuard};
-use waos_package::{Manifest, SigningKey};
+use waos_package::{Manifest, ProgramId, SigningKey};
 use waos_services::packages::{
     AppInMemory, Caller, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion,
     Origin, PackageContent, PackageManager,
 };
-use waos_services::permissions::NoPrompts;
+use waos_services::permissions::{AppSettings, NoPrompts};
 use waos_services::sources::SourceProxy;
 
 use crate::app_instances::stop_mailbox;
 use crate::stores::Stores;
-use crate::{Domains, open_domains};
+use crate::{Domains, WaOS, open_domains};
 
 /// The smallest component, as text, which the engine compiles as it does a binary: what a test
 /// installs where it shows or removes a program but never runs it, since an install compiles, and
@@ -154,12 +155,29 @@ impl CodeCompiler for MarkerCompiler {
 /// A test's domains, kept in memory, as WaOS opens them, for apps it never runs, with nobody to
 /// ask: each app's own folders in `folder`, and the package manager's stops put in a mailbox
 /// nobody reads, which answers each at once.
-pub fn domains_never_run(folder: &Path) -> Domains {
+pub(crate) fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
     let (stops, _nobody_reads) = stop_mailbox();
     let (compiler, prompts) = (Arc::new(MarkerCompiler), Arc::new(NoPrompts));
     open_domains(stores, folder, compiler, stops, SourceProxy::None, prompts)
         .expect("the domains open")
+}
+
+/// What `app` may use, as WaOS hands it to its run: the real permissions, over settings kept in
+/// memory with the app's own changed by `change`, asking nobody; its own folders made in `folder`,
+/// as at its first run.
+pub fn grants_of(
+    folder: &Path,
+    app: &ProgramId,
+    change: impl FnOnce(&mut AppSettings),
+) -> Arc<dyn ProgramGrants> {
+    let domains = domains_never_run(folder);
+    domains
+        .storage
+        .folders(app)
+        .expect("its folders, as at its first run");
+    (domains.permissions.change_app_settings(app, change)).expect("settings in memory keep it");
+    domains.permissions.of(app)
 }
 
 /// The test program at `component` as an app kept in memory, `id` named `name`, published with a
@@ -222,9 +240,9 @@ pub fn built_app_not_compiled(component: &str, id: &str, name: &str, folder: &Pa
     }
 }
 
-/// Installs the package at `file` with `packages`, for the user, and waits until it is installed,
-/// on a thread and a runtime of its own, so a test on a runtime or off one calls it alike.
-pub fn install_package(packages: &PackageManager, file: &Path) -> InstalledProgram {
+/// Installs the package at `file` in `waos`, for the user, and waits until it is installed, on a
+/// thread and a runtime of its own, so a test on a runtime or off one calls it alike.
+pub fn install_package(waos: &WaOS, file: &Path) -> InstalledProgram {
     let bytes = fs::read(file).unwrap();
     let app = waos_package::Package::open(file)
         .expect("a package")
@@ -237,23 +255,19 @@ pub fn install_package(packages: &PackageManager, file: &Path) -> InstalledProgr
         bytes: futures::stream::iter([Ok(bytes)]).boxed(),
         size,
     };
-    wait_installed(packages, content, Caller::User)
+    wait_installed(&waos.packages, content, Caller::User)
 }
 
 /// Installs the build of `manifest`, its component the test program at `component`, as its
 /// development install, as `install_package` does.
-pub fn install_development(
-    packages: &PackageManager,
-    manifest: Manifest,
-    component: &str,
-) -> InstalledProgram {
+pub fn install_development(waos: &WaOS, manifest: Manifest, component: &str) -> InstalledProgram {
     let build = DevelopmentBuild {
         manifest,
         component: fs::read(component).unwrap(),
         icon: None,
     };
     wait_installed(
-        packages,
+        &waos.packages,
         PackageContent::Development(build),
         Caller::DeveloperTools,
     )
@@ -281,8 +295,8 @@ fn wait_installed(
     .expect("the app installs")
 }
 
-/// The version of `id` installed now in `packages`, read under its lock, on a runtime of its own.
-pub fn installed_version(packages: &PackageManager, id: &str) -> InstalledVersion {
+/// The version of `id` installed now in `waos`, read under its lock, on a runtime of its own.
+pub fn installed_version(waos: &WaOS, id: &str) -> InstalledVersion {
     let id = id.parse().unwrap();
     std::thread::scope(|scope| {
         scope
@@ -290,7 +304,7 @@ pub fn installed_version(packages: &PackageManager, id: &str) -> InstalledVersio
                 tokio::runtime::Builder::new_current_thread()
                     .build()
                     .unwrap()
-                    .block_on(async { packages.lock(&id).await.version() })
+                    .block_on(async { waos.packages.lock(&id).await.version() })
             })
             .join()
             .unwrap()

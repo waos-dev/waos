@@ -10,6 +10,8 @@
 //! once, at the first moment the page is no longer in front of the user; and what the system
 //! refuses is never written into the program's settings, which keep the user's own answer.
 
+use std::sync::Arc;
+
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
@@ -182,7 +184,7 @@ impl Library {
                     | SettingsPage::AppPermission(..)
                     | SettingsPage::AppDetail(..),
                 ) => {
-                    self.offered = Offered::of(&self.environments);
+                    self.offered = Offered::of(&self.waos.settings());
                 }
                 LibraryPage::App(id) => self.read_screenshots_of(&id.clone(), cx),
                 LibraryPage::Home | LibraryPage::AppStore | LibraryPage::Settings(_) => {}
@@ -202,16 +204,12 @@ impl Library {
 
     /// The settings `of` shows; why not, when they cannot be read.
     pub(crate) fn settings(&self, of: &SettingsOf) -> Result<ShownSettings, String> {
-        let permissions = &self.permissions;
-        let global = permissions
-            .global_settings()
-            .map_err(|error| format!("{error}"))?;
+        let settings = self.waos.settings();
+        let global = settings.global().map_err(|error| format!("{error}"))?;
         match of {
             SettingsOf::Global => Ok(global_page(&global)),
             SettingsOf::Program(id) => {
-                let own = permissions
-                    .app_settings(id)
-                    .map_err(|error| format!("{error}"))?;
+                let own = settings.of(id).map_err(|error| format!("{error}"))?;
                 Ok(program_page(&global, &own, &self.offered))
             }
         }
@@ -222,7 +220,7 @@ impl Library {
     pub(crate) fn activity(&self, of: &SettingsOf) -> Option<waos_activity::Activity> {
         match of {
             SettingsOf::Global => None,
-            SettingsOf::Program(id) => Some(activity_of(&self.engine, id)),
+            SettingsOf::Program(id) => Some(activity_of(&self.waos.activity(), id)),
         }
     }
 
@@ -235,13 +233,13 @@ impl Library {
         cx: &mut Context<Library>,
     ) {
         let mut refused = None;
-        let permissions = &self.permissions;
+        let settings = self.waos.settings();
         let changed = match of {
-            SettingsOf::Global => permissions.change_global_settings(|global| {
+            SettingsOf::Global => settings.change_global(|global| {
                 refused = change_global(global, change).err();
             }),
-            SettingsOf::Program(id) => match permissions.global_settings() {
-                Ok(global) => permissions.change_app_settings(id, |own| {
+            SettingsOf::Program(id) => match settings.global() {
+                Ok(global) => settings.change(id, |own| {
                     refused = change_program(own, &global, change).err();
                 }),
                 Err(error) => Err(error),
@@ -391,10 +389,10 @@ fn take_settings_requests(
 /// The library notifies at each change of the settings, so a page shows the change.
 fn notify_settings_changes(app: &mut App, library: &Entity<Library>) {
     let watched = library.downgrade();
-    let permissions = library.read(app).permissions.clone();
+    let waos = Arc::clone(&library.read(app).waos);
     app.spawn(async move |cx| {
         loop {
-            permissions.changed().await;
+            waos.settings().changes().await;
             let Some(library) = watched.upgrade() else {
                 break;
             };

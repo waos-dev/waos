@@ -9319,7 +9319,6 @@ dependencies = [
  "waos-local",
  "waos-package",
  "waos-program-window",
- "waos-services",
  "waos-test-programs",
  "waos-window-messages",
  "windows 0.62.2",

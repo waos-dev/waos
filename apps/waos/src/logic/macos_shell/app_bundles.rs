@@ -242,7 +242,7 @@ impl Bundles for AppBundles {
     }
 
     fn name(&self, app: &ProgramId) -> String {
-        name_of(self.apps.as_ref(), app.as_str())
+        name_of(app.as_str(), |id| self.apps.installed_app(id))
     }
 }
 

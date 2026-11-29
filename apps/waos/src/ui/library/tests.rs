@@ -18,7 +18,7 @@ use waft_cupertino::{
     CupertinoActionSheet, CupertinoAlertDialog, CupertinoIcons, CupertinoNavigationBar,
 };
 use waft_test::{AskedDialog, MemoryFile, TestWindow};
-use waos_services::packages::AppLock;
+use waos::testing::AppLock;
 
 use super::app_store::fluent::FluentAppStore;
 use super::home::cupertino::CupertinoHome;
@@ -299,12 +299,12 @@ fn a_tapped_icon_opens_its_program_which_is_marked_running() {
     assert!(!desktop.has::<RunningDot>(), "nothing runs yet");
     let view = phone_view(&desktop);
     desktop.tap(view, "Triangle");
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
+        waos::testing::apps_running(&runs) == [TRIANGLE]
     });
     desktop.settle_until("the running dot", |desktop| desktop.has::<RunningDot>());
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
     desktop.settle_until("the dot gone", |desktop| !desktop.has::<RunningDot>());
 }
 
@@ -333,13 +333,13 @@ fn an_installing_program_says_so_and_a_tap_meanwhile_opens_it_once_it_is_install
     let view = phone_view(&desktop);
     desktop.tap(view, words::INSTALLING);
     assert!(
-        futures::executor::block_on(desktop.runs.names()).is_empty(),
+        waos::testing::apps_running(&desktop.waos).is_empty(),
         "the open waits for the install"
     );
     drop(held);
-    let runs = Arc::clone(&desktop.runs);
+    let runs = Arc::clone(&desktop.waos);
     desktop.settle_until("the program runs", |_| {
-        futures::executor::block_on(runs.names()) == [TRIANGLE]
+        waos::testing::apps_running(&runs) == [TRIANGLE]
     });
     desktop.settle_until("its name back", |desktop| {
         desktop.shows("Triangle") && !desktop.shows(words::INSTALLING)
@@ -347,7 +347,7 @@ fn an_installing_program_says_so_and_a_tap_meanwhile_opens_it_once_it_is_install
     assert_eq!(desktop.count::<IconTile>(|tile| tile.status.is_some()), 0);
     let version = desktop.read(|library| library.installed()[0].manifest.version().to_string());
     assert_eq!(version, "1.1.0", "the version opened is the update");
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]

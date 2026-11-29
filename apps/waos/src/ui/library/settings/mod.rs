@@ -15,8 +15,8 @@ pub(crate) mod fluent_root;
 use std::sync::Arc;
 
 use waft::{App, Entity};
+use waos::permissions::Question;
 use waos_package::ProgramId;
-use waos_services::permissions::Question;
 
 use crate::logic::app_store::CatalogApp;
 #[cfg(desktop)]

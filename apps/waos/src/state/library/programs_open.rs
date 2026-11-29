@@ -10,8 +10,6 @@
 //! The invariant: what the user chose is kept in WaOS's preferences before it holds
 //! (`logic::preferences`), so a WaOS started again opens programs as the user last saw it do.
 
-use std::sync::Arc;
-
 use waft::ui::ViewRef;
 use waft::{Context, Entity};
 use waos::{AppPlace, OpenConfiguration, OpenPlace, OpenedFor};
@@ -19,7 +17,6 @@ use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};
-use crate::logic::program_faces::program_face;
 use crate::state::ViewWindows;
 
 /// Where the programs opened from the library open.
@@ -89,7 +86,7 @@ impl Library {
         windows: &Entity<ViewWindows>,
         cx: &mut Context<Library>,
     ) {
-        if self.packages.installed_program(id).is_none() {
+        if self.waos.packages().get(id).is_none() {
             close_window_of(&view);
             // Brought forward while the window is in sight, which Android requires of an app.
             cx.emit(WantsToBeSeen);
@@ -107,7 +104,7 @@ impl Library {
             });
             return;
         }
-        let face = program_face(self.app_management.as_ref(), id.as_str());
+        let face = self.face_of(id);
         windows.update(cx, |windows, _| {
             windows.adopt_window(view, id.as_str(), &face)
         });
@@ -123,7 +120,7 @@ impl Library {
         windows: Entity<ViewWindows>,
         cx: &mut Context<Library>,
     ) {
-        if self.packages.installed_program(id).is_none() {
+        if self.waos.packages().get(id).is_none() {
             windows.update(cx, |windows, _| windows.prepared_unused(id.as_str()));
             return self.failed(
                 format!("{id} is not installed, or its files cannot be read"),
@@ -135,7 +132,7 @@ impl Library {
             place: OpenPlace::Named(AppPlace::Windows),
             ..OpenConfiguration::new(OpenedFor::User)
         };
-        let opening = Arc::clone(&self.app_management).open(id.clone(), configuration);
+        let opening = self.open_now(id, configuration);
         let name = id.as_str().to_owned();
         self.work_then(
             opening,

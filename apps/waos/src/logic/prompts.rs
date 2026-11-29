@@ -1,6 +1,6 @@
 //! Where the apps' prompts go: each to the main thread, a question to be shown to the user
 //! (`state::questions`), a permission's, a link scheme's or a role's, which an app's permissions
-//! ask (`waos_services::permissions`), the output an app's sound plays on, which the shell's
+//! ask (`waos::permissions`), the output an app's sound plays on, which the shell's
 //! picker of outputs asks, a machine for an app, which the shell's picker of machines asks, or that
 //! WaOS still may not reach the phone's files, which the user is told once they come back from the
 //! system's page without them (`logic::phone_files`); and a switch's page to be opened in the
@@ -24,6 +24,7 @@ use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
+use waos::permissions::{App, Prompts};
 use waos_dev_protocol::Asked as AskedNow;
 use waos_engine::{
     Answer, AnswerFuture, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice,
@@ -31,7 +32,6 @@ use waos_engine::{
     ShellMachinePicker, Switch,
 };
 use waos_package::ProgramId;
-use waos_services::permissions::{App, Prompts};
 
 use super::asking_now::AskingNow;
 use super::phone_files::{PhoneFilesOnRequest, asks_for_phone_files};

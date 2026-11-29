@@ -24,7 +24,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::{App, Context, Entity, IntoWidget, WeakEntity};
-use waos::AppManagement;
+use waos::WaOS;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
 
@@ -43,7 +43,7 @@ pub(crate) struct Questions {
     /// The prompt of each app with a question waiting.
     shown: Vec<(ProgramId, ShownPrompt)>,
     /// Where an installed app's name is read.
-    apps: Arc<dyn AppManagement>,
+    waos: Arc<WaOS>,
 }
 
 /// A question waiting for its reply.
@@ -60,19 +60,19 @@ pub(crate) struct Pending {
 impl Questions {
     /// The questions, which take each arriving on `asked` for as long as questions can
     /// arrive, each app's prompt shown by `placement`; an installed app's name is read from
-    /// `apps`.
+    /// `waos`.
     pub(crate) fn listen(
         app: &mut App,
         asked: UnboundedReceiver<Asked>,
         placement: Rc<dyn PromptPlacement>,
-        apps: Arc<dyn AppManagement>,
+        waos: Arc<WaOS>,
     ) -> Entity<Questions> {
         let questions = app.new_entity(|_cx| Questions {
             asked: Vec::new(),
             next_id: 1,
             placement,
             shown: Vec::new(),
-            apps,
+            waos,
         });
         take_questions(app, questions.clone(), asked);
         questions
@@ -102,7 +102,7 @@ impl Questions {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let name = name_of(self.apps.as_ref(), app.as_str());
+        let name = name_of(app.as_str(), |id| self.waos.packages().get(id));
         self.asked.push(Pending {
             id,
             app,

@@ -448,9 +448,9 @@ mod tests {
     use std::sync::Arc;
 
     use waft_test::{MockCameras, MockCompositor, MockVideoFrameReaders, TestPlatform};
+    use waos::permissions::Setting;
     use waos_engine::{Answer, ProgramEnd, Question, RecordingDevice};
     use waos_package::ProgramId;
-    use waos_services::permissions::Setting;
 
     use super::*;
     use crate::state::test_system::{Lines, TestSystem};
@@ -498,7 +498,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.permissions.change_app_settings(&id, |own| {
+        let answered = system.waos.settings().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Granted));
         });
@@ -589,7 +589,7 @@ mod tests {
         let system = TestSystem::new(platform);
         system.install(waos_test_programs::CAMERAS, CAMERAS, "Cameras");
         let id: ProgramId = CAMERAS.parse().unwrap();
-        let answered = system.permissions.change_app_settings(&id, |own| {
+        let answered = system.waos.settings().change(&id, |own| {
             own.answers
                 .set(Question::Camera, Setting::Own(Answer::Simulated));
         });

@@ -21,8 +21,8 @@ use waft::{
     CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, SizedBox,
     StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
+use waos::packages::InstalledProgram;
 use waos_package::ProgramId;
-use waos_services::packages::InstalledProgram;
 
 use crate::state::library::Library;
 use crate::ui::library::words;

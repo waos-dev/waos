@@ -6,6 +6,12 @@
 //! mailbox the shell reaches app management through (`app_management`) once the package manager is
 //! open, since app management lists what is installed; the app instances answer both.
 //!
+//! Whatever is outside WaOS (the shell, the library, the dev server) asks `WaOS` alone, and its
+//! calls come in groups, one per domain (`WaOS::apps`, `packages`, `sources`, `settings`,
+//! `activity`), each a borrow of `WaOS` holding that domain's calls: a rule that spans services
+//! lives in a call, and no service is handed out. The services' words the calls use are the
+//! public modules [`packages`], [`permissions`] and [`sources`], which hold types alone.
+//!
 //! What differs between one WaOS and another is passed in: where each service keeps what it owns
 //! ([`Stores`]); where the apps' own folders are, where their views usually go, and how WaOS
 //! compiles, reaches the network and keeps time ([`Config`]); what asks the user; the machine as
@@ -39,6 +45,11 @@ mod shut_down_tests;
 mod stores;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
+mod waos_activity;
+mod waos_apps;
+mod waos_packages;
+mod waos_settings;
+mod waos_sources;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -54,22 +65,51 @@ use waos_services::activity::ActivityRecord;
 use waos_services::app_storage::AppStorage;
 use waos_services::packages::{CodeCompiler, InstalledApps, PackageManager};
 use waos_services::permissions::{Permissions, Prompts};
-use waos_services::sources::{SourceProxy, Sources};
+use waos_services::sources::{Source, SourceProxy, Sources};
 
 pub use app_instances::{
-    AppInstances, OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor,
-    RunningInstances,
+    OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor, RunningInstances,
 };
 pub use app_management::{AppManagement, Opening};
-pub use environments::AppEnvironments;
-pub use launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
+pub use launch_outputs::{Frames, LaunchOutput};
 pub use places::{AppPlace, AppPlaces};
 pub use stores::Stores;
+pub use waos_activity::WaOSActivity;
+pub use waos_apps::WaOSApps;
+pub use waos_packages::WaOSPackages;
+pub use waos_settings::WaOSSettings;
+pub use waos_sources::WaOSSources;
 
-use app_instances::{MailboxTasks, StopMailbox, stop_mailbox};
+use app_instances::{AppInstances, MailboxTasks, StopMailbox, stop_mailbox};
+use environments::AppEnvironments;
 
-/// Where a WaOS keeps the apps' folders, where their views usually go, and how it compiles,
-/// reaches the network and keeps time.
+/// What is installed, in the words WaOS's calls about packages use.
+pub mod packages {
+    pub use waos_services::packages::{
+        AppInMemory, Caller, CodeCompiler, DevelopmentBuild, FolderError, InstallError,
+        InstallProgress, InstallSessionInfo, InstalledProgram, InstalledVersion, Origin,
+        RemoveError,
+    };
+}
+
+/// What the user lets each app use, in the words WaOS's calls about settings use, and what asks
+/// the user.
+pub mod permissions {
+    pub use waos_services::permissions::{
+        Answer, AnswerFuture, AnswerWith, App, AppQuestion, AppSettings, AskedQuestion, Domain,
+        DomainError, DomainRule, FileDialog, FileSystemGrant, GlobalSettings, Mount, NetworkGrant,
+        NoPrompts, PerQuestion, Prompts, Question, Role, Setting, SettingsClosedFuture,
+        SettingsError, SimulatedSound, Switch,
+    };
+}
+
+/// Where apps come from, in the words WaOS's calls about sources use.
+pub mod sources {
+    pub use waos_services::sources::{Source, SourceError, SourceListError, SourceProxy, Url};
+}
+
+/// Where a WaOS keeps the apps' folders, where their views usually go, how it compiles, reaches
+/// the network and keeps time, and the sources it comes with.
 pub struct Config {
     /// The directory each app's own data and cache folders are made in, the first time it runs
     /// (`AppStorage`).
@@ -83,6 +123,9 @@ pub struct Config {
     pub install_compiler: Arc<dyn CodeCompiler>,
     /// How the sources reach the network.
     pub source_proxy: SourceProxy,
+    /// The sources WaOS comes with, the list the first time it starts; a list made already is
+    /// kept as it is, so a source the user removed never comes back.
+    pub first_sources: Vec<Source>,
     /// How the apps' HTTP reaches the network.
     pub http_proxy: HttpProxy,
     /// When an app out of sight is frozen.
@@ -102,11 +145,14 @@ pub struct WaOS {
     /// The tasks answering app management's calls and the package manager's stops.
     mailbox_tasks: MailboxTasks,
     app_instances: Arc<AppInstances>,
-    app_management: Arc<dyn AppManagement>,
     packages: Arc<PackageManager>,
     permissions: Permissions,
     sources: Sources,
+    /// Each app's own folders, which a test of an inspector reads.
+    #[cfg(test)]
     storage: AppStorage,
+    /// What each app did, which a test plants days in.
+    #[cfg(any(test, feature = "test-support"))]
     activity: ActivityRecord,
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
@@ -138,6 +184,9 @@ impl WaOS {
             config.source_proxy,
             prompts,
         )?;
+        if let Err(error) = domains.sources.start_with(&config.first_sources) {
+            tracing::warn!("the sources WaOS comes with are not added: {error}");
+        }
         let (app_management, app_management_calls) =
             app_management::mailbox(Arc::clone(&domains.packages));
         let app_management = app_management as Arc<dyn AppManagement>;
@@ -167,21 +216,25 @@ impl WaOS {
             app_management_calls,
             config.runtime.clone(),
         );
+        #[cfg(test)]
+        let storage = domains.storage.clone();
+        #[cfg(any(test, feature = "test-support"))]
+        let activity = domains.activity.clone();
         let Domains {
             packages,
             permissions,
             sources,
-            storage,
-            activity,
+            ..
         } = domains;
         let waos = WaOS {
             mailbox_tasks,
             app_instances,
-            app_management,
             packages,
             permissions,
             sources,
+            #[cfg(test)]
             storage,
+            #[cfg(any(test, feature = "test-support"))]
             activity,
             engine,
             environments,
@@ -191,49 +244,29 @@ impl WaOS {
         Ok((waos, kept))
     }
 
-    /// What runs: at most one instance per installed app, and every way of opening one.
-    pub fn app_instances(&self) -> &Arc<AppInstances> {
-        &self.app_instances
-    }
-
-    /// What is installed and what runs, as a shell and the library open and stop apps.
-    pub fn app_management(&self) -> &Arc<dyn AppManagement> {
-        &self.app_management
+    /// What runs: opening an app, stopping one, and what runs and opens.
+    pub fn apps(&self) -> WaOSApps<'_> {
+        WaOSApps { waos: self }
     }
 
     /// What is installed, and every change of it.
-    pub fn packages(&self) -> &Arc<PackageManager> {
-        &self.packages
-    }
-
-    /// What the user lets each app use, and the questions being asked.
-    pub fn permissions(&self) -> &Permissions {
-        &self.permissions
+    pub fn packages(&self) -> WaOSPackages<'_> {
+        WaOSPackages { waos: self }
     }
 
     /// The sources the user added, and what each lists.
-    pub fn sources(&self) -> &Sources {
-        &self.sources
+    pub fn sources(&self) -> WaOSSources<'_> {
+        WaOSSources { waos: self }
     }
 
-    /// Each app's own folders.
-    pub fn storage(&self) -> &AppStorage {
-        &self.storage
+    /// What the user lets each app use, and the questions being asked.
+    pub fn settings(&self) -> WaOSSettings<'_> {
+        WaOSSettings { waos: self }
     }
 
-    /// What each app did, which the engine keeps its days in.
-    pub fn activity(&self) -> &ActivityRecord {
-        &self.activity
-    }
-
-    /// The engine the apps run on.
-    pub fn engine(&self) -> &Arc<Engine> {
-        &self.engine
-    }
-
-    /// What each app runs with.
-    pub fn environments(&self) -> &Arc<AppEnvironments> {
-        &self.environments
+    /// What each app did.
+    pub fn activity(&self) -> WaOSActivity<'_> {
+        WaOSActivity { waos: self }
     }
 
     /// Where each app's views go.
@@ -297,12 +330,12 @@ impl Drop for WaOS {
 /// What WaOS keeps of its apps over its stores, each with the service that owns it: what is
 /// installed, what the user lets each app use, the sources, each app's own folders, and what each
 /// app did.
-pub struct Domains {
-    pub packages: Arc<PackageManager>,
-    pub permissions: Permissions,
-    pub sources: Sources,
-    pub storage: AppStorage,
-    pub activity: ActivityRecord,
+pub(crate) struct Domains {
+    pub(crate) packages: Arc<PackageManager>,
+    pub(crate) permissions: Permissions,
+    pub(crate) sources: Sources,
+    pub(crate) storage: AppStorage,
+    pub(crate) activity: ActivityRecord,
 }
 
 /// The services over `stores`, opened in the order each needs the other: the package manager,
