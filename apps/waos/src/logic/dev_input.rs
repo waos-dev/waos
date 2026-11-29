@@ -15,7 +15,7 @@ use waos_engine::{DragPath, Keyboard, ProgramView};
 use waos_package::ProgramId;
 
 use super::app_instances::{AppInstances, DrivenProgram};
-use super::asking_now::AskingNow;
+use super::asking_now::WhatIsAsked;
 use super::dev_refusal;
 use super::dev_server::BUILD;
 
@@ -24,7 +24,7 @@ use super::dev_server::BUILD;
 pub(crate) async fn answer(
     mut connection: ServerConnection,
     runs: &AppInstances,
-    asking: &AskingNow,
+    asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,
@@ -44,7 +44,7 @@ pub(crate) async fn answer(
 /// answers whether the window was in sight as it was given.
 async fn give(
     runs: &AppInstances,
-    asking: &AskingNow,
+    asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
     input: Input,

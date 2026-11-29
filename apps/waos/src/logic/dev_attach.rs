@@ -19,7 +19,7 @@ use waos_engine::Watching;
 use waos_package::ProgramId;
 
 use super::app_instances::AppInstances;
-use super::asking_now::{AskingNow, Told};
+use super::asking_now::{Told, WhatIsAsked};
 use super::dev_refusal;
 use super::launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
 
@@ -27,7 +27,7 @@ use super::launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
 pub(crate) struct AttachContext<'a> {
     pub(crate) runs: &'a AppInstances,
     pub(crate) outputs: &'a LaunchOutputs,
-    pub(crate) asking: &'a AskingNow,
+    pub(crate) asking: &'a WhatIsAsked,
 }
 
 /// Serves a connection's `Attach` to its end: the program `id`'s output until it ends or the

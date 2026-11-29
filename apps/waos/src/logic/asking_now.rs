@@ -1,7 +1,7 @@
-//! What WaOS asks each program's user now, by the program's name: what Permissions asks, its one
-//! list of the questions being asked (a question, a link scheme, a role, a switch's page), and
-//! what the shell's pickers and file dialogs ask, noted here, from the moment it is asked until it
-//! is answered or dropped. An attach hears each as it is asked, and what is asked as it attaches,
+//! What WaOS asks each program's user now, by the program's name: what the shell's pickers and
+//! file dialogs ask, noted here ([`AskingNow`]) from the moment it is asked until it is answered or
+//! dropped, and, as the dev tools read it ([`WhatIsAsked`]), what Permissions asks too, its one
+//! list of the questions being asked (a question, a link scheme, a role, a switch's page). An attach hears each as it is asked, and what is asked as it attaches,
 //! and `waos attach` and `waos run` say it on their terminal; a screenshot and an input read what
 //! is asked over the program's windows, which no tool acts through (the dev server's
 //! `dev_attach`, `dev_screenshot` and `dev_input`).
@@ -26,19 +26,22 @@ use waos_services::permissions::{AppQuestion, Role};
 /// How many askings a run that is slow to read may fall behind by before it misses some.
 const TOLD_BACKLOG: usize = 64;
 
-/// What WaOS asks each program's user now. Every clone of the `Arc` is the same.
+/// What the shell's pickers and dialogs ask each program's user now. Every clone of the `Arc` is
+/// the same.
 pub(crate) struct AskingNow {
-    /// What Permissions asks now, which only the dev tools read.
-    #[cfg_attr(
-        not(desktop),
-        expect(dead_code, reason = "a phone has no dev tools yet")
-    )]
-    questions: watch::Receiver<Vec<AskedQuestion>>,
     /// Each program's pickers and dialogs, by its name, in the order asked, each with its serial.
     asked: Mutex<HashMap<String, Vec<(u64, Asked)>>>,
     serials: AtomicU64,
     /// Each picker or dialog as it starts, with its program's name.
     told: broadcast::Sender<(String, Asked)>,
+}
+
+/// What is asked now as the dev tools read it: Permissions' questions, and the pickers and dialogs
+/// the shell noted.
+#[cfg(desktop)]
+pub(crate) struct WhatIsAsked {
+    questions: watch::Receiver<Vec<AskedQuestion>>,
+    noted: Arc<AskingNow>,
 }
 
 /// What an attach hears of what is asked from now on: Permissions' questions as they join its
@@ -59,10 +62,9 @@ pub(crate) struct Noted {
 }
 
 impl AskingNow {
-    /// What is asked now: `questions`, Permissions' list, and the pickers and dialogs noted here.
-    pub(crate) fn new(questions: watch::Receiver<Vec<AskedQuestion>>) -> Arc<AskingNow> {
+    /// Nothing asked yet.
+    pub(crate) fn new() -> Arc<AskingNow> {
         Arc::new(AskingNow {
-            questions,
             asked: Mutex::default(),
             serials: AtomicU64::new(0),
             told: broadcast::channel(TOLD_BACKLOG).0,
@@ -94,30 +96,11 @@ impl AskingNow {
         }
     }
 
-    /// What the program `name` names is asked first of what is asked now, Permissions' questions
-    /// before the pickers and dialogs; none while nothing is.
+    /// What the program `name` was asked first of what is noted now; none while nothing is.
     #[cfg(desktop)]
-    pub(crate) fn of(&self, name: &str) -> Option<Asked> {
-        let question = (self.questions.borrow().iter())
-            .find(|asked| asked.app.as_str() == name)
-            .map(|asked| protocol_asked(&asked.question));
-        if question.is_some() {
-            return question;
-        }
+    fn first_of(&self, name: &str) -> Option<Asked> {
         let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
         asked.get(name)?.first().map(|(_, asked)| asked.clone())
-    }
-
-    /// Each asking from now on as it starts, with its program's name.
-    #[cfg(desktop)]
-    pub(crate) fn told(&self) -> Told {
-        let mut questions = self.questions.clone();
-        let heard = questions.borrow_and_update().clone();
-        Told {
-            questions,
-            heard,
-            noted: self.told.subscribe(),
-        }
     }
 
     fn note(self: &Arc<AskingNow>, name: &str, asked: Asked) -> Noted {
@@ -134,6 +117,38 @@ impl AskingNow {
             asking: Arc::clone(self),
             program: name.to_owned(),
             serial,
+        }
+    }
+}
+
+#[cfg(desktop)]
+impl WhatIsAsked {
+    /// What is asked now: `questions`, Permissions' list, and what the shell's pickers and dialogs
+    /// note in `noted`.
+    pub(crate) fn new(
+        questions: watch::Receiver<Vec<AskedQuestion>>,
+        noted: Arc<AskingNow>,
+    ) -> WhatIsAsked {
+        WhatIsAsked { questions, noted }
+    }
+
+    /// What the program `name` names is asked first of what is asked now, Permissions' questions
+    /// before the pickers and dialogs; none while nothing is.
+    pub(crate) fn of(&self, name: &str) -> Option<Asked> {
+        let question = (self.questions.borrow().iter())
+            .find(|asked| asked.app.as_str() == name)
+            .map(|asked| protocol_asked(&asked.question));
+        question.or_else(|| self.noted.first_of(name))
+    }
+
+    /// Each asking from now on as it starts, with its program's name.
+    pub(crate) fn told(&self) -> Told {
+        let mut questions = self.questions.clone();
+        let heard = questions.borrow_and_update().clone();
+        Told {
+            questions,
+            heard,
+            noted: self.noted.told.subscribe(),
         }
     }
 }
@@ -219,13 +234,18 @@ mod tests {
 
     use super::*;
 
-    fn noted(asking: &Arc<AskingNow>, name: &str, asked: Asked) -> Noted {
-        asking.note(name, asked)
+    fn noted(asking: &WhatIsAsked, name: &str, asked: Asked) -> Noted {
+        asking.noted.note(name, asked)
+    }
+
+    /// What is asked now, with no question of Permissions'.
+    fn nothing_asked() -> WhatIsAsked {
+        WhatIsAsked::new(watch::channel(Vec::new()).1, AskingNow::new())
     }
 
     #[test]
     fn what_is_asked_is_told_as_it_starts_and_goes_as_it_is_answered() {
-        let asking = AskingNow::new(watch::channel(Vec::new()).1);
+        let asking = nothing_asked();
         let mut told = asking.told();
         let camera = noted(
             &asking,
@@ -261,9 +281,11 @@ mod tests {
 
     #[test]
     fn an_asking_waited_for_is_noted_until_its_answer_comes() {
-        let asking = AskingNow::new(watch::channel(Vec::new()).1);
+        let asking = nothing_asked();
         let (answer, answered) = oneshot::channel::<bool>();
-        let waiting = asking.while_asked_of("dev.example.terminal", Asked::Machine, answered);
+        let waiting = asking
+            .noted
+            .while_asked_of("dev.example.terminal", Asked::Machine, answered);
         assert_eq!(asking.of("dev.example.terminal"), Some(Asked::Machine));
         answer.send(true).unwrap();
         assert_eq!(block_on(waiting), Ok(true));

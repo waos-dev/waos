@@ -74,7 +74,6 @@ pub(crate) struct Setup {
 /// What the engine's shell is made from: the domains opened before the engine, and app
 /// management, which the app instances made after it answer.
 pub(crate) struct BeforeTheEngine<'a> {
-    pub(crate) permissions: &'a Permissions,
     pub(crate) places: &'a ProgramPlaces,
     pub(crate) app_management: &'a Arc<dyn AppManagement>,
 }
@@ -155,7 +154,6 @@ pub(crate) fn start<P, S>(
     let app_management = app_management as Arc<dyn AppManagement>;
     let places = ProgramPlaces::new(setup.usual_place);
     let before = BeforeTheEngine {
-        permissions: &domains.permissions,
         places: &places,
         app_management: &app_management,
     };

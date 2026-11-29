@@ -196,7 +196,7 @@ impl LibraryDesktop {
             activity,
             ..
         } = started;
-        let asking = crate::logic::asking_now::AskingNow::new(permissions.asking());
+        let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let (phone_files_on_request, phone_files_followed) = (kind.phone_files.as_ref())
             .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))

@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use super::app_instances::AppInstances;
 use super::app_management::AppManagement;
-use super::asking_now::AskingNow;
+use super::asking_now::{AskingNow, WhatIsAsked};
 use super::dev_attach::{self, AttachContext};
 use super::dev_extensions;
 use super::dev_inspect::{self, InspectionContext};
@@ -99,6 +99,7 @@ impl DevServer {
         let (stop, stopped) = oneshot::channel();
         let (bound, binding) = mpsc::channel();
         let (connections_tx, active_connections) = watch::channel(0usize);
+        let asking = Arc::new(WhatIsAsked::new(served.permissions.asking(), asking));
         let context = ServerContext {
             served,
             asking,
@@ -151,7 +152,7 @@ struct ServerContext {
     /// The apps running, installed and started, and the engine they run on.
     served: ServedDomains,
     /// What each program's user is asked now.
-    asking: Arc<AskingNow>,
+    asking: Arc<WhatIsAsked>,
     socket: PathBuf,
     /// Whether computers on the network may connect, and which.
     access: DeveloperAccess,
@@ -253,7 +254,7 @@ impl Drop for ActiveConnection {
 /// What one connection is served with.
 struct ConnectionContext {
     served: ServedDomains,
-    asking: Arc<AskingNow>,
+    asking: Arc<WhatIsAsked>,
     access: DeveloperAccess,
 }
 
@@ -682,9 +683,9 @@ pub(crate) mod tests {
                 ..Setup::for_tests(&folder, stores, runtime.handle().clone())
             };
             let prompts = || (Arc::new(NoPrompts) as Arc<dyn Prompts>, ());
-            let (started, asking) = startup::start(setup, prompts, |before, ()| {
+            let (started, asking) = startup::start(setup, prompts, |_before, ()| {
                 let (shell, platform) = outside();
-                let asking = AskingNow::new(before.permissions.asking());
+                let asking = AskingNow::new();
                 let capabilities = waos_local::LocalCapabilities::new();
                 Ok(Outside::new(shell, platform, capabilities, asking))
             })

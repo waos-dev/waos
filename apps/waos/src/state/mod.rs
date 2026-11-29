@@ -549,7 +549,7 @@ fn outside(
         tabs: tabs.clone(),
         windows: Arc::new(own_windows),
     });
-    let asking = AskingNow::new(before.permissions.asking());
+    let asking = AskingNow::new();
     let (phone_files_on_request, phone_files_followed) = phone_files
         .as_ref()
         .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))

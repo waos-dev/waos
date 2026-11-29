@@ -31,7 +31,7 @@ use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::{self, AppFolders};
 use crate::logic::program_places::ProgramPlace;
 use crate::logic::prompts::{PromptRequests, PromptsOnRequest};
-use crate::logic::startup::{self, BeforeTheEngine, EngineCompiler, Outside, Setup};
+use crate::logic::startup::{self, EngineCompiler, Outside, Setup};
 use crate::logic::stores::Stores;
 use crate::logic::video_decoder_thread;
 use crate::os;
@@ -136,7 +136,7 @@ impl HeadlessDaemon {
                     (prompts, prompted),
                 )
             },
-            |before, (prompts, prompted)| Ok(headless_outside(display, before, &prompts, prompted)),
+            |_before, (prompts, prompted)| Ok(headless_outside(display, &prompts, prompted)),
         )?;
         let startup::Started {
             instances,
@@ -188,11 +188,10 @@ impl HeadlessDaemon {
 /// capabilities; with the questions `prompted` and what its users are asked now kept.
 fn headless_outside(
     display: Display,
-    before: BeforeTheEngine<'_>,
     prompts: &PromptsOnRequest,
     prompted: PromptRequests,
 ) -> Outside<(PromptRequests, Arc<AskingNow>)> {
-    let asking = AskingNow::new(before.permissions.asking());
+    let asking = AskingNow::new();
     let headless = HeadlessShell::new(display, Refreshes::Every(REFRESH_INTERVAL));
     let mut shell = headless.shell();
     shell.audio_output_picker = Some(Arc::new(prompts.output_picker(Arc::clone(&asking))));

@@ -21,7 +21,7 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_package::ProgramId;
 
 use super::app_instances::{AppInstances, DrivenProgram};
-use super::asking_now::AskingNow;
+use super::asking_now::WhatIsAsked;
 use super::dev_refusal;
 
 /// Answers a connection's `Screenshot`: the pictures of the windows of the program `id`, or of
@@ -29,7 +29,7 @@ use super::dev_refusal;
 pub(crate) async fn answer(
     mut connection: ServerConnection,
     runs: &AppInstances,
-    asking: &AskingNow,
+    asking: &WhatIsAsked,
     id: &ProgramId,
     window: Option<WindowId>,
 ) {
