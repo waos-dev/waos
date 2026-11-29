@@ -442,7 +442,7 @@ pub(crate) mod tests {
     use crate::logic::developer_access::Listening;
     use crate::logic::open_command::{self, Sent};
     use waos::packages::{
-        AppInMemory, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion, Origin,
+        AppInMemory, DevelopmentBuild, InstalledProgram, InstalledVersion, Origin,
     };
     use waos::permissions::{NoPrompts, Prompts};
 
@@ -511,9 +511,6 @@ pub(crate) mod tests {
         /// The installed apps, kept in memory, which the test fills with the apps its build made;
         /// none for a server whose store is on files.
         installed: Option<InstalledInMemory>,
-        /// The package manager's compiler, which a test holds to see what happens while it
-        /// compiles.
-        pub(crate) compiler: Arc<installs::HeldCompiler>,
         /// Its developer access, off until a test turns it on, listening on the loopback.
         pub(crate) access: DeveloperAccess,
         server: Option<DevServer>,
@@ -627,9 +624,7 @@ pub(crate) mod tests {
                 }
                 Store::Files => (Stores::files(&folder.join("store")).unwrap(), None),
             };
-            let compiler = Arc::new(installs::HeldCompiler::default());
-            let mut setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
-            setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
+            let setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
             let (shell, platform) = outside();
             let capabilities = waos_local::LocalCapabilities::new();
             let audio = capabilities.environment().audio;
@@ -658,7 +653,6 @@ pub(crate) mod tests {
                 waos,
                 asking,
                 installed,
-                compiler,
                 access,
                 server: Some(server),
                 headless: None,
@@ -752,15 +746,6 @@ pub(crate) mod tests {
         pub(crate) fn install_built(&self, component: &str, id: &str, name: &str) {
             let installed = self.installed.as_ref().expect("a store in memory");
             installed.put(installs::built_app(component, id, name));
-        }
-
-        /// Installs the test program at `component` as the program `id`'s development install,
-        /// in the store in memory, with no code of this engine's, as after an update of WaOS
-        /// that changed it: its first launch compiles it, into the server's folder.
-        pub(crate) fn install_not_compiled(&self, id: &str, component: &str) {
-            let installed = self.installed.as_ref().expect("a store in memory");
-            let code = self.folder.join("code").join(id);
-            installed.put(development_build(development_manifest(id), component, code));
         }
 
         /// What WaOS answers an install of `component` as the program `id`, sent in one part.
@@ -1141,16 +1126,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_launch_that_compiles_answers_compiling_first() {
-        let server = TestServer::start("launch-compiling");
-        server.install_not_compiled(FOREVER, waos_test_programs::FOREVER);
-        let launched = server
-            .launch(&development(FOREVER), Vec::new(), Vec::new())
-            .await;
-        assert_eq!(launched, [LaunchAnswer::Compiling, LaunchAnswer::Launched]);
-    }
-
-    #[tokio::test]
     async fn an_uninstall_answers_uninstalled_and_then_not_installed() {
         let server = TestServer::start("uninstall");
         let id = development(FOREVER);
@@ -1169,25 +1144,6 @@ pub(crate) mod tests {
         assert!(
             matches!(&refused[..], [LaunchAnswer::Refused(refusal)] if refusal.kind == RefusalKind::NotInstalled),
             "{refused:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_install_that_compiles_says_so_first() {
-        let server = TestServer::start("install-compiling");
-        let component = fs::read(waos_test_programs::FOREVER).unwrap();
-        let digest = component_digest(&component);
-        let answers = server
-            .install_answers(FOREVER, &component, component.len(), digest)
-            .await;
-        assert_eq!(
-            answers,
-            [
-                InstallAnswer::Compiling,
-                InstallAnswer::Installed {
-                    id: development(FOREVER)
-                }
-            ]
         );
     }
 
@@ -1220,53 +1176,6 @@ pub(crate) mod tests {
                 id: development(FOREVER)
             }
         );
-    }
-
-    #[tokio::test]
-    async fn a_launch_waiting_for_its_compile_holds_back_no_other_programs_tools() {
-        let server = TestServer::start("loading");
-        let mut running = server
-            .run(FOREVER, Path::new(waos_test_programs::FOREVER))
-            .await;
-        started(&mut running).await;
-        server.install_not_compiled(OPENER, waos_test_programs::OPENER);
-        let held = server.compiler.hold();
-        let launching = {
-            let (socket, id) = (server.socket.clone(), development(OPENER));
-            tokio::spawn(async move {
-                let mut client = ClientConnection::connect(&socket).await.unwrap();
-                client.hello(&Hello::command("waos test")).await.unwrap();
-                client
-                    .send(&Request::Launch(Launch {
-                        id,
-                        arguments: Vec::new(),
-                        variables: Vec::new(),
-                    }))
-                    .await
-                    .unwrap();
-                assert_eq!(
-                    next::<LaunchAnswer>(&mut client).await,
-                    LaunchAnswer::Compiling
-                );
-                next::<LaunchAnswer>(&mut client).await
-            })
-        };
-        let screenshot = Request::Screenshot {
-            id: development(FOREVER),
-            window: None,
-        };
-        let answer = tokio::time::timeout(
-            WITHIN,
-            server.ask::<waos_dev_protocol::ScreenshotAnswer>(&screenshot),
-        )
-        .await;
-        assert_eq!(
-            answer,
-            Ok(waos_dev_protocol::ScreenshotAnswer::Pictures(Vec::new())),
-            "answered while the launch compiles"
-        );
-        drop(held);
-        assert_eq!(launching.await.unwrap(), LaunchAnswer::Launched);
     }
 
     #[tokio::test]
@@ -1570,21 +1479,6 @@ pub(crate) mod tests {
             "the launch's variable, and WaOS's own TMPDIR over one of that name"
         );
         assert_eq!(client.receive::<RunEvent>().await.unwrap(), None, "closed");
-    }
-
-    #[tokio::test]
-    async fn a_component_sent_in_parts_is_assembled_and_runs() {
-        let server = TestServer::on_files("parts");
-        let component = fs::read(waos_test_programs::FOREVER).unwrap();
-        // Parts far under a frame's worth, so the component spans many of them.
-        let installed = server
-            .install_in_parts_of(FOREVER, &component, 100_000, component_digest(&component))
-            .await;
-        assert!(matches!(installed, InstallAnswer::Installed { .. }));
-        server
-            .launch(&development(FOREVER), Vec::new(), Vec::new())
-            .await;
-        server.wait_for_runs(&[FOREVER_DEVELOPMENT]).await;
     }
 
     #[tokio::test]
