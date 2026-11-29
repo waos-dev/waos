@@ -7,10 +7,10 @@
 
 use std::path::Path;
 
+use crate::services::packages::{AppInMemory, CodeCompiler};
 use waos_dev_protocol::{RunEnd, RunEvent};
 use waos_engine::ProgramEnd;
 use waos_package::Manifest;
-use waos_services::packages::{AppInMemory, CodeCompiler};
 
 use super::*;
 use crate::WaOS;

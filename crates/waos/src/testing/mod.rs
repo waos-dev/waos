@@ -11,16 +11,16 @@ pub mod packages;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::services::app_storage::AppStorage;
+use crate::services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 use waos_capabilities::{AuditLog as _, ProgramFolders};
 use waos_engine::{AuditDay, Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
-use waos_services::app_storage::AppStorage;
-use waos_services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 
-pub use waos_services::packages::AppLock;
-use waos_services::permissions::{NoPrompts, Prompts};
-use waos_services::sources::SourceProxy;
+pub use crate::services::packages::AppLock;
+use crate::services::permissions::{NoPrompts, Prompts};
+use crate::services::sources::SourceProxy;
 
 pub use crate::app_management::{AppManagementCall, AppManagementCalls};
 use crate::{AppManagement, AppPlace, AppPlaces, Config, Stores, WaOS};

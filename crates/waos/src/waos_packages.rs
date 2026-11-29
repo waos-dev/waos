@@ -7,16 +7,16 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::services::packages::{
+    Caller, DevelopmentBuild, InstallError, InstallSession, InstallSessionInfo, InstalledProgram,
+    Origin, PackageContent, RemoveError,
+};
+use crate::services::sources::Source;
 use anyhow::Context as _;
 use futures::StreamExt as _;
 use futures::future::{Either, ready};
 use tokio::sync::watch;
 use waos_package::{ListedProgram, Manifest, ProgramId};
-use waos_services::packages::{
-    Caller, DevelopmentBuild, InstallError, InstallSession, InstallSessionInfo, InstalledProgram,
-    Origin, PackageContent, RemoveError,
-};
-use waos_services::sources::Source;
 
 use crate::WaOS;
 

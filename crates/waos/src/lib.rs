@@ -42,6 +42,7 @@ mod places;
 mod quitting;
 #[cfg(test)]
 mod roles_tests;
+mod services;
 #[cfg(test)]
 mod shut_down_tests;
 mod stores;
@@ -57,17 +58,17 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::services::activity::ActivityRecord;
+use crate::services::app_storage::AppStorage;
+use crate::services::packages::{CodeCompiler, InstalledApps, PackageManager};
+use crate::services::permissions::{Permissions, Prompts};
+use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
 use waos_engine::{
     AudioDevices, Compiler, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
     PlatformState, Shell,
 };
 use waos_local::LocalCapabilities;
-use waos_services::activity::ActivityRecord;
-use waos_services::app_storage::AppStorage;
-use waos_services::packages::{CodeCompiler, InstalledApps, PackageManager};
-use waos_services::permissions::{Permissions, Prompts};
-use waos_services::sources::{Source, SourceProxy, Sources};
 
 pub use app_instances::{
     OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor, RunningInstances,
@@ -87,17 +88,18 @@ use environments::AppEnvironments;
 
 /// What is installed, in the words WaOS's calls about packages use.
 pub mod packages {
-    pub use waos_services::packages::{
-        AppInMemory, Caller, CodeCompiler, DevelopmentBuild, FolderError, InstallError,
-        InstallProgress, InstallSessionInfo, InstalledProgram, InstalledVersion, Origin,
-        RemoveError,
+    #[cfg(any(test, feature = "test-support"))]
+    pub use crate::services::packages::AppInMemory;
+    pub use crate::services::packages::{
+        Caller, CodeCompiler, DevelopmentBuild, FolderError, InstallError, InstallProgress,
+        InstallSessionInfo, InstalledProgram, InstalledVersion, Origin, RemoveError,
     };
 }
 
 /// What the user lets each app use, in the words WaOS's calls about settings use, and what asks
 /// the user.
 pub mod permissions {
-    pub use waos_services::permissions::{
+    pub use crate::services::permissions::{
         Answer, AnswerFuture, AnswerWith, App, AppQuestion, AppSettings, AskedQuestion, Domain,
         DomainError, DomainRule, FileDialog, FileSystemGrant, GlobalSettings, Mount, NetworkGrant,
         NoPrompts, PerQuestion, Prompts, Question, Role, Setting, SettingsClosedFuture,
@@ -107,7 +109,7 @@ pub mod permissions {
 
 /// Where apps come from, in the words WaOS's calls about sources use.
 pub mod sources {
-    pub use waos_services::sources::{Source, SourceError, SourceListError, SourceProxy, Url};
+    pub use crate::services::sources::{Source, SourceError, SourceListError, SourceProxy, Url};
 }
 
 /// Where a WaOS keeps the apps' folders, where their views usually go, how it compiles, reaches

@@ -19,6 +19,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use crate::services::packages::{
+    AppInMemory, Caller, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion,
+    Origin, PackageContent, PackageManager,
+};
+use crate::services::permissions::{AppSettings, NoPrompts};
+use crate::services::sources::SourceProxy;
 use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
@@ -26,12 +32,6 @@ use waos_capabilities::ProgramGrants;
 use waos_engine::Compiler;
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, ProgramId, SigningKey};
-use waos_services::packages::{
-    AppInMemory, Caller, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion,
-    Origin, PackageContent, PackageManager,
-};
-use waos_services::permissions::{AppSettings, NoPrompts};
-use waos_services::sources::SourceProxy;
 
 use crate::app_instances::stop_mailbox;
 use crate::stores::Stores;

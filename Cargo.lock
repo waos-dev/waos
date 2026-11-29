@@ -9236,19 +9236,23 @@ dependencies = [
  "futures",
  "hex",
  "png 0.18.1",
+ "postcard",
+ "reqwest",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tokio-util",
+ "toml 1.2.2+spec-1.1.0",
  "tracing",
+ "url",
  "waos-capabilities",
  "waos-dev-protocol",
  "waos-engine",
  "waos-headless",
  "waos-local",
  "waos-package",
- "waos-services",
  "waos-test-programs",
 ]
 
@@ -9541,26 +9545,6 @@ dependencies = [
  "waos-engine",
  "waos-package",
  "waos-window-messages",
-]
-
-[[package]]
-name = "waos-services"
-version = "0.8.1"
-dependencies = [
- "anyhow",
- "futures",
- "hex",
- "postcard",
- "reqwest",
- "serde",
- "sha2 0.11.1",
- "tempfile",
- "tokio",
- "toml 1.2.2+spec-1.1.0",
- "tracing",
- "url",
- "waos-capabilities",
- "waos-package",
 ]
 
 [[package]]

@@ -39,7 +39,6 @@ waos-cli = { version = "0.8.1", path = "crates/waos-cli" }
 waos-wit-serialize = { version = "0.8.1", path = "crates/waos-wit-serialize" }
 waos-activity = { version = "0.8.1", path = "crates/waos-activity" }
 waos = { path = "crates/waos" }
-waos-services = { path = "crates/waos-services" }
 waos-program-window = { path = "crates/waos-program-window" }
 waos-headless = { path = "crates/waos-headless" }
 waos-window-messages = { path = "crates/waos-window-messages" }
