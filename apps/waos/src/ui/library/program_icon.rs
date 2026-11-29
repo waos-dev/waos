@@ -33,7 +33,8 @@ const RIM_WIDTH: f64 = 0.5;
 const RIM_ON_LIGHT: Color = Color::from_argb(26, 0, 0, 0);
 const RIM_ON_DARK: Color = Color::from_argb(46, 255, 255, 255);
 
-/// The icon a program with no picture of its own shows.
+/// The icon a program with no picture of its own shows, one image in the process's image cache
+/// however often an icon is built: the cache knows static bytes by their address.
 const DEFAULT_PNG: &[u8] = include_bytes!("../../../assets/program-default.png");
 
 /// A program's icon.
@@ -58,11 +59,13 @@ impl ProgramIcon {
     /// The picture, or the default icon, in the icon's shape: clipped to it, over a soft shadow,
     /// under a hairline along its edge.
     fn rounded_square(&self, rim: Color) -> WidgetRef {
-        let png = self.png.clone().unwrap_or_else(|| Arc::from(DEFAULT_PNG));
-        let picture = Image::memory(png)
-            .width(self.side)
-            .height(self.side)
-            .fit(BoxFit::Cover);
+        let picture = match &self.png {
+            Some(png) => Image::memory(Arc::clone(png)),
+            None => Image::memory_static(DEFAULT_PNG),
+        }
+        .width(self.side)
+        .height(self.side)
+        .fit(BoxFit::Cover);
         let corners = BorderRadiusGeometry::circular(self.side * CORNER_SHARE);
         let shape = |edge: BorderSide| RoundedSuperellipseBorder::new(edge, Some(corners));
         let shadow = BoxShadow::new(
@@ -92,5 +95,34 @@ impl ProgramIcon {
             .height(self.side)
             .child(shadowed)
             .into_widget()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use waft_test::TestPlatform;
+    use waft_widgets::testing::WidgetTester;
+
+    use super::ProgramIcon;
+
+    #[test]
+    fn the_default_icon_is_decoded_once_however_often_icons_are_built() {
+        let opened = Rc::new(Cell::new(0));
+        // A decode that never ends: the image cache keeps it pending under its key.
+        let platform = TestPlatform::new().with_image_codec({
+            let opened = Rc::clone(&opened);
+            move |_| {
+                opened.set(opened.get() + 1);
+                Box::pin(std::future::pending())
+            }
+        });
+        let mut tester = WidgetTester::with_platform(platform);
+        for side in [60.0, 64.0, 72.0] {
+            tester.pump_widget(ProgramIcon { png: None, side });
+        }
+        assert_eq!(opened.get(), 1);
     }
 }
