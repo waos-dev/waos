@@ -9,11 +9,11 @@ use waos_engine::AuditDay;
 use waos_package::Category;
 
 use super::LaidOutLibrary;
+use crate::logic::command_line::LibraryPlace;
 use crate::state::library::Listing;
 use crate::state::library::test_desktop::LibraryDesktop;
 use crate::state::phone_window::in_phone_window;
 use crate::state::test_shell::{Environment, LibraryPlacement};
-use crate::ui::launcher::tests::{launcher_desktop, launcher_view};
 
 /// The desktop with the library in its launcher, shown.
 pub(crate) fn in_launcher() -> (LibraryDesktop, ViewId) {
@@ -22,8 +22,11 @@ pub(crate) fn in_launcher() -> (LibraryDesktop, ViewId) {
 
 /// The desktop of `system` with the library in its launcher, shown.
 pub(crate) fn in_launcher_of(system: TargetPlatform) -> (LibraryDesktop, ViewId) {
-    let (desktop, _launcher) = launcher_desktop(system);
-    let view = launcher_view(&desktop);
+    let desktop = LibraryDesktop::start(Environment {
+        system,
+        ..Environment::launcher(LibraryPlace::Launcher)
+    });
+    let view = desktop.windows()[0].test_view().id();
     (desktop, view)
 }
 

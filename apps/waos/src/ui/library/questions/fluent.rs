@@ -3,31 +3,42 @@
 //! the default button and Don't install; a remove question with Remove and Keep; a problem with
 //! OK. Escape answers as the dismissing button does.
 //!
-//! The invariant: the dialog shows while the library says something and hides once it says
-//! nothing, `FluentAsked` setting it to what is said after each frame that saw a change; its
-//! buttons answer through the library and keep it open, so the next thing said takes its place.
+//! The invariant: the dialog shows while it is handed something to say and hides once it is
+//! handed nothing, `FluentAsked` setting it to what is said after each frame that saw a change;
+//! its buttons answer through their callbacks and keep it open, so the next thing said takes its
+//! place.
 
+use std::fmt;
 use std::sync::Arc;
 
 use waft::{
-    App, BuildContext, Column, CrossAxisAlignment, Entity, FrameCallback, Handle, IntoWidget,
+    App, BuildContext, Column, CrossAxisAlignment, FrameCallback, Handle, IntoWidget, Listener,
     MainAxisSize, OptionRetained, Ref, SchedulerBinding, State, StateData, StatefulWidget, Text,
     WidgetRef,
 };
 use waft_winui::{ContentDialog, ContentDialogButton};
 
-use super::{Said, confirm, dismiss, said_now};
-use crate::state::library::Library;
+use super::Said;
 use crate::ui::library::program_icon::ProgramIcon;
 
 /// The side of the program's icon over an install question.
 const ICON_SIDE: f64 = 64.0;
 
-/// `child`, with what the library asks or says shown as a dialog over the window.
-#[derive(Debug)]
+/// `child`, with what is `said` shown as a dialog over the window: its dismissing button tells
+/// `on_dismiss`, and the one that does what it asks `on_confirm`.
 pub(crate) struct FluentAsked {
-    pub(crate) library: Entity<Library>,
+    pub(crate) said: Option<Said>,
+    pub(crate) on_dismiss: Listener,
+    pub(crate) on_confirm: Listener,
     pub(crate) child: WidgetRef,
+}
+
+impl fmt::Debug for FluentAsked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FluentAsked")
+            .field("said", &self.said)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatefulWidget for FluentAsked {
@@ -54,16 +65,14 @@ impl State for FluentAskedState {
     waft_widgets::state_accessors!();
 
     fn init_state(self: Handle<Self>, app: &mut App) {
-        let library = self.widget(app).library.clone();
-        let (yes, no) = (library.clone(), library);
         let dialog = ContentDialog::new(app);
         dialog.primary_button_click(app, move |app, args| {
             args.set_cancel(true);
-            confirm(&yes, app);
+            self.widget(app).on_confirm.clone().call(app);
         });
         dialog.close_button_click(app, move |app, args| {
             args.set_cancel(true);
-            dismiss(&no, app);
+            self.widget(app).on_dismiss.clone().call(app);
         });
         app.get_mut(self).dialog = Some(dialog);
     }
@@ -74,10 +83,8 @@ impl State for FluentAskedState {
         }
     }
 
-    /// Reads the library, so a change of what is said rebuilds, and the dialog follows after the
-    /// frame.
+    /// The dialog follows what is said after the frame.
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
-        let _reads = said_now(self.widget(app).library.read(app));
         SchedulerBinding::add_post_frame_callback(
             app,
             FrameCallback::new(move |app, _| self.follow(app, context)),
@@ -88,7 +95,7 @@ impl State for FluentAskedState {
 }
 
 impl FluentAskedState {
-    /// Sets the dialog to what the library says and shows it, or hides it once it says nothing.
+    /// Sets the dialog to what is said and shows it, or hides it once nothing is.
     fn follow(self: Handle<Self>, app: &mut App, context: BuildContext) {
         if !self.mounted(app) {
             return;
@@ -96,7 +103,7 @@ impl FluentAskedState {
         let Some(dialog) = app.get(self).dialog.handle() else {
             return;
         };
-        let said = said_now(self.widget(app).library.read(app));
+        let said = self.widget(app).said.clone();
         let showing = app.get(self).showing;
         match said {
             Some(said) => {

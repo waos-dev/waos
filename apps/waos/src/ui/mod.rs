@@ -16,3 +16,5 @@ mod gallery;
 pub(crate) mod launcher;
 pub(crate) mod library;
 pub(crate) mod question_sheet;
+#[cfg(test)]
+pub(crate) mod test_pages;

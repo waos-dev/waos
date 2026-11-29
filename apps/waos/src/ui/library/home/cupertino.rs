@@ -6,12 +6,15 @@
 //! (`icon_grid`). A tap opens the program; holding it offers its actions
 //! (`icon_actions::cupertino`). While the user searches, only the programs searched for.
 //!
-//! What it shows is the library's, read as it builds; it keeps nothing of its own.
+//! It shows what it is handed and keeps nothing of its own.
+
+use std::fmt;
+use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, Center, Column, EdgeInsetsGeometry, Entity, Expanded, Icon, IntoWidget,
-    Listener, MainAxisSize, Padding, Row, Size, SizedBox, StatelessWidget, Text, TextAlign,
-    TextStyle, WidgetRef,
+    App, BuildContext, Center, Column, EdgeInsetsGeometry, Expanded, Icon, IntoWidget, Listener,
+    MainAxisSize, Padding, Row, Size, SizedBox, StatelessWidget, Text, TextAlign, TextStyle,
+    ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoColors, CupertinoDynamicColor, CupertinoIcons,
@@ -19,11 +22,9 @@ use waft_cupertino::{
 };
 
 use super::icon_grid::{GridLook, IconGrid, SectionLineKind};
-use super::{HomeEntry, IconTile, TileLook, home_entries, often_used_entries};
-use crate::state::library::{Library, LibraryPage, SettingsPage};
-use crate::state::recordings::Recordings;
+use super::{HomeApps, HomeEntry, IconTile, TileLook};
+use crate::state::library::{LibraryPage, SettingsPage};
 use crate::ui::library::cupertino::under_bar;
-use crate::ui::library::icon_actions::cupertino::show_icon_actions;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::recording::cupertino_recording;
 use crate::ui::library::words;
@@ -41,18 +42,33 @@ const NAME_GAP: f64 = 6.0;
 const NAME_SIZE: f64 = 12.0;
 const ROW_GAP: f64 = 28.0;
 
-/// The home, in Cupertino's widgets.
-#[derive(Debug)]
+/// The home, in Cupertino's widgets. A tap on an icon tells `on_open` its app, and holding it
+/// `on_long_press`; the plus, the gear and the button that gets programs tell `on_show_page`
+/// their page.
 pub(crate) struct CupertinoHome {
-    pub(crate) library: Entity<Library>,
-    pub(crate) recordings: Entity<Recordings>,
+    pub(crate) apps: HomeApps,
+    /// What the banner over the icons says of who records; none while nobody does.
+    pub(crate) recording: Option<String>,
+    pub(crate) on_open: ValueChanged<ProgramId>,
+    pub(crate) on_long_press: ValueChanged<ProgramId>,
+    pub(crate) on_show_page: ValueChanged<LibraryPage>,
+}
+
+impl fmt::Debug for CupertinoHome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CupertinoHome")
+            .field("apps", &self.apps)
+            .field("recording", &self.recording)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatelessWidget for CupertinoHome {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let entries = home_entries(self.library.read(app));
-        let searching = !self.library.read(app).search().trim().is_empty();
-        let banner = cupertino_recording(&self.recordings, app, context);
+        let entries = self.apps.shown();
+        let searching = self.apps.is_searched();
+        let banner =
+            (self.recording.as_deref()).map(|said| cupertino_recording(said, app, context));
         let body = if entries.is_empty() {
             let nothing_installed = if searching {
                 nothing_found()
@@ -81,7 +97,7 @@ impl StatelessWidget for CupertinoHome {
                 .child(banner)
                 .into_widget()
             });
-            let often_used = often_used_entries(self.library.read(app));
+            let often_used = self.apps.often_used_shown();
             let look = self.tile_look(app, context);
             let line_color = resolved(CupertinoColors::SEPARATOR, app, context);
             let tiles_of = |entries: Vec<HomeEntry>| -> Vec<(ProgramId, WidgetRef)> {
@@ -89,7 +105,7 @@ impl StatelessWidget for CupertinoHome {
                     .into_iter()
                     .map(|entry| {
                         let id = entry.id.clone();
-                        (id, self.tile(entry, &look, context))
+                        (id, self.tile(entry, &look))
                     })
                     .collect()
             };
@@ -156,7 +172,7 @@ impl CupertinoHome {
     }
 
     /// The program's icon and name, which opens it at a tap.
-    fn tile(&self, entry: HomeEntry, look: &TileLook, context: BuildContext) -> WidgetRef {
+    fn tile(&self, entry: HomeEntry, look: &TileLook) -> WidgetRef {
         let icon = ProgramIcon {
             png: entry.icon.clone(),
             side: ICON_SIDE,
@@ -168,11 +184,10 @@ impl CupertinoHome {
             status: entry.status,
             look: look.clone(),
         };
-        let (library, id) = (self.library.clone(), entry.id.clone());
-        let open =
-            Listener::new(move |app| library.update(app, |library, cx| library.open(&id, cx)));
-        let (library, id) = (self.library.clone(), entry.id);
-        let hold = Listener::new(move |app| show_icon_actions(app, context, &library, &id));
+        let (on_open, id) = (Rc::clone(&self.on_open), entry.id.clone());
+        let open = Listener::new(move |app| on_open(app, id.clone()));
+        let (on_long_press, id) = (Rc::clone(&self.on_long_press), entry.id);
+        let hold = Listener::new(move |app| on_long_press(app, id.clone()));
         CupertinoButton::new(tile.into_widget(), Some(open))
             .on_long_press(hold)
             .padding(EdgeInsetsGeometry::all(CELL_PADDING))
@@ -218,13 +233,10 @@ impl CupertinoHome {
             .into_widget()
     }
 
-    /// A tap that takes the library to `page`.
+    /// A tap that tells `on_show_page` of `page`.
     fn show(&self, page: LibraryPage) -> Listener {
-        let library = self.library.clone();
-        Listener::new(move |app| {
-            let page = page.clone();
-            library.update(app, |library, cx| library.show_page(page, cx));
-        })
+        let on_show_page = Rc::clone(&self.on_show_page);
+        Listener::new(move |app| on_show_page(app, page.clone()))
     }
 }
 

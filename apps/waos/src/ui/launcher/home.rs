@@ -1,25 +1,32 @@
 //! The launcher's home: a search row as its top, over the home's body (`FluentHomeBody`), the
 //! grid of the programs installed with who records above it. The row is a magnifier, the field
-//! the user types in, which has the keyboard whenever the launcher shows, and "…", whose menu
-//! opens the rest of the library in the same card: getting programs and every program's settings.
-//! What is typed is what the library searches its programs for, so the grid filters as the user
-//! types, as the phone's home filters by its search pill; Enter opens the first program shown. A
-//! category chosen shows in the field as a token before what is typed, which Backspace takes
-//! back (`ui::library::search_field`).
+//! the user types in, which has the keyboard whenever the launcher's window has the focus, and
+//! "…", whose menu opens the rest of the library in the same card: getting programs and every
+//! program's settings. What is typed is what the library searches its programs for, so the grid
+//! filters as the user types, as the phone's home filters by its search pill; Enter opens the
+//! first program shown. A category chosen shows in the field as a token before what is typed,
+//! which Backspace takes back (`ui::library::search_field`). The arrow keys move a highlight over
+//! the icons, which goes once the window has the focus again.
 //!
-//! The invariant: the field holds what the library searches for. What the user types goes to the
-//! library, and the library's search changed from elsewhere, as the launcher goes and empties it,
-//! is put in the field.
+//! The home is handed what it shows and its callbacks by [`LauncherHomeReader`], which reads the
+//! library.
+//!
+//! The invariant: the field holds what the home is handed as searched for. What the user types
+//! goes to `on_search`, and a search handed from elsewhere, as the launcher goes and the library
+//! empties it, is put in the field.
 
+use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
+use waft::ui::{ViewFocusEvent, ViewFocusState};
 use waft::{
     App, BuildContext, Builder, Column, CrossAxisAlignment, Curves, EdgeInsetsGeometry, Entity,
     Expanded, Focus, FocusNode, FocusNodeLeaf, FrameCallback, GlobalKey, Handle, IntoWidget,
     KeyEventResult, Listenable, Listener, MediaQuery, OptionRetained, Padding, Ref, Row,
     SchedulerBinding, ScrollPositionAlignmentPolicy, Scrollable, State, StateData, StatefulWidget,
-    Subscription, TextEditingController, TextEditingControllerLeaf, WidgetRef,
+    StatelessWidget, TextEditingController, TextEditingControllerLeaf, ValueChanged, View,
+    WidgetRef, WidgetsBinding, WidgetsBindingObserverObject, WidgetsBindingObserverRef,
 };
 use waft_services::{KeyEvent, LogicalKeyboardKey};
 use waft_winui::{
@@ -29,25 +36,51 @@ use waft_winui::{
 use waos_package::ProgramId;
 
 use crate::logic::icon_rows::{IconPlace, IconRows, Step, first_row};
-use crate::state::launcher::{Launcher, LauncherShown};
 use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
-use crate::ui::library::home::fluent::{FluentHomeBody, MARGIN, columns_in, show};
+use crate::ui::library::home::HomeEntry;
+use crate::ui::library::home::fluent::{FluentHomeBody, MARGIN, columns_in};
 use crate::ui::library::home::icon_grid::Highlighted;
-use crate::ui::library::home::{HomeEntry, home_entries, often_used_entries};
 use crate::ui::library::search_field::{search_token, takes_back_a_token, with_no_box};
-use crate::ui::library::words;
+use crate::ui::library::{fluent_home_body, library_call, words};
 
 /// The size of the search row's text and icons.
 const SEARCH_FONT_SIZE: f64 = 18.0;
 const ICON_SIZE: f64 = 18.0;
 
-/// The launcher's home, shown while the library is on its grid.
+/// The launcher's home as the library has it: the reader of the library and its recordings, which
+/// hands the home what it shows and its callbacks, the library's calls.
 #[derive(Debug)]
-pub(crate) struct LauncherHome {
-    pub(crate) launcher: Entity<Launcher>,
+pub(crate) struct LauncherHomeReader {
     pub(crate) library: Entity<Library>,
     pub(crate) recordings: Entity<Recordings>,
+}
+
+impl StatelessWidget for LauncherHomeReader {
+    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+        LauncherHome {
+            body: fluent_home_body(&self.library, &self.recordings, app),
+            on_search: library_call(&self.library, |library, typed: String, cx| {
+                library.search_for(&typed, cx);
+            }),
+        }
+        .into_widget()
+    }
+}
+
+/// The launcher's home: the search row over `body`, whose highlight is the home's own. What is
+/// typed goes to `on_search`; Enter, the highlight, Backspace and "…" reach `body`'s callbacks.
+pub(crate) struct LauncherHome {
+    pub(crate) body: FluentHomeBody,
+    pub(crate) on_search: ValueChanged<String>,
+}
+
+impl fmt::Debug for LauncherHome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LauncherHome")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatefulWidget for LauncherHome {
@@ -58,7 +91,7 @@ impl StatefulWidget for LauncherHome {
             state: StateData::new(),
             field: None,
             menu: None,
-            followed: Vec::new(),
+            view_focus: None,
             highlighted: None,
             highlight_key: GlobalKey::new(),
         }
@@ -70,8 +103,8 @@ pub(crate) struct LauncherHomeState {
     field: Option<SearchField>,
     /// The menu of "…".
     menu: Option<Ref<MenuFlyout>>,
-    /// The library's and the launcher's changes, heard while the home shows.
-    followed: Vec<Subscription>,
+    /// What hears the window's focus, while the home shows.
+    view_focus: Option<WidgetsBindingObserverRef>,
     /// The icon the arrow keys are on; none while the keys are the search field's.
     highlighted: Option<IconPlace>,
     /// What the highlight is built under, by which it is scrolled into sight.
@@ -89,36 +122,37 @@ impl State for LauncherHomeState {
     waft_widgets::state_accessors!();
 
     fn init_state(self: Handle<Self>, app: &mut App) {
-        let (launcher, library) = {
-            let widget = self.widget(app);
-            (widget.launcher.clone(), widget.library.clone())
-        };
         let text = TextEditingController::new(app);
-        let searched = library.read(app).search().to_owned();
+        let searched = self.widget(app).body.apps.search.clone();
         text.set_text(app, searched);
         text.add_listener(app, Listener::new(move |app| self.typed(app)));
         let field = SearchField {
             text,
             focus: FocusNode::new(app),
         };
-        let menu = MenuFlyout::new(app, self.menu_items(app));
-        let followed = vec![
-            app.observe(&library, move |app| self.search_changed_elsewhere(app)),
-            app.subscribe(&launcher, move |app, _: &LauncherShown| {
-                self.give_the_keyboard_after_this_frame(app);
-                self.read_often_used(app);
-                self.clear_highlight(app);
-            }),
-        ];
+        let menu = MenuFlyout::new(app, self.menu_items());
+        let view_focus: WidgetsBindingObserverRef = Rc::new(self);
+        WidgetsBinding::instance(app).add_observer(app, Rc::clone(&view_focus));
         let state = app.get_mut(self);
         state.field = Some(field);
         state.menu = Some(menu);
-        state.followed = followed;
+        state.view_focus = Some(view_focus);
         self.give_the_keyboard_after_this_frame(app);
     }
 
+    /// A search handed from elsewhere is put in the field.
+    fn did_update_widget(self: Handle<Self>, app: &mut App, _old: &LauncherHome) {
+        let searched = self.widget(app).body.apps.search.clone();
+        let text = self.text(app);
+        if text.text_value(app) != searched {
+            text.set_text(app, searched);
+        }
+    }
+
     fn dispose(self: Handle<Self>, app: &mut App) {
-        app.get_mut(self).followed.clear();
+        if let Some(view_focus) = app.get_mut(self).view_focus.take() {
+            WidgetsBinding::instance(app).remove_observer(app, &view_focus);
+        }
         if let Some(menu) = app.get_mut(self).menu.take() {
             menu.dispose(app);
         }
@@ -130,16 +164,14 @@ impl State for LauncherHomeState {
 
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
-        let widget = self.widget(app);
         let state = app.get(self);
         let highlighted = state.highlighted.map(|place| Highlighted {
             place,
             key: state.highlight_key.clone(),
         });
         let body = FluentHomeBody {
-            library: widget.library.clone(),
-            recordings: widget.recordings.clone(),
             highlighted,
+            ..self.widget(app).body.clone()
         };
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -148,6 +180,21 @@ impl State for LauncherHomeState {
                 Expanded::new(body).into_widget(),
             ])
             .into_widget()
+    }
+}
+
+impl WidgetsBindingObserverObject for LauncherHomeState {
+    /// The home's window has the focus again, as the launcher shows: the field takes the
+    /// keyboard, and no icon is highlighted.
+    fn did_change_view_focus(self: Handle<Self>, app: &mut App, event: ViewFocusEvent) {
+        if !self.mounted(app)
+            || event.state != ViewFocusState::Focused
+            || View::maybe_id_of(app, self.context(app)) != Some(event.view_id)
+        {
+            return;
+        }
+        self.clear_highlight(app);
+        self.give_the_keyboard_after_this_frame(app);
     }
 }
 
@@ -169,7 +216,7 @@ impl LauncherHomeState {
     /// The magnifier, the category chosen as a token, the field and "…".
     fn search_row(self: Handle<Self>, app: &App, resources: &ThemeResources) -> WidgetRef {
         let field = self.field(app);
-        let category = self.widget(app).library.read(app).category();
+        let category = self.widget(app).body.apps.category;
         let magnifier = FontIcon::symbol(FluentSymbol::Search)
             .font_size(ICON_SIZE)
             .foreground(resources.text_fill_color_secondary);
@@ -234,15 +281,22 @@ impl LauncherHomeState {
     }
 
     /// The menu of "…": getting programs, and every program's settings.
-    fn menu_items(self: Handle<Self>, app: &App) -> Vec<MenuFlyoutItem> {
-        let library = self.widget(app).library.clone();
+    fn menu_items(self: Handle<Self>) -> Vec<MenuFlyoutItem> {
         vec![
-            MenuFlyoutItem::new(words::GET_PROGRAMS, show(&library, LibraryPage::AppStore)),
+            MenuFlyoutItem::new(words::GET_PROGRAMS, self.show(LibraryPage::AppStore)),
             MenuFlyoutItem::new(
                 words::SETTINGS,
-                show(&library, LibraryPage::Settings(SettingsPage::Root)),
+                self.show(LibraryPage::Settings(SettingsPage::Root)),
             ),
         ]
+    }
+
+    /// A click that tells the body's `on_show_page` of `page`, as the home is handed it then.
+    fn show(self: Handle<Self>, page: LibraryPage) -> Listener {
+        Listener::new(move |app| {
+            let on_show_page = Rc::clone(&self.widget(app).body.on_show_page);
+            on_show_page(app, page.clone());
+        })
     }
 
     /// A key pressed in the field: Backspace in an empty field takes back the category chosen,
@@ -283,11 +337,12 @@ impl LauncherHomeState {
     /// Shows every category's apps again where one category's show alone; says whether one's
     /// did.
     fn takes_back_the_category(self: Handle<Self>, app: &mut App) -> bool {
-        let library = self.widget(app).library.clone();
-        if library.read(app).category().is_none() {
+        let body = &self.widget(app).body;
+        if body.apps.category.is_none() {
             return false;
         }
-        library.update(app, |library, cx| library.show_category(None, cx));
+        let on_category = Rc::clone(&body.on_category);
+        on_category(app, None);
         self.clear_highlight(app);
         true
     }
@@ -296,12 +351,12 @@ impl LauncherHomeState {
     fn icon_rows(self: Handle<Self>, app: &mut App) -> IconRows<ProgramId> {
         let width = MediaQuery::size_of(app, self.context(app)).width();
         let columns = columns_in(width);
-        let library = self.widget(app).library.read(app);
+        let shown = &self.widget(app).body.apps;
         let ids = |entries: Vec<HomeEntry>| -> Vec<ProgramId> {
             entries.into_iter().map(|entry| entry.id).collect()
         };
-        let apps = ids(home_entries(library));
-        let often_used = ids(often_used_entries(library));
+        let apps = ids(shown.shown());
+        let often_used = ids(shown.often_used_shown());
         IconRows::new(first_row(&often_used, apps.len(), columns), &apps, columns)
     }
 
@@ -315,8 +370,8 @@ impl LauncherHomeState {
         let Some(id) = rows.at(place).cloned() else {
             return;
         };
-        let library = self.widget(app).library.clone();
-        library.update(app, |library, cx| library.open(&id, cx));
+        let on_open = Rc::clone(&self.widget(app).body.on_open);
+        on_open(app, id);
     }
 
     /// Scrolls the icon highlighted into sight once this frame has built its highlight: to the
@@ -352,25 +407,18 @@ impl LauncherHomeState {
         }
     }
 
-    /// The launcher came into sight: the library reads again which apps are used often, so the
-    /// row is current as it shows and still while it is looked at.
-    fn read_often_used(self: Handle<Self>, app: &mut App) {
-        if !self.mounted(app) {
-            return;
-        }
-        let library = self.widget(app).library.clone();
-        library.update(app, |library, cx| library.read_often_used(cx));
-    }
-
-    /// The library searches for what the field holds now, and the field is built again for it.
+    /// What the field holds now is searched for, and the field is built again for it.
     fn typed(self: Handle<Self>, app: &mut App) {
         if !self.mounted(app) {
             return;
         }
         let typed = self.text(app).text_value(app).to_owned();
-        let library = self.widget(app).library.clone();
-        let searched_before = library.read(app).search().to_owned();
-        library.update(app, |library, cx| library.search_for(&typed, cx));
+        let widget = self.widget(app);
+        let searched_before = widget.body.apps.search.clone();
+        if typed != searched_before {
+            let on_search = Rc::clone(&widget.on_search);
+            on_search(app, typed.clone());
+        }
         // The field shows its caret only while it holds something; and what is searched for
         // changing changes the icons, so none of them is highlighted any more.
         self.set_state(app, |state| {
@@ -378,19 +426,6 @@ impl LauncherHomeState {
                 state.highlighted = None;
             }
         });
-    }
-
-    /// The library changed: where its search is no longer what the field holds, it was changed
-    /// elsewhere, and the field takes it.
-    fn search_changed_elsewhere(self: Handle<Self>, app: &mut App) {
-        if !self.mounted(app) {
-            return;
-        }
-        let searched = self.widget(app).library.read(app).search().to_owned();
-        let text = self.text(app);
-        if text.text_value(app) != searched {
-            text.set_text(app, searched);
-        }
     }
 
     /// The field takes the keyboard once this frame is drawn, the page around it built.

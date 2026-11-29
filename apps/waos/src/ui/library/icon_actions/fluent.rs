@@ -3,28 +3,35 @@
 //! program on a desktop, where a program's windows are its own to close, so Close is not among
 //! them there (`IconAction`).
 //!
-//! The invariant: the menu's items are read from the library as it opens; the menu is kept for as
-//! long as its icon, and let go with it.
+//! The invariant: the menu's items are the actions the icon is handed as the menu opens; the menu
+//! is kept for as long as its icon, and let go with it.
 
+use std::fmt;
 use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, Builder, Entity, GestureDetector, Handle, IntoWidget, Listener,
-    OptionRetained, Ref, State, StateData, StatefulWidget, WidgetRef,
+    App, BuildContext, Builder, GestureDetector, Handle, IntoWidget, Listener, OptionRetained, Ref,
+    State, StateData, StatefulWidget, ValueChanged, WidgetRef,
 };
 use waft_winui::{FlyoutShowOptions, FlyoutTarget, MenuFlyout, MenuFlyoutItem};
-use waos_package::ProgramId;
 
-use super::{IconAction, actions_offered};
-use crate::state::library::Library;
+use super::IconAction;
 use crate::ui::library::words;
 
-/// `child`, an icon, with its program's actions at a right click.
-#[derive(Debug)]
+/// `child`, an icon, with its program's `actions` at a right click; `on_action` is told the one
+/// clicked.
 pub(crate) struct IconMenu {
-    pub(crate) library: Entity<Library>,
-    pub(crate) id: ProgramId,
+    pub(crate) actions: Vec<IconAction>,
+    pub(crate) on_action: ValueChanged<IconAction>,
     pub(crate) child: WidgetRef,
+}
+
+impl fmt::Debug for IconMenu {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IconMenu")
+            .field("actions", &self.actions)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatefulWidget for IconMenu {
@@ -78,22 +85,18 @@ impl IconMenuState {
         let Some(menu) = app.get(self).menu.handle() else {
             return;
         };
-        let (library, id) = (
-            self.widget(app).library.clone(),
-            self.widget(app).id.clone(),
-        );
-        let items = actions_offered(library.read(app), &id)
-            .into_iter()
-            .map(|action| {
-                let (library, id) = (library.clone(), id.clone());
+        let widget = self.widget(app);
+        let on_action = Rc::clone(&widget.on_action);
+        let items = widget
+            .actions
+            .iter()
+            .map(|&action| {
+                let on_action = Rc::clone(&on_action);
                 let label = match action {
                     IconAction::Remove => words::ASK_TO_REMOVE,
                     action => action.label(),
                 };
-                MenuFlyoutItem::new(
-                    label,
-                    Listener::new(move |app| action.carry_out(&library, &id, app)),
-                )
+                MenuFlyoutItem::new(label, Listener::new(move |app| on_action(app, action)))
             })
             .collect();
         menu.items(app, items);

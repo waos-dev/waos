@@ -3,11 +3,12 @@
 //! on the home screen where the launcher pins shortcuts, on Android, its settings, while it runs
 //! closing it where the library closes programs and force quitting it where it does not, and
 //! removing it, which still asks. What is shared between the layouts is here: which actions a
-//! program is offered now, their words, and carrying one out through the library.
+//! program is offered now, their words, and carrying one out through the library, which whoever
+//! reads the library for the home does.
 //!
-//! The invariant: the actions offered are read from the library as the sheet or the menu opens,
-//! and an action carried out goes through the library's own calls, so removing asks as the
-//! library asks.
+//! The invariant: the sheet and the menu offer the actions they are handed, read from the library
+//! as they open, and an action carried out goes through the library's own calls, so removing asks
+//! as the library asks.
 
 pub(crate) mod cupertino;
 pub(crate) mod fluent;
@@ -79,12 +80,5 @@ pub(crate) fn actions_offered(library: &Library, id: &ProgramId) -> Vec<IconActi
     .collect()
 }
 
-/// The program `id`'s name and version, as its actions are titled; none once it is no longer
-/// installed.
-pub(crate) fn name_and_version(library: &Library, id: &ProgramId) -> Option<(String, String)> {
-    let program = library
-        .installed()
-        .iter()
-        .find(|program| program.manifest.id() == id)?;
-    Some((program.name(), program.manifest.version().to_string()))
-}
+#[cfg(test)]
+mod tests;

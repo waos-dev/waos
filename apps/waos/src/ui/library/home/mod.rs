@@ -3,17 +3,22 @@
 //! Installing… in place of its name, as iOS shows an app it installs; a tap opens it. With nothing
 //! installed, one line and a button to get programs; while the user searches, as a phone's deck lets them from its bar, only the programs
 //! searched for, and one line where none is. Above the grid, while any program records, who uses the microphone or the camera.
-//! What is shared between the layouts is here: what each icon shows, read from the library, and
-//! the grid's rows; the controls, sizes and colours are each layout's (`cupertino`, `fluent`).
+//! What is shared between the layouts is here: what the home is handed (`HomeApps`), what each
+//! icon shows, and the grid's rows; the controls, sizes and colours are each layout's
+//! (`cupertino`, `fluent`).
 //!
-//! The invariant: the home shows exactly the programs installed, those searched for while the user
-//! searches, in the order of their names, and changes nothing but through the library's calls.
+//! The invariant: the home shows exactly the apps it is handed, those searched for while the user
+//! searches, in the order of their names, and does nothing but through the callbacks it is
+//! handed.
 
 pub(crate) mod cupertino;
 pub(crate) mod fluent;
 pub(crate) mod icon_grid;
 pub(crate) mod motion;
+#[cfg(test)]
+mod tests;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use waft::{
@@ -21,69 +26,120 @@ use waft::{
     CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, SizedBox,
     StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
-use waos::packages::InstalledProgram;
-use waos_package::ProgramId;
+use waos_package::{Category, ProgramId};
 
 use crate::state::library::Library;
+use crate::ui::library::icon_actions::{IconAction, actions_offered};
 use crate::ui::library::words;
 
-/// One installed program as its icon on the home shows it.
-#[derive(Clone, Debug)]
+/// One installed program as its icon on the home shows it, with what its icon offers.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HomeEntry {
     pub(crate) id: ProgramId,
     pub(crate) name: String,
+    pub(crate) version: String,
     pub(crate) icon: Option<Arc<[u8]>>,
+    pub(crate) category: Option<Category>,
     pub(crate) running: bool,
     /// What WaOS is doing to it, as optimizing its code after a compiler change (`words::status`).
     pub(crate) status: Option<String>,
+    /// What can be done to it from its icon now (`icon_actions`).
+    pub(crate) actions: Vec<IconAction>,
 }
 
-/// The programs `library` has installed, as the home shows them, in the order of their names:
-/// those the user searches for, while the user searches, and those of the category the home
-/// shows alone, while it shows one.
-pub(crate) fn home_entries(library: &Library) -> Vec<HomeEntry> {
-    let mut entries: Vec<HomeEntry> = library
-        .installed()
-        .iter()
-        .filter(|program| is_searched_for(&program.name(), library.search()))
-        .filter(|program| {
-            library
-                .category()
-                .is_none_or(|shown| program.manifest.category() == Some(shown))
-        })
-        .map(|program| entry_of(library, program))
-        .collect();
-    entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
-    entries
+/// What the home shows: the installed apps, those their user starts most lately, and what the
+/// user narrows them to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HomeApps {
+    /// Every installed app, in any order: the home orders them.
+    pub(crate) installed: Vec<HomeEntry>,
+    /// The installed apps their user starts most lately, the most started first.
+    pub(crate) often_used: Vec<ProgramId>,
+    /// What the user searches the apps for, as typed; empty for nothing.
+    pub(crate) search: String,
+    /// The category whose apps alone the home shows; none for every app.
+    pub(crate) category: Option<Category>,
 }
 
-/// The apps of the home's first row: those their user starts most lately, the most started
-/// first; none while the user searches or the home shows one category, where it shows what was
-/// asked for alone.
-pub(crate) fn often_used_entries(library: &Library) -> Vec<HomeEntry> {
-    if !library.search().trim().is_empty() || library.category().is_some() {
-        return Vec::new();
+impl HomeApps {
+    /// What `library` has the home show.
+    pub(crate) fn of(library: &Library) -> HomeApps {
+        let installed = library
+            .installed()
+            .iter()
+            .map(|app| {
+                let id = app.manifest.id();
+                HomeEntry {
+                    id: id.clone(),
+                    name: app.name(),
+                    version: app.manifest.version().to_string(),
+                    icon: library.icon(id).cloned(),
+                    category: app.manifest.category(),
+                    running: library.is_running(id),
+                    status: words::status(library.operation(id), library.start_stage(id)),
+                    actions: actions_offered(library, id),
+                }
+            })
+            .collect();
+        HomeApps {
+            installed,
+            often_used: library.often_used().to_vec(),
+            search: library.search().to_owned(),
+            category: library.category(),
+        }
     }
-    library
-        .often_used()
-        .iter()
-        .filter_map(|id| {
-            let installed = library.installed().iter();
-            installed.clone().find(|app| app.manifest.id() == id)
-        })
-        .map(|app| entry_of(library, app))
-        .collect()
-}
 
-/// `app` as its icon on the home shows it.
-fn entry_of(library: &Library, app: &InstalledProgram) -> HomeEntry {
-    let id = app.manifest.id();
-    HomeEntry {
-        id: id.clone(),
-        name: app.name(),
-        icon: library.icon(id).cloned(),
-        running: library.is_running(id),
-        status: words::status(library.operation(id), library.start_stage(id)),
+    /// The apps the home shows, in the order of their names whatever their case: those the user
+    /// searches for, while the user searches, and those of the category the home shows alone,
+    /// while it shows one.
+    pub(crate) fn shown(&self) -> Vec<HomeEntry> {
+        let mut shown: Vec<HomeEntry> = self
+            .installed
+            .iter()
+            .filter(|app| is_searched_for(&app.name, &self.search))
+            .filter(|app| {
+                self.category
+                    .is_none_or(|shown| app.category == Some(shown))
+            })
+            .cloned()
+            .collect();
+        shown.sort_by_cached_key(|app| app.name.to_lowercase());
+        shown
+    }
+
+    /// The apps of the home's first row: those their user starts most lately, the most started
+    /// first; none while the user searches or the home shows one category, where it shows what
+    /// was asked for alone.
+    pub(crate) fn often_used_shown(&self) -> Vec<HomeEntry> {
+        if self.is_narrowed() {
+            return Vec::new();
+        }
+        self.often_used
+            .iter()
+            .filter_map(|id| self.installed.iter().find(|app| app.id == *id))
+            .cloned()
+            .collect()
+    }
+
+    /// The categories the installed apps are filed under, each once, in the order of their
+    /// spellings: the ones the home offers to show alone.
+    pub(crate) fn categories(&self) -> Vec<Category> {
+        let filed: BTreeSet<Category> = self
+            .installed
+            .iter()
+            .filter_map(|app| app.category)
+            .collect();
+        filed.into_iter().collect()
+    }
+
+    /// Whether the user searches the apps for something.
+    pub(crate) fn is_searched(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    /// Whether the home shows only some of the apps: those searched for, or one category's.
+    fn is_narrowed(&self) -> bool {
+        self.is_searched() || self.category.is_some()
     }
 }
 
@@ -212,24 +268,5 @@ pub(crate) fn banner_ground(color: Color, radius: f64) -> BoxDecoration {
         color: Some(color.into()),
         border_radius: Some(BorderRadiusGeometry::circular(radius)),
         ..BoxDecoration::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_program_is_searched_for_by_any_part_of_its_name_whatever_the_case() {
-        assert!(is_searched_for("Hardware buffers", "buff"));
-        assert!(is_searched_for("Hardware buffers", "HARD"));
-        assert!(is_searched_for("Gallery", " gall "));
-        assert!(!is_searched_for("Gallery", "tri"));
-    }
-
-    #[test]
-    fn every_program_is_shown_while_nothing_is_typed() {
-        assert!(is_searched_for("Gallery", ""));
-        assert!(is_searched_for("Gallery", "  "));
     }
 }

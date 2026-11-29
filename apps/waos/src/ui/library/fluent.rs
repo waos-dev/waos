@@ -5,7 +5,8 @@
 //! it as WinUI's `Frame` navigates; and, where the library shows its own questions, what it asks
 //! or says as a dialog over them. Escape does `dismissed`, where given.
 //!
-//! What it shows is the library's, read by the widget that shows each page.
+//! What it shows is the library's, read by the widget that holds the pages, which hands each page
+//! and the dialog their values.
 
 use std::rc::Rc;
 
@@ -20,12 +21,13 @@ use waft_winui::{AccentPalette, FluentRoutePage, ThemeResources};
 use super::app_store::fluent::FluentAppStore;
 use super::app_store::fluent_app_page::FluentAppPage;
 use super::home::fluent::FluentHome;
-use super::program_name;
 use super::questions::fluent::FluentAsked;
+use super::questions::{confirm, dismiss, said_now};
 use super::settings::fluent::FluentSettings;
 use super::settings::fluent_general::FluentGeneralSettings;
 use super::settings::fluent_root::{FluentPermissions, FluentSettingsRoot};
 use super::{back_once_removed, page_key, words};
+use super::{fluent_home_body, library_listener, program_name};
 use crate::logic::setting_changes::SettingsOf;
 use crate::state::library::{Library, LibraryPage, SettingsPage};
 use crate::state::recordings::Recordings;
@@ -45,59 +47,77 @@ pub(crate) struct FluentLibrary {
 
 impl StatelessWidget for FluentLibrary {
     fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
-        let page = LibraryPages {
+        let home = LibraryPages {
             library: self.library.clone(),
             recordings: self.recordings.clone(),
             dismissed: self.dismissed.clone(),
+            questions_here: self.questions_here,
             home: self.home.clone(),
         };
-        let home = if self.questions_here {
-            FluentAsked {
-                library: self.library.clone(),
-                child: page.into_widget(),
-            }
-            .into_widget()
-        } else {
-            page.into_widget()
-        };
-        WidgetsApp::new(AccentPalette::default().base)
-            .title(words::HOME_TITLE)
-            .debug_show_checked_mode_banner(false)
-            .page_route_builder(|app, settings, builder| {
-                let route = PageRouteBuilder::new(
-                    app,
-                    Rc::new(move |app, context, _, _| builder(app, context)),
-                )
-                .settings(app, RouteSettingsRef::Settings(settings.clone()));
-                route.into_erased()
-            })
-            .home(home)
-            .into_widget()
+        fluent_app(home.into_widget())
     }
 }
 
+/// `home` under an app of Fluent's controls, as the library's pages are shown.
+pub(crate) fn fluent_app(home: WidgetRef) -> WidgetRef {
+    WidgetsApp::new(AccentPalette::default().base)
+        .title(words::HOME_TITLE)
+        .debug_show_checked_mode_banner(false)
+        .page_route_builder(|app, settings, builder| {
+            let route = PageRouteBuilder::new(
+                app,
+                Rc::new(move |app, context, _, _| builder(app, context)),
+            )
+            .settings(app, RouteSettingsRef::Settings(settings.clone()));
+            route.into_erased()
+        })
+        .home(home)
+        .into_widget()
+}
+
 /// The library's pages, as a navigator of Fluent's pages: the home, and the page the library is on
-/// over it, each on Fluent's background. A change of page enters or leaves as WinUI's `Frame`
-/// navigates.
+/// over it, each on Fluent's background, with what the library asks or says as a dialog over them
+/// where it shows that itself. A change of page enters or leaves as WinUI's `Frame` navigates.
+/// It reads the library, and hands each page and the dialog their values.
 #[derive(Debug)]
 struct LibraryPages {
     library: Entity<Library>,
     recordings: Entity<Recordings>,
     dismissed: Option<Listener>,
+    questions_here: bool,
     home: Option<WidgetRef>,
 }
 
 impl StatelessWidget for LibraryPages {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let pages = self.navigator(app, context);
+        if !self.questions_here {
+            return pages;
+        }
+        let (yes, no) = (self.library.clone(), self.library.clone());
+        FluentAsked {
+            said: said_now(self.library.read(app)),
+            on_dismiss: Listener::new(move |app| dismiss(&no, app)),
+            on_confirm: Listener::new(move |app| confirm(&yes, app)),
+            child: pages,
+        }
+        .into_widget()
+    }
+}
+
+impl LibraryPages {
+    /// The navigator of the pages, with the keys of whichever page has the focus.
+    fn navigator(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let shown = self.library.read(app).page().clone();
         let pages: Vec<PageRef> = shown
             .stacked()
             .into_iter()
             .map(|page| self.page(app, context, page))
             .collect();
+        let on_back = library_listener(&self.library, Library::go_back);
         let navigator = Navigator::new()
             .pages(pages)
-            .on_did_remove_page(back_once_removed(&self.library));
+            .on_did_remove_page(back_once_removed(&shown, on_back));
         // Above the navigator, as an app's shortcuts are, so a key from whichever page has the
         // focus reaches it.
         let keys = Focus::new(navigator).autofocus(true);
@@ -110,9 +130,7 @@ impl StatelessWidget for LibraryPages {
             None => keys.into_widget(),
         }
     }
-}
 
-impl LibraryPages {
     /// The navigator's page that shows `page`, on Fluent's background.
     fn page(&self, app: &mut App, context: BuildContext, page: LibraryPage) -> PageRef {
         let background = ThemeResources::of(app, context).solid_background_fill_color_base;
@@ -127,8 +145,7 @@ impl LibraryPages {
         match page {
             LibraryPage::Home => self.home.clone().unwrap_or_else(|| {
                 FluentHome {
-                    library,
-                    recordings: self.recordings.clone(),
+                    body: fluent_home_body(&library, &self.recordings, app),
                 }
                 .into_widget()
             }),

@@ -11,7 +11,7 @@
 
 pub(crate) mod home;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 use std::rc::Rc;
 
@@ -27,7 +27,7 @@ use crate::state::library::Library;
 use crate::state::recordings::Recordings;
 use crate::ui::every_window::LibraryWindow;
 use crate::ui::library::fluent::FluentLibrary;
-use home::LauncherHome;
+use home::LauncherHomeReader;
 
 /// The launcher's window: `library` in its card, with who records among `recordings`.
 pub(crate) fn launcher_window(
@@ -37,8 +37,7 @@ pub(crate) fn launcher_window(
 ) -> LibraryWindow {
     let dismissing = launcher.clone();
     let dismissed = Listener::new(move |app| dismissing.update(app, Launcher::dismissed));
-    let home = LauncherHome {
-        launcher: launcher.clone(),
+    let home = LauncherHomeReader {
         library: library.clone(),
         recordings: recordings.clone(),
     };

@@ -15,9 +15,8 @@ use waft::{
     AnyElement, App, Curves, ScrollPositionAlignmentPolicy, Scrollable, State as _, Text,
     WidgetsBinding, downcast_widget,
 };
-use waft_rendering::RenderEditable;
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
-use waft_test::{MockFileDialogs, TestWindow};
+use waft_test::TestWindow;
 use waos::testing::packages::write_package_showing;
 use waos_package::{Category, Manifest};
 
@@ -127,17 +126,6 @@ impl LibraryDesktop {
         self.shell.windows()
     }
 
-    /// The system's file dialogs, which cancel each dialog until the test gives an answer.
-    pub(crate) fn file_dialogs(&self) -> MockFileDialogs {
-        self.shell.platform.file_dialogs.clone()
-    }
-
-    /// The window of `view` gained or lost the focus, as the host reports it.
-    pub(crate) fn focus(&mut self, view: ViewId, focused: bool) {
-        self.shell.focus(view, focused);
-        self.settle();
-    }
-
     /// Escape, pressed and released.
     pub(crate) fn press_escape(&mut self) {
         self.press(PhysicalKeyboardKey::ESCAPE, LogicalKeyboardKey::ESCAPE);
@@ -182,47 +170,6 @@ impl LibraryDesktop {
     pub(crate) fn tap(&mut self, view: ViewId, text: &str) {
         let at = self.label_at(text);
         self.click_at(view, at, 1);
-    }
-
-    /// Taps the label `text` shows in the window of `view`, with the mouse, leaving what the tap
-    /// starts in motion, for [`frames`](Self::frames) to show it move.
-    pub(crate) fn tap_in_motion(&mut self, view: ViewId, text: &str) {
-        let at = self.label_at(text);
-        self.press_at(view, at, 1);
-    }
-
-    /// Draws `count` frames, each [`FRAME_INTERVAL`] after the last.
-    pub(crate) fn frames(&mut self, count: usize) {
-        for _ in 0..count {
-            self.pump();
-        }
-    }
-
-    /// Swipes a finger from `from` to `to` in the window of `view`, a frame's move at a time over
-    /// half a second, then lifts it, as a swipe across a phone's screen.
-    pub(crate) fn swipe(&mut self, view: ViewId, from: Offset, to: Offset) {
-        const MOVES: usize = 10;
-        let touch = |desktop: &mut LibraryDesktop, at: Offset, change| {
-            desktop.shell.shell.pointer_reports(vec![PointerReport {
-                view_id: view,
-                time_stamp: desktop.shell.elapsed,
-                device: 2,
-                kind: PointerDeviceKind::Touch,
-                position: [at.dx(), at.dy()],
-                change,
-                contact: Contact::default(),
-            }]);
-            desktop.pump();
-        };
-        touch(self, from, ReportedChange::Add);
-        touch(self, from, ReportedChange::Down { buttons: 1 });
-        for step in 1..=MOVES {
-            let at = from + (to - from) * (step as f64 / MOVES as f64);
-            touch(self, at, ReportedChange::Move { buttons: 1 });
-        }
-        touch(self, to, ReportedChange::Up { buttons: 0 });
-        touch(self, to, ReportedChange::Remove);
-        self.settle();
     }
 
     /// Clicks the label `text` shows in the window of `view` with the mouse's secondary button, as
@@ -409,17 +356,6 @@ impl LibraryDesktop {
             .any(|element| downcast_widget::<W>(element.widget(&app).as_ref()).is_some())
     }
 
-    /// How many widgets of type `W` that `which` picks are on screen.
-    pub(crate) fn count<W: 'static>(&self, which: impl Fn(&W) -> bool) -> usize {
-        let mut app = self.shell.shell.app();
-        onstage_elements(&mut app)
-            .into_iter()
-            .filter(|element| {
-                downcast_widget::<W>(element.widget(&app).as_ref()).is_some_and(&which)
-            })
-            .count()
-    }
-
     /// Where the middle of the first widget of type `W` that `which` picks is, in its view.
     fn find_widget<W: 'static>(&self, which: &impl Fn(&W) -> bool) -> Option<Offset> {
         self.bounds_of(which).map(|bounds| bounds.center())
@@ -461,21 +397,6 @@ impl LibraryDesktop {
         self.settle();
     }
 
-    /// Where the middle of each label showing `text` is, in its view.
-    pub(crate) fn every(&self, text: &str) -> Vec<Offset> {
-        let mut app = self.shell.shell.app();
-        onstage_elements(&mut app)
-            .into_iter()
-            .filter(|element| label_of(&app, *element).as_deref() == Some(text))
-            .filter_map(|element| {
-                let label = element.render_object(&app)?.as_box()?;
-                let size = label.size(&app);
-                let middle = Offset::new(size.width() / 2.0, size.height() / 2.0);
-                Some(label.local_to_global(&app, middle, None))
-            })
-            .collect()
-    }
-
     /// The first widget of type `W` whose height spans the middle of the label `text`, and where
     /// it is.
     fn beside<W: Clone + 'static>(&self, text: &str) -> Option<(W, Rect)> {
@@ -485,18 +406,6 @@ impl LibraryDesktop {
             let widget = downcast_widget::<W>(element.widget(&app).as_ref())?.clone();
             let bounds = bounds(&app, element)?;
             (bounds.top <= middle && middle <= bounds.bottom).then_some((widget, bounds))
-        })
-    }
-
-    /// Whether the text field on screen draws its caret now: what its renderer is told, which
-    /// follows the caret's blink.
-    pub(crate) fn draws_a_caret(&self) -> bool {
-        let mut app = self.shell.shell.app();
-        onstage_elements(&mut app).into_iter().any(|element| {
-            element
-                .render_object(&app)
-                .and_then(|render| render.downcast::<RenderEditable>(&app))
-                .is_some_and(|editable| *editable.show_cursor(&app).value(&app))
         })
     }
 

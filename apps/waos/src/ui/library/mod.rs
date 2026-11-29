@@ -6,9 +6,14 @@
 //! the settings pages (`settings`); with a program's icon (`program_icon`), the banner of who
 //! records (`recording`), and the words every layout says (`words`).
 //!
+//! Each page takes the values it shows and callbacks for what it does, as a Flutter widget takes
+//! its data and `onPressed`; the widget that holds the library's pages in a layout reads the
+//! library and hands each page its values (`LibraryPages`, in `fluent` and `cupertino`), with the
+//! library's calls as the callbacks ([`library_call`]).
+//!
 //! The invariant: every layout shows the same state and changes it through the same calls; what a
 //! layout keeps of its own is only what the user is typing and where they are in it, which a
-//! change of layout drops.
+//! change of layout drops. Only the readers know the library.
 
 pub(crate) mod app_store;
 #[cfg(test)]
@@ -31,10 +36,13 @@ pub(crate) mod test_steps;
 mod tests;
 pub(crate) mod words;
 
+use std::rc::Rc;
+
 use waft::{
-    App, BuildContext, Entity, IntoWidget, KeyRef, MediaQuery, PageRef, StatelessWidget, ValueKey,
-    WidgetRef,
+    App, BuildContext, Context, Entity, IntoWidget, KeyRef, Listener, MediaQuery, PageRef,
+    StatelessWidget, ValueChanged, ValueKey, WidgetRef,
 };
+use waos_package::{Category, ProgramId};
 
 use crate::logic::library_layout::LibraryLayout;
 use crate::logic::setting_changes::SettingsOf;
@@ -42,6 +50,10 @@ use crate::state::library::{Library, LibraryPage};
 use crate::state::recordings::Recordings;
 use cupertino::CupertinoLibrary;
 use fluent::FluentLibrary;
+use home::HomeApps;
+use home::fluent::FluentHomeBody;
+use icon_actions::IconAction;
+use recording::recording_said;
 
 /// The library in a window, laid out for the window's width, with the programs recording.
 #[derive(Clone, Debug)]
@@ -82,14 +94,16 @@ fn page_key(page: &LibraryPage) -> KeyRef {
 }
 
 /// What a kit's navigator calls when it removes a page by itself, as a swipe back does: when the
-/// library was on that page, it goes back to the page beneath, so its pages no longer list the
-/// one removed, as the navigator asks.
-fn back_once_removed(library: &Entity<Library>) -> impl Fn(&mut App, PageRef) + 'static {
-    let library = library.clone();
+/// page removed is `shown`, the one on top, `on_back` takes the library back to the page beneath,
+/// so its pages no longer list the one removed, as the navigator asks.
+fn back_once_removed(
+    shown: &LibraryPage,
+    on_back: Listener,
+) -> impl Fn(&mut App, PageRef) + 'static {
+    let shown = page_key(shown);
     move |app, removed| {
-        let shown = page_key(library.read(app).page());
         if removed.key() == Some(&shown) {
-            library.update(app, |library, cx| library.go_back(cx));
+            on_back.call(app);
         }
     }
 }
@@ -107,4 +121,50 @@ fn program_name(library: &Entity<Library>, of: &SettingsOf, app: &App) -> Option
         .find(|program| program.manifest.id() == id)
         .map(|program| program.name());
     Some(installed.unwrap_or_else(|| id.to_string()))
+}
+
+/// A page's callback that has `library` do `call` with what the page hands over.
+pub(crate) fn library_call<T: 'static>(
+    library: &Entity<Library>,
+    call: impl Fn(&mut Library, T, &mut Context<Library>) + 'static,
+) -> ValueChanged<T> {
+    let library = library.clone();
+    Rc::new(move |app, value| library.update(app, |library, cx| call(library, value, cx)))
+}
+
+/// A page's callback that has `library` do `call`.
+pub(crate) fn library_listener(
+    library: &Entity<Library>,
+    call: impl Fn(&mut Library, &mut Context<Library>) + 'static,
+) -> Listener {
+    let library = library.clone();
+    Listener::new(move |app| library.update(app, |library, cx| call(library, cx)))
+}
+
+/// The home's body in Fluent's controls over what `library` has it show, with who records among
+/// `recordings`, its callbacks the library's calls.
+pub(crate) fn fluent_home_body(
+    library: &Entity<Library>,
+    recordings: &Entity<Recordings>,
+    app: &App,
+) -> FluentHomeBody {
+    FluentHomeBody {
+        apps: HomeApps::of(library.read(app)),
+        recording: recording_said(recordings.read(app)),
+        highlighted: None,
+        on_open: library_call(library, |library, id: ProgramId, cx| library.open(&id, cx)),
+        on_show_page: library_call(library, Library::show_page),
+        on_category: library_call(library, |library, category: Option<Category>, cx| {
+            library.show_category(category, cx);
+        }),
+        on_icon_action: icon_action(library),
+    }
+}
+
+/// What an action chosen on an icon does: the library carries it out on the icon's app.
+pub(crate) fn icon_action(library: &Entity<Library>) -> ValueChanged<(ProgramId, IconAction)> {
+    let library = library.clone();
+    Rc::new(move |app, (id, action): (ProgramId, IconAction)| {
+        action.carry_out(&library, &id, app);
+    })
 }
