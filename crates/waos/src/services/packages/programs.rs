@@ -15,6 +15,10 @@
 //! `removing/` before removing it there. So a crash at any point leaves the earlier install or the
 //! new one, the app or none of it, and [`clear_unfinished`] removes what else it left.
 //!
+//! An installed version's icon is read once and kept while that version is installed
+//! ([`InstalledIcons`]): every ask answers the same bytes, which whoever shows it decodes once, as
+//! an image cache knows an image by its bytes' copy.
+//!
 //! ```text
 //! <folder>/
 //!   programs/
@@ -29,10 +33,11 @@
 //!   removing/             an app being removed, moved here whole first
 //! ```
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempDir};
@@ -127,10 +132,48 @@ fn read_origin(folder: &Path) -> Result<Origin, FolderError> {
     Ok(Origin::Development { component_sha256 })
 }
 
+/// The icon of each app's installed version, by the app's folder, read the first time it is asked
+/// for and kept until a commit replaces the version or a removal takes the app.
+#[derive(Clone, Default)]
+struct InstalledIcons(Arc<Mutex<HashMap<PathBuf, InstalledIcon>>>);
+
+/// The icon of the version unpacked in `version`, a PNG's bytes; none where it has none.
+struct InstalledIcon {
+    version: PathBuf,
+    png: Option<Arc<[u8]>>,
+}
+
+impl InstalledIcons {
+    /// The icon of the version unpacked in `version`, the installed version of the app in
+    /// `program`: the bytes kept for it, or else read from its folder and kept.
+    fn of(&self, program: &Path, version: &Path) -> Result<Option<Arc<[u8]>>, FolderError> {
+        let mut icons = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = icons.get(program)
+            && kept.version == version
+        {
+            return Ok(kept.png.clone());
+        }
+        let png: Option<Arc<[u8]>> = read_icon(version)?.map(Arc::from);
+        let icon = InstalledIcon {
+            version: version.to_owned(),
+            png: png.clone(),
+        };
+        icons.insert(program.to_owned(), icon);
+        Ok(png)
+    }
+
+    /// Lets go of the icon of the app in `program`, whose installed version is replaced or gone.
+    fn forget(&self, program: &Path) {
+        let mut icons = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        icons.remove(program);
+    }
+}
+
 /// The installed apps, kept in a folder on disk.
 pub struct InstalledAppsFiles {
     programs: PathBuf,
     removing: PathBuf,
+    icons: InstalledIcons,
 }
 
 impl InstalledAppsFiles {
@@ -141,6 +184,7 @@ impl InstalledAppsFiles {
         let files = InstalledAppsFiles {
             programs: folder.join(PROGRAMS),
             removing: folder.join(REMOVING),
+            icons: InstalledIcons::default(),
         };
         fs::create_dir_all(&files.programs).map_err(FolderError::io_at(&files.programs))?;
         files.clear_unfinished();
@@ -210,9 +254,9 @@ impl InstalledAppsStore for InstalledAppsFiles {
     }
 
     fn icon(&self, id: &ProgramId) -> Option<Arc<[u8]>> {
-        let folder = self.installed_folder(id)?;
-        match read_icon(&folder) {
-            Ok(icon) => icon.map(Arc::from),
+        let version = self.installed_folder(id)?;
+        match self.icons.of(&self.program_folder(id), &version) {
+            Ok(icon) => icon,
             Err(error) => {
                 tracing::warn!("{id}'s icon cannot be read: {error}");
                 None
@@ -242,7 +286,8 @@ impl InstalledAppsStore for InstalledAppsFiles {
             },
         };
         let folder = self.program_folder(program.manifest.id());
-        let staged = stage(&folder, program, |unpacked| Ok(package.unpack(unpacked)?))?;
+        let unpack = |unpacked: &Path| Ok(package.unpack(unpacked)?);
+        let staged = stage(&folder, program, &self.icons, unpack)?;
         Ok(Box::new(staged))
     }
 
@@ -251,11 +296,14 @@ impl InstalledAppsStore for InstalledAppsFiles {
         build: &DevelopmentBuild,
     ) -> Result<Box<dyn StagedVersion>, InstallError> {
         let folder = self.program_folder(&build.manifest.id().development());
-        Ok(Box::new(stage_development(&folder, build)?))
+        Ok(Box::new(stage_development(&folder, build, &self.icons)?))
     }
 
     fn remove(&self, id: &ProgramId) -> Result<(), RemoveError> {
-        take_out(&self.program_folder(id), id, &self.removing)
+        let program = self.program_folder(id);
+        take_out(&program, id, &self.removing)?;
+        self.icons.forget(&program);
+        Ok(())
     }
 }
 
@@ -266,6 +314,8 @@ struct StagedFolder {
     program_folder: PathBuf,
     program: InstalledProgram,
     unpacked: TempDir,
+    /// The store's icons, which let go of the replaced version's once this is committed.
+    icons: InstalledIcons,
 }
 
 impl StagedVersion for StagedFolder {
@@ -285,6 +335,7 @@ impl StagedVersion for StagedFolder {
             program_folder,
             program,
             unpacked,
+            icons,
         } = *self;
         if !unpacked.path().is_dir() {
             let reason = "the app was removed while it was being installed";
@@ -297,6 +348,7 @@ impl StagedVersion for StagedFolder {
             .expect("a folder made in another has a name");
         let current = program_folder.join(CURRENT);
         write_whole(&current, name.as_encoded_bytes()).map_err(FolderError::io_at(&current))?;
+        icons.forget(&program_folder);
         if let Some(replaced) = replaced
             && let Err(error) = remove(&replaced)
         {
@@ -310,10 +362,11 @@ impl StagedVersion for StagedFolder {
 
 /// Unpacks `program` into a folder of its own in `folder`, the folder of its id, as `unpack`
 /// writes it: nothing installed changes, and the folder goes when the answer is dropped
-/// uncommitted.
+/// uncommitted. Committed, it has `icons` let go of the version it replaces.
 fn stage(
     folder: &Path,
     program: InstalledProgram,
+    icons: &InstalledIcons,
     unpack: impl FnOnce(&Path) -> Result<(), InstallError>,
 ) -> Result<StagedFolder, InstallError> {
     fs::create_dir_all(folder).map_err(FolderError::io_at(folder))?;
@@ -326,6 +379,7 @@ fn stage(
         program_folder: folder.to_owned(),
         program,
         unpacked,
+        icons: icons.clone(),
     })
 }
 
@@ -336,6 +390,7 @@ fn stage(
 fn stage_development(
     folder: &Path,
     build: &DevelopmentBuild,
+    icons: &InstalledIcons,
 ) -> Result<StagedFolder, InstallError> {
     let manifest = DevelopmentBuild::installed_manifest(&build.manifest);
     let program = InstalledProgram {
@@ -344,7 +399,7 @@ fn stage_development(
             component_sha256: Sha256::digest(&build.component).into(),
         },
     };
-    stage(folder, program, |unpacked| {
+    stage(folder, program, icons, |unpacked| {
         Ok(unpack_development(
             unpacked,
             &manifest,
@@ -503,7 +558,9 @@ mod tests {
                 publisher: *package.publisher(),
             },
         };
-        let staged = stage(program, installed, |folder| Ok(package.unpack(folder)?)).unwrap();
+        let icons = InstalledIcons::default();
+        let unpack = |folder: &Path| Ok(package.unpack(folder)?);
+        let staged = stage(program, installed, &icons, unpack).unwrap();
         Box::new(staged).commit().unwrap();
     }
 
@@ -523,6 +580,37 @@ mod tests {
 
     fn entries(folder: &Path) -> usize {
         fs::read_dir(folder).unwrap().count()
+    }
+
+    /// Installs `package` in `store`, as the package manager installs one.
+    fn install_in(store: &InstalledAppsFiles, mut package: Package) {
+        store.stage(&mut package).unwrap().commit().unwrap();
+    }
+
+    #[test]
+    fn an_installed_versions_icon_is_the_same_copy_each_time_it_is_asked_for() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = InstalledAppsFiles::open(&scratch.path().join("store")).unwrap();
+        install_in(
+            &store,
+            package(scratch.path(), "1.0.0", &SigningKey::generate()),
+        );
+        let id = "dev.example.triangle".parse().unwrap();
+        let (first, again) = (store.icon(&id).unwrap(), store.icon(&id).unwrap());
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(&*first, png_header(256).as_slice());
+    }
+
+    #[test]
+    fn a_new_versions_icon_is_a_copy_of_its_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = InstalledAppsFiles::open(&scratch.path().join("store")).unwrap();
+        let key = SigningKey::generate();
+        install_in(&store, package(scratch.path(), "1.0.0", &key));
+        let id = "dev.example.triangle".parse().unwrap();
+        let earlier = store.icon(&id).unwrap();
+        install_in(&store, package(scratch.path(), "1.1.0", &key));
+        assert!(!Arc::ptr_eq(&earlier, &store.icon(&id).unwrap()));
     }
 
     #[test]
