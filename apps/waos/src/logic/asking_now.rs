@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::broadcast;
 #[cfg(desktop)]
 use tokio::sync::watch;
+#[cfg(desktop)]
+use waos::permissions::{AppQuestion, AskedQuestion, Role};
 use waos_dev_protocol::Asked;
 use waos_engine::AppInstance;
 #[cfg(desktop)]
 use waos_engine::{Question, Switch};
-#[cfg(desktop)]
-use waos_services::permissions::{AppQuestion, AskedQuestion, Role};
 
 /// How many askings a run that is slow to read may fall behind by before it misses some.
 const TOLD_BACKLOG: usize = 64;

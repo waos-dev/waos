@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
-use waos::{AppInstances, Frames, LaunchOutput, LaunchOutputs};
+use waos::{Frames, LaunchOutput, WaOS};
 use waos_dev_protocol::{
     Refusal, RefusalKind, Request, RunEvent, ServerConnection, ServerReadHalf, ServerWriteHalf,
 };
@@ -24,8 +24,7 @@ use super::dev_refusal;
 
 /// What an attach needs of the app.
 pub(crate) struct AttachContext<'a> {
-    pub(crate) runs: &'a AppInstances,
-    pub(crate) outputs: &'a LaunchOutputs,
+    pub(crate) waos: &'a WaOS,
     pub(crate) asking: &'a WhatIsAsked,
 }
 
@@ -59,9 +58,6 @@ pub(crate) async fn serve(
         () = closed(reading) => tracing::info!(%id, "detached"),
     }
     frames.close();
-    if output.has_ended() {
-        context.outputs.heard(id, &output);
-    }
     drop(watching);
 }
 
@@ -71,8 +67,9 @@ fn attached_to(
     id: &ProgramId,
     context: &AttachContext<'_>,
 ) -> Result<(Arc<LaunchOutput>, Option<Watching>), Refusal> {
-    let kept = context.outputs.of(id);
-    match (context.runs.instance(id), kept) {
+    let apps = context.waos.apps();
+    let kept = apps.output(id);
+    match (apps.instance(id), kept) {
         (Some(program), Some(output)) if !output.has_ended() => {
             // Before the queue fills, so no window counts as covered while it is attached.
             Ok((output, Some(program.watch())))

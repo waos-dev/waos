@@ -12,32 +12,22 @@
 //! of the list, by a task of the app instances' runtime (`waos::AppInstances`), so every attach hears
 //! how it ended and the list never holds an ended instance.
 
-use std::sync::Arc;
-
 use tracing::Instrument;
-use waos::{AppInstances, OpenConfiguration, OpenPlace, OpenStage, OpenedFor};
+use waos::{OpenConfiguration, OpenError, OpenPlace, OpenStage, OpenedFor, WaOS};
 use waos_dev_protocol::{
     Launch, LaunchAnswer, Refusal, ServerConnection, ServerReadHalf, ServerWriteHalf, StopAnswer,
 };
 use waos_package::ProgramId;
-use waos_services::packages::PackageManager;
 
 use super::dev_refusal;
 
-/// What launching and stopping need of the app.
-#[derive(Clone)]
-pub(crate) struct LaunchContext {
-    pub(crate) instances: Arc<AppInstances>,
-    pub(crate) packages: Arc<PackageManager>,
-}
-
 /// Serves a connection's `Launch`: the program started, answered `Launched`, or why not, after
 /// `Compiling` where its code is compiled first.
-pub(crate) async fn launch(connection: ServerConnection, launch: Launch, context: &LaunchContext) {
+pub(crate) async fn launch(connection: ServerConnection, launch: Launch, waos: &WaOS) {
     let id = launch.id.clone();
     let (reading, mut writing) = connection.into_split();
     let span = tracing::info_span!("run", name = id.as_str());
-    let launched = start(&mut writing, reading, launch, context)
+    let launched = start(&mut writing, reading, launch, waos)
         .instrument(span)
         .await;
     let answer = match launched {
@@ -57,16 +47,13 @@ async fn start(
     writing: &mut ServerWriteHalf,
     reading: ServerReadHalf,
     launch: Launch,
-    context: &LaunchContext,
+    waos: &WaOS,
 ) -> Result<(), Refusal> {
     let Launch {
         id,
         arguments,
         variables,
     } = launch;
-    if context.packages.installed_program(&id).is_none() {
-        return Err(dev_refusal::not_installed(&id));
-    }
     let configuration = OpenConfiguration {
         replaces_running: true,
         place: OpenPlace::AsItWas,
@@ -74,9 +61,10 @@ async fn start(
         variables,
         ..OpenConfiguration::new(OpenedFor::Development)
     };
-    let launching = context.instances.open(&id, configuration);
+    let apps = waos.apps();
+    let launching = apps.open(&id, configuration);
     let closing = closed(reading);
-    let mut starting = context.instances.opening();
+    let mut starting = apps.opening();
     let mut told = false;
     tokio::pin!(launching, closing);
     loop {
@@ -90,7 +78,7 @@ async fn start(
             launched = &mut launching => {
                 return launched
                     .map(drop)
-                    .map_err(|error| dev_refusal::cannot_load(&id, &error));
+                    .map_err(|error| refusal_of(&id, &error));
             }
             () = &mut closing => {
                 tracing::info!("the launch's connection closed before it started: not started");
@@ -104,10 +92,18 @@ async fn start(
                     return launching
                         .await
                         .map(drop)
-                        .map_err(|error| dev_refusal::cannot_load(&id, &error));
+                        .map_err(|error| refusal_of(&id, &error));
                 }
             }
         }
+    }
+}
+
+/// Why the launch of `id` was refused, as `error` says it did not open.
+fn refusal_of(id: &ProgramId, error: &OpenError) -> Refusal {
+    match error {
+        OpenError::NotInstalled(_) => dev_refusal::not_installed(id),
+        error => dev_refusal::cannot_load(id, error),
     }
 }
 
@@ -124,8 +120,8 @@ async fn closed(mut reading: ServerReadHalf) {
 
 /// Serves a connection's `Stop`: the instance of the app `id` ended, however it was opened, or why
 /// not.
-pub(crate) async fn stop(mut connection: ServerConnection, id: &ProgramId, runs: &AppInstances) {
-    let answer = if runs.stop(id).await {
+pub(crate) async fn stop(mut connection: ServerConnection, id: &ProgramId, waos: &WaOS) {
+    let answer = if waos.apps().stop(id).await {
         StopAnswer::Stopped
     } else {
         StopAnswer::Refused(dev_refusal::not_running(id))

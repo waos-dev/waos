@@ -364,7 +364,7 @@ mod tests {
         let platform = TestPlatform::new().with_image_codecs(codecs);
         let system = TestSystem::new(platform);
         let id: ProgramId = IMAGE_CODECS.parse().unwrap();
-        let data = system.storage.folders(&id).unwrap().data;
+        let data = system.app_folders(&id).data;
         std::fs::write(data.join("sources"), sources).unwrap();
         std::fs::write(data.join("photo.jpg"), photo).unwrap();
         let lines = Arc::new(Lines::default());

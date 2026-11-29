@@ -47,10 +47,11 @@ fn open_forever(desktop: &mut LibraryDesktop) -> AppInstance {
     desktop.install_compiled(FOREVER, "Forever", waos_test_programs::FOREVER_SHOWN);
     let id: ProgramId = FOREVER.parse().unwrap();
     desktop.update(|library, cx| library.open(&id, cx));
-    let runs = Arc::clone(&desktop.runs);
-    desktop.settle_until("the program runs", move |_| !runs.instances().is_empty());
-    let programs = desktop.runs.instances();
-    programs.into_iter().next().expect("Forever runs")
+    let waos = Arc::clone(&desktop.waos);
+    desktop.settle_until("the program runs", move |_| {
+        !waos.apps().running().borrow().is_empty()
+    });
+    desktop.waos.apps().instance(&id).expect("Forever runs")
 }
 
 /// The indicator says `program` records with the microphone, then with the camera too, then that
@@ -76,7 +77,7 @@ fn a_program_recording_is_named_in_the_launcher() {
     let mut desktop = in_launcher();
     let program = open_forever(&mut desktop);
     shown_while_recording(&mut desktop, &program);
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -84,7 +85,7 @@ fn a_program_recording_is_named_on_a_phone() {
     let mut desktop = on_phone();
     let program = open_forever(&mut desktop);
     shown_while_recording(&mut desktop, &program);
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }
 
 #[test]
@@ -98,5 +99,5 @@ fn a_program_recording_with_simulated_devices_is_said_to_on_a_phone() {
         "Forever is using the microphone (simulated). Forever is using the camera (simulated).";
     desktop.settle_until("the simulated devices shown", |desktop| desktop.shows(said));
     assert!(!desktop.shows(RECORDING_BOTH), "not as the machine's");
-    futures::executor::block_on(desktop.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
 }

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use waft::ui::IconImage;
 use waos::AppManagement;
+use waos::packages::InstalledProgram;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramFace, ProgramIdentity};
 
@@ -39,7 +40,11 @@ impl ProgramFaces {
 
     /// The face of the program that runs as `runs_as`, with its identity where it is installed.
     pub(crate) fn face(&self, runs_as: &str) -> ProgramFace {
-        let face = program_face(self.apps.as_ref(), runs_as);
+        let face = program_face(
+            runs_as,
+            |id| self.apps.installed_app(id),
+            |id| self.apps.icon(id),
+        );
         ProgramFace {
             identity: self.identity_of(runs_as, &face.name),
             ..face
@@ -50,22 +55,26 @@ impl ProgramFaces {
     /// for a program not installed.
     fn identity_of(&self, runs_as: &str, name: &str) -> Option<ProgramIdentity> {
         let identities = self.identities.as_ref()?;
-        let (id, app_id) = installed_app_id(self.apps.as_ref(), runs_as)?;
+        let (id, app_id) = installed_app_id(runs_as, |id| self.apps.installed_app(id))?;
         Some(identities.identity_of(&id, app_id, name))
     }
 }
 
-/// The face of the program that runs as `runs_as`: its name in `apps`, and its icon there where
-/// it is installed with one that reads; no identity, as on a system whose windows are no apps of
-/// their own.
-pub(crate) fn program_face(apps: &dyn AppManagement, runs_as: &str) -> ProgramFace {
+/// The face of the program that runs as `runs_as`: its name, as `installed` answers the app
+/// installed under an id, and its icon, as `icon` answers it, where it is installed with one that
+/// reads; no identity, as on a system whose windows are no apps of their own.
+pub(crate) fn program_face(
+    runs_as: &str,
+    installed: impl FnOnce(&ProgramId) -> Option<InstalledProgram>,
+    icon: impl FnOnce(&ProgramId) -> Option<Arc<[u8]>>,
+) -> ProgramFace {
     let icon = runs_as
         .parse::<ProgramId>()
         .ok()
-        .and_then(|id| Some((apps.icon(&id)?, id)))
+        .and_then(|id| Some((icon(&id)?, id)))
         .and_then(|(png, id)| decoded_icon(&id, &png));
     ProgramFace {
-        name: name_of(apps, runs_as),
+        name: name_of(runs_as, installed),
         icon,
         identity: None,
     }

@@ -17,15 +17,15 @@ use tempfile::TempDir;
 use waft::ui::PlatformRef;
 use waft::{AppCell, Subscription};
 use waft_test::TestPlatform;
+use waos::packages::AppInMemory;
 use waos::{
-    AppInstances,
+    WaOS,
     testing::Setup,
     testing::installs,
     testing::packages::{write_package, write_package_of},
     testing::start_with_no_windows,
 };
 use waos_package::{Manifest, SigningKey};
-use waos_services::packages::AppInMemory;
 
 use super::test_server::Server;
 use super::*;
@@ -46,7 +46,7 @@ struct TestLibrary {
     /// The platform the app runs on, which tells the test when a task wakes the app.
     platform: Rc<TestPlatform>,
     library: Entity<Library>,
-    runs: Arc<AppInstances>,
+    waos: Arc<WaOS>,
     folder: TempDir,
     key: SigningKey,
     /// How many times the library asked to be seen.
@@ -79,19 +79,18 @@ impl TestLibrary {
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let started = start_with_no_windows(setup);
-        let runs = Arc::clone(started.app_instances());
+        let started = Arc::new(start_with_no_windows(setup));
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let library = open_library(
             &mut cell.borrow_mut(),
-            LibraryDomains::of(&started),
+            Arc::clone(&started),
             copies,
             programs_open,
             preferences,
             work,
         );
-        cell.borrow_mut().set_singleton(started);
+        cell.borrow_mut().set_singleton(Arc::clone(&started));
         let asked_to_be_seen = Rc::new(Mutex::new(0));
         let counted = Rc::clone(&asked_to_be_seen);
         let seen = cell
@@ -104,7 +103,7 @@ impl TestLibrary {
             cell,
             platform,
             library,
-            runs,
+            waos: started,
             folder,
             key: SigningKey::generate(),
             asked_to_be_seen,
@@ -236,14 +235,13 @@ fn a_package_opened_with_waos_is_installed_once_the_user_says_yes_and_not_after_
 #[test]
 fn a_development_install_made_elsewhere_shows_named_as_one() {
     let test = TestLibrary::new();
-    let packages = test.read(|library| Arc::clone(&library.packages));
     let manifest = Manifest::new(
         TRIANGLE.parse().unwrap(),
         "Triangle",
         "0.1.0".parse().unwrap(),
     )
     .unwrap();
-    installs::install_development(&packages, manifest, waos_test_programs::FOREVER);
+    installs::install_development(&test.waos, manifest, waos_test_programs::FOREVER);
     test.wait_until("the development install shows", |library| {
         !library.installed().is_empty()
     });
@@ -371,10 +369,9 @@ fn a_sources_offer_is_read_again_after_an_install_from_it() {
 #[test]
 fn update_all_updates_every_app_listed_newer() {
     let library = TestLibrary::new();
-    let packages = library.read(|library| Arc::clone(&library.packages));
     let (empty, server) = (waos::testing::installs::EMPTY_COMPONENT, Server::start());
     for id in [TRIANGLE, SURVEY] {
-        installs::install_package(&packages, &library.package(id, "1.0.0", empty));
+        installs::install_package(&library.waos, &library.package(id, "1.0.0", empty));
     }
     let newer = [TRIANGLE, SURVEY].map(|id| (id, library.package(id, "1.1.0", empty)));
     server.publish_each(
@@ -510,7 +507,7 @@ fn files_opened_with_an_installed_program_at_start_open_it_and_reach_it() {
     poll_until("the program writes to the file", || {
         std::fs::read_to_string(&notes).unwrap() == "my notes, seen"
     });
-    futures::executor::block_on(library.runs.stop_all());
+    futures::executor::block_on(waos::testing::stop_every_app(&library.waos));
     wait_for_runs(&library, &[]);
 }
 
@@ -527,10 +524,7 @@ fn files_opened_with_a_program_not_installed_are_the_librarys_problem() {
     let problem = library
         .read(|library| library.problem().map(str::to_owned))
         .unwrap();
-    assert!(
-        problem.contains("neither installed nor running"),
-        "{problem}"
-    );
+    assert!(problem.contains("is not installed"), "{problem}");
     assert_eq!(library.asked_to_be_seen(), 1, "to say why");
 }
 
@@ -546,14 +540,14 @@ fn a_program_that_cannot_be_loaded_is_the_librarys_problem() {
         .unwrap();
     assert!(problem.contains("could not be opened"), "{problem}");
     assert_eq!(library.asked_to_be_seen(), 1, "to say why");
-    assert!(futures::executor::block_on(library.runs.names()).is_empty());
+    assert!(waos::testing::apps_running(&library.waos).is_empty());
 }
 
 /// Waits until the runs are exactly `names`, as the library hears of them.
 fn wait_for_runs(library: &TestLibrary, names: &[&str]) {
     turn_until(&library.platform, &format!("the runs {names:?}"), || {
         library.cell.checkpoint();
-        let mut running = futures::executor::block_on(library.runs.names());
+        let mut running = waos::testing::apps_running(&library.waos);
         running.sort();
         if running == names {
             Turn::Done

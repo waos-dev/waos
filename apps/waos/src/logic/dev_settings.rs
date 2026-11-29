@@ -9,14 +9,13 @@
 
 use std::sync::Arc;
 
-use waos::AppEnvironments;
+use waos::WaOS;
 use waos_dev_protocol::{
     ASK, AUDIO_OUTPUT, Answer, FileDialog, LINK_SCHEME, MACHINE, Offered, Question, Refusal,
     RefusalKind, Role, Row, SIMULATED_MICROPHONE, ServerConnection, SettingRow, SettingsAnswer,
     SimulatedSound, Switch,
 };
 use waos_package::ProgramId;
-use waos_services::permissions::Permissions;
 
 use super::dev_refusal;
 use super::dev_server::BUILD;
@@ -24,21 +23,15 @@ use super::setting_changes::{
     self, SettingChange, Shown, ShownSettings, Which, change_program, program_page,
 };
 
-/// What reading and setting a program's settings needs of the app.
-pub(crate) struct SettingsContext {
-    pub(crate) permissions: Permissions,
-    pub(crate) environments: Arc<AppEnvironments>,
-}
-
 /// Answers a connection's `Settings`, with `set` none, or its `Set`: the rows of the program
-/// `id`'s settings, after the change where one is, or why it could not answer.
+/// `id`'s settings in `waos`, after the change where one is, or why it could not answer.
 pub(crate) async fn answer(
     mut connection: ServerConnection,
-    context: &SettingsContext,
+    waos: &Arc<WaOS>,
     id: &ProgramId,
     set: Option<Row>,
 ) {
-    let answer = match rows_after(context, id, set).await {
+    let answer = match rows_after(waos, id, set).await {
         Ok(rows) => SettingsAnswer::Rows(rows),
         Err(refusal) => SettingsAnswer::Refused(refusal),
     };
@@ -48,22 +41,24 @@ pub(crate) async fn answer(
 
 /// The rows of the program `id`'s settings after `set`, or why they could not be read or set.
 async fn rows_after(
-    context: &SettingsContext,
+    waos: &Arc<WaOS>,
     id: &ProgramId,
     set: Option<Row>,
 ) -> Result<Vec<SettingRow>, Refusal> {
-    let environments = Arc::clone(&context.environments);
+    let offering = Arc::clone(waos);
     // Listing the sound outputs waits for the system's audio.
-    let offered = tokio::task::spawn_blocking(move || setting_changes::Offered::of(&environments))
-        .await
-        .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
+    let offered =
+        tokio::task::spawn_blocking(move || setting_changes::Offered::of(&offering.settings()))
+            .await
+            .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
     if let Some(row) = set {
         let change = change_of(row, &offered)?;
         tracing::info!(%id, ?change, "waos sets a program's setting");
-        set_program(&context.permissions, id, change).map_err(failed)?;
+        set_program(waos, id, change).map_err(failed)?;
     }
-    let global = context.permissions.global_settings().map_err(failed)?;
-    let own = context.permissions.app_settings(id).map_err(failed)?;
+    let settings = waos.settings();
+    let global = settings.global().map_err(failed)?;
+    let own = settings.of(id).map_err(failed)?;
     Ok(rows(&program_page(&global, &own, &offered)))
 }
 
@@ -72,18 +67,13 @@ fn failed(error: impl std::fmt::Display) -> Refusal {
     Refusal::new(RefusalKind::Failed, error.to_string())
 }
 
-/// Makes `change` to the program `id`'s own settings, as its page makes it.
-fn set_program(
-    permissions: &Permissions,
-    id: &ProgramId,
-    change: SettingChange,
-) -> Result<(), String> {
-    let global = permissions
-        .global_settings()
-        .map_err(|error| format!("{error}"))?;
+/// Makes `change` to the program `id`'s own settings in `waos`, as its page makes it.
+fn set_program(waos: &WaOS, id: &ProgramId, change: SettingChange) -> Result<(), String> {
+    let settings = waos.settings();
+    let global = settings.global().map_err(|error| format!("{error}"))?;
     let mut refusal = None;
-    permissions
-        .change_app_settings(id, |own| {
+    settings
+        .change(id, |own| {
             refusal = change_program(own, &global, change).err()
         })
         .map_err(|error| format!("{error}"))?;
@@ -264,7 +254,7 @@ fn switch_row(switch: Switch, on: &bool, follows_global: bool) -> SettingRow {
 
 fn question_row(
     question: Question,
-    shown: &Shown<Option<waos_services::permissions::Answer>>,
+    shown: &Shown<Option<waos::permissions::Answer>>,
 ) -> SettingRow {
     let value = shown.value.map_or(ASK, answer_key);
     SettingRow {
@@ -302,33 +292,33 @@ fn which_switch(switch: Switch) -> Option<Which> {
     })
 }
 
-fn store_question(question: Question) -> Option<waos_services::permissions::Question> {
+fn store_question(question: Question) -> Option<waos::permissions::Question> {
     Some(match question {
-        Question::Notifications => waos_services::permissions::Question::Notifications,
-        Question::Camera => waos_services::permissions::Question::Camera,
-        Question::Microphone => waos_services::permissions::Question::Microphone,
+        Question::Notifications => waos::permissions::Question::Notifications,
+        Question::Camera => waos::permissions::Question::Camera,
+        Question::Microphone => waos::permissions::Question::Microphone,
         Question::Unknown => return None,
     })
 }
 
-fn store_role(role: Role) -> Option<waos_services::permissions::Role> {
+fn store_role(role: Role) -> Option<waos::permissions::Role> {
     Some(match role {
-        Role::Inspector => waos_services::permissions::Role::Inspector,
+        Role::Inspector => waos::permissions::Role::Inspector,
         Role::Unknown => return None,
     })
 }
 
-fn protocol_role(role: waos_services::permissions::Role) -> Role {
+fn protocol_role(role: waos::permissions::Role) -> Role {
     match role {
-        waos_services::permissions::Role::Inspector => Role::Inspector,
+        waos::permissions::Role::Inspector => Role::Inspector,
     }
 }
 
-fn store_answer(answer: Answer) -> Option<waos_services::permissions::Answer> {
+fn store_answer(answer: Answer) -> Option<waos::permissions::Answer> {
     Some(match answer {
-        Answer::Allow => waos_services::permissions::Answer::Granted,
-        Answer::Deny => waos_services::permissions::Answer::Denied,
-        Answer::Simulate => waos_services::permissions::Answer::Simulated,
+        Answer::Allow => waos::permissions::Answer::Granted,
+        Answer::Deny => waos::permissions::Answer::Denied,
+        Answer::Simulate => waos::permissions::Answer::Simulated,
         Answer::Unknown => return None,
     })
 }
@@ -349,11 +339,11 @@ fn sound_key(sound: waos_engine::SimulatedSound) -> &'static str {
 }
 
 /// `answer` as `waos set` takes it.
-fn answer_key(answer: waos_services::permissions::Answer) -> &'static str {
+fn answer_key(answer: waos::permissions::Answer) -> &'static str {
     match answer {
-        waos_services::permissions::Answer::Granted => Answer::Allow.key(),
-        waos_services::permissions::Answer::Denied => Answer::Deny.key(),
-        waos_services::permissions::Answer::Simulated => Answer::Simulate.key(),
+        waos::permissions::Answer::Granted => Answer::Allow.key(),
+        waos::permissions::Answer::Denied => Answer::Deny.key(),
+        waos::permissions::Answer::Simulated => Answer::Simulate.key(),
     }
 }
 

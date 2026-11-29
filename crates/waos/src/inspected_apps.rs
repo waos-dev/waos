@@ -254,12 +254,12 @@ mod tests {
         let setup = Setup::in_memory(folder, Vec::new(), tokio::runtime::Handle::current());
         let started = start_with_no_windows(setup);
         let starts = HeldStarts {
-            instances: Arc::clone(started.app_instances()),
-            packages: Arc::clone(started.packages()),
+            instances: Arc::clone(&started.app_instances),
+            packages: Arc::clone(&started.packages),
         };
         let programs = AppsOnThisComputer::new(
-            started.storage().clone(),
-            started.permissions().clone(),
+            started.storage.clone(),
+            started.permissions.clone(),
             starts,
             tokio::runtime::Handle::current(),
         );
@@ -284,7 +284,7 @@ mod tests {
         );
         // Through the package manager alone, as a headless WaOS's dev server installs, with no
         // library to pass the change on.
-        installs::install_package(started.packages(), &package);
+        installs::install_package(&started, &package);
         let notes = Program {
             id: "dev.example.notes".to_owned(),
             name: "Notes".to_owned(),
@@ -314,9 +314,9 @@ mod tests {
             installs::EMPTY_COMPONENT,
             &key,
         );
-        installs::install_package(started.packages(), &package);
+        installs::install_package(&started, &package);
         let id: ProgramId = "dev.example.notes".parse().unwrap();
-        let folders = started.storage().folders(&id).unwrap();
+        let folders = started.storage.folders(&id).unwrap();
 
         let files = programs.files("dev.example.notes").expect("its files");
         assert_eq!(files.folders, Some(folders), "app storage's folders of it");

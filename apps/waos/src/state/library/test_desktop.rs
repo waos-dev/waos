@@ -39,17 +39,15 @@ use waft_test::{
 };
 use waft_winui::install_icon_font;
 use waos::{
-    AppInstances, WaOS,
+    WaOS,
     testing::Setup,
     testing::engine,
     testing::packages::{write_package, write_package_of, write_package_showing},
 };
 use waos_package::{Category, Manifest, SigningKey};
-use waos_services::activity::ActivityRecord;
 
 use super::{
-    Library, LibraryDomains, ProgramsOpen, open_library, open_settings_when_asked,
-    show_phone_files, work,
+    Library, ProgramsOpen, open_library, open_settings_when_asked, show_phone_files, work,
 };
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::phone_files::PhoneFilesAccess;
@@ -64,7 +62,7 @@ use crate::state::phone_files::{follow_phone_files, phone_files_on_request};
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::Recordings;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
-use waos_services::permissions::Prompts;
+use waos::permissions::Prompts;
 
 /// How far apart the frames are drawn.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
@@ -87,10 +85,8 @@ pub(crate) struct LibraryDesktop {
     pub(crate) shell: Shell,
     platform: Rc<LibraryPlatform>,
     pub(crate) library: Entity<Library>,
-    pub(crate) activity: ActivityRecord,
-    /// What the user lets each app use.
-    pub(crate) permissions: waos_services::permissions::Permissions,
-    pub(crate) runs: Arc<AppInstances>,
+    /// WaOS, which the app was started over.
+    pub(crate) waos: Arc<WaOS>,
     /// What the engine asks the user through, for a test to ask as a program does.
     pub(crate) prompts: Arc<PromptsOnRequest>,
     /// What the engine shows its picker of outputs through, for a test to pick as a program does.
@@ -169,7 +165,7 @@ impl LibraryDesktop {
         let setup = Setup::on_files(folder.path(), work.handle().clone());
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
-        let (waos, requests) = WaOS::start(
+        let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
@@ -179,15 +175,14 @@ impl LibraryDesktop {
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
-                Ok((engine::shell(Arc::new(placement)), requests))
+                Ok((
+                    engine::shell(Arc::new(placement)),
+                    (requests, Arc::clone(app_management)),
+                ))
             },
         )
         .expect("WaOS starts");
-        let domains = LibraryDomains::of(&waos);
-        let runs = Arc::clone(waos.app_instances());
-        let app_management = Arc::clone(waos.app_management());
-        let permissions = waos.permissions().clone();
-        let activity = waos.activity().clone();
+        let waos = Arc::new(waos);
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let (phone_files_on_request, phone_files_followed) = (kind.phone_files.as_ref())
@@ -198,15 +193,14 @@ impl LibraryDesktop {
         let platform = Rc::new(LibraryPlatform::new(kind.system));
         let phone_files = kind.phone_files;
         let started = Rc::new(RefCell::new(None));
-        let kept = Rc::clone(&started);
-        let kept_activity = activity.clone();
+        let (kept, served) = (Rc::clone(&started), Arc::clone(&waos));
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            app.set_singleton(waos);
+            app.set_singleton(Arc::clone(&served));
             let view_windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(Arc::clone(&app_management), None),
+                ProgramFaces::new(app_management, None),
             );
             let phone_files = phone_files
                 .zip(phone_files_followed)
@@ -215,13 +209,12 @@ impl LibraryDesktop {
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&app_management),
+                Arc::clone(&served),
             );
-            let recordings =
-                Recordings::listen(app, recording_changes, Arc::clone(&app_management));
+            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&served));
             let library = open_library(
                 app,
-                domains,
+                served,
                 copies,
                 ProgramsOpen::InWindows,
                 preferences,
@@ -246,9 +239,7 @@ impl LibraryDesktop {
             shell,
             platform,
             library,
-            activity: kept_activity,
-            permissions,
-            runs,
+            waos,
             prompts,
             output_picker,
             machine_picker,
@@ -347,8 +338,7 @@ impl LibraryDesktop {
     pub(crate) fn install_compiled(&mut self, id: &str, name: &str, component: &str) {
         let bytes = std::fs::read(component).unwrap();
         let package = self.package(id, name, "1.0.0", &bytes);
-        let packages = self.read(|library| Arc::clone(&library.packages));
-        waos::testing::installs::install_package(&packages, &package);
+        waos::testing::installs::install_package(&self.waos, &package);
         let installed: waos_package::ProgramId = id.parse().unwrap();
         self.settle_until("the library shows the program", |desktop| {
             desktop.read(|library| library.installed_program(&installed).is_some())
@@ -356,18 +346,16 @@ impl LibraryDesktop {
     }
 
     /// The version of the program `id` installed now.
-    pub(crate) fn version_of(&self, id: &str) -> waos_services::packages::InstalledVersion {
-        let packages = self.read(|library| Arc::clone(&library.packages));
-        waos::testing::installs::installed_version(&packages, id)
+    pub(crate) fn version_of(&self, id: &str) -> waos::packages::InstalledVersion {
+        waos::testing::installs::installed_version(&self.waos, id)
     }
 
     /// The lock of the program `id`, held until the answer is dropped, as an open holds it from
     /// its load to its start: an install or removal of it waits meanwhile.
-    pub(crate) fn hold_lock(&self, id: &str) -> waos_services::packages::AppLock {
+    pub(crate) fn hold_lock(&self, id: &str) -> waos::testing::AppLock {
         let id = id.parse().unwrap();
-        let (runtime, packages) =
-            self.read(|library| (library.runtime(), Arc::clone(&library.packages)));
-        runtime.block_on(packages.lock(&id))
+        let runtime = self.read(Library::runtime);
+        runtime.block_on(waos::testing::lock(&self.waos, &id))
     }
 
     /// Frames until the package manager is done with every program, as after an install, its
