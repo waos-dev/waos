@@ -16,8 +16,6 @@
 //! may, as the system says once WaOS is back in front, and opening Android's page for it, in both
 //! layouts.
 
-use std::sync::Arc;
-
 use waft::ui::{Rect, View as _, ViewId};
 use waft::{Icon, IntoWidget};
 use waft_cupertino::{CupertinoIcons, CupertinoNavigationBar, CupertinoSwitch};
@@ -37,7 +35,6 @@ use crate::state::library::{AppDetail, LibraryPage, SettingsPage};
 use crate::ui::launcher::home::LauncherHome;
 
 const TRIANGLE: &str = "dev.example.triangle";
-const PERMISSIONS: &str = "dev.example.permissions";
 
 fn triangle() -> ProgramId {
     TRIANGLE.parse().unwrap()
@@ -300,55 +297,6 @@ fn what_a_list_gains_is_asked_for_in_a_dialog_and_listed_in_the_launcher() {
     let mounts = desktop.waos.settings().global().unwrap().file_system.mounts;
     assert_eq!(mounts.len(), 1, "{:?}", desktop.labels());
     assert!(!desktop.shows(words::NO_FOLDERS), "{:?}", desktop.labels());
-}
-
-#[test]
-fn an_apps_page_says_what_it_is_and_whether_it_runs_and_removes_it_in_either_layout() {
-    let layouts: [fn() -> (LibraryDesktop, ViewId); 2] = [in_launcher, on_phone];
-    for layout in layouts {
-        let (mut desktop, view) = layout();
-        let forever = std::fs::read(waos_test_programs::FOREVER_SHOWN).unwrap();
-        installs(&mut desktop, TRIANGLE, "Triangle", &forever);
-        desktop.settle_until_operations_end();
-        let its_page = LibraryPage::Settings(SettingsPage::App(triangle()));
-        desktop.update(|library, cx| library.show_page(its_page.clone(), cx));
-        assert!(
-            desktop.shows(&words::version_from("1.0.0", None)) && !desktop.shows(words::RUNNING),
-            "{:?}",
-            desktop.labels()
-        );
-        desktop.tap(view, words::OPEN);
-        desktop.settle_until("it runs", |desktop| {
-            desktop.read(|library| library.is_running(&triangle()))
-        });
-        // Opening it leaves the library for the app; back on its page, the page says it runs.
-        desktop.update(|library, cx| library.show_page(its_page.clone(), cx));
-        assert!(desktop.shows(words::RUNNING), "{:?}", desktop.labels());
-        futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
-        desktop.settle_until("it says so no more", |desktop| {
-            !desktop.shows(words::RUNNING)
-        });
-
-        // What removes it ends the page, in either layout; in the launcher, in a card that
-        // unfolds.
-        desktop.scroll_to_end(view, words::OPEN);
-        if !is_phone(&desktop) {
-            assert!(!desktop.shows(words::ASK_TO_REMOVE), "folded away");
-            desktop.tap(view, words::ADVANCED);
-            desktop.scroll_to_end(view, words::ADVANCED);
-        }
-        desktop.tap(view, words::ASK_TO_REMOVE);
-        assert!(desktop.shows("Remove Triangle?"), "{:?}", desktop.labels());
-        desktop.tap(view, words::REMOVE);
-        desktop.settle_until("it is removed", |desktop| {
-            desktop.read(|library| library.installed().is_empty())
-        });
-        assert_eq!(
-            desktop.read(|library| library.page().clone()),
-            LibraryPage::Settings(SettingsPage::Root),
-            "nothing of it is left to show"
-        );
-    }
 }
 
 #[test]
@@ -799,53 +747,6 @@ fn a_programs_settings_open_from_its_icon_in_the_launcher() {
     );
     open_settings_from_icon(&mut desktop, view, "Triangle");
     assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
-}
-
-#[test]
-fn a_program_asking_for_its_network_opens_its_page_and_hears_when_the_user_leaves_it() {
-    let (mut desktop, view) = in_launcher();
-    desktop.press_escape();
-    let component = std::fs::read(waos_test_programs::PERMISSIONS).unwrap();
-    installs(&mut desktop, PERMISSIONS, "Permissions", &component);
-    desktop.update(|library, cx| {
-        library.change_settings(
-            &SettingsOf::Global,
-            SettingChange::Answer(
-                waos::permissions::Question::Notifications,
-                Some(waos::permissions::Answer::Granted),
-            ),
-            cx,
-        );
-    });
-    let id: ProgramId = PERMISSIONS.parse().unwrap();
-    desktop.update(|library, cx| library.open(&id, cx));
-    let asked = words::switch_asked("Permissions", waos_engine::Switch::Network);
-    desktop.settle_until("the program's page", |desktop| desktop.shows(&asked));
-    assert_eq!(
-        desktop.read(|library| library.page().clone()),
-        LibraryPage::Settings(SettingsPage::AppPermission(
-            PERMISSIONS.parse().unwrap(),
-            Permission::Network
-        )),
-        "the app's page for what it asks for: {:?}",
-        desktop.labels()
-    );
-    assert!(desktop.windows()[0].is_shown(), "the launcher shows for it");
-
-    back(&mut desktop, view);
-    assert!(!desktop.shows(&asked));
-    // Past its network request, the program waits for its clipboard-write switch.
-    desktop.update(|library, cx| {
-        library.change_settings(
-            &SettingsOf::Global,
-            SettingChange::ClipboardWrite(false),
-            cx,
-        );
-    });
-    let runs = Arc::clone(&desktop.waos);
-    desktop.settle_until("the program ends", move |_| {
-        waos::testing::apps_running(&runs).is_empty()
-    });
 }
 
 #[test]

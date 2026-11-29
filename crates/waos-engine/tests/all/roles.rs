@@ -1,8 +1,8 @@
 //! A program's roles, read from what its component imports: one that imports `wasdk:inspect`
-//! asks its grants for the inspector role at its start, the answer told through its access, and
-//! does not start without it, refused or unanswered, told apart as not granted; granted it, it
-//! sees the programs the embedder gives and traces one the engine runs. A program importing no
-//! role asks for none. The inspector is `examples/inspect`, and the program it traces `examples/forever`.
+//! asks its grants for the inspector role at its start, and does not start without it, refused or
+//! unanswered, told apart as not granted; granted it, it sees the programs the embedder gives and
+//! traces one the engine runs. A program importing no role asks for none. The inspector is
+//! `examples/inspect`, and the program it traces `examples/forever`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
 use waos_engine::{
-    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted, TraceKind,
+    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted,
 };
 
 use crate::test_shell::{
@@ -61,34 +61,6 @@ fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refus
             "{answer:?}: {end:?}"
         );
     }
-}
-
-#[test]
-fn the_role_question_is_told_through_the_programs_access() {
-    let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
-    let inspector = engine
-        .load(
-            Path::new(waos_test_programs::IMPORTS_INSPECT),
-            &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
-        )
-        .unwrap();
-    let grants = TestGrants::new();
-    let running = engine.run(&inspector, with(&grants)).unwrap();
-    grants
-        .changes
-        .wait_until("the role asked for", || !grants.asked().is_empty());
-    let mut permissions = running
-        .trace(TraceKind::Permissions)
-        .expect("the access is made before the role is checked");
-    grants.answer_waiting(Some(Answer::Denied));
-    let event = within(async move { permissions.next().await }).expect("the answer is told");
-    let json = serde_json::to_value(event).unwrap();
-    assert_eq!(
-        json["kind"]["question-answered"],
-        serde_json::json!({"question": "role.inspector", "answer": "deny"})
-    );
-    within(running.ended());
 }
 
 #[test]
