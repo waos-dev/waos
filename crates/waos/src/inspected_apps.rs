@@ -13,15 +13,15 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::services::app_storage::AppStorage;
+use crate::services::packages::{InstalledProgram, PackageManager};
+use crate::services::permissions::Permissions;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
 use waos_package::ProgramId;
-use waos_services::app_storage::AppStorage;
-use waos_services::packages::{InstalledProgram, PackageManager};
-use waos_services::permissions::Permissions;
 
 use crate::app_instances::{AppInstances, RunningInstances};
 use crate::held_starts::HeldStarts;

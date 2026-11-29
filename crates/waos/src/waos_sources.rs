@@ -1,8 +1,8 @@
 //! Where apps come from ([`WaOSSources`]): the sources the user added, what each lists, and the
 //! pictures it lists.
 
+use crate::services::sources::{Source, SourceError, SourceListError};
 use waos_package::Index;
-use waos_services::sources::{Source, SourceError, SourceListError};
 
 use crate::WaOS;
 

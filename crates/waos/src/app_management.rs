@@ -17,13 +17,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::services::packages::{InstallSessionInfo, InstalledProgram, PackageManager};
 use futures::FutureExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use tokio::sync::watch;
 use waos_package::ProgramId;
-use waos_services::packages::{InstallSessionInfo, InstalledProgram, PackageManager};
 
 use crate::app_instances::{OpenConfiguration, OpenError, OpenStage, Opened, RunningInstances};
 
