@@ -307,3 +307,26 @@ async fn an_open_under_way_as_shut_down_begins_starts_nothing() {
     assert!(matches!(opened, Err(OpenError::ShuttingDown(_))), "refused");
     assert!(instances.instance(&id).is_none(), "nothing runs");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_opened_again_by_the_user_is_told_so_with_a_request_to_open_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let id: ProgramId = "dev.example.opener".parse().unwrap();
+    let opener = installs::built_app(waos_test_programs::OPENER, id.as_str(), "Opener");
+    let started = started_with(folder.path(), vec![opener]);
+    let apps = started.handle().apps().unwrap();
+    let user = || OpenConfiguration::new(OpenedFor::User);
+    apps.open(&id, user()).await.expect("it opens");
+    let output = apps.output(&id).expect("its output").attach();
+
+    let again = apps.open(&id, user()).await.expect("it opens again");
+
+    assert!(matches!(again, Opened::RunningAlready(_)), "nothing starts");
+    let mut written = String::new();
+    while !written.contains("open request: 0 files, 0 links") {
+        match output.next().await.expect("it runs on") {
+            RunEvent::Output { bytes, .. } => written.push_str(&String::from_utf8_lossy(&bytes)),
+            other => assert!(matches!(other, RunEvent::Started), "{other:?}"),
+        }
+    }
+}

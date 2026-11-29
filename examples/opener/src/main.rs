@@ -72,6 +72,8 @@ async fn hear_what_is_opened() {
     let mut requests = lifecycle::open_requests();
     println!("listening for open requests");
     while let Some(request) = requests.next().await {
+        let (files, links) = (request.files.len(), request.links.len());
+        println!("open request: {files} files, {links} links");
         for path in request.files {
             let text = fs::read_to_string(&path).unwrap_or_else(|error| error.to_string());
             println!("opened file {path}: {text}");

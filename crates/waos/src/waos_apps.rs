@@ -6,8 +6,10 @@
 //! Opening an app is one use case over three owners, each asked in order as macOS's `NSWorkspace`
 //! opens an app: the package manager says whether it is installed and loads its installed
 //! version (an open made while the app installs waits for the install to end, then loads what it
-//! installed); then the app instances start it, or find the one running and leave it as it is,
-//! for the caller to bring forward. What it runs with is made only as it starts, by the closure
+//! installed); then the app instances start it, or find the one running and leave it as it is:
+//! opened again by the user, it is told so, with a request to open neither files nor links, as
+//! macOS's reopen event and Android's `onNewIntent` tell an app, and the shell that asked brings
+//! its windows forward. What it runs with is made only as it starts, by the closure
 //! the app instances run in the app's turn: its place set where the open says (an open from an
 //! icon or for an inspector sets it, a launch leaves it as it was), the grants of its own settings
 //! and its own folders, the machines, its arguments and variables, and, for an inspector, the
@@ -20,7 +22,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use waos_capabilities::{AppFiles, InspectedApps};
-use waos_engine::{AppInstance, ProgramEnvironment, Role};
+use waos_engine::{AppInstance, OpenRequest, ProgramEnvironment, Role};
 use waos_package::{ProgramId, ProgramKind};
 
 use crate::app_instances::{Start, StartError};
@@ -132,6 +134,10 @@ async fn open(
     })?;
     match &opened {
         Opened::Started { .. } => tracing::info!(%app, "started"),
+        Opened::RunningAlready(instance) if opened_for == OpenedFor::User => {
+            tracing::info!(%app, "opened again while it runs: told so");
+            instance.open_requested(OpenRequest::default());
+        }
         Opened::RunningAlready(_) => {
             tracing::info!(%app, "asked to open while it runs: left as it is");
         }
