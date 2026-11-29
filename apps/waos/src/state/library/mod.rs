@@ -1302,7 +1302,6 @@ impl Library {
         for icon in icons {
             self.read_picture(&source, icon, cx);
         }
-        self.keep_the_pictures_listed();
         cx.notify();
     }
 
@@ -1344,25 +1343,6 @@ impl Library {
             },
             cx,
         );
-    }
-
-    /// Once every source is read, has the store let go of the pictures none lists any more.
-    fn keep_the_pictures_listed(&self) {
-        let mut listed = Vec::new();
-        for read in &self.listings {
-            let apps = match &read.listing {
-                Listing::Read(apps) => apps,
-                Listing::Reading => return,
-                Listing::Failed(_) => continue,
-            };
-            let logo = read.logo();
-            let pictures = apps
-                .iter()
-                .flat_map(|(app, _)| app.icon.iter().chain(&app.screenshots))
-                .chain([&logo]);
-            listed.extend(pictures.filter_map(|picture| read.source.picture_url(picture).ok()));
-        }
-        self.sources.retain_pictures(&listed);
     }
 
     /// The store changed what is installed: read it again, and what each listing offers.
