@@ -73,9 +73,10 @@ pub struct ViewWindows<P: ProgramLink> {
     restored: Vec<RestoredWindow<P>>,
     /// Each window shown, in the order they arrived.
     shown: Vec<ShownWindow<P>>,
-    /// The activation token of a launch that asked for a program with no window, by the name it
-    /// runs as, which its next window shows with.
-    activation_tokens: HashMap<String, String>,
+    /// The launches that asked for a program with no window, by the name it runs as, each with
+    /// its activation token where it brought one: the program's next window shows with the token,
+    /// or, where there is none, takes the focus as it shows.
+    launches: HashMap<String, Option<String>>,
 }
 
 /// A program's first window, which the system restored before the program asked for it, waiting
@@ -100,6 +101,9 @@ struct AwaitingWindow<P> {
     background: WindowBackground,
     visible: bool,
     activating: bool,
+    /// Whether the window takes the focus as it shows, as the first of a program a launch with no
+    /// activation token asked for.
+    activates: bool,
 }
 
 /// A window shown, with the program and the view it shows, and what the program was last told
@@ -137,7 +141,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             awaiting: Vec::new(),
             restored: Vec::new(),
             shown: Vec::new(),
-            activation_tokens: HashMap::new(),
+            launches: HashMap::new(),
         });
         let reports = Rc::new(ViewReports {
             windows: windows.downgrade(),
@@ -211,7 +215,9 @@ impl<P: ProgramLink> ViewWindows<P> {
 
     /// Brings the program running as `program` forward for a launch that asked for it, as a pin of
     /// it does: its front window, which on Linux takes the focus with the launch's
-    /// `activation_token`; where it has no window yet, its next window shows with the token.
+    /// `activation_token`; where it has no window yet, its next window shows with the token, or,
+    /// where the launch brought none, takes the focus as it shows, as it would on macOS: on
+    /// Windows the launcher, gone first, has handed the foreground to another app's window.
     pub fn bring_forward_for_launch(
         &mut self,
         program: &str,
@@ -226,10 +232,9 @@ impl<P: ProgramLink> ViewWindows<P> {
         match (front, activation_token) {
             (Some(window), Some(token)) if activate_with_token(cx, &window.window, &token) => {}
             (Some(window), _) => window.window.activate(),
-            (None, Some(token)) => {
-                self.activation_tokens.insert(program.to_owned(), token);
+            (None, token) => {
+                self.launches.insert(program.to_owned(), token);
             }
-            (None, None) => {}
         }
     }
 
@@ -367,12 +372,14 @@ impl<P: ProgramLink> ViewWindows<P> {
                 background: request.config.background,
                 visible: platform.visible,
                 activating: platform.activating,
+                activates: false,
             };
             self.show(awaiting, restored.view, cx);
             return;
         }
-        let activation_token = self.activation_tokens.remove(program.name());
-        let config = window_config_of(&request.config, &face, activation_token);
+        let launch = self.launches.remove(program.name());
+        let activates = matches!(launch, Some(None));
+        let config = window_config_of(&request.config, &face, launch.flatten());
         let restorable = WindowRestoration {
             program: program.name().to_owned(),
             role: self.role_of_next(&program),
@@ -394,6 +401,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             background: request.config.background,
             visible,
             activating,
+            activates,
         });
     }
 
@@ -479,6 +487,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             ),
         };
         let program = awaiting.program;
+        let activated = awaiting.activates.then(|| Rc::clone(&window));
         let program_view = program.add_view(awaiting.request, opened);
         tracing::info!(
             program = program.name(),
@@ -500,6 +509,9 @@ impl<P: ProgramLink> ViewWindows<P> {
             arriving,
             cx,
         );
+        if let Some(window) = activated {
+            window.activate();
+        }
     }
 
     /// Shows `program_view` of `program` in `window`, `view`'s: its canvas
