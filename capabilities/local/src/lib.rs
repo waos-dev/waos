@@ -1,5 +1,6 @@
-//! This computer's defaults, assembled: one provider per capability from the `local-*` crates, as
-//! a `ProgramEnvironment`, for an embedder that wants what the machine in front of the user has.
+//! This computer's defaults, assembled: one provider per capability from the `local-*` crates, for
+//! an embedder that wants what the machine in front of the user has: its fonts and sound devices
+//! for the engine's device, and this computer as a machine its apps may be given.
 //!
 //! The invariant: this crate assembles; it implements nothing itself. A provider lives in its own
 //! `local-*` crate, so an embedder can pick one without the rest, or in valo: the platform's font
@@ -11,14 +12,13 @@
 use std::sync::{Arc, Mutex};
 
 use waos_capabilities::valo_fontmgr::{self, FontManager};
-use waos_capabilities::{AudioDevices, Machines, ProgramEnvironment};
+use waos_capabilities::{AudioDevices, Machines};
 use waos_local_audio::LocalAudio;
 use waos_local_processes::{LocalMachines, LoginEnvironment};
 
 pub use waos_local_processes::{HomeFolder, THIS_COMPUTER};
 
-/// This computer's providers, made once and shared by every program they serve: an embedder keeps
-/// one and gives each program it runs an [`environment`](LocalCapabilities::environment).
+/// This computer's providers, made once and shared by every program they serve.
 pub struct LocalCapabilities {
     /// This computer's fonts: valo's font manager for this platform.
     fonts: Arc<Mutex<dyn FontManager>>,
@@ -57,49 +57,24 @@ impl LocalCapabilities {
         self
     }
 
-    /// A program's environment of this computer's providers, the same ones every program gets,
-    /// with its output left to whoever runs it.
-    pub fn environment(&self) -> ProgramEnvironment {
-        ProgramEnvironment {
-            fonts: Some(Arc::clone(&self.fonts)),
-            audio: Some(Arc::clone(&self.audio)),
-            machines: vec![Arc::clone(&self.machines)],
-            ..ProgramEnvironment::default()
-        }
+    /// This computer's fonts: valo's font manager for this platform, one for every program.
+    pub fn fonts(&self) -> Arc<Mutex<dyn FontManager>> {
+        Arc::clone(&self.fonts)
+    }
+
+    /// This computer's sound devices.
+    pub fn audio(&self) -> Box<dyn AudioDevices> {
+        Box::new(Arc::clone(&self.audio))
+    }
+
+    /// This computer, as a machine a program's user may pick for it.
+    pub fn machines(&self) -> Arc<dyn Machines> {
+        Arc::clone(&self.machines)
     }
 }
 
 impl Default for LocalCapabilities {
     fn default() -> LocalCapabilities {
         LocalCapabilities::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_environment_shares_one_font_manager() {
-        let local = LocalCapabilities::new();
-        let (first, second) = (local.environment(), local.environment());
-        let (first, second) = (first.fonts.unwrap(), second.fonts.unwrap());
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-
-    #[test]
-    fn every_environment_has_this_computer_s_sound() {
-        let local = LocalCapabilities::new();
-        let (first, second) = (local.environment(), local.environment());
-        let (first, second) = (first.audio.unwrap(), second.audio.unwrap());
-        assert!(Arc::ptr_eq(&first, &second));
-    }
-
-    #[test]
-    fn every_environment_has_this_computer_as_its_one_machine_provider() {
-        let local = LocalCapabilities::new();
-        let (first, second) = (local.environment(), local.environment());
-        assert_eq!((first.machines.len(), second.machines.len()), (1, 1));
-        assert!(Arc::ptr_eq(&first.machines[0], &second.machines[0]));
     }
 }

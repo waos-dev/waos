@@ -23,7 +23,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, PlayerError, PlayerErrorKind, SeekTolerance,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, MediaAssetFuture, ShellMediaAsset, ShellMediaAssets, VideoFrame};
+use waos_engine::{AppInstance, DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
 use crate::logic::camera_values::waft_size;
@@ -56,8 +56,8 @@ impl MediaAssets {
 
     /// The assets as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellMediaAssets> {
-        Arc::clone(&self.shell) as Arc<dyn ShellMediaAssets>
+    pub(crate) fn shell(&self) -> Box<dyn DeviceMediaAssets> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each asset a program opens is one of Waft's, and is read as the program asks.
@@ -76,8 +76,8 @@ struct AssetsOnRequest {
     last_asset: AtomicU64,
 }
 
-impl ShellMediaAssets for AssetsOnRequest {
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn ShellMediaAsset> {
+impl DeviceMediaAssets for AssetsOnRequest {
+    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
         tracing::info!(
             program = program.name(),
             url,
@@ -121,7 +121,7 @@ impl AssetOnRequest {
     }
 }
 
-impl ShellMediaAsset for AssetOnRequest {
+impl DeviceMediaAsset for AssetOnRequest {
     fn duration(&self) -> MediaAssetFuture<Option<Duration>> {
         self.read(|waft| waft.duration())
     }

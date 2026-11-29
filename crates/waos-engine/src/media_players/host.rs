@@ -15,8 +15,9 @@ use crate::bindings::wasdk::media::media_players::{
 };
 use crate::files::ProgramFiles;
 use crate::network::ProgramNetwork;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::{self, ShellMediaPlayers};
+use crate::shell::{self, DeviceMediaPlayers};
 use crate::stream::stream_of;
 
 /// What the media players interface reads and writes in a program's store.
@@ -24,7 +25,7 @@ pub(crate) struct MediaPlayersCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's players; none where the shell has none.
-    pub(crate) media_players: Option<&'a Arc<dyn ShellMediaPlayers>>,
+    pub(crate) media_players: Option<&'a DevicePart<dyn DeviceMediaPlayers>>,
     /// The program's mounts, where a path it names is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     /// What the program may reach of the network, which a link's host is looked up by.

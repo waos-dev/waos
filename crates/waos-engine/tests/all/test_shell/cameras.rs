@@ -20,8 +20,8 @@ use waos_engine::bindings::wasdk::media::cameras::{
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
     AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, OpenedCamera, PhotoFuture, ShellCamera,
-    ShellCameras, ShellCaptureSession, StartedSession,
+    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
+    OpenedCamera, PhotoFuture, StartedSession,
 };
 use waos_headless::testing::Changes;
 
@@ -167,7 +167,7 @@ fn size(width: f64, height: f64) -> Size {
     Size { width, height }
 }
 
-impl ShellCameras for TestCameras {
+impl DeviceCameras for TestCameras {
     fn list(&self) -> CameraListFuture {
         Box::pin(ready(self.listed.lock().unwrap().clone()))
     }
@@ -212,7 +212,7 @@ struct TestCamera {
     changes: Arc<Changes>,
 }
 
-impl ShellCamera for TestCamera {
+impl DeviceCamera for TestCamera {
     fn start(
         &self,
         format: CameraFormat,
@@ -257,7 +257,7 @@ struct TestSession {
     changes: Arc<Changes>,
 }
 
-impl ShellCaptureSession for TestSession {
+impl DeviceCaptureSession for TestSession {
     fn take_photo(&self) -> PhotoFuture {
         let photo = Photo {
             mime_type: "image/jpeg".to_owned(),

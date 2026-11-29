@@ -23,6 +23,7 @@ use futures::channel::mpsc;
 use crate::bindings::wasdk::platform::menus::MenuEntry;
 use crate::lifecycle::Lifecycle;
 use crate::news::{Inhibiting, News};
+use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{Shell, ShellContextMenus, ShellMenuBar, ShellTrayIcons};
 use crate::sync::locked;
@@ -32,18 +33,18 @@ pub use tray_icons::{AttachedMenu, MenuAtIcon, TrayIcon, TrayIcons};
 /// The shell's places for menus, as a program reaches them: each none where the shell has none.
 #[derive(Clone)]
 pub(crate) struct MenuPlaces {
-    menu_bar: Option<Arc<dyn ShellMenuBar>>,
-    context_menus: Option<Arc<dyn ShellContextMenus>>,
-    tray_icons: Option<Arc<dyn ShellTrayIcons>>,
+    menu_bar: Option<ShellPart<dyn ShellMenuBar>>,
+    context_menus: Option<ShellPart<dyn ShellContextMenus>>,
+    tray_icons: Option<ShellPart<dyn ShellTrayIcons>>,
 }
 
 impl MenuPlaces {
     /// The places `shell` has.
-    pub(crate) fn of(shell: &Shell) -> MenuPlaces {
+    pub(crate) fn of(shell: &Arc<Shell>) -> MenuPlaces {
         MenuPlaces {
-            menu_bar: shell.menu_bar.clone(),
-            context_menus: shell.context_menus.clone(),
-            tray_icons: shell.tray_icons.clone(),
+            menu_bar: ShellPart::of(shell, |shell| shell.menu_bar.as_deref()),
+            context_menus: ShellPart::of(shell, |shell| shell.context_menus.as_deref()),
+            tray_icons: ShellPart::of(shell, |shell| shell.tray_icons.as_deref()),
         }
     }
 
@@ -100,7 +101,7 @@ impl ProgramMenus {
 }
 
 /// `menus.menu-bar`: the shell's menu bar, as the program sets its own.
-pub struct MenuBar(Arc<dyn ShellMenuBar>);
+pub struct MenuBar(ShellPart<dyn ShellMenuBar>);
 
 impl MenuBar {
     /// `program`'s menu bar is `entries` from now on: kept, then told to the shell.
@@ -111,4 +112,4 @@ impl MenuBar {
 }
 
 /// `menus.context-menus`: the shell's menus opened at a point of a view.
-pub struct ContextMenus(Arc<dyn ShellContextMenus>);
+pub struct ContextMenus(ShellPart<dyn ShellContextMenus>);

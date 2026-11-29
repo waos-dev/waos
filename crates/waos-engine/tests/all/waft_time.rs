@@ -14,8 +14,10 @@ use crate::test_shell::{RecordedOutput, TestShell, config, within};
 #[test]
 fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    engine.set_time_zone(Some("America/New_York".into()));
+    shell
+        .time_zone
+        .send_replace(Some("America/New_York".into()));
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_TIME),
@@ -25,7 +27,7 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..waos_local::LocalCapabilities::new().environment()
+        ..ProgramEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let view = within(shell.headless.view(0))

@@ -1,7 +1,7 @@
 //! Where the programs' clipboard calls go: each to the main thread, where Waft's clipboard is
 //! (`state::clipboard`). The engine calls from a program's thread and is answered later, through
 //! the future it was given: a listing with what is on the clipboard, a write with what is on it
-//! after, a read with the item's content.
+//! after, a read with the item's content, and a wait for another app's copy once it comes.
 //!
 //! An item the engine holds is a place in one of the main thread's listings. The items of a
 //! listing share its hold on it ([`KeptListing`]): once the engine has dropped the last of them,
@@ -10,6 +10,7 @@
 //! The invariant: every call taken reaches the main thread or is answered at once, so no program
 //! waits for an answer that cannot come.
 
+use std::future::pending;
 use std::sync::Arc;
 
 use futures::FutureExt;
@@ -17,12 +18,12 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, CopiedItem, CopyOptions,
-    ShellClipboard, ShellClipboardItem,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    CopiedItem, CopyOptions, DeviceClipboard, DeviceClipboardItem,
 };
 
 /// What is on the clipboard, as the engine reaches it.
-pub(crate) type Listed = Vec<Arc<dyn ShellClipboardItem>>;
+pub(crate) type Listed = Vec<Arc<dyn DeviceClipboardItem>>;
 
 /// What is on the clipboard after a write, or why it was not written.
 pub(crate) type Written = Result<Listed, ClipboardError>;
@@ -45,6 +46,8 @@ pub(crate) enum ClipboardCall {
     },
     /// The engine holds no item of the listing of this number any more.
     Forget { listing: u64 },
+    /// Answered at Waft's next word that another app changed the clipboard.
+    Changed { heard: oneshot::Sender<()> },
 }
 
 /// Where an item is in the main thread's listings of the clipboard: which listing, by its
@@ -81,13 +84,13 @@ impl ClipboardOnRequest {
                 index,
                 types,
                 listing: Arc::clone(&kept),
-            }) as Arc<dyn ShellClipboardItem>
+            }) as Arc<dyn DeviceClipboardItem>
         });
         items.collect()
     }
 }
 
-impl ShellClipboard for ClipboardOnRequest {
+impl DeviceClipboard for ClipboardOnRequest {
     /// Asked of the main thread as this is called; nothing once WaOS is quitting.
     fn items(&self) -> ClipboardItemsFuture {
         let (listed, answered) = oneshot::channel();
@@ -113,6 +116,17 @@ impl ShellClipboard for ClipboardOnRequest {
         }
         Box::pin(answered.map(|listed| listed.unwrap_or_else(|_| Err(quitting()))))
     }
+
+    /// Never once WaOS is quitting.
+    fn changed(&self) -> ClipboardChangeFuture {
+        let (heard, answered) = oneshot::channel();
+        let _ = self.calls.unbounded_send(ClipboardCall::Changed { heard });
+        Box::pin(async move {
+            if answered.await.is_err() {
+                pending::<()>().await;
+            }
+        })
+    }
 }
 
 /// The engine's hold on one of the main thread's listings, shared by the listing's items: its
@@ -137,7 +151,7 @@ struct ListedOnRequest {
     listing: Arc<KeptListing>,
 }
 
-impl ShellClipboardItem for ListedOnRequest {
+impl DeviceClipboardItem for ListedOnRequest {
     fn types(&self) -> &[String] {
         &self.types
     }

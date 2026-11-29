@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
+use tokio::sync::watch;
 
 use tempfile::TempDir;
 use waft::ui::{
@@ -44,7 +45,7 @@ use super::clipboard::Clipboard;
 use super::file_dialogs::FileDialogs;
 use super::library::work;
 use super::menus::Menus;
-use crate::logic::machine_facts::platform_state;
+use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::prompts::PromptsOnRequest;
@@ -92,7 +93,6 @@ impl Desktop {
         let clipboard =
             MockClipboard::new().with_promised_files_folder(folder.path().join("pasted"));
         let platform = Rc::new(DesktopPlatform::new(&clipboard, tray));
-        let facts = platform_state(platform.as_ref());
         let served = Clipboard::of(platform.as_ref()).expect("the desktop's clipboard");
         let menus = Menus::of(platform.as_ref());
         let file_dialogs = FileDialogs::of(platform.as_ref()).expect("the desktop's dialogs");
@@ -104,25 +104,21 @@ impl Desktop {
         let setup = Setup::for_tests(folder.path(), installed.stores(), work.handle().clone());
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
-        let capabilities = waos_local::LocalCapabilities::new();
-        let audio = capabilities.environment().audio;
+        let local = waos_local::LocalCapabilities::new();
         let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            facts,
-            capabilities,
-            audio,
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
                 let shell = waos_engine::Shell {
-                    views: Arc::new(placement),
-                    vsync: Arc::clone(&vsync) as Arc<dyn waos_engine::VsyncWaiter>,
-                    compositor: Some(Arc::new(WaftCompositor::new(
+                    views: Box::new(placement),
+                    vsync: Box::new(Arc::clone(&vsync)),
+                    screens: watch::channel(screens(platform.as_ref())).1,
+                    compositor: Some(Box::new(WaftCompositor::new(
                         Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
                     ))),
-                    clipboard: Some(served.shell()),
                     // A program's menu bar is its app's, never WaOS's own windows'.
                     menu_bar: None,
                     context_menus: menus.context_menus(),
@@ -132,13 +128,24 @@ impl Desktop {
                 };
                 Ok((shell, (requests, Arc::clone(app_management))))
             },
+            waos_engine::Device {
+                clipboard: Some(served.shell()),
+                audio: Some(local.audio()),
+                fonts: Some(local.fonts()),
+                locales: watch::channel(locales(platform.as_ref())).1,
+                time_zone: watch::channel(crate::os::time_zone()).1,
+                brightness: watch::channel(brightness(platform.as_ref())).1,
+                caption_style: crate::logic::caption_style::caption_style(platform.as_ref())
+                    .map(|style| watch::channel(style).1),
+                ..waos_engine::Device::default()
+            },
         )
         .expect("WaOS starts");
         let waos = Arc::new(waos);
         let kept = Rc::new(RefCell::new(None));
         let (shown, started) = (Rc::clone(&kept), Arc::clone(&waos));
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            served.serve(app, Arc::clone(&started));
+            served.serve(app);
             app.set_singleton(Arc::clone(&started));
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(

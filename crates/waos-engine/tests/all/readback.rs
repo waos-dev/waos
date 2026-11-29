@@ -21,7 +21,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn a_buffer_is_read_back_by_polling() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::READBACK),
@@ -53,7 +53,7 @@ fn a_buffer_is_read_back_by_polling() {
 #[test]
 fn a_shader_given_as_nagas_module_runs() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::NAGA_SHADER),

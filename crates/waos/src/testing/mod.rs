@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 use waos_capabilities::{AuditLog as _, ProgramFolders};
-use waos_engine::{AuditDay, Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
+use waos_engine::{AuditDay, Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 
@@ -34,7 +34,8 @@ pub struct Setup {
 impl Setup {
     /// A test's WaOS over `stores`, the apps' own folders and their `/tmp` in `folder`: the tests'
     /// compiler, compiling each component once in a test run (`installs`), no proxy, the real
-    /// time, its apps in windows, and its tasks on `runtime`.
+    /// time, its apps in windows, this computer as the machine they may be given, and its tasks on
+    /// `runtime`.
     pub fn for_tests(folder: &Path, stores: Stores, runtime: tokio::runtime::Handle) -> Setup {
         let config = Config {
             app_folders: folder.join("store"),
@@ -48,6 +49,7 @@ impl Setup {
             time: EngineTime::Real,
             places: AppPlaces::new(AppPlace::Windows),
             runtime,
+            machines: vec![LocalCapabilities::new().machines()],
         };
         Setup { config, stores }
     }
@@ -70,15 +72,14 @@ impl Setup {
     }
 }
 
-/// A test's WaOS started as `setup` says, with nobody to ask, on the machine `platform` says, over
-/// the shell `shell` makes from app management, its apps running with this computer's
-/// capabilities.
+/// A test's WaOS started as `setup` says, with nobody to ask, over the shell `shell` makes from
+/// app management and `device`.
 pub fn start_asking_nobody(
     setup: Setup,
-    platform: PlatformState,
+    device: Device,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
-    start(setup, Arc::new(NoPrompts), platform, shell)
+    start(setup, Arc::new(NoPrompts), device, shell)
 }
 
 /// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
@@ -90,30 +91,25 @@ pub fn start_with_no_windows(setup: Setup) -> WaOS {
 /// A test's WaOS started as `setup` says, its apps running with no windows and no screens, which
 /// asks its user through `prompts`: the user as the test plays them.
 pub fn start_with_no_windows_asking(setup: Setup, prompts: Arc<dyn Prompts>) -> WaOS {
-    start(setup, prompts, engine::no_screens(), |_app_management| {
+    start(setup, prompts, Device::default(), |_app_management| {
         engine::shell(Arc::new(NoWindows))
     })
 }
 
-/// A test's WaOS started as `setup` says, asking through `prompts`, on the machine `platform`
-/// says, over the shell `shell` makes from app management, its apps running with this computer's
-/// capabilities.
+/// A test's WaOS started as `setup` says, asking through `prompts`, over the shell `shell` makes
+/// from app management and `device`.
 fn start(
     setup: Setup,
     prompts: Arc<dyn Prompts>,
-    platform: PlatformState,
+    device: Device,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
-    let capabilities = LocalCapabilities::new();
-    let audio = capabilities.environment().audio;
     let (waos, ()) = WaOS::start(
         setup.config,
         setup.stores,
         prompts,
-        platform,
-        capabilities,
-        audio,
         |app_management| Ok((shell(app_management), ())),
+        device,
     )
     .expect("WaOS starts");
     waos

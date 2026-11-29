@@ -1,7 +1,7 @@
 //! `wasdk:platform/media-players`: a program's media, played by the system's player, its picture
 //! drawn on a composition layer the program made.
 //!
-//! The shell plays ([`ShellMediaPlayers`], each player a `ShellMediaPlayer`); the engine keeps the
+//! The shell plays ([`DeviceMediaPlayers`], each player a `DeviceMediaPlayer`); the engine keeps the
 //! rules and the copies. Where a source is (`media_sources`): a link passes the program's network
 //! rules before the shell is handed it, its host looked up first by the program's own lookup, off
 //! the program's thread, so a link reaches only what the program may; a path is where its mount puts
@@ -16,19 +16,19 @@ pub(crate) mod host;
 mod player;
 
 use std::path::Path;
-use std::sync::Arc;
 
 use url::Url;
 
 use crate::files::ProgramFiles;
 use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::ShellMediaPlayers;
+use crate::shell::DeviceMediaPlayers;
 pub use player::{MediaPlayer, MediaPlayerReports};
 
 /// `media-players.media-players`: the shell's players, as the program reaches them.
-pub struct MediaPlayers(Arc<dyn ShellMediaPlayers>);
+pub struct MediaPlayers(DevicePart<dyn DeviceMediaPlayers>);
 
 impl MediaPlayers {
     /// A player of `source` for `program`: of a path inside `files`, open on the shell at once;
@@ -77,7 +77,7 @@ impl MediaPlayers {
     ) -> MediaPlayer {
         let player = MediaPlayer::loading();
         let reports = player.reports();
-        let (shell, program, network) = (Arc::clone(&self.0), program.clone(), network.clone());
+        let (shell, program, network) = (self.0.clone(), program.clone(), network.clone());
         // Detached: a player let go of meanwhile is not opened once the lookup answers.
         drop(tokio::task::spawn_blocking(
             move || match media_sources::check_link(&network, &link) {

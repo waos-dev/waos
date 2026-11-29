@@ -28,8 +28,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
     AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, OpenedCamera, PhotoFuture, ShellCamera,
-    ShellCameras, ShellCaptureSession, ShellCompositionLayer, ShellImageCodecs, StartedSession,
+    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
+    DeviceImageCodecs, OpenedCamera, PhotoFuture, ShellCompositionLayer, StartedSession,
 };
 
 use super::frame_readers::{FedFrames, ReaderOnRequest};
@@ -49,11 +49,11 @@ const PHOTO_TYPE: &str = "image/jpeg";
 /// The simulated cameras, as the engine reaches them.
 pub(crate) struct SimulatedCameras {
     /// Where a photo is encoded; none where the app has no image codecs.
-    codecs: Option<Arc<dyn ShellImageCodecs>>,
+    codecs: Option<Arc<dyn DeviceImageCodecs>>,
 }
 
 impl SimulatedCameras {
-    pub(crate) fn new(codecs: Option<Arc<dyn ShellImageCodecs>>) -> SimulatedCameras {
+    pub(crate) fn new(codecs: Option<Arc<dyn DeviceImageCodecs>>) -> SimulatedCameras {
         SimulatedCameras { codecs }
     }
 }
@@ -84,7 +84,7 @@ pub(crate) fn formats() -> Vec<CameraFormat> {
         .collect()
 }
 
-impl ShellCameras for SimulatedCameras {
+impl DeviceCameras for SimulatedCameras {
     fn list(&self) -> CameraListFuture {
         Box::pin(future::ready(vec![camera_info()]))
     }
@@ -114,10 +114,10 @@ impl ShellCameras for SimulatedCameras {
 
 /// The camera opened.
 struct SimulatedCamera {
-    codecs: Option<Arc<dyn ShellImageCodecs>>,
+    codecs: Option<Arc<dyn DeviceImageCodecs>>,
 }
 
-impl ShellCamera for SimulatedCamera {
+impl DeviceCamera for SimulatedCamera {
     /// Starts drawing at once; the engine checked the format is one of the camera's.
     fn start(
         &self,
@@ -158,7 +158,7 @@ impl ShellCamera for SimulatedCamera {
 
 /// What WaOS feeds the program's `reader` with; why not for a reader a player gave Waft already.
 fn fed_by_waos(
-    reader: &Arc<dyn waos_engine::ShellVideoFrameReader>,
+    reader: &Arc<dyn waos_engine::DeviceVideoFrameReader>,
 ) -> Result<Arc<FedFrames>, CameraError> {
     let reader: Arc<dyn std::any::Any + Send + Sync> = Arc::clone(reader) as _;
     reader
@@ -239,10 +239,10 @@ impl Drawing {
 /// A session running, as the engine holds it: its drawing stops as it is dropped.
 struct SimulatedSession {
     drawing: Arc<Drawing>,
-    codecs: Option<Arc<dyn ShellImageCodecs>>,
+    codecs: Option<Arc<dyn DeviceImageCodecs>>,
 }
 
-impl ShellCaptureSession for SimulatedSession {
+impl DeviceCaptureSession for SimulatedSession {
     /// The frame of the moment, as a JPEG the app's image codecs encode.
     fn take_photo(&self) -> PhotoFuture {
         let Some(codecs) = &self.codecs else {
@@ -287,7 +287,7 @@ mod tests {
     use std::time::Instant as Now;
 
     use futures::executor::block_on;
-    use waos_engine::ShellVideoFrameReader;
+    use waos_engine::DeviceVideoFrameReader;
 
     use super::*;
     use crate::logic::test_pattern::{Corner, read_frame_number};
@@ -339,7 +339,7 @@ mod tests {
     }
 
     /// The next frame `reader` answers, which the pattern draws upright.
-    fn wait_for_frame(reader: &dyn ShellVideoFrameReader) -> waos_engine::VideoPicture {
+    fn wait_for_frame(reader: &dyn DeviceVideoFrameReader) -> waos_engine::VideoPicture {
         let deadline = Now::now() + Duration::from_secs(5);
         loop {
             if let Some(frame) = reader.frame_for(Now::now()) {

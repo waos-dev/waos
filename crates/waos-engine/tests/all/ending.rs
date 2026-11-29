@@ -190,7 +190,7 @@ fn code_compiled_with_native_unwind_information_is_never_mapped_without_it() {
 /// An engine set up as `config` says, over a test shell.
 fn engine_with(config: EngineConfig) -> Engine {
     let shell = TestShell::new();
-    Engine::new(config, shell.shell(), shell.platform()).unwrap()
+    Engine::new(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// The tests' engine, compiling with native unwind information or without it.

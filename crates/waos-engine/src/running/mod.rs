@@ -44,6 +44,7 @@ use crate::bindings::wasdk::platform::views::{RequestId, ViewError, ViewId};
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::{PlatformClipboard, ProgramSources};
 use crate::clock::Clock;
+use crate::device::Device;
 use crate::engine_time::EngineClock;
 use crate::files::HandedFiles;
 use crate::gpu::{GpuInstance, InFlight, OpenedDevices, ProgramsAdapter};
@@ -57,12 +58,8 @@ use crate::permissions::NothingGranted;
 use crate::screens::Screens;
 use crate::screenshots::Screenshots;
 use crate::service_extensions::ProgramServiceExtensions;
-use crate::shell::{
-    PlacedView, ShellAudioOutputPicker, ShellCameras, ShellFileDialogs, ShellGpus,
-    ShellImageCodecs, ShellMachinePicker, ShellMediaAssets, ShellMediaPlayers, ShellNotifications,
-    ShellOpener, ShellRecordingIndicator, ShellSystemPermissions, ShellVideoFrameReaders,
-    ViewPlacement,
-};
+use crate::shell::PlacedView;
+use crate::shell::Shell;
 use crate::simulated_input::Mouse;
 use crate::source_lines::ComponentFile;
 use crate::stats::Stats;
@@ -173,13 +170,12 @@ pub(crate) struct ProgramStart {
     pub(crate) name: String,
     /// The file its component was loaded from, which a failure is located in.
     pub(crate) file: ComponentFile,
-    pub(crate) placement: Arc<dyn ViewPlacement>,
+    /// The shell and the device, each the whole the engine keeps once.
+    pub(crate) shell: Arc<Shell>,
+    pub(crate) device: Arc<Device>,
     /// The system's compositor, which makes the program's composition layers, where the shell
     /// has one.
     pub(crate) compositor: Option<Compositor>,
-    /// What the system itself allows of what the user allowed, where it has permissions of its
-    /// own.
-    pub(crate) system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
     pub(crate) screens: Screens,
     /// The screens' refreshes the engine waits for, which the program's frames wait on.
     pub(crate) refreshes: ScreenRefreshes,
@@ -190,32 +186,6 @@ pub(crate) struct ProgramStart {
     pub(crate) clipboard: PlatformClipboard,
     /// The shell's places for menus.
     pub(crate) menus: MenuPlaces,
-    /// The shell's picker of a sound's output, where it has one.
-    pub(crate) audio_output_picker: Option<Arc<dyn ShellAudioOutputPicker>>,
-    /// What shows who records, and with what, where the shell has it.
-    pub(crate) recording_indicator: Option<Arc<dyn ShellRecordingIndicator>>,
-    /// The shell's file dialogs, where it has them.
-    pub(crate) file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
-    /// The system's opener, where the shell has one.
-    pub(crate) opener: Option<Arc<dyn ShellOpener>>,
-    /// The system's notifications, where the shell has them.
-    pub(crate) notifications: Option<Arc<dyn ShellNotifications>>,
-    /// The system's players, where the shell has them.
-    pub(crate) media_players: Option<Arc<dyn ShellMediaPlayers>>,
-    /// The system's reading of media without playing it, where the shell has one.
-    pub(crate) media_assets: Option<Arc<dyn ShellMediaAssets>>,
-    /// The system's image codecs, where the shell has them.
-    pub(crate) image_codecs: Option<Arc<dyn ShellImageCodecs>>,
-    /// The system's frame readers, where the shell has them.
-    pub(crate) video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
-    /// The system's GPUs, where the shell has them.
-    pub(crate) gpus: Option<Arc<dyn ShellGpus>>,
-    /// The system's cameras, where the shell has them.
-    pub(crate) cameras: Option<Arc<dyn ShellCameras>>,
-    /// The cameras of WaOS's own, where the shell has them.
-    pub(crate) simulated_cameras: Option<Arc<dyn ShellCameras>>,
-    /// The picker of a machine, where the shell has one.
-    pub(crate) machine_picker: Option<Arc<dyn ShellMachinePicker>>,
     pub(crate) environment: ProgramEnvironment,
     /// Where its `/tmp` is on the machine, where it has one.
     pub(crate) temporary_folder: Option<PathBuf>,

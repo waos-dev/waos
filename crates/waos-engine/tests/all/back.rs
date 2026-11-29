@@ -13,7 +13,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn it_handles_back_while_it_has_a_page_to_go_back_to() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::BACK),

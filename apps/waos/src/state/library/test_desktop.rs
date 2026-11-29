@@ -158,9 +158,6 @@ impl LibraryDesktop {
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            engine::no_screens(),
-            waos_local::LocalCapabilities::new(),
-            Some(Arc::new(StatedOutputs)),
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
@@ -168,6 +165,11 @@ impl LibraryDesktop {
                     engine::shell(Arc::new(placement)),
                     (requests, Arc::clone(app_management)),
                 ))
+            },
+            waos_engine::Device {
+                audio: Some(Box::new(StatedOutputs)),
+                fonts: Some(waos_local::LocalCapabilities::new().fonts()),
+                ..waos_engine::Device::default()
             },
         )
         .expect("WaOS starts");

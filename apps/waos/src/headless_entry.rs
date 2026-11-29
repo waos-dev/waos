@@ -20,9 +20,9 @@ use tokio::sync::{oneshot, watch};
 use waos::permissions::Prompts;
 use waos::sources::SourceProxy;
 use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
-use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
-use waos_engine::{Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
-use waos_headless::{Display, HeadlessShell, Refreshes};
+use waos_engine::bindings::wasdk::platform::system::Locale;
+use waos_engine::{Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
+use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
 use waos_local::LocalCapabilities;
 
 use crate::logic::asking_now::AskingNow;
@@ -107,6 +107,7 @@ impl HeadlessDaemon {
     fn start(config: HeadlessConfig, runtime: tokio::runtime::Handle) -> Result<HeadlessDaemon> {
         let compiler =
             Compiler::new(native_unwind_info_asked()).context("starting the compiler")?;
+        let capabilities = LocalCapabilities::new();
         let waos_config = Config {
             app_folders: config.folders.store.clone(),
             temporary_folders: config.folders.temporary_folders.clone(),
@@ -119,21 +120,17 @@ impl HeadlessDaemon {
             time: EngineTime::Real,
             places: AppPlaces::new(AppPlace::Windows),
             runtime: runtime.clone(),
+            machines: vec![capabilities.machines()],
         };
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let headless = HeadlessShell::new(config.display, Refreshes::Every(REFRESH_INTERVAL));
-        let platform = headless_platform(&headless);
-        let capabilities = LocalCapabilities::new();
-        let audio = capabilities.environment().audio;
         let (waos, asking) = WaOS::start(
             waos_config,
             Stores::files(&config.folders.store)?,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            platform,
-            capabilities,
-            audio,
             |_app_management| Ok(headless_shell(&headless, &prompts)),
+            headless_device(&capabilities),
         )?;
         let waos = Arc::new(waos);
 
@@ -166,26 +163,27 @@ impl HeadlessDaemon {
     }
 }
 
-/// The machine a headless WaOS runs on: `headless`'s one screen, light, in the system's locales
-/// and time zone.
-fn headless_platform(headless: &HeadlessShell) -> PlatformState {
-    PlatformState {
-        screens: vec![headless.screen()],
-        platform_brightness: Brightness::Light,
-        caption_style: None,
-        locales: system_locales(),
-        time_zone: os::time_zone(),
+/// The machine a headless WaOS runs on: a clipboard of its own, the system's video decoders,
+/// `local`'s sound devices and fonts, light, in the system's locales and time zone as it starts.
+fn headless_device(local: &LocalCapabilities) -> Device {
+    Device {
+        clipboard: Some(Box::new(HeadlessClipboard::default())),
+        audio: Some(local.audio()),
+        fonts: Some(local.fonts()),
+        gpus: video_decoder_thread::start(),
+        locales: watch::channel(system_locales()).1,
+        time_zone: watch::channel(os::time_zone()).1,
+        ..Device::default()
     }
 }
 
-/// A headless WaOS's shell: `headless`'s, with no window system, the pickers put to its user
-/// through `prompts`, and the system's video decoders; with what its users are asked now kept.
+/// A headless WaOS's shell: `headless`'s, with no window system, and the pickers put to its user
+/// through `prompts`; with what its users are asked now kept.
 fn headless_shell(headless: &HeadlessShell, prompts: &PromptsOnRequest) -> (Shell, Arc<AskingNow>) {
     let asking = AskingNow::new();
     let mut shell = headless.shell();
-    shell.audio_output_picker = Some(Arc::new(prompts.output_picker(Arc::clone(&asking))));
-    shell.machine_picker = Some(Arc::new(prompts.machine_picker(Arc::clone(&asking), None)));
-    shell.gpus = video_decoder_thread::start();
+    shell.audio_output_picker = Some(Box::new(prompts.output_picker(Arc::clone(&asking))));
+    shell.machine_picker = Some(Box::new(prompts.machine_picker(Arc::clone(&asking), None)));
     (shell, asking)
 }
 

@@ -208,7 +208,7 @@ fn suspended_with_a_grace_period_a_program_hears_it_is_paused_runs_on_and_is_fro
             ..config()
         },
         shell.shell(),
-        shell.platform(),
+        shell.device(),
     )
     .unwrap();
     let (forever, _, forever_output) = run_forever_shown(&engine, &shell, 0);
@@ -354,7 +354,7 @@ fn a_frozen_program_asked_to_close_its_view_hears_it_and_is_frozen_again_once_it
             ..config()
         },
         shell.shell(),
-        shell.platform(),
+        shell.device(),
     )
     .unwrap();
     let survey = engine
@@ -414,7 +414,7 @@ fn engine() -> (Engine, TestShell, ManualTime) {
             ..config()
         },
         shell.shell(),
-        shell.platform(),
+        shell.device(),
     )
     .unwrap();
     (engine, shell, time)

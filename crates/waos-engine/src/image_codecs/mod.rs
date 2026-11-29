@@ -1,8 +1,8 @@
 //! `wasdk:media/image-codecs`: a program's images decoded and encoded by the system's codecs, into
 //! its own memory and out of it, and where the system can, into hardware buffers and out of them.
 //!
-//! The shell decodes and encodes ([`ShellImageCodecs`], each image a `ShellImageSource`, the
-//! hardware codecs a `ShellHardwareImageCodecs`); the engine keeps the rules. An image's file is
+//! The shell decodes and encodes ([`DeviceImageCodecs`], each image a `DeviceImageSource`, the
+//! hardware codecs a `DeviceHardwareImageCodecs`); the engine keeps the rules. An image's file is
 //! looked up among the program's mounts, as its files are, and the shell is handed where it is on
 //! the machine; what an image says of itself is answered from what the shell said as it opened,
 //! kept with it; a hardware buffer the hardware codecs decode into is the program's own, counted
@@ -26,19 +26,20 @@ use crate::bindings::wasdk::media::image_codecs::{ImageMetadata, ImageOrientatio
 use crate::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind, PixelBuffer};
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::{
-    HardwareBuffer, ImageFuture, OpenedImage, ShellHardwareImageCodecs, ShellImageCodecs,
-    ShellImageSource,
+    DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer, ImageFuture,
+    OpenedImage,
 };
 
 /// `image-codecs.image-codecs`: the shell's codecs, as the program reaches them.
-pub struct ImageCodecs(Arc<dyn ShellImageCodecs>);
+pub struct ImageCodecs(DevicePart<dyn DeviceImageCodecs>);
 
 /// `image-codecs.image-source`: an image the shell's codecs opened, with what it said of itself
 /// as it opened.
 pub struct ImageSource {
-    shell: Arc<dyn ShellImageSource>,
+    shell: Arc<dyn DeviceImageSource>,
     mime_type: String,
     size: Size,
     pictures: ImagePictures,
@@ -47,10 +48,10 @@ pub struct ImageSource {
 }
 
 /// `image-codecs.hardware-image-codecs`: the shell's hardware codecs, as the program reaches them.
-pub struct HardwareImageCodecs(Arc<dyn ShellHardwareImageCodecs>);
+pub struct HardwareImageCodecs(Arc<dyn DeviceHardwareImageCodecs>);
 
 impl ImageCodecs {
-    pub(crate) fn of(shell: Arc<dyn ShellImageCodecs>) -> ImageCodecs {
+    pub(crate) fn of(shell: DevicePart<dyn DeviceImageCodecs>) -> ImageCodecs {
         ImageCodecs(shell)
     }
 
@@ -185,7 +186,10 @@ impl HardwareImageCodecs {
 
     /// The shell's codecs, to encode a buffer at `quality` once the GPU work that drew into it is
     /// done; a trap for a quality outside 0 to 1.
-    fn encoder(&self, quality: Option<f32>) -> wasmtime::Result<Arc<dyn ShellHardwareImageCodecs>> {
+    fn encoder(
+        &self,
+        quality: Option<f32>,
+    ) -> wasmtime::Result<Arc<dyn DeviceHardwareImageCodecs>> {
         check_quality(quality)?;
         Ok(Arc::clone(&self.0))
     }
@@ -270,7 +274,7 @@ mod tests {
     /// An image whose pictures go as `pictures` say, whose shell is never asked anything.
     fn image_of(pictures: ImagePictures) -> ImageSource {
         struct Unasked;
-        impl ShellImageSource for Unasked {
+        impl DeviceImageSource for Unasked {
             fn decode_pixels(
                 &self,
                 _index: u32,

@@ -1,6 +1,6 @@
-//! What each app runs with: this computer's capabilities, made once and shared, its sound
-//! devices among them unless others are given; what the user lets it use, its permissions, read
-//! live; and its own folders, which app storage keeps. A program is the one its id names,
+//! What each app runs with: the machines its user may pick from, made once and shared; what the
+//! user lets it use, its permissions, read live; and its own folders, which app storage keeps.
+//! The sound outputs its user picks from are the device's. A program is the one its id names,
 //! whether the library opened it or `waos launch` started it, a development install under its
 //! development id: it has its own settings over the global ones, and its own `/data` and `/cache`.
 
@@ -8,31 +8,32 @@ use std::sync::Arc;
 
 use crate::services::app_storage::AppStorage;
 use crate::services::permissions::Permissions;
-use waos_engine::{AudioDevices, AudioOutput, MachineChoice, ProgramEnvironment};
-use waos_local::LocalCapabilities;
+use waos_capabilities::Machines;
+use waos_engine::{AudioOutput, Engine, MachineChoice, ProgramEnvironment};
 use waos_package::ProgramId;
 
 /// The environments the app's programs run in.
 pub struct AppEnvironments {
-    capabilities: LocalCapabilities,
-    /// The sound devices every program plays on and records from; none for no sound.
-    audio: Option<Arc<dyn AudioDevices>>,
+    /// The providers of the machines every program's user may pick from.
+    machines: Vec<Arc<dyn Machines>>,
+    /// The engine, whose device's sound outputs the user picks from.
+    engine: Arc<Engine>,
     permissions: Permissions,
     storage: AppStorage,
 }
 
 impl AppEnvironments {
-    /// Environments over `capabilities`, this computer's, with `audio` as the sound devices,
+    /// Environments with `machines` to pick from, the sound outputs of `engine`'s device,
     /// `permissions`, and the apps' own folders in `storage`.
     pub fn new(
-        capabilities: LocalCapabilities,
-        audio: Option<Arc<dyn AudioDevices>>,
+        machines: Vec<Arc<dyn Machines>>,
+        engine: Arc<Engine>,
         permissions: Permissions,
         storage: AppStorage,
     ) -> Arc<AppEnvironments> {
         Arc::new(AppEnvironments {
-            capabilities,
-            audio,
+            machines,
+            engine,
             permissions,
             storage,
         })
@@ -44,25 +45,20 @@ impl AppEnvironments {
         Ok(ProgramEnvironment {
             grants: Some(self.permissions.of(id)),
             folders: Some(self.storage.folders(id)?),
-            audio: self.audio.clone(),
-            ..self.capabilities.environment()
+            machines: self.machines.clone(),
+            ..ProgramEnvironment::default()
         })
     }
 
-    /// The sound outputs this computer offers the programs, as the user knows them; none without
+    /// The sound outputs the device offers the programs, as the user knows them; none without
     /// sound devices.
     pub fn outputs_offered(&self) -> Vec<AudioOutput> {
-        self.audio
-            .as_ref()
-            .map(|devices| devices.outputs())
-            .unwrap_or_default()
+        self.engine.audio_outputs()
     }
 
-    /// The machines this computer's providers offer the programs, as the user knows them.
+    /// The machines the providers offer the programs, as the user knows them.
     pub fn machines_offered(&self) -> Vec<MachineChoice> {
-        self.capabilities
-            .environment()
-            .machines
+        self.machines
             .iter()
             .flat_map(|machines| machines.offered())
             .collect()

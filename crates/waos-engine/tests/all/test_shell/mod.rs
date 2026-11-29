@@ -38,20 +38,19 @@ pub mod video_frames;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use tokio::sync::watch;
+use waos_capabilities::valo_fontmgr::FontManager;
+
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
-use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
+use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
-    PlatformState, Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell,
-    ShellAudioOutputPicker, ShellCameras, ShellClipboard, ShellCompositor, ShellContextMenus,
-    ShellFileDialogs, ShellGpus, ShellImageCodecs, ShellMachinePicker, ShellMediaAssets,
-    ShellMediaPlayers, ShellMenuBar, ShellNotifications, ShellOpener, ShellRecordingIndicator,
-    ShellSystemPermissions, ShellTrayIcons, ShellVideoFrameReaders, ShellView, ViewPlacement,
+    AppInstance, Compiler, Device, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
+    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
     ViewRequest,
 };
 use waos_headless::testing::Changes;
@@ -109,6 +108,8 @@ pub struct TestShell {
     pub cameras: Arc<TestCameras>,
     pub simulated_cameras: Arc<TestCameras>,
     pub machine_picker: Arc<TestMachinePicker>,
+    /// The user's time zone, which a test changes as the user would.
+    pub time_zone: watch::Sender<Option<String>>,
 }
 
 impl TestShell {
@@ -136,6 +137,7 @@ impl TestShell {
             cameras: Arc::new(TestCameras::announcing(&changes)),
             simulated_cameras: Arc::new(TestCameras::simulated(&changes)),
             machine_picker: Arc::new(TestMachinePicker::announcing(&changes)),
+            time_zone: watch::Sender::new(Some("Asia/Tokyo".into())),
             changes,
         }
     }
@@ -143,48 +145,56 @@ impl TestShell {
     /// The engine's shell of these parts, every one of them there.
     pub fn shell(&self) -> Shell {
         Shell {
-            compositor: Some(Arc::clone(&self.compositor) as Arc<dyn ShellCompositor>),
-            clipboard: Some(Arc::clone(&self.clipboard) as Arc<dyn ShellClipboard>),
-            menu_bar: Some(Arc::clone(&self.menus) as Arc<dyn ShellMenuBar>),
-            context_menus: Some(Arc::clone(&self.menus) as Arc<dyn ShellContextMenus>),
-            tray_icons: Some(Arc::clone(&self.menus) as Arc<dyn ShellTrayIcons>),
-            audio_output_picker: Some(Arc::clone(&self.sound) as Arc<dyn ShellAudioOutputPicker>),
-            recording_indicator: Some(Arc::clone(&self.sound) as Arc<dyn ShellRecordingIndicator>),
-            file_dialogs: Some(Arc::clone(&self.file_dialogs) as Arc<dyn ShellFileDialogs>),
-            opener: Some(Arc::clone(&self.opener) as Arc<dyn ShellOpener>),
-            notifications: Some(Arc::clone(&self.notifications) as Arc<dyn ShellNotifications>),
-            system_permissions: Some(
-                Arc::clone(&self.system_permissions) as Arc<dyn ShellSystemPermissions>
-            ),
-            media_players: Some(Arc::clone(&self.media_players) as Arc<dyn ShellMediaPlayers>),
-            media_assets: Some(Arc::clone(&self.media_assets) as Arc<dyn ShellMediaAssets>),
-            image_codecs: Some(Arc::clone(&self.image_codecs) as Arc<dyn ShellImageCodecs>),
-            video_frame_readers: Some(
-                Arc::clone(&self.video_frame_readers) as Arc<dyn ShellVideoFrameReaders>
-            ),
-            gpus: Some(Arc::clone(&self.gpus) as Arc<dyn ShellGpus>),
-            cameras: Some(Arc::clone(&self.cameras) as Arc<dyn ShellCameras>),
-            simulated_cameras: Some(Arc::clone(&self.simulated_cameras) as Arc<dyn ShellCameras>),
-            machine_picker: Some(Arc::clone(&self.machine_picker) as Arc<dyn ShellMachinePicker>),
+            compositor: Some(Box::new(Arc::clone(&self.compositor))),
+            menu_bar: Some(Box::new(Arc::clone(&self.menus))),
+            context_menus: Some(Box::new(Arc::clone(&self.menus))),
+            tray_icons: Some(Box::new(Arc::clone(&self.menus))),
+            audio_output_picker: Some(Box::new(Arc::clone(&self.sound))),
+            recording_indicator: Some(Box::new(Arc::clone(&self.sound))),
+            file_dialogs: Some(Box::new(Arc::clone(&self.file_dialogs))),
+            notifications: Some(Box::new(Arc::clone(&self.notifications))),
+            system_permissions: Some(Box::new(Arc::clone(&self.system_permissions))),
+            machine_picker: Some(Box::new(Arc::clone(&self.machine_picker))),
             ..self.headless.shell()
         }
     }
 
-    /// The platform as the engine starts with it: the shell's one screen, light, in American
+    /// The machine as the engine starts with it: every stand-in there, light, in American
     /// English, in Tokyo's time zone.
-    pub fn platform(&self) -> PlatformState {
-        PlatformState {
-            screens: vec![self.headless.screen()],
-            platform_brightness: Brightness::Light,
-            caption_style: None,
-            locales: vec![Locale {
+    pub fn device(&self) -> Device {
+        Device {
+            clipboard: Some(Box::new(Arc::clone(&self.clipboard))),
+            opener: Some(Box::new(Arc::clone(&self.opener))),
+            media_players: Some(Box::new(Arc::clone(&self.media_players))),
+            media_assets: Some(Box::new(Arc::clone(&self.media_assets))),
+            image_codecs: Some(Box::new(Arc::clone(&self.image_codecs))),
+            video_frame_readers: Some(Box::new(Arc::clone(&self.video_frame_readers))),
+            gpus: Some(Box::new(Arc::clone(&self.gpus))),
+            cameras: Some(Box::new(Arc::clone(&self.cameras))),
+            simulated_cameras: Some(Box::new(Arc::clone(&self.simulated_cameras))),
+            locales: watch::channel(vec![Locale {
                 language: "en".into(),
                 script: None,
                 region: Some("US".into()),
-            }],
-            time_zone: Some("Asia/Tokyo".into()),
+            }])
+            .1,
+            time_zone: self.time_zone.subscribe(),
+            ..Device::default()
         }
     }
+
+    /// [`device`](Self::device), with this computer's installed fonts.
+    pub fn device_with_fonts(&self) -> Device {
+        Device {
+            fonts: Some(this_computers_fonts()),
+            ..self.device()
+        }
+    }
+}
+
+/// This computer's installed fonts, as an app gives them to its engine's device.
+pub fn this_computers_fonts() -> Arc<Mutex<dyn FontManager>> {
+    waos_local::LocalCapabilities::new().fonts()
 }
 
 /// How the tests' engines are set up unless a test says otherwise: freezing by the default policy, no native unwind information, as an app has it, HTTP

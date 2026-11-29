@@ -56,6 +56,7 @@ use crate::network::{ProgramHttp, ProgramNetwork};
 use crate::notifications::host::{NotificationsCtx, NotificationsCtxView};
 use crate::opener::LinkSchemes;
 use crate::opener::host::{OpenerCtx, OpenerCtxView};
+use crate::part::{DevicePart, ShellPart};
 use crate::permissions::host::{PermissionsCtx, PermissionsCtxView};
 use crate::permissions::{ProgramPermissions, ProgramSystemPermissions};
 use crate::roles;
@@ -63,8 +64,8 @@ use crate::screens::Screens;
 use crate::screens::host::{ScreensCtx, ScreensCtxView};
 use crate::service_extensions::host::{ServiceExtensionsCtx, ServiceExtensionsCtxView};
 use crate::shell::{
-    ShellFileDialogs, ShellGpus, ShellImageCodecs, ShellMediaAssets, ShellMediaPlayers,
-    ShellNotifications, ShellOpener, ShellVideoFrameReaders, ViewPlacement,
+    DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers, DeviceOpener,
+    DeviceVideoFrameReaders, ShellFileDialogs, ShellNotifications, ViewPlacement,
 };
 use crate::source_lines::{self, ComponentFile};
 use crate::stream::{Forwarded, stream_of};
@@ -352,7 +353,7 @@ fn store_data(
         screens: instances.screens.clone(),
         settings: instances.settings.clone(),
         caption_settings: instances.caption_settings.clone(),
-        fonts: ProgramFonts::new(environment.fonts.clone()),
+        fonts: ProgramFonts::new(instances.fonts.clone()),
         files,
         http: ProgramHttp::new(network.clone(), instances.http_proxy),
         http_ctx: WasiHttpCtx::new(),
@@ -423,7 +424,7 @@ pub(crate) struct StoreData {
     program: AppInstance,
     role: InstanceRole,
     /// What places the program's views; none in an instance that has none.
-    placement: Option<Arc<dyn ViewPlacement>>,
+    placement: Option<ShellPart<dyn ViewPlacement>>,
     /// The system's compositor, which makes its composition layers, where the shell has one.
     compositor: Option<Compositor>,
     screens: Screens,
@@ -452,27 +453,27 @@ pub(crate) struct StoreData {
     audio: ProgramAudio,
     /// The shell's file dialogs, where it has them; and where their picks are mounted, and the
     /// files the user opens with the program.
-    file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
+    file_dialogs: Option<ShellPart<dyn ShellFileDialogs>>,
     picks: Picks,
     /// What the system itself allows of what the user allowed the program, asked as the user
     /// picks a file or folder for it.
     system_permissions: ProgramSystemPermissions,
     /// The system's opener, where the shell has one, and which links the program may open.
-    opener: Option<Arc<dyn ShellOpener>>,
+    opener: Option<DevicePart<dyn DeviceOpener>>,
     links: LinkSchemes,
     /// The system's notifications, where the shell has them.
-    notifications: Option<Arc<dyn ShellNotifications>>,
+    notifications: Option<ShellPart<dyn ShellNotifications>>,
     /// The system's players, where the shell has them.
-    media_players: Option<Arc<dyn ShellMediaPlayers>>,
+    media_players: Option<DevicePart<dyn DeviceMediaPlayers>>,
     /// The system's reading of media without playing it, where the shell has one.
-    media_assets: Option<Arc<dyn ShellMediaAssets>>,
+    media_assets: Option<DevicePart<dyn DeviceMediaAssets>>,
     /// The system's image codecs, where the shell has them.
-    image_codecs: Option<Arc<dyn ShellImageCodecs>>,
+    image_codecs: Option<DevicePart<dyn DeviceImageCodecs>>,
     /// The system's frame readers, where the shell has them.
-    video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
+    video_frame_readers: Option<DevicePart<dyn DeviceVideoFrameReaders>>,
     /// The system's GPUs, where the shell has them, whose video decoders a program's device asks
     /// for.
-    gpus: Option<Arc<dyn ShellGpus>>,
+    gpus: Option<DevicePart<dyn DeviceGpus>>,
     /// The system's cameras, where the shell has them and can show them used, and the sessions it
     /// holds.
     cameras: ProgramCameras,

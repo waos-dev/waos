@@ -34,6 +34,7 @@ use crate::bindings::wasdk::platform::views::{
 };
 use crate::gpu::{Finishing, GpuInstance};
 use crate::hardware_buffers::{Canvases, ProgramHardwareBuffer, SubmittedWork, ViewCanvas};
+use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::screens::{Screen, Screens};
 use crate::shell::{
@@ -58,13 +59,13 @@ pub struct SystemBars(Arc<dyn ShellSystemBars>);
 /// shows a program's buffers in, read once as the engine starts (`hardware_buffers::shown_formats`).
 #[derive(Clone)]
 pub struct Compositor {
-    shell: Arc<dyn ShellCompositor>,
+    shell: ShellPart<dyn ShellCompositor>,
     accepted_formats: Arc<[HardwareBufferFormat]>,
 }
 
 impl Compositor {
     pub(crate) fn new(
-        shell: Arc<dyn ShellCompositor>,
+        shell: ShellPart<dyn ShellCompositor>,
         accepted_formats: Vec<HardwareBufferFormat>,
     ) -> Compositor {
         Compositor {

@@ -31,8 +31,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, HardwareBuffer, ImageFuture, OpenedImage, ShellHardwareImageCodecs,
-    ShellImageCodecs, ShellImageSource,
+    AppInstance, DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer,
+    ImageFuture, OpenedImage,
 };
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
@@ -72,8 +72,8 @@ impl ImageCodecs {
 
     /// The codecs as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellImageCodecs> {
-        Arc::clone(&self.shell) as Arc<dyn ShellImageCodecs>
+    pub(crate) fn shell(&self) -> Box<dyn DeviceImageCodecs> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each image a program opens is one of Waft's, decoded and encoded as the
@@ -116,7 +116,7 @@ impl CodecsOnRequest {
     }
 }
 
-impl ShellImageCodecs for CodecsOnRequest {
+impl DeviceImageCodecs for CodecsOnRequest {
     fn decoded_formats(&self) -> Vec<String> {
         self.decoded_formats.clone()
     }
@@ -152,21 +152,21 @@ impl ShellImageCodecs for CodecsOnRequest {
         })
     }
 
-    fn hardware_image_codecs(&self) -> Option<Arc<dyn ShellHardwareImageCodecs>> {
+    fn hardware_image_codecs(&self) -> Option<Arc<dyn DeviceHardwareImageCodecs>> {
         self.hardware
             .clone()
-            .map(|hardware| hardware as Arc<dyn ShellHardwareImageCodecs>)
+            .map(|hardware| hardware as Arc<dyn DeviceHardwareImageCodecs>)
     }
 }
 
 /// The app's hardware codecs, as the engine reaches them: every call posted to the App's thread.
 struct HardwareOnRequest(AppThreadBound<OpenImages>);
 
-impl ShellHardwareImageCodecs for HardwareOnRequest {
+impl DeviceHardwareImageCodecs for HardwareOnRequest {
     /// Waft's buffer, as the engine's: the platform's own behind it.
     fn decode(
         &self,
-        image: &dyn ShellImageSource,
+        image: &dyn DeviceImageSource,
         index: u32,
         max_size: Option<Size>,
     ) -> ImageFuture<HardwareBuffer> {
@@ -222,7 +222,7 @@ struct ImageOnRequest {
     images: AppThreadBound<OpenImages>,
 }
 
-impl ShellImageSource for ImageOnRequest {
+impl DeviceImageSource for ImageOnRequest {
     fn decode_pixels(&self, index: u32, max_size: Option<Size>) -> ImageFuture<PixelBuffer> {
         let image = self.image;
         let max_size = max_size.map(waft_size);

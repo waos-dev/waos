@@ -88,7 +88,7 @@ fn assert_colour(what: &str, pixel: [u8; 4], colour: [u8; 4]) {
 #[test]
 fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -134,14 +134,14 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
     let held_view = Arc::new(HoldingBuffersView::default());
     let (placement, arrived) = place_view(Arc::clone(&held_view) as Arc<dyn ShellView>);
     let mut parts = shell.shell();
-    parts.views = placement;
+    parts.views = Box::new(placement);
     let engine = Engine::new(
         EngineConfig {
             time: EngineTime::Manual(time.clone()),
             ..config()
         },
         parts,
-        shell.platform(),
+        shell.device(),
     )
     .unwrap();
 
@@ -195,7 +195,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
 #[test]
 fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -287,7 +287,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
 #[test]
 fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let occluded = engine
         .load(
             Path::new(waos_test_programs::OCCLUDED),
@@ -332,7 +332,7 @@ fn freezing_engine() -> (Engine, TestShell, ManualTime) {
             ..config()
         },
         shell.shell(),
-        shell.platform(),
+        shell.device(),
     )
     .unwrap();
     (engine, shell, time)

@@ -9,7 +9,6 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -40,8 +39,8 @@ impl FileDialogs {
 
     /// The dialogs as the engine's shell has them: each goes to the main thread, where
     /// [`serve`](Self::serve) shows it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellFileDialogs> {
-        Arc::new(self.calls.clone())
+    pub(crate) fn shell(&self) -> Box<dyn ShellFileDialogs> {
+        Box::new(self.calls.clone())
     }
 
     /// From now on, each dialog a program asks for is shown through Waft's, on the window of
@@ -180,6 +179,7 @@ mod tests {
     use std::cell::RefCell;
     use std::path::Path;
     use std::rc::Rc;
+    use std::sync::Arc;
     use std::time::Duration;
 
     use futures::FutureExt;

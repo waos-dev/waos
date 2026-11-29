@@ -19,7 +19,7 @@ use std::time::Instant;
 use waft::ui;
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
 use waos_engine::VideoPicture;
-use waos_engine::{ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
+use waos_engine::{DeviceVideoFrameReader, DeviceVideoFrameReaders, VideoFrame};
 
 #[cfg(any(target_os = "macos", target_os = "android"))]
 use crate::os::CrossThreadFrame;
@@ -27,8 +27,8 @@ use crate::os::CrossThreadFrame;
 /// The app's frame readers, as the engine reaches them.
 pub(crate) struct ReadersOnRequest;
 
-impl ShellVideoFrameReaders for ReadersOnRequest {
-    fn make_reader(&self) -> Arc<dyn ShellVideoFrameReader> {
+impl DeviceVideoFrameReaders for ReadersOnRequest {
+    fn make_reader(&self) -> Arc<dyn DeviceVideoFrameReader> {
         Arc::new(ReaderOnRequest::default())
     }
 }
@@ -96,7 +96,7 @@ impl ReaderOnRequest {
     }
 }
 
-impl ShellVideoFrameReader for ReaderOnRequest {
+impl DeviceVideoFrameReader for ReaderOnRequest {
     fn frame_for(&self, display_time: Instant) -> Option<VideoFrame> {
         match self.source.get()? {
             Source::Waft(reader) => engine_frame(reader.frame_for(display_time)?.as_ref()),

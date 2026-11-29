@@ -879,8 +879,8 @@ async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, Vi
     let (placement, mut requests) =
         WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
     let mut shell = engine::shell(Arc::new(placement));
-    shell.menu_bar = Some(Arc::new(app_menus.clone()));
-    shell.context_menus = Some(Arc::new(app_menus.clone()));
+    shell.menu_bar = Some(Box::new(app_menus.clone()));
+    shell.context_menus = Some(Box::new(app_menus.clone()));
     let engine = engine::engine_over(shell, EngineTime::Real);
     let menus = engine
         .load(

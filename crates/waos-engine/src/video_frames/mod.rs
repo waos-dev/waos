@@ -1,6 +1,6 @@
 //! `wasdk:media/video-frames`: a video's frames for the program to draw. The shell's readers make
-//! each reader ([`ShellVideoFrameReaders`]), which a program gives a player or a camera as its
-//! picture's destination and asks for the frame of a display time ([`ShellVideoFrameReader`]); a
+//! each reader ([`DeviceVideoFrameReaders`]), which a program gives a player or a camera as its
+//! picture's destination and asks for the frame of a display time ([`DeviceVideoFrameReader`]); a
 //! frame the reader answers is the system's own, lent to the program as a [`ProgramVideoFrame`],
 //! whose hardware buffer it samples through a texture it imports (`hardware_buffers`,
 //! `gpu_interop`), and whose planes it copies into its own memory (`os`). The interface is served
@@ -23,18 +23,19 @@ use crate::bindings::wasdk::media::video_frames::{
 };
 use crate::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind};
 use crate::os::{self, FrameMemory};
-use crate::shell::{DecodedFrame, ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
+use crate::part::DevicePart;
+use crate::shell::{DecodedFrame, DeviceVideoFrameReader, DeviceVideoFrameReaders, VideoFrame};
 
 /// `video-frames.video-frame-readers`: the shell's readers, as the program reaches them.
-pub struct VideoFrameReaders(Arc<dyn ShellVideoFrameReaders>);
+pub struct VideoFrameReaders(DevicePart<dyn DeviceVideoFrameReaders>);
 
 /// `video-frames.video-frame-reader`: a reader the shell's readers made for the program, which a
 /// player it is given to hands back to the shell.
-pub struct VideoFrameReader(Arc<dyn ShellVideoFrameReader>);
+pub struct VideoFrameReader(Arc<dyn DeviceVideoFrameReader>);
 
 impl VideoFrameReader {
     /// The reader the shell made, which a player is given to send its frames to.
-    pub(crate) fn shell_reader(&self) -> &Arc<dyn ShellVideoFrameReader> {
+    pub(crate) fn shell_reader(&self) -> &Arc<dyn DeviceVideoFrameReader> {
         &self.0
     }
 }

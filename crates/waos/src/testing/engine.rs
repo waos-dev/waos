@@ -8,10 +8,9 @@
 
 use std::sync::Arc;
 
-use waos_engine::bindings::wasdk::platform::system::Brightness;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell,
+    AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
     ViewPlacement, ViewRequest, VsyncWaiter,
 };
 
@@ -51,26 +50,18 @@ pub fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
 /// refresh, and it has nothing else.
 pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
-        views,
-        vsync: Arc::new(NoRefreshes) as Arc<dyn VsyncWaiter>,
+        views: Box::new(views),
+        vsync: Box::new(NoRefreshes),
+        screens: tokio::sync::watch::channel(Vec::new()).1,
         compositor: None,
         system_permissions: None,
-        clipboard: None,
         menu_bar: None,
         context_menus: None,
         tray_icons: None,
         audio_output_picker: None,
         recording_indicator: None,
         file_dialogs: None,
-        opener: None,
         notifications: None,
-        media_players: None,
-        media_assets: None,
-        image_codecs: None,
-        video_frame_readers: None,
-        gpus: None,
-        cameras: None,
-        simulated_cameras: None,
         machine_picker: None,
     }
 }
@@ -92,29 +83,17 @@ fn config(time: EngineTime) -> EngineConfig {
     }
 }
 
-/// An engine of `config` over `shell`, with no screens.
+/// An engine of `config` over `shell`, on a machine with nothing but its defaults.
 fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
-    Engine::new(config, shell, no_screens()).expect("an engine")
-}
-
-/// A machine with no screens, light, of no language or time zone.
-pub fn no_screens() -> PlatformState {
-    PlatformState {
-        screens: Vec::new(),
-        platform_brightness: Brightness::Light,
-        caption_style: None,
-        locales: Vec::new(),
-        time_zone: None,
-    }
+    Engine::new(config, shell, Device::default()).expect("an engine")
 }
 
 /// A shell whose programs' windows draw, where the engine makes hardware buffers (or Linux
 /// offscreen buffers).
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub mod drawing {
-    use waos_engine::bindings::wasdk::platform::system::Brightness;
     use waos_engine::bindings::wasdk::platform::views::RequestId;
-    use waos_engine::{AppInstance, PlatformState, ProgramView, ViewRequest, WindowConfig};
+    use waos_engine::{AppInstance, ProgramView, ViewRequest, WindowConfig};
 
     use waos_headless::{Display, HeadlessShell, Refreshes};
 
@@ -135,18 +114,9 @@ pub mod drawing {
     /// What a test's WaOS whose apps' windows draw runs over: each request given a window at once
     /// when `in_windows`, or a view in none, as a phone's deck shows a tab, focused and in sight, on
     /// one screen that refreshes as soon as it is asked, each window keeping the picture presented
-    /// last until the next replaces it: the headless shell, whose changes a test waits on, and
-    /// the machine with the one screen.
-    pub fn outside(in_windows: bool) -> (HeadlessShell, PlatformState) {
-        let headless = HeadlessShell::new(display(in_windows), Refreshes::WhenAsked);
-        let platform = PlatformState {
-            screens: vec![headless.screen()],
-            platform_brightness: Brightness::Light,
-            caption_style: None,
-            locales: Vec::new(),
-            time_zone: None,
-        };
-        (headless, platform)
+    /// last until the next replaces it: the headless shell, whose changes a test waits on.
+    pub fn outside(in_windows: bool) -> HeadlessShell {
+        HeadlessShell::new(display(in_windows), Refreshes::WhenAsked)
     }
 
     /// Opens a view for `program`'s `request` in a window of its own, filling the test screen.

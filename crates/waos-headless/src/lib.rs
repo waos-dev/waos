@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
-use self::clipboard::HeadlessClipboard;
+pub use self::clipboard::HeadlessClipboard;
 use self::testing::Changes;
 use waos_engine::bindings::wasdk::platform::screens::{PixelSize, ScreenId};
 use waos_engine::bindings::wasdk::platform::views::{
@@ -87,35 +87,27 @@ impl HeadlessShell {
         }
     }
 
-    /// The screen as the engine sees it, which its `PlatformState` lists.
+    /// The screen as the engine sees it, the one its shell lists.
     pub fn screen(&self) -> Screen {
         self.views.display.screen()
     }
 
-    /// The engine's shell: this shell's placement and refreshes, with every other part none, for
-    /// its maker to plug in.
+    /// The engine's shell: this shell's placement, refreshes and screen, with every other part
+    /// none, for its maker to plug in.
     pub fn shell(&self) -> Shell {
         Shell {
-            views: Arc::clone(&self.views) as Arc<dyn ViewPlacement>,
-            vsync: Arc::clone(&self.refresher) as Arc<dyn VsyncWaiter>,
+            views: Box::new(Arc::clone(&self.views)),
+            vsync: Box::new(Arc::clone(&self.refresher)),
+            screens: watch::channel(vec![self.screen()]).1,
             compositor: None,
             system_permissions: None,
-            clipboard: Some(Arc::new(HeadlessClipboard::default())),
             menu_bar: None,
             context_menus: None,
             tray_icons: None,
             audio_output_picker: None,
             recording_indicator: None,
             file_dialogs: None,
-            opener: None,
             notifications: None,
-            media_players: None,
-            media_assets: None,
-            image_codecs: None,
-            video_frame_readers: None,
-            gpus: None,
-            cameras: None,
-            simulated_cameras: None,
             machine_picker: None,
         }
     }

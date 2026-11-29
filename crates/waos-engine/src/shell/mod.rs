@@ -2,15 +2,15 @@
 //! refreshes ([`VsyncWaiter`]), the system's compositor, which makes the layers a program places
 //! beneath its drawing ([`ShellCompositor`], each layer a [`ShellCompositionLayer`], answering what
 //! it shows now as a [`LayerPicture`]), the shell's side of each WIT resource minus what the engine keeps ([`ShellView`],
-//! [`ShellTextInput`], [`ShellWindow`], [`ShellWindowSizeLimits`], [`ShellClipboard`],
-//! [`ShellClipboardItem`],
+//! [`ShellTextInput`], [`ShellWindow`], [`ShellWindowSizeLimits`], [`DeviceClipboard`],
+//! [`DeviceClipboardItem`],
 //! [`ShellMenuBar`], [`ShellContextMenus`], [`ShellTrayIcons`], [`ShellTrayIcon`],
-//! [`ShellAttachedMenu`], [`ShellMenuAtIcon`], [`ShellFileDialogs`], [`ShellOpener`],
+//! [`ShellAttachedMenu`], [`ShellMenuAtIcon`], [`ShellFileDialogs`], [`DeviceOpener`],
 //! [`ShellNotifications`], [`ShellNotificationScheduling`], [`ShellSystemPermissions`],
-//! [`ShellMediaPlayers`], [`ShellMediaPlayer`], [`ShellMediaAssets`], [`ShellMediaAsset`],
-//! [`ShellImageCodecs`], [`ShellImageSource`], [`ShellHardwareImageCodecs`], with what the engine
-//! keeps of an image as it opens, [`OpenedImage`], [`ShellVideoFrameReaders`],
-//! [`ShellVideoFrameReader`], [`ShellCameras`], [`ShellCamera`], [`ShellCaptureSession`], with what
+//! [`DeviceMediaPlayers`], [`DeviceMediaPlayer`], [`DeviceMediaAssets`], [`DeviceMediaAsset`],
+//! [`DeviceImageCodecs`], [`DeviceImageSource`], [`DeviceHardwareImageCodecs`], with what the engine
+//! keeps of an image as it opens, [`OpenedImage`], [`DeviceVideoFrameReaders`],
+//! [`DeviceVideoFrameReader`], [`DeviceCameras`], [`DeviceCamera`], [`DeviceCaptureSession`], with what
 //! the engine keeps of a camera as it opens and of a session as it starts, [`OpenedCamera`] and
 //! [`StartedSession`]), the picker of a sound's output ([`ShellAudioOutputPicker`]) and what shows
 //! which programs record, and with what ([`ShellRecordingIndicator`], each device a
@@ -30,6 +30,8 @@
 //! a hardware buffer. A composition layer and a frame
 //! reader are the shell's own values, which the engine holds and hands back and never looks into.
 
+mod shared;
+
 use std::any::Any;
 use std::future::Future;
 use std::io;
@@ -40,6 +42,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use tokio::sync::watch;
 
 use waos_capabilities::{AudioOutput, MachineChoice};
 
@@ -76,76 +79,54 @@ use crate::media_players::MediaPlayerReports;
 use crate::menus::TrayIconReports;
 use crate::notifications::Notification;
 use crate::running::AppInstance;
+use crate::screens::Screen;
 use crate::windows::WindowConfig;
 
-/// The embedding app's parts, one per job.
-#[derive(Clone)]
+/// The embedding app's window manager and system UI, borrowed from the host, one part per job,
+/// each owned here and kept once by the engine; what the user's machine has is the
+/// [`Device`](crate::Device)'s. One object that fills several parts is handed to each as
+/// `Box::new(Arc::clone(&object))`: every part trait is implemented for `Arc<T>`.
 pub struct Shell {
     /// Where a program's views go.
-    pub views: Arc<dyn ViewPlacement>,
+    pub views: Box<dyn ViewPlacement>,
     /// The screens' refreshes, which serve the views' frames.
-    pub vsync: Arc<dyn VsyncWaiter>,
+    pub vsync: Box<dyn VsyncWaiter>,
+    /// The screens, the window manager's outputs, and each change of them: the whole list each
+    /// time.
+    pub screens: watch::Receiver<Vec<Screen>>,
     /// The system's compositor, which makes the layers a program places beneath its drawing;
     /// none for a shell without one, and then a program's `get-compositor` answers none.
-    pub compositor: Option<Arc<dyn ShellCompositor>>,
+    pub compositor: Option<Box<dyn ShellCompositor>>,
     /// What the system itself allows of what a program's user allowed it; none for a shell whose
     /// system guards nothing beyond what the user allowed in WaOS.
-    pub system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
-    /// The platform's clipboard; none for a shell without one, and then a program's
-    /// `get-clipboard` answers none.
-    pub clipboard: Option<Arc<dyn ShellClipboard>>,
+    pub system_permissions: Option<Box<dyn ShellSystemPermissions>>,
     /// The platform's menu bar; none for a shell without one, and then a program's
     /// `get-menu-bar` answers none.
-    pub menu_bar: Option<Arc<dyn ShellMenuBar>>,
+    pub menu_bar: Option<Box<dyn ShellMenuBar>>,
     /// The platform's context menus; none for a shell without them, and then a program's
     /// `get-context-menus` answers none.
-    pub context_menus: Option<Arc<dyn ShellContextMenus>>,
+    pub context_menus: Option<Box<dyn ShellContextMenus>>,
     /// The platform's tray; none for a shell without one, and then a program's `get-tray-icons`
     /// answers none.
-    pub tray_icons: Option<Arc<dyn ShellTrayIcons>>,
+    pub tray_icons: Option<Box<dyn ShellTrayIcons>>,
     /// The picker of a sound's output; none for a shell without one, and then a program's
     /// `select-audio-output` answers `not-supported`, and its sound plays on the default output.
-    pub audio_output_picker: Option<Arc<dyn ShellAudioOutputPicker>>,
+    pub audio_output_picker: Option<Box<dyn ShellAudioOutputPicker>>,
     /// What shows the user which programs record, and with what; none for a shell that cannot,
     /// and then a program's `open-microphone` answers `not-supported`, and its `get-cameras` none: a
     /// program records only where the user can see it does (`2026-10-29-sound.md`: "Recording
     /// waits for what shows it"; `2026-10-29-media.md`, as settled before it: WaOS shows which
     /// program uses the camera).
-    pub recording_indicator: Option<Arc<dyn ShellRecordingIndicator>>,
+    pub recording_indicator: Option<Box<dyn ShellRecordingIndicator>>,
     /// The platform's file dialogs; none for a shell without them, and then a program's
     /// `get-file-dialogs` answers none.
-    pub file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
-    /// The system's opener; none for a shell without one, and then a program's `get-opener`
-    /// answers none.
-    pub opener: Option<Arc<dyn ShellOpener>>,
+    pub file_dialogs: Option<Box<dyn ShellFileDialogs>>,
     /// The system's notifications; none for a shell without them, and then a program's
     /// `get-notifications` answers none.
-    pub notifications: Option<Arc<dyn ShellNotifications>>,
-    /// The system's players; none for a shell without them, and then a program's
-    /// `get-media-players` answers none.
-    pub media_players: Option<Arc<dyn ShellMediaPlayers>>,
-    /// The system's reading of media without playing it; none for a shell without it, and then a
-    /// program's `get-media-assets` answers none.
-    pub media_assets: Option<Arc<dyn ShellMediaAssets>>,
-    /// The system's image codecs; none for a shell without them, and then a program's
-    /// `get-image-codecs` answers none.
-    pub image_codecs: Option<Arc<dyn ShellImageCodecs>>,
-    /// The system's frame readers; none for a shell whose system hands out no frames, and then a
-    /// program's `get-video-frame-readers` answers none.
-    pub video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
-    /// The system's GPUs, each with its video decoders; none for a shell without them, and then a
-    /// program's `get-video-decoders` answers none.
-    pub gpus: Option<Arc<dyn ShellGpus>>,
-    /// The system's cameras; none for a shell without them, and then a program's `get-cameras`
-    /// answers none.
-    pub cameras: Option<Arc<dyn ShellCameras>>,
-    /// Cameras of WaOS's own, a test pattern, which a program whose camera answer is simulated
-    /// lists and opens in place of the system's; none for a shell without them, and then such a
-    /// program lists no camera.
-    pub simulated_cameras: Option<Arc<dyn ShellCameras>>,
+    pub notifications: Option<Box<dyn ShellNotifications>>,
     /// The picker of a machine for a program; none for a shell without one, and then a
     /// program's `pick` answers none, as when the user cancels.
-    pub machine_picker: Option<Arc<dyn ShellMachinePicker>>,
+    pub machine_picker: Option<Box<dyn ShellMachinePicker>>,
 }
 
 /// The screens' refreshes: Flutter's `VsyncWaiter`, for any screen. The engine decides which
@@ -447,49 +428,56 @@ pub trait ShellWindowSizeLimits: Send + Sync {
     fn set_max_size(&self, size: Option<Size>);
 }
 
-/// The shell's side of `clipboard.clipboard`, minus what the engine keeps (the focus, the
-/// switches, and what programs are told changed): listing and writing the platform's clipboard.
-/// What another writer put on it the shell also sets on the engine each time it hears of the
-/// change (`WaOS::set_clipboard`), which is when programs are told; a listing waits for no such
-/// word.
-pub trait ShellClipboard: Send + Sync {
-    /// What is on the platform's clipboard at this call, as the shell lists it: the platform is
+/// The device's side of `clipboard.clipboard`, minus what the engine keeps (the focus, the
+/// switches, and what programs are told changed): listing and writing the platform's clipboard,
+/// and saying when another writer changed it ([`changed`](Self::changed)), which is when programs
+/// are told; a listing waits for no such word.
+pub trait DeviceClipboard: Send + Sync {
+    /// What is on the platform's clipboard at this call, as the device lists it: the platform is
     /// asked as the call is made, not as the answer is first awaited, so a paste is the
     /// clipboard as it was when the user pasted. Called from the program's thread as it lists
-    /// the clipboard, and from the thread the shell reports the user's paste on.
+    /// the clipboard, and from the thread the device reports the user's paste on.
     fn items(&self) -> ClipboardItemsFuture;
 
     /// Replaces the platform's clipboard with `items`, each in its forms, treated as `options`
-    /// says, and resolves with what is on it then, as the shell lists it: what programs are told
-    /// it changed to, as `WaOS::set_clipboard` sets one. The shell reports no change for this
-    /// write: a change it reports after it is another writer's, which replaces the program's
-    /// copy. Called from the program's thread.
+    /// says, and resolves with what is on it then, as the device lists it: what programs are told
+    /// it changed to. The shell reports no change for this write: a change it reports after it
+    /// is another writer's, which replaces the program's copy. Called from the program's thread.
     fn write(&self, items: Vec<CopiedItem>, options: CopyOptions) -> ClipboardWriteFuture;
+
+    /// Resolves once a writer other than the engine's programs has changed what is on the
+    /// clipboard since this was called, or a copy expired and was cleared, as the device hears of
+    /// it; never once the device hears of no more changes. Called from the engine's thread of
+    /// reports.
+    fn changed(&self) -> ClipboardChangeFuture;
 }
 
-/// What [`ShellClipboard::items`] answers: what is on the clipboard.
+/// What [`DeviceClipboard::changed`] answers.
+pub type ClipboardChangeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// What [`DeviceClipboard::items`] answers: what is on the clipboard.
 pub type ClipboardItemsFuture =
-    Pin<Box<dyn Future<Output = Vec<Arc<dyn ShellClipboardItem>>> + Send>>;
+    Pin<Box<dyn Future<Output = Vec<Arc<dyn DeviceClipboardItem>>> + Send>>;
 
-/// What [`ShellClipboard::write`] answers: what is on the clipboard after the write.
+/// What [`DeviceClipboard::write`] answers: what is on the clipboard after the write.
 pub type ClipboardWriteFuture =
-    Pin<Box<dyn Future<Output = Result<Vec<Arc<dyn ShellClipboardItem>>, ClipboardError>> + Send>>;
+    Pin<Box<dyn Future<Output = Result<Vec<Arc<dyn DeviceClipboardItem>>, ClipboardError>> + Send>>;
 
-/// The shell's side of `clipboard.clipboard-item`: one item on the platform's clipboard as the
-/// shell listed it.
-pub trait ShellClipboardItem: Send + Sync {
+/// The device's side of `clipboard.clipboard-item`: one item on the platform's clipboard as the
+/// device listed it.
+pub trait DeviceClipboardItem: Send + Sync {
     /// The forms it is offered in, by MIME type, the most faithful first; a file as
     /// `text/uri-list`.
     fn types(&self) -> &[String];
 
     /// Its content in `mime`, one of its types: a file as its `file:` URL. Fails with `changed`
-    /// once the platform's clipboard has changed since the shell listed it, which is all that
+    /// once the platform's clipboard has changed since the device listed it, which is all that
     /// keeps a read from landing on a later copy: the engine does not check again. Called from
     /// the program's thread.
     fn read(&self, mime: &str) -> ClipboardReadFuture;
 }
 
-/// What [`ShellClipboardItem::read`] answers.
+/// What [`DeviceClipboardItem::read`] answers.
 pub type ClipboardReadFuture =
     Pin<Box<dyn Future<Output = Result<Vec<u8>, ClipboardError>> + Send>>;
 
@@ -703,12 +691,12 @@ pub trait ShellFileDialogs: Send + Sync {
 /// What a [`ShellFileDialogs`] dialog answers, once the user has chosen or cancelled.
 pub type FileDialogFuture<T> = Pin<Box<dyn Future<Output = Result<T, DialogError>> + Send>>;
 
-/// The shell's side of `opener.opener`, minus what the engine keeps (which schemes of links a
+/// The device's side of `opener.opener`, minus what the engine keeps (which schemes of links a
 /// program may open, and where on the machine a file it names is): the system's opener, as
 /// Waft's `Opener` is, each call made for `program` and resolving once the system has handed what
 /// it names to the app that opens it, or to why not: `no-app` or `failed`, never `denied`, which
 /// is the engine's. Called from the program's thread.
-pub trait ShellOpener: Send + Sync {
+pub trait DeviceOpener: Send + Sync {
     /// Opens `link`, which the program may open, in the app the system picks for its scheme.
     fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture;
 
@@ -719,7 +707,7 @@ pub trait ShellOpener: Send + Sync {
     fn reveal_file(&self, program: &AppInstance, path: &Path) -> OpenFuture;
 }
 
-/// What a [`ShellOpener`] call answers.
+/// What a [`DeviceOpener`] call answers.
 pub type OpenFuture = Pin<Box<dyn Future<Output = Result<(), OpenError>> + Send>>;
 
 /// The shell's side of `notifications.notifications`, minus what the engine keeps (each
@@ -827,13 +815,13 @@ pub type NotificationFuture = Pin<Box<dyn Future<Output = Result<(), Notificatio
 /// What [`ShellSystemPermissions::request`] answers.
 pub type SystemPermissionFuture = Pin<Box<dyn Future<Output = SystemPermissionState> + Send>>;
 
-/// The shell's side of `media-players.media-players`: the system's players, as Waft's `Players`
+/// The device's side of `media-players.media-players`: the system's players, as Waft's `Players`
 /// is.
-pub trait ShellMediaPlayers: Send + Sync {
+pub trait DeviceMediaPlayers: Send + Sync {
     /// A player of the media at `url` for `program`, which loads by itself: an `http` or `https`
     /// link the program may reach, or the `file:` URL of a file on the machine the program can
     /// read, as the engine checked. The engine holds it loading, with no metadata and no cues,
-    /// until the shell reports otherwise into `reports`, from any thread, at each change of its
+    /// until the device reports otherwise into `reports`, from any thread, at each change of its
     /// state, its metadata and its cues, the cues as the media styles them, and where the player is
     /// at each of its changes, a jump of its position among them. Called from any thread.
     fn open(
@@ -841,13 +829,13 @@ pub trait ShellMediaPlayers: Send + Sync {
         program: &AppInstance,
         url: &str,
         reports: MediaPlayerReports,
-    ) -> Box<dyn ShellMediaPlayer>;
+    ) -> Box<dyn DeviceMediaPlayer>;
 }
 
-/// The shell's side of `media-players.media-player`, minus what the engine keeps (its state as the
-/// shell reported it, and the streams of its changes): one of the system's players, which stops
+/// The device's side of `media-players.media-player`, minus what the engine keeps (its state as the
+/// device reported it, and the streams of its changes): one of the system's players, which stops
 /// when dropped, its picture leaving where it went.
-pub trait ShellMediaPlayer: Send + Sync {
+pub trait DeviceMediaPlayer: Send + Sync {
     fn play(&self);
 
     fn pause(&self);
@@ -872,23 +860,23 @@ pub trait ShellMediaPlayer: Send + Sync {
     fn select_audio_track(&self, id: &str);
 
     /// Shows the text track `id`, one of the state's tracks, or none: subtitles off. Its cues
-    /// the shell reports with `MediaPlayerReports::cues_changed`.
+    /// the device reports with `MediaPlayerReports::cues_changed`.
     fn select_text_track(&self, id: Option<&str>);
 }
 
-/// The shell's side of `media-assets.media-assets`: the system's reading of media without playing
+/// The device's side of `media-assets.media-assets`: the system's reading of media without playing
 /// it, as Waft's `MediaAssets` is.
-pub trait ShellMediaAssets: Send + Sync {
+pub trait DeviceMediaAssets: Send + Sync {
     /// The media at `url` for `program`, read as it is asked: an `http` or `https` link the
     /// program may reach, or the `file:` URL of a file on the machine the program can read, as the
     /// engine checked, as a player is opened. Called from any thread.
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn ShellMediaAsset>;
+    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset>;
 }
 
-/// The shell's side of `media-assets.media-asset`: one piece of media the system reads. Each
+/// The device's side of `media-assets.media-asset`: one piece of media the system reads. Each
 /// answer resolves once the system has read what it asks, or failed to, whether or not the engine
 /// still holds the asset. Called from the program's thread.
-pub trait ShellMediaAsset: Send + Sync {
+pub trait DeviceMediaAsset: Send + Sync {
     /// How long it is; none for a live stream.
     fn duration(&self) -> MediaAssetFuture<Option<Duration>>;
 
@@ -909,17 +897,17 @@ pub trait ShellMediaAsset: Send + Sync {
     ) -> MediaAssetFuture<VideoFrame>;
 }
 
-/// What a [`ShellMediaAsset`] answers.
+/// What a [`DeviceMediaAsset`] answers.
 pub type MediaAssetFuture<T> = Pin<Box<dyn Future<Output = Result<T, PlayerError>> + Send>>;
 
-/// The shell's side of `image-codecs.image-codecs`: the system's image codecs, as Waft's
+/// The device's side of `image-codecs.image-codecs`: the system's image codecs, as Waft's
 /// `ImageCodecs` are. Called from the program's thread; each future resolves once, whether or not
 /// the engine still holds what it asked of.
-pub trait ShellImageCodecs: Send + Sync {
-    /// The formats it decodes, by MIME type: the same for as long as the shell runs.
+pub trait DeviceImageCodecs: Send + Sync {
+    /// The formats it decodes, by MIME type: the same for as long as the device runs.
     fn decoded_formats(&self) -> Vec<String>;
 
-    /// The formats it encodes, by MIME type: the same for as long as the shell runs.
+    /// The formats it encodes, by MIME type: the same for as long as the device runs.
     fn encoded_formats(&self) -> Vec<String>;
 
     /// The image `data` encodes, for `program`, with what it says of itself.
@@ -939,14 +927,14 @@ pub trait ShellImageCodecs: Send + Sync {
     ) -> ImageFuture<Vec<u8>>;
 
     /// The system's hardware codecs; none for a system without them. The same answer for as long
-    /// as the shell runs.
-    fn hardware_image_codecs(&self) -> Option<Arc<dyn ShellHardwareImageCodecs>>;
+    /// as the device runs.
+    fn hardware_image_codecs(&self) -> Option<Arc<dyn DeviceHardwareImageCodecs>>;
 }
 
 /// An image the shell's codecs opened, with what it says of itself, which the engine keeps with
 /// it, as Waft's `image_codecs::ImageSource` answers it.
 pub struct OpenedImage {
-    pub image: Box<dyn ShellImageSource>,
+    pub image: Box<dyn DeviceImageSource>,
     /// Its format's MIME type.
     pub mime_type: String,
     /// Its size in pixels, upright.
@@ -958,29 +946,29 @@ pub struct OpenedImage {
     pub metadata: ImageMetadata,
 }
 
-/// The shell's side of `image-codecs.image-source`: an image the shell's codecs opened, which the
-/// shell gets its own type back from by downcasting through `Any`, as its hardware codecs are
+/// The device's side of `image-codecs.image-source`: an image the device's codecs opened, which the
+/// device gets its own type back from by downcasting through `Any`, as its hardware codecs are
 /// handed it.
-pub trait ShellImageSource: Any + Send + Sync {
+pub trait DeviceImageSource: Any + Send + Sync {
     /// Picture `index`, one of the image's, upright, scaled down to fit `max_size`, in pixels,
     /// keeping its shape, where given, in the program's memory.
     fn decode_pixels(&self, index: u32, max_size: Option<Size>) -> ImageFuture<PixelBuffer>;
 }
 
-/// The shell's side of `image-codecs.hardware-image-codecs`: the system's codecs between images and
-/// hardware buffers, which the engine holds as a program's `hardware-buffer`s.
-pub trait ShellHardwareImageCodecs: Send + Sync {
-    /// Picture `index` of `image`, an image the shell's codecs opened, in a hardware buffer of the
+/// The device's side of `image-codecs.hardware-image-codecs`: the system's codecs between images
+/// and hardware buffers, which the engine holds as a program's `hardware-buffer`s.
+pub trait DeviceHardwareImageCodecs: Send + Sync {
+    /// Picture `index` of `image`, an image the device's codecs opened, in a hardware buffer of the
     /// program's own, which no pool waits for: on Apple's systems an `IOSurface` in 32-bit BGRA.
     fn decode(
         &self,
-        image: &dyn ShellImageSource,
+        image: &dyn DeviceImageSource,
         index: u32,
         max_size: Option<Size>,
     ) -> ImageFuture<HardwareBuffer>;
 
     /// `buffer`, a hardware buffer of the program's, one it drew, a decoded image or a video
-    /// frame's, encoded in `format` at `quality`, as [`ShellImageCodecs::encode_pixels`] takes
+    /// frame's, encoded in `format` at `quality`, as [`DeviceImageCodecs::encode_pixels`] takes
     /// them. The engine hands it over once the GPU has finished drawing into it, and holds it, and
     /// the frame it is the memory of, until the answer comes.
     fn encode(
@@ -994,28 +982,28 @@ pub trait ShellHardwareImageCodecs: Send + Sync {
 /// What the shell's image codecs answer.
 pub type ImageFuture<T> = Pin<Box<dyn Future<Output = Result<T, ImageError>> + Send>>;
 
-/// Where a player's picture goes, as the shell's player is given it: `video-frames.video-output`,
-/// with the shell's own layer or reader.
+/// Where a player's picture goes, as the device's player is given it:
+/// `video-frames.video-output`, with the shell's own layer or the device's reader.
 pub enum VideoOutput {
     /// The system draws the video on this layer, which the shell's [`ShellCompositor`] made.
     Layer(Arc<dyn ShellCompositionLayer>),
-    /// The program draws the frames this reader reads, which the shell's [`ShellVideoFrameReaders`]
-    /// made.
-    Frames(Arc<dyn ShellVideoFrameReader>),
+    /// The program draws the frames this reader reads, which the device's
+    /// [`DeviceVideoFrameReaders`] made.
+    Frames(Arc<dyn DeviceVideoFrameReader>),
 }
 
-/// The shell's side of `video-frames.video-frame-readers`: the system's frame readers, as Waft's
+/// The device's side of `video-frames.video-frame-readers`: the system's frame readers, as Waft's
 /// `VideoFrameReaders` are.
-pub trait ShellVideoFrameReaders: Send + Sync {
+pub trait DeviceVideoFrameReaders: Send + Sync {
     /// A reader fed by nothing yet, which reads the frames of the player it is given to. It goes
     /// once the engine and its source have let go of it. Called from the program's thread.
-    fn make_reader(&self) -> Arc<dyn ShellVideoFrameReader>;
+    fn make_reader(&self) -> Arc<dyn DeviceVideoFrameReader>;
 }
 
-/// One reader a [`ShellVideoFrameReaders`] made: the shell's own value, which the engine holds
+/// One reader a [`DeviceVideoFrameReaders`] made: the device's own value, which the engine holds
 /// while the program does and hands back with a player's [`VideoOutput::Frames`]. The shell gets
 /// its own type back by downcasting through `Any`, as Waft's hosts get their readers back.
-pub trait ShellVideoFrameReader: Any + Send + Sync {
+pub trait DeviceVideoFrameReader: Any + Send + Sync {
     /// The frame to show at `display_time`: its source's frame for that moment of the video. None
     /// when it is the frame answered last, or none came. Called from the program's thread.
     fn frame_for(&self, display_time: Instant) -> Option<VideoFrame>;
@@ -1024,15 +1012,15 @@ pub trait ShellVideoFrameReader: Any + Send + Sync {
 /// The system's GPUs, as Waft's `Platform::gpu` hands them out: what the system makes for each GPU
 /// a program's device is on, so the GPU memory it makes is where the program draws. Called from
 /// the program's thread.
-pub trait ShellGpus: Send + Sync {
+pub trait DeviceGpus: Send + Sync {
     /// The video decoders of the GPU `gpu` names, the system's default where none, as Waft's
     /// `SystemGpu::video_decoders` answers; none where it has none.
-    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn ShellVideoDecoders>>;
+    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn DeviceVideoDecoders>>;
 }
 
-/// The shell's side of `video-decoders.video-decoders`: one GPU's video decoders, whose frames are
+/// The device's side of `video-decoders.video-decoders`: one GPU's video decoders, whose frames are
 /// in its memory. Called from the program's thread.
-pub trait ShellVideoDecoders: Send + Sync {
+pub trait DeviceVideoDecoders: Send + Sync {
     /// What the system can tell, without trying, about decoding a stream like `description`.
     fn support(&self, description: VideoStreamDescription) -> VideoDecodeSupportFuture;
 
@@ -1050,7 +1038,7 @@ pub type VideoDecoderOpenFuture =
 
 /// A decoder the shell opened, with what comes out of it.
 pub struct OpenedVideoDecoder {
-    pub decoder: Arc<dyn ShellVideoDecoder>,
+    pub decoder: Arc<dyn DeviceVideoDecoder>,
     /// Where it runs.
     pub kind: CodecKind,
     /// The decoded pictures in the order they are shown, each taken as the engine asks for the
@@ -1062,11 +1050,11 @@ pub struct OpenedVideoDecoder {
     pub ended: BoxFuture<'static, DecoderError>,
 }
 
-/// The shell's side of `video-decoders.video-decoder`, minus the rules the engine keeps: that a
+/// The device's side of `video-decoders.video-decoder`, minus the rules the engine keeps: that a
 /// key frame begins a stream and follows a drain, a reset and a damaged chunk, and how many frames
 /// the program holds at once. Dropped once the engine lets go of it, which ends its frames.
 /// Called from the program's thread.
-pub trait ShellVideoDecoder: Send + Sync {
+pub trait DeviceVideoDecoder: Send + Sync {
     /// Hands `chunk` to the decoder, resolving once it has room for the next; `bad-data` for a
     /// chunk it cannot decode, after which it drops what comes until a key frame.
     fn decode(&self, chunk: EncodedChunk) -> VideoDecoderFuture;
@@ -1097,14 +1085,14 @@ pub struct DecodedFrame {
     pub hdr_metadata: Option<HdrMetadata>,
 }
 
-/// The shell's side of `cameras.cameras`: the system's cameras, as Waft's `Cameras` are.
-pub trait ShellCameras: Send + Sync {
+/// The device's side of `cameras.cameras`: the system's cameras, as Waft's `Cameras` are.
+pub trait DeviceCameras: Send + Sync {
     /// The cameras attached now, in the system's order; asks the user nothing. Called from the
     /// program's thread.
     fn list(&self) -> CameraListFuture;
 
     /// Resolves once [`list`](Self::list) may answer something else than when this was called: a
-    /// camera plugged in or out, as Waft's `Cameras::changed`; never once the shell hears of no
+    /// camera plugged in or out, as Waft's `Cameras::changed`; never once the device hears of no
     /// more changes, as when the app quits. Called from the program's thread.
     fn changed(&self) -> CameraChangeFuture;
 
@@ -1114,31 +1102,31 @@ pub trait ShellCameras: Send + Sync {
     fn open(&self, program: &AppInstance, id: &str) -> CameraOpenFuture;
 }
 
-/// What [`ShellCameras::list`] answers.
+/// What [`DeviceCameras::list`] answers.
 pub type CameraListFuture = Pin<Box<dyn Future<Output = Vec<CameraInfo>> + Send>>;
 
-/// What [`ShellCameras::changed`] answers.
+/// What [`DeviceCameras::changed`] answers.
 pub type CameraChangeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// What [`ShellCameras::open`] answers: the camera opened, or why it was not.
+/// What [`DeviceCameras::open`] answers: the camera opened, or why it was not.
 pub type CameraOpenFuture = Pin<Box<dyn Future<Output = Result<OpenedCamera, CameraError>> + Send>>;
 
 /// A camera the shell opened, with what the engine keeps of it.
 pub struct OpenedCamera {
-    pub camera: Box<dyn ShellCamera>,
+    pub camera: Box<dyn DeviceCamera>,
     /// The formats it runs in, in the system's order, which stay the same while it is open.
     pub formats: Vec<CameraFormat>,
 }
 
-/// The shell's side of `cameras.camera`, minus what the engine keeps (its formats): a camera
+/// The device's side of `cameras.camera`, minus what the engine keeps (its formats): a camera
 /// opened for a program, as Waft's `CameraDevice` is. A session started on it runs on after it is
 /// dropped.
-pub trait ShellCamera: Send + Sync {
+pub trait DeviceCamera: Send + Sync {
     /// Starts the camera in `format`, one of its formats, as the engine checked, feeding
     /// `outputs`, which the system configures together; where the camera runs for another session
     /// in one format at a time, the session joins that format, which the answer says. Fails for
     /// what can happen at any time: the camera in use, unplugged, or not allowed. Once started,
-    /// the shell reports the session's state into `reports`, from any thread, at each change; the
+    /// the device reports the session's state into `reports`, from any thread, at each change; the
     /// engine holds it running until then. Called from the program's thread.
     fn start(
         &self,
@@ -1148,31 +1136,31 @@ pub trait ShellCamera: Send + Sync {
     ) -> CaptureStartFuture;
 }
 
-/// What [`ShellCamera::start`] answers: the session started, or why it was not.
+/// What [`DeviceCamera::start`] answers: the session started, or why it was not.
 pub type CaptureStartFuture =
     Pin<Box<dyn Future<Output = Result<StartedSession, CameraError>> + Send>>;
 
 /// A session the shell started, with what the engine keeps of it.
 pub struct StartedSession {
-    pub session: Box<dyn ShellCaptureSession>,
+    pub session: Box<dyn DeviceCaptureSession>,
     /// The format it runs in: the one picked, unless it joined the format the camera ran in for
     /// another session. It stays the same while it runs, since changing a shared camera's format
     /// comes later.
     pub format: CameraFormat,
 }
 
-/// The shell's side of `cameras.capture-session`, minus what the engine keeps (its format, its
-/// state as the shell reported it, and the streams of its changes): a camera running for a
+/// The device's side of `cameras.capture-session`, minus what the engine keeps (its format, its
+/// state as the device reported it, and the streams of its changes): a camera running for a
 /// program, as Waft's `CaptureSession` is, which stops for the program when dropped, its preview
 /// leaving its layer and its reader reading nothing more.
-pub trait ShellCaptureSession: Send + Sync {
+pub trait DeviceCaptureSession: Send + Sync {
     /// A photo at the size among its outputs, encoded by the system; the engine asks one of a
     /// session started with photos. `failed` while the session does not run. Called from the
     /// program's thread.
     fn take_photo(&self) -> PhotoFuture;
 }
 
-/// What [`ShellCaptureSession::take_photo`] answers.
+/// What [`DeviceCaptureSession::take_photo`] answers.
 pub type PhotoFuture = Pin<Box<dyn Future<Output = Result<Photo, CameraError>> + Send>>;
 
 /// GPU memory the system's compositor can show: the platform's own type, as Waft's `Buffer` is.
@@ -1238,6 +1226,7 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::part::ShellPart;
 
     /// A shell that shows nothing: every request is carried out by doing nothing, and the
     /// screens' refreshes asked for, what it was told of Back and the frames its windows were
@@ -1270,6 +1259,42 @@ pub(crate) mod tests {
         fn next_vsync(&self, screen: ScreenId, _on_refresh: OnRefresh) {
             self.refreshes_asked.lock().unwrap().push(screen);
         }
+    }
+
+    /// A placement that refuses every view.
+    struct NoViews;
+
+    impl ViewPlacement for NoViews {
+        fn view_requested(
+            &self,
+            _program: &AppInstance,
+            _request: ViewRequest,
+        ) -> Result<(), ViewError> {
+            Err(ViewError::Failed(
+                "the tests' shell places no views".to_owned(),
+            ))
+        }
+    }
+
+    /// `headless`'s refreshes, as an app's state reaches them: the vsync of a shell that places
+    /// no views and has no other part.
+    pub(crate) fn vsync_of(headless: &Arc<Headless>) -> ShellPart<dyn VsyncWaiter> {
+        let shell = Arc::new(Shell {
+            views: Box::new(NoViews),
+            vsync: Box::new(Arc::clone(headless)),
+            screens: watch::channel(Vec::new()).1,
+            compositor: None,
+            system_permissions: None,
+            menu_bar: None,
+            context_menus: None,
+            tray_icons: None,
+            audio_output_picker: None,
+            recording_indicator: None,
+            file_dialogs: None,
+            notifications: None,
+            machine_picker: None,
+        });
+        ShellPart::of(&shell, |shell| Some(&*shell.vsync)).expect("a shell's vsync")
     }
 
     impl ShellView for Headless {

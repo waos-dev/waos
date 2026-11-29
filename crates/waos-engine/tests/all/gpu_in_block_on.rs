@@ -12,7 +12,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn a_device_opened_inside_block_on_lets_it_return() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::GPU_IN_BLOCK_ON),

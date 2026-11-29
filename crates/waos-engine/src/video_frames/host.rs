@@ -2,8 +2,6 @@
 //! hands out frames, a reader made on them, the frame a reader answers for a display time on the
 //! program's clock, a frame's hardware buffer, and its planes copied into the program's memory.
 
-use std::sync::Arc;
-
 use wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceTable};
 
 use super::{ProgramVideoFrame, VideoFrameReader, VideoFrameReaders};
@@ -14,13 +12,14 @@ use crate::bindings::wasdk::media::video_frames::{
 use crate::bindings::wasdk::platform::hardware_buffers::ImageError;
 use crate::clock::Clock;
 use crate::hardware_buffers::ProgramHardwareBuffer;
-use crate::shell::ShellVideoFrameReaders;
+use crate::part::DevicePart;
+use crate::shell::DeviceVideoFrameReaders;
 
 /// What the video frames interface reads and writes in a program's store.
 pub(crate) struct VideoFramesCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     /// The shell's readers; none where the system hands out no frames.
-    pub(crate) readers: Option<&'a Arc<dyn ShellVideoFrameReaders>>,
+    pub(crate) readers: Option<&'a DevicePart<dyn DeviceVideoFrameReaders>>,
     /// The program's clock, which the display times it names are on.
     pub(crate) clock: Clock,
 }

@@ -15,8 +15,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, HardwareBuffer, ImageFuture, OpenedImage, ShellHardwareImageCodecs,
-    ShellImageCodecs, ShellImageSource,
+    AppInstance, DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer,
+    ImageFuture, OpenedImage,
 };
 use waos_headless::testing::Changes;
 
@@ -238,7 +238,7 @@ impl Shared {
     }
 }
 
-impl ShellImageCodecs for TestImageCodecs {
+impl DeviceImageCodecs for TestImageCodecs {
     fn decoded_formats(&self) -> Vec<String> {
         self.shared.answers().decoded_formats
     }
@@ -266,10 +266,10 @@ impl ShellImageCodecs for TestImageCodecs {
             .encoded([pixels.width, pixels.height], format, quality, None)
     }
 
-    fn hardware_image_codecs(&self) -> Option<Arc<dyn ShellHardwareImageCodecs>> {
+    fn hardware_image_codecs(&self) -> Option<Arc<dyn DeviceHardwareImageCodecs>> {
         self.hardware
             .clone()
-            .map(|hardware| hardware as Arc<dyn ShellHardwareImageCodecs>)
+            .map(|hardware| hardware as Arc<dyn DeviceHardwareImageCodecs>)
     }
 }
 
@@ -293,7 +293,7 @@ impl TestImage {
     }
 }
 
-impl ShellImageSource for TestImage {
+impl DeviceImageSource for TestImage {
     fn decode_pixels(&self, index: u32, max_size: Option<Size>) -> ImageFuture<PixelBuffer> {
         self.shared.ask(Asked::Decode {
             index,
@@ -316,10 +316,10 @@ impl ShellImageSource for TestImage {
 /// The hardware codecs of [`TestImageCodecs::with_hardware`].
 struct TestHardwareImageCodecs(Arc<Shared>);
 
-impl ShellHardwareImageCodecs for TestHardwareImageCodecs {
+impl DeviceHardwareImageCodecs for TestHardwareImageCodecs {
     fn decode(
         &self,
-        image: &dyn ShellImageSource,
+        image: &dyn DeviceImageSource,
         index: u32,
         max_size: Option<Size>,
     ) -> ImageFuture<HardwareBuffer> {

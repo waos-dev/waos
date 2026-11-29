@@ -11,7 +11,7 @@ use std::any::Any;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use waos_engine::{ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
+use waos_engine::{DeviceVideoFrameReader, DeviceVideoFrameReaders, VideoFrame};
 use waos_headless::testing::Changes;
 
 /// A frame's size, in pixels.
@@ -40,8 +40,8 @@ impl TestVideoFrameReaders {
     }
 }
 
-impl ShellVideoFrameReaders for TestVideoFrameReaders {
-    fn make_reader(&self) -> Arc<dyn ShellVideoFrameReader> {
+impl DeviceVideoFrameReaders for TestVideoFrameReaders {
+    fn make_reader(&self) -> Arc<dyn DeviceVideoFrameReader> {
         let mut made = self.made.lock().unwrap();
         let reader = Arc::new(TestReader {
             number: made.len(),
@@ -81,7 +81,7 @@ impl TestReader {
     }
 }
 
-impl ShellVideoFrameReader for TestReader {
+impl DeviceVideoFrameReader for TestReader {
     fn frame_for(&self, display_time: Instant) -> Option<VideoFrame> {
         self.asked.lock().unwrap().push(display_time);
         self.changes.announce();
@@ -90,7 +90,7 @@ impl ShellVideoFrameReader for TestReader {
 }
 
 /// The number of the test reader behind `reader`, which the test readers made.
-pub fn number_of(reader: Arc<dyn ShellVideoFrameReader>) -> usize {
+pub fn number_of(reader: Arc<dyn DeviceVideoFrameReader>) -> usize {
     let reader: Arc<dyn Any + Send + Sync> = reader;
     reader
         .downcast::<TestReader>()

@@ -1,6 +1,6 @@
 //! `wasdk:media/video-decoders`: the system's video decoders, which a program hands a stream's
 //! chunks and reads decoded frames from. The shell opens each decoder and decodes
-//! ([`ShellVideoDecoders`], [`ShellVideoDecoder`]); the engine keeps the two rules every system
+//! ([`DeviceVideoDecoders`], [`DeviceVideoDecoder`]); the engine keeps the two rules every system
 //! shares, so no shell keeps them again. The interface is served to a program by `host`.
 //!
 //! The invariants:
@@ -27,7 +27,7 @@ use crate::bindings::wasdk::media::video_decoders::{
 };
 use crate::bindings::wasdk::media::video_streams::{CodecKind, EncodedChunk, VideoStreamSetup};
 use crate::shell::{
-    DecodedFrame, OpenedVideoDecoder, ShellVideoDecoder, ShellVideoDecoders,
+    DecodedFrame, DeviceVideoDecoder, DeviceVideoDecoders, OpenedVideoDecoder,
     VideoDecodeSupportFuture,
 };
 use crate::sync::locked;
@@ -36,10 +36,10 @@ use crate::sync::locked;
 const KEY_FRAME_DUE: &str = "the decoder takes a key frame next";
 
 /// `video-decoders.video-decoders`: the shell's decoders, as the program reaches them.
-pub struct VideoDecoders(Arc<dyn ShellVideoDecoders>);
+pub struct VideoDecoders(Arc<dyn DeviceVideoDecoders>);
 
 impl VideoDecoders {
-    pub(crate) fn new(shell: Arc<dyn ShellVideoDecoders>) -> VideoDecoders {
+    pub(crate) fn new(shell: Arc<dyn DeviceVideoDecoders>) -> VideoDecoders {
         VideoDecoders(shell)
     }
 
@@ -70,7 +70,7 @@ pub(crate) struct DecoderOutput {
 
 /// `video-decoders.video-decoder`: a decoder the shell opened for the program.
 pub struct VideoDecoder {
-    shell: Arc<dyn ShellVideoDecoder>,
+    shell: Arc<dyn DeviceVideoDecoder>,
     kind: CodecKind,
     /// Whether the next chunk must be a key frame.
     key_frame_due: Arc<KeyFrameDue>,

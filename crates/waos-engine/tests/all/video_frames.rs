@@ -26,7 +26,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let started = Instant::now();
     let run = Run::start(&engine);
     run.output.wait_for("frames to the reader");
@@ -81,9 +81,9 @@ fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device(
 #[test]
 fn a_shell_whose_system_hands_out_no_frames_gives_the_program_no_readers() {
     let shell = TestShell::new();
-    let mut parts = shell.shell();
-    parts.video_frame_readers = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let mut device = shell.device();
+    device.video_frame_readers = None;
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine);
     assert!(matches!(
         within(run.running.ended()),

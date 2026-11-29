@@ -33,7 +33,7 @@ use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_
 #[test]
 fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replaces_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run_until_written(&engine, &shell, &folders, &output);
@@ -62,7 +62,7 @@ fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replac
 
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("another copy")]);
+        .another_application_copies(vec![CopiedText::item("another copy")]);
     output.wait_for("replaced");
     window.close_requested();
     output.wait_for("flushed");
@@ -73,7 +73,7 @@ fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replac
 #[test]
 fn a_paste_fails_when_the_programs_done_says_the_form_was_not_made() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, _window) = run_until_written(&engine, &shell, &folders, &output);
@@ -88,7 +88,7 @@ fn a_paste_fails_when_the_programs_done_says_the_form_was_not_made() {
 #[test]
 fn a_program_that_ends_on_its_own_flushes_first_and_its_forms_outlive_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run_until_written(&engine, &shell, &folders, &output);
@@ -122,7 +122,7 @@ fn a_program_that_ends_on_its_own_flushes_first_and_its_forms_outlive_it() {
 #[test]
 fn a_program_the_engine_stops_is_first_asked_for_the_forms_it_promised() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let (running, _window) = run_until_written(&engine, &shell, &folders, &output);
@@ -151,14 +151,14 @@ fn a_program_the_engine_stops_is_first_asked_for_the_forms_it_promised() {
 #[test]
 fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
     let running = start(&engine, &folders, &output, switches(false));
     output.wait_for("a window");
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("from another app")]);
+        .another_application_copies(vec![CopiedText::item("from another app")]);
     output.wait_for("read refused: denied");
     output.wait_for("write refused: denied");
     let end = within(running.ended());
@@ -173,7 +173,7 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
 #[test]
 fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = start_copy_paste(&engine, &output);
     let window = within(shell.headless.view(0))
@@ -207,7 +207,7 @@ fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
 #[test]
 fn an_waft_app_hears_another_applications_copy_and_reads_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = start_copy_paste(&engine, &output);
     let window = within(shell.headless.view(0))
@@ -217,7 +217,7 @@ fn an_waft_app_hears_another_applications_copy_and_reads_it() {
     output.wait_for("clipboard changed: copied by copy-paste");
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("another copy")]);
+        .another_application_copies(vec![CopiedText::item("another copy")]);
     output.wait_for("clipboard changed: another copy");
     window.close_requested();
     let end = within(running.ended());
@@ -240,7 +240,7 @@ fn run_until_written(
     output.wait_for("a window");
     shell
         .clipboard
-        .another_application_copies(engine, vec![CopiedText::item("from another app")]);
+        .another_application_copies(vec![CopiedText::item("from another app")]);
     output.wait_for("changed: text/plain");
     output.wait_for("read: from another app");
     output.wait_for("written");
@@ -260,7 +260,7 @@ fn start_copy_paste(engine: &Engine, output: &Arc<RecordedOutput>) -> AppInstanc
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(output) as Arc<dyn ProgramOutput>),
         grants: Some(switches(true) as Arc<dyn ProgramGrants>),
-        ..waos_local::LocalCapabilities::new().environment()
+        ..ProgramEnvironment::default()
     };
     engine.run(&program, environment).unwrap()
 }

@@ -103,7 +103,7 @@ fn engine_with_temporary_folders(shell: &TestShell, folders: &Path) -> Engine {
         temporary_folders: folders.to_owned(),
         ..config()
     };
-    Engine::new(config, shell.shell(), shell.platform()).unwrap()
+    Engine::new(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// What is in `folders`, by name.

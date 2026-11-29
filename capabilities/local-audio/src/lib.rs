@@ -20,7 +20,7 @@ use waos_capabilities::web_audio_api::media_devices::{
     self, MediaDeviceInfo, MediaDeviceInfoKind, MediaStreamConstraints,
 };
 use waos_capabilities::web_audio_api::media_streams::MediaStream;
-use waos_capabilities::{AudioDeviceError, AudioDevices, AudioOutput};
+use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 
 use crate::calling_stack::on_a_threads_own;
 
@@ -73,6 +73,12 @@ impl AudioDevices for LocalAudio {
 
     fn outputs(&self) -> Vec<AudioOutput> {
         on_a_threads_own(outputs)
+    }
+
+    /// Never yet: web-audio-api, through cpal, lists the system's devices and says nothing when
+    /// they change.
+    fn changed(&self) -> AudioDeviceChangeFuture {
+        Box::pin(std::future::pending())
     }
 
     fn set_output(&self, context: &AudioContext, sink_id: &str) -> Result<(), AudioDeviceError> {

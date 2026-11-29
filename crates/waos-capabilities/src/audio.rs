@@ -11,6 +11,9 @@
 //! the user picked.
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use web_audio_api::context::{AudioContext, AudioContextOptions};
 use web_audio_api::media_streams::MediaStream;
@@ -24,6 +27,11 @@ pub trait AudioDevices: Send + Sync {
 
     /// The outputs the user can pick from, in the order a picker shows them.
     fn outputs(&self) -> Vec<AudioOutput>;
+
+    /// Resolves once [`outputs`](Self::outputs) may answer something else than when this was
+    /// called: a device plugged in or out, as the cameras' `changed`; never where the provider
+    /// hears of no changes.
+    fn changed(&self) -> AudioDeviceChangeFuture;
 
     /// Moves `context` to the output `sink_id` names, as [`new_context`](Self::new_context)
     /// reads it, keeping its graph and its state. May wait for the device.
@@ -39,6 +47,36 @@ pub trait AudioDevices: Send + Sync {
     /// track is closed.
     fn open_microphone(&self) -> Result<MediaStream, AudioDeviceError>;
 }
+
+/// One provider's devices kept by several owners, as std implements `Read` for `Arc<File>`.
+impl<T: AudioDevices + ?Sized> AudioDevices for Arc<T> {
+    fn new_context(&self, options: AudioContextOptions) -> Result<AudioContext, AudioDeviceError> {
+        (**self).new_context(options)
+    }
+
+    fn outputs(&self) -> Vec<AudioOutput> {
+        (**self).outputs()
+    }
+
+    fn changed(&self) -> AudioDeviceChangeFuture {
+        (**self).changed()
+    }
+
+    fn set_output(&self, context: &AudioContext, sink_id: &str) -> Result<(), AudioDeviceError> {
+        (**self).set_output(context, sink_id)
+    }
+
+    fn has_microphone(&self) -> bool {
+        (**self).has_microphone()
+    }
+
+    fn open_microphone(&self) -> Result<MediaStream, AudioDeviceError> {
+        (**self).open_microphone()
+    }
+}
+
+/// What [`AudioDevices::changed`] answers.
+pub type AudioDeviceChangeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// An output of the machine's, as the user picks it.
 #[derive(Clone, Debug, PartialEq, Eq)]

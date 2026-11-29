@@ -231,21 +231,17 @@ impl TestPhone {
         let (tabs_on_request, tab_requests) = TabsOnRequest::new();
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
-        let capabilities = waos_local::LocalCapabilities::new();
-        let audio = capabilities.environment().audio;
+        let local = waos_local::LocalCapabilities::new();
         let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            engine::no_screens(),
-            capabilities,
-            audio,
             |app_management| {
                 let (own_windows, requests) =
                     WindowsOnRequest::new(ProgramFaces::new(Arc::clone(app_management), None));
-                let windows: Arc<dyn ViewPlacement> = match kind {
-                    PhoneKind::Tabs => Arc::new(NoWindows),
-                    PhoneKind::Tasks => Arc::new(own_windows),
+                let windows: Box<dyn ViewPlacement> = match kind {
+                    PhoneKind::Tabs => Box::new(NoWindows),
+                    PhoneKind::Tasks => Box::new(own_windows),
                 };
                 let placement = PlacedWhereOpened {
                     places,
@@ -256,6 +252,11 @@ impl TestPhone {
                     engine::shell(Arc::new(placement)),
                     (requests, Arc::clone(app_management)),
                 ))
+            },
+            waos_engine::Device {
+                audio: Some(local.audio()),
+                fonts: Some(local.fonts()),
+                ..waos_engine::Device::default()
             },
         )
         .expect("WaOS starts");

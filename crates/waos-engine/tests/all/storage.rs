@@ -75,7 +75,7 @@ fn an_inspector_reads_a_programs_mounts_and_a_folders_entries_and_no_path_out_of
     };
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let inspect = engine
         .load(
             Path::new(waos_test_programs::INSPECT),

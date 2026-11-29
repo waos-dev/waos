@@ -53,6 +53,7 @@ mod clipboard;
 mod clock;
 mod code_folder;
 mod compiler;
+mod device;
 mod engine;
 mod engine_time;
 mod epoch;
@@ -77,8 +78,10 @@ mod news;
 mod notifications;
 mod opener;
 mod os;
+mod part;
 mod permissions;
 mod program;
+mod reports;
 mod roles;
 mod running;
 mod screens;
@@ -108,8 +111,9 @@ pub use access::{TraceEvent, TraceKind, TraceStream};
 pub use cameras::{CameraOutputs, CaptureSessionReports};
 pub use clipboard::CopyOptions;
 pub use compiler::Compiler;
+pub use device::Device;
 pub(crate) use engine::BufferKind;
-pub use engine::{Engine, EngineConfig, PlatformState};
+pub use engine::{Engine, EngineConfig};
 pub use engine_time::{EngineTime, ManualTime};
 pub use file_dialogs::set_answers::refusal as file_dialog_answer_refusal;
 pub use file_dialogs::{FileType, FolderOptions, OpenOptions, SaveOptions};
@@ -127,23 +131,23 @@ pub use screens::Screen;
 pub use service_extensions::{ExtensionAnswer, ExtensionError, ProgramServiceExtensions};
 pub use shell::{
     AcceptedBuffers, AcceptedFormat, AudioOutputPickedFuture, CameraChangeFuture, CameraListFuture,
-    CameraOpenFuture, CaptureStartFuture, ClipboardItemsFuture, ClipboardReadFuture,
-    ClipboardWriteFuture, Content, ContentFuture, CopiedItem, DecodedFrame, FileDialogFuture,
+    CameraOpenFuture, CaptureStartFuture, ClipboardChangeFuture, ClipboardItemsFuture,
+    ClipboardReadFuture, ClipboardWriteFuture, Content, ContentFuture, CopiedItem, DecodedFrame,
+    DeviceCamera, DeviceCameras, DeviceCaptureSession, DeviceClipboard, DeviceClipboardItem,
+    DeviceGpus, DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, DeviceMediaAsset,
+    DeviceMediaAssets, DeviceMediaPlayer, DeviceMediaPlayers, DeviceOpener, DeviceVideoDecoder,
+    DeviceVideoDecoders, DeviceVideoFrameReader, DeviceVideoFrameReaders, FileDialogFuture,
     FileSink, FileWriteFuture, GpuId, GpuMemory, HardwareBuffer, ImageFuture, LayerPicture,
     MachinePickedFuture, MediaAssetFuture, MenuChosenFuture, NotificationFuture, OnRefresh,
     OpenFuture, OpenedCamera, OpenedImage, OpenedVideoDecoder, PhotoFuture, PlacedView,
-    PlacedWindow, RecordingDevice, Shell, ShellAttachedMenu, ShellAudioOutputPicker, ShellCamera,
-    ShellCameras, ShellCaptureSession, ShellClipboard, ShellClipboardItem, ShellCompositionLayer,
-    ShellCompositor, ShellContextMenus, ShellFileDialogs, ShellGpus, ShellHardwareImageCodecs,
-    ShellImageCodecs, ShellImageSource, ShellMachinePicker, ShellMediaAsset, ShellMediaAssets,
-    ShellMediaPlayer, ShellMediaPlayers, ShellMenuAtIcon, ShellMenuBar,
-    ShellNotificationScheduling, ShellNotifications, ShellOpener, ShellRecordingIndicator,
-    ShellSystemBars, ShellSystemPermissions, ShellTextInput, ShellTrayIcon, ShellTrayIcons,
-    ShellVideoDecoder, ShellVideoDecoders, ShellVideoFrameReader, ShellVideoFrameReaders,
-    ShellView, ShellWindow, ShellWindowSizeLimits, StartedSession, SystemPermission,
-    SystemPermissionFuture, SystemPermissionState, TrayIconAddFuture, VideoDecodeSupportFuture,
-    VideoDecoderFuture, VideoDecoderOpenFuture, VideoFrame, VideoOutput, VideoPicture,
-    ViewPlacement, ViewRequest, VsyncWaiter,
+    PlacedWindow, RecordingDevice, Shell, ShellAttachedMenu, ShellAudioOutputPicker,
+    ShellCompositionLayer, ShellCompositor, ShellContextMenus, ShellFileDialogs,
+    ShellMachinePicker, ShellMenuAtIcon, ShellMenuBar, ShellNotificationScheduling,
+    ShellNotifications, ShellRecordingIndicator, ShellSystemBars, ShellSystemPermissions,
+    ShellTextInput, ShellTrayIcon, ShellTrayIcons, ShellView, ShellWindow, ShellWindowSizeLimits,
+    StartedSession, SystemPermission, SystemPermissionFuture, SystemPermissionState,
+    TrayIconAddFuture, VideoDecodeSupportFuture, VideoDecoderFuture, VideoDecoderOpenFuture,
+    VideoFrame, VideoOutput, VideoPicture, ViewPlacement, ViewRequest, VsyncWaiter,
 };
 pub use simulated_input::{DragPath, Keyboard, Mouse, NoSuchChord, NothingEdited};
 pub use stats::Stats;
@@ -154,7 +158,7 @@ pub use waos_capabilities::{
     SimulatedSound, Switch,
 };
 /// A program's sound devices, and an output among them as the shell's picker shows it.
-pub use waos_capabilities::{AudioDeviceError, AudioDevices, AudioOutput};
+pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.
 pub use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Uses};
 pub use waos_capabilities::{OutputStream, ProgramEnvironment, ProgramOutput};

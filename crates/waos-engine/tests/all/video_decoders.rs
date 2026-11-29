@@ -21,7 +21,7 @@ const KEY_FRAME_DUE: &str = r#"Err(DecoderError::BadData("the decoder takes a ke
 #[test]
 fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why_it_ended() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::VIDEO_DECODERS),
@@ -105,9 +105,9 @@ fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why
 #[test]
 fn a_shell_without_video_decoders_gives_the_program_none() {
     let shell = TestShell::new();
-    let mut parts = shell.shell();
-    parts.gpus = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let mut device = shell.device();
+    device.gpus = None;
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::VIDEO_DECODERS),

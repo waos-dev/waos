@@ -1,4 +1,4 @@
-//! The headless shell's clipboard: a clipboard of its own, held in memory. What a program
+//! A headless machine's clipboard: a clipboard of its own, held in memory. What a program
 //! copies is there for that program and every other one of this WaOS to paste, and nothing of
 //! it reaches the machine's own clipboard, which a WaOS with no screen has no business
 //! changing: a test's copy would replace what its user copied.
@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, ContentFuture,
-    CopiedItem, CopyOptions, ShellClipboard, ShellClipboardItem,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, ContentFuture, CopiedItem, CopyOptions, DeviceClipboard, DeviceClipboardItem,
 };
 
 /// The type a file is listed and read in: its `file:` URL.
@@ -24,11 +24,11 @@ const URI_LIST: &str = "text/uri-list";
 /// which is that one.
 #[derive(Default)]
 pub struct HeadlessClipboard {
-    held: Mutex<Vec<Arc<dyn ShellClipboardItem>>>,
+    held: Mutex<Vec<Arc<dyn DeviceClipboardItem>>>,
     copies: Arc<AtomicU64>,
 }
 
-impl ShellClipboard for HeadlessClipboard {
+impl DeviceClipboard for HeadlessClipboard {
     fn items(&self) -> ClipboardItemsFuture {
         Box::pin(ready(self.held.lock().unwrap().clone()))
     }
@@ -44,6 +44,11 @@ impl ShellClipboard for HeadlessClipboard {
             .map(|item| HeldItem::of(item, copy, &self.copies))
             .collect();
         Box::pin(ready(Ok(held.clone())))
+    }
+
+    /// Never: nothing but this WaOS's apps writes to this clipboard.
+    fn changed(&self) -> ClipboardChangeFuture {
+        Box::pin(std::future::pending())
     }
 }
 
@@ -67,7 +72,7 @@ enum Form {
 }
 
 impl HeldItem {
-    fn of(item: CopiedItem, copy: u64, copies: &Arc<AtomicU64>) -> Arc<dyn ShellClipboardItem> {
+    fn of(item: CopiedItem, copy: u64, copies: &Arc<AtomicU64>) -> Arc<dyn DeviceClipboardItem> {
         let forms: Vec<(String, Form)> = item
             .representations
             .into_iter()
@@ -97,7 +102,7 @@ impl HeldItem {
     }
 }
 
-impl ShellClipboardItem for HeldItem {
+impl DeviceClipboardItem for HeldItem {
     fn types(&self) -> &[String] {
         &self.types
     }
@@ -160,7 +165,7 @@ mod tests {
     fn copied(
         clipboard: &HeadlessClipboard,
         items: Vec<CopiedItem>,
-    ) -> Vec<Arc<dyn ShellClipboardItem>> {
+    ) -> Vec<Arc<dyn DeviceClipboardItem>> {
         match now(clipboard.write(items, CopyOptions::default())) {
             Ok(listed) => listed,
             Err(error) => panic!("the clipboard takes every copy: {error:?}"),

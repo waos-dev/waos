@@ -70,7 +70,7 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions, the machine's facts and the sound devices beside it; the shell's parts made there reach WaOS through that `AppManagement`. The shell sets the machine's facts through `WaOS` (`set_screens`, `set_locales` and four more), and reads where each app's views go from `WaOS::places`. An open says where the app shows (`OpenPlace`).
+- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it; the shell's parts made there reach WaOS through that `AppManagement`. The shell reads where each app's views go from `WaOS::places`. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 
@@ -84,6 +84,7 @@ Engine::new(config, device) -> Result<Engine>
 Engine::set_shell(&self, shell)                  // once
 Engine::load(&self, component, code) -> Result<Program>
 Engine::run(&self, program, environment) -> Result<AppInstance>
+Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
 
 // one running app
 AppInstance::freeze(&self)
@@ -96,7 +97,7 @@ AppInstance::notification_activated(&self, activation)
 AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
 ```
 
-- *Today:* the engine is made with its shell (`Engine::new(config, shell, platform)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. WaOS sets the machine's facts in it (`set_screens`, `set_locales` and four more). An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
+- *Today:* the engine is made with its shell (`Engine::new(config, shell, device)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
 
 ## The shell
 
@@ -114,42 +115,42 @@ Shell {
     views: Box<dyn ViewPlacement>,               // an app asks for a view: a window is made, and shows it
     vsync: Box<dyn VsyncWaiter>,
     screens,                                     // the screens, and each change
-    compositor: Option<Box<dyn Compositor>>,
+    compositor: Option<Box<dyn ShellCompositor>>,
     // the system's UI
     prompts: Box<dyn Prompts>,                   // the questions put to the user
-    notifications: Option<Box<dyn Notifications>>,
-    menu_bar: Option<Box<dyn MenuBar>>,
-    context_menus: Option<Box<dyn ContextMenus>>,
-    tray_icons: Option<Box<dyn TrayIcons>>,
-    file_dialogs: Option<Box<dyn FileDialogs>>,
-    audio_output_picker: Option<Box<dyn AudioOutputPicker>>,
-    machine_picker: Option<Box<dyn MachinePicker>>,
-    recording_indicator: Option<Box<dyn RecordingIndicator>>,
-    system_permissions: Option<Box<dyn SystemPermissions>>,
+    notifications: Option<Box<dyn ShellNotifications>>,
+    menu_bar: Option<Box<dyn ShellMenuBar>>,
+    context_menus: Option<Box<dyn ShellContextMenus>>,
+    tray_icons: Option<Box<dyn ShellTrayIcons>>,
+    file_dialogs: Option<Box<dyn ShellFileDialogs>>,
+    audio_output_picker: Option<Box<dyn ShellAudioOutputPicker>>,
+    machine_picker: Option<Box<dyn ShellMachinePicker>>,
+    recording_indicator: Option<Box<dyn ShellRecordingIndicator>>,
+    system_permissions: Option<Box<dyn ShellSystemPermissions>>,
 }
 ```
 
-- *Today:* `Shell` holds the device's parts too, each shared (`Arc`) and named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
+- *Today:* the questions are handed apart from it. The library decides where an app shows before it opens it.
 
 ## The device
 
-The machine's hardware services and its settings, handed to WaOS as it starts, as CoreMediaIO, coreaudiod and the pasteboard server are, or Android's CameraService, AudioFlinger and ClipboardService. ([shell](/crates/waos-engine/src/shell/mod.rs))
+The machine's hardware services and its settings, handed to WaOS as it starts, as CoreMediaIO, coreaudiod and the pasteboard server are, or Android's CameraService, AudioFlinger and ClipboardService. ([device.rs](/crates/waos-engine/src/device.rs))
 
 - **Each hardware part lists the devices of one kind, and says when the list changes.** A camera plugged in joins the list; so can one on another machine, as an iPhone's joins a Mac's.
 - **Called by** the engine. **Calls** nothing of WaOS.
 
 ```rust
 Device {
-    cameras: Option<Box<dyn Cameras>>,
-    simulated_cameras: Option<Box<dyn Cameras>>,
+    cameras: Option<Box<dyn DeviceCameras>>,
+    simulated_cameras: Option<Box<dyn DeviceCameras>>,
     audio: Option<Box<dyn AudioDevices>>,
-    image_codecs: Option<Box<dyn ImageCodecs>>,
-    gpus: Option<Box<dyn Gpus>>,                 // each GPU's video decoders
-    video_frame_readers: Option<Box<dyn VideoFrameReaders>>,
-    media_players: Option<Box<dyn MediaPlayers>>,
-    media_assets: Option<Box<dyn MediaAssets>>,
-    clipboard: Option<Box<dyn Clipboard>>,
-    opener: Option<Box<dyn Opener>>,
+    image_codecs: Option<Box<dyn DeviceImageCodecs>>,
+    gpus: Option<Box<dyn DeviceGpus>>,           // each GPU's video decoders
+    video_frame_readers: Option<Box<dyn DeviceVideoFrameReaders>>,
+    media_players: Option<Box<dyn DeviceMediaPlayers>>,
+    media_assets: Option<Box<dyn DeviceMediaAssets>>,
+    clipboard: Option<Box<dyn DeviceClipboard>>,
+    opener: Option<Box<dyn DeviceOpener>>,
     fonts,                                       // the machine's installed fonts
     // settings, each with its changes
     locales,
@@ -159,7 +160,7 @@ Device {
 }
 ```
 
-- *Today:* the device has no type. Its parts are in `Shell`, its settings are `PlatformState`, and its sound devices and fonts are handed to each run. The sound devices do not say when their list changes.
+- *Today:* the fonts are shared behind a lock (`Arc<Mutex<dyn FontManager>>`). The sound devices do not say when their list changes.
 
 ## Inside WaOS
 

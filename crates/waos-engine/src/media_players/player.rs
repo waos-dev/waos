@@ -26,7 +26,7 @@ use crate::bindings::wasdk::media::media_players::{
     PlayerStatus, SeekTolerance,
 };
 use crate::newest::changes_of;
-use crate::shell::{ShellMediaPlayer, VideoOutput};
+use crate::shell::{DeviceMediaPlayer, VideoOutput};
 use crate::sync::locked;
 
 /// `media-players.media-player`: one of the program's players.
@@ -34,7 +34,7 @@ pub struct MediaPlayer(Arc<Player>);
 
 /// One player, shared by its handle and, weakly, by its reports.
 struct Player {
-    shell: Mutex<ShellPlayer>,
+    shell: Mutex<DevicePlayer>,
     /// The state as the shell reported it last: `loading` until it reports.
     state: watch::Sender<PlayerState>,
     /// What the media says about itself, as the shell reported it last: empty until it reports.
@@ -53,30 +53,30 @@ struct PositionRead {
 }
 
 /// The shell's side of a player, as far as it got.
-enum ShellPlayer {
+enum DevicePlayer {
     /// Not open yet: what the program asked meanwhile, in order.
     Waiting(Vec<Request>),
-    Open(Box<dyn ShellMediaPlayer>),
+    Open(Box<dyn DeviceMediaPlayer>),
     /// Its source was refused: none, and what the program asks goes nowhere.
     Refused,
 }
 
 /// Something the program asked of its player, for the shell's.
-type Request = Box<dyn FnOnce(&dyn ShellMediaPlayer) + Send>;
+type Request = Box<dyn FnOnce(&dyn DeviceMediaPlayer) + Send>;
 
 impl MediaPlayer {
     /// A player loading, whose shell's player is not open yet.
     pub(super) fn loading() -> MediaPlayer {
-        MediaPlayer::in_state(ShellPlayer::Waiting(Vec::new()), loading())
+        MediaPlayer::in_state(DevicePlayer::Waiting(Vec::new()), loading())
     }
 
     /// A player whose source was refused for `reason`: failed, with no shell's player.
     pub(super) fn refused(reason: String) -> MediaPlayer {
         tracing::info!("a player's source is refused: {reason}");
-        MediaPlayer::in_state(ShellPlayer::Refused, refused_state(reason))
+        MediaPlayer::in_state(DevicePlayer::Refused, refused_state(reason))
     }
 
-    fn in_state(shell: ShellPlayer, state: PlayerState) -> MediaPlayer {
+    fn in_state(shell: DevicePlayer, state: PlayerState) -> MediaPlayer {
         MediaPlayer(Arc::new(Player {
             shell: Mutex::new(shell),
             state: watch::Sender::new(state),
@@ -192,30 +192,30 @@ impl MediaPlayer {
 
 impl Player {
     /// Asks `request` of the shell's player: now, once it is open, and never once refused.
-    fn request(&self, request: impl FnOnce(&dyn ShellMediaPlayer) + Send + 'static) {
+    fn request(&self, request: impl FnOnce(&dyn DeviceMediaPlayer) + Send + 'static) {
         match &mut *locked(&self.shell) {
-            ShellPlayer::Waiting(waiting) => waiting.push(Box::new(request)),
-            ShellPlayer::Open(shell) => request(shell.as_ref()),
-            ShellPlayer::Refused => {}
+            DevicePlayer::Waiting(waiting) => waiting.push(Box::new(request)),
+            DevicePlayer::Open(shell) => request(shell.as_ref()),
+            DevicePlayer::Refused => {}
         }
     }
 
     /// The shell's player is `opened`: what the program asked meanwhile is asked of it, in order,
     /// before anything it asks next.
-    fn opened(&self, opened: Box<dyn ShellMediaPlayer>) {
+    fn opened(&self, opened: Box<dyn DeviceMediaPlayer>) {
         let mut shell = locked(&self.shell);
-        if let ShellPlayer::Waiting(waiting) = &mut *shell {
+        if let DevicePlayer::Waiting(waiting) = &mut *shell {
             for request in waiting.drain(..) {
                 request(opened.as_ref());
             }
         }
-        *shell = ShellPlayer::Open(opened);
+        *shell = DevicePlayer::Open(opened);
     }
 
     /// Its source was refused for `reason`: it failed, and what the program asked goes nowhere.
     fn refused(&self, reason: String) {
         tracing::info!("a player's source is refused: {reason}");
-        *locked(&self.shell) = ShellPlayer::Refused;
+        *locked(&self.shell) = DevicePlayer::Refused;
         self.state.send_replace(refused_state(reason));
     }
 }
@@ -269,7 +269,7 @@ impl MediaPlayerReports {
     /// the player go; what the program asked meanwhile is asked of it.
     pub(super) fn open_with(
         &self,
-        open: impl FnOnce(MediaPlayerReports) -> Box<dyn ShellMediaPlayer>,
+        open: impl FnOnce(MediaPlayerReports) -> Box<dyn DeviceMediaPlayer>,
     ) {
         if let Some(player) = self.0.upgrade() {
             player.opened(open(self.clone()));
@@ -347,7 +347,7 @@ mod tests {
         }
     }
 
-    impl ShellMediaPlayer for Asked {
+    impl DeviceMediaPlayer for Asked {
         fn play(&self) {
             self.ask("play");
         }

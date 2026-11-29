@@ -36,6 +36,7 @@ pub(crate) mod clipboard;
 pub(crate) mod deck;
 #[cfg(desktop)]
 pub(crate) mod desktop_host;
+mod device;
 pub(crate) mod file_dialogs;
 pub(crate) mod given_views;
 pub(crate) mod image_codecs;
@@ -83,6 +84,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 #[cfg(desktop)]
 use waft::Handle;
 use waft::{App, Entity, IntoWidget, run_widget};
@@ -93,9 +95,8 @@ use waos::permissions::Prompts;
 use waos::sources::SourceProxy;
 use waos::{AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
 use waos_engine::{
-    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Shell, ShellCompositor,
-    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ShellVideoFrameReaders,
-    ViewPlacement, VsyncWaiter,
+    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
+    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
 };
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
@@ -108,8 +109,6 @@ use crate::logic::dev_server::DevServer;
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::AppFolders;
-use crate::logic::frame_readers::ReadersOnRequest;
-use crate::logic::machine_facts::platform_state;
 use crate::logic::noted_file_dialogs::NotedFileDialogs;
 use crate::logic::notification_permissions::{
     NotificationPermissionReading, NotificationPermissions,
@@ -235,19 +234,21 @@ pub(crate) fn start(
     let (prompts, prompted) = PromptsOnRequest::new();
     let prompts = Arc::new(prompts);
     let places = AppPlaces::new(usual_place(place));
-    let config = desktop_config(&folders, places.clone(), work.handle().clone())?;
-    let stores = Stores::files(&folders.store)?;
-    let platform = platform_state(app.platform().as_ref());
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let audio = capabilities.environment().audio;
+    let config = desktop_config(
+        &folders,
+        places.clone(),
+        work.handle().clone(),
+        &capabilities,
+    )?;
+    let stores = Stores::files(&folders.store)?;
+    let facts = machine_facts::follow(app);
+    let device = device::device(app, &waft, &facts, &capabilities);
     let (waos, made) = WaOS::start(
         config,
         stores,
         Arc::clone(&prompts) as Arc<dyn Prompts>,
-        platform,
-        capabilities,
-        audio,
         |app_management| {
             let parts = ShellParts {
                 folders: &folders,
@@ -256,9 +257,11 @@ pub(crate) fn start(
                 places: &places,
                 prompts: &prompts,
                 phone_files: phone_files.on_request.clone(),
+                screens: facts.screens.clone(),
             };
             shell(app, parts, app_management)
         },
+        device,
     )?;
     let waos = app.set_singleton(Arc::new(waos));
     let running = Arc::clone(app.get(waos));
@@ -290,10 +293,9 @@ pub(crate) fn start(
         video_decoders,
         cameras,
     } = waft;
-    machine_facts::keep_current(app, Arc::clone(&running));
     app_suspension::follow_app_suspension(app, Arc::clone(&running));
     if let Some(clipboard) = clipboard {
-        clipboard.serve(app, Arc::clone(&running));
+        clipboard.serve(app);
     }
     let posted_as_programs =
         notifications.map(|notifications| notifications.serve(app, Arc::clone(&running)));
@@ -407,6 +409,7 @@ fn desktop_config(
     folders: &AppFolders,
     places: AppPlaces,
     runtime: tokio::runtime::Handle,
+    capabilities: &LocalCapabilities,
 ) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
@@ -425,6 +428,7 @@ fn desktop_config(
         time: EngineTime::Real,
         places,
         runtime,
+        machines: vec![capabilities.machines()],
     })
 }
 
@@ -464,7 +468,8 @@ fn reach_phone_files(
     }
 }
 
-/// What Waft's platform gives the engine's shell, made before the engine and served once it is.
+/// What Waft's platform gives the engine's shell and device, made before the engine and served
+/// once it is.
 struct WaftParts {
     clipboard: Option<Clipboard>,
     menus: Menus,
@@ -529,6 +534,8 @@ struct ShellParts<'a> {
     places: &'a AppPlaces,
     prompts: &'a PromptsOnRequest,
     phone_files: Option<PhoneFilesOnRequest>,
+    /// The screens, and each change of them.
+    screens: watch::Receiver<Vec<Screen>>,
 }
 
 /// The engine's shell in the WaOS app, made from `parts` and `app_management`: the parts every
@@ -546,26 +553,26 @@ fn shell(
         places,
         prompts,
         phone_files,
+        screens,
     } = parts;
     let faces = program_faces(app_management, folders);
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
     let (tabs, tab_requests) = TabsOnRequest::new();
-    let views = Arc::new(PlacedWhereOpened {
+    let views = Box::new(PlacedWhereOpened {
         places: places.clone(),
         tabs: tabs.clone(),
-        windows: Arc::new(own_windows),
+        windows: Box::new(own_windows),
     });
     let asking = AskingNow::new();
     let pickers = Pickers {
         output: prompts.output_picker(Arc::clone(&asking)),
         machine: prompts.machine_picker(Arc::clone(&asking), phone_files.clone()),
     };
-    let mut shell = shared_shell(app, waft, views, indicator, pickers, &asking)?;
+    let mut shell = shared_shell(app, waft, views, screens, indicator, pickers, &asking)?;
     shell.system_permissions =
-        phone_files.map(|phone_files| Arc::new(phone_files) as Arc<dyn ShellSystemPermissions>);
-    shell.simulated_cameras = this_system::simulated_cameras(shell.image_codecs.clone());
+        phone_files.map(|phone_files| Box::new(phone_files) as Box<dyn ShellSystemPermissions>);
     let (notification_permissions, permission_readings) = NotificationPermissions::new();
     let shared = SharedParts {
         shell,
@@ -597,15 +604,15 @@ struct Pickers {
     machine: MachinePickerOnRequest,
 }
 
-/// The engine's shell as every system has it: `views` its placement, `waft`'s parts, the pickers,
+/// The engine's shell as every system has it: `views` its placement, `screens` its screens, `waft`'s parts, the pickers,
 /// `indicator` as its indicator of who records, WaOS.app declaring why it records, the file
-/// dialogs noted in `asking`, Waft's vsync waiter as its screens' refreshes and Waft's compositor,
-/// where it has one, as the one apps' layers are made on; no menu bar, no permissions of the
-/// system's and no simulated cameras, which a system's shell sets where it has them.
+/// dialogs noted in `asking`, Waft's vsync waiter as its screens' refreshes and Waft's compositor, where it has one, as the one apps' layers are made on; no menu bar and
+/// no permissions of the system's, which a system's shell sets where it has them.
 fn shared_shell(
     app: &App,
     waft: &WaftParts,
-    views: Arc<dyn ViewPlacement>,
+    views: Box<dyn ViewPlacement>,
+    screens: watch::Receiver<Vec<Screen>>,
     indicator: RecordingIndicatorOnRequest,
     pickers: Pickers,
     asking: &Arc<AskingNow>,
@@ -614,41 +621,30 @@ fn shared_shell(
         .platform()
         .vsync_waiter()
         .context("Waft's platform has no screen refreshes to pace programs by")?;
-    let vsync = Arc::new(WaftVsync::new(waiter));
+
     let compositor = app
         .platform()
         .compositor()
-        .map(|compositor| Arc::new(WaftCompositor::new(compositor)) as Arc<dyn ShellCompositor>);
+        .map(|compositor| Box::new(WaftCompositor::new(compositor)) as Box<dyn ShellCompositor>);
     Ok(Shell {
         views,
-        vsync: Arc::clone(&vsync) as Arc<dyn VsyncWaiter>,
+        vsync: Box::new(WaftVsync::new(waiter)),
+        screens,
         compositor,
         system_permissions: None,
-        clipboard: waft.clipboard.as_ref().map(Clipboard::shell),
         menu_bar: None,
         context_menus: waft.menus.context_menus(),
         tray_icons: waft.menus.tray_icons(),
-        audio_output_picker: Some(Arc::new(pickers.output)),
+        audio_output_picker: Some(Box::new(pickers.output)),
         // Wherever an app may record, with either device, which each declaration decides.
         recording_indicator: (MICROPHONE_USAGE_DECLARED || CAMERA_USAGE_DECLARED)
-            .then(|| Arc::new(indicator) as Arc<dyn ShellRecordingIndicator>),
+            .then(|| Box::new(indicator) as Box<dyn ShellRecordingIndicator>),
         file_dialogs: waft.file_dialogs.as_ref().map(|dialogs| {
             let (dialogs, asking) = (dialogs.shell(), Arc::clone(asking));
-            Arc::new(NotedFileDialogs { dialogs, asking }) as Arc<dyn ShellFileDialogs>
+            Box::new(NotedFileDialogs { dialogs, asking }) as Box<dyn ShellFileDialogs>
         }),
-        opener: waft.opener.as_ref().map(Opener::shell),
         notifications: waft.notifications.as_ref().map(Notifications::shell),
-        media_players: waft.media_players.as_ref().map(MediaPlayers::shell),
-        media_assets: waft.media_assets.as_ref().map(MediaAssets::shell),
-        image_codecs: waft.image_codecs.as_ref().map(ImageCodecs::shell),
-        video_frame_readers: app
-            .platform()
-            .video_frame_readers()
-            .map(|_| Arc::new(ReadersOnRequest) as Arc<dyn ShellVideoFrameReaders>),
-        gpus: waft.video_decoders.as_ref().map(VideoDecoders::shell),
-        cameras: waft.cameras.as_ref().map(Cameras::shell),
-        simulated_cameras: None,
-        machine_picker: Some(Arc::new(pickers.machine)),
+        machine_picker: Some(Box::new(pickers.machine)),
     })
 }
 

@@ -1,7 +1,7 @@
 //! The shell's clipboard: what a program writes, held in memory as the platform holds it and
 //! listed back after each write, and pastes a test makes of it as another application would,
 //! each form given, promised or a file; and what another application copies, which replaces
-//! what is on it and which the shell tells the engine of.
+//! what is on it and which the shell says changed it.
 //!
 //! An item listed reads only while the copy it is of is the one on the clipboard.
 
@@ -13,10 +13,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
+use tokio::sync::watch;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, CopiedItem,
-    CopyOptions, Engine, FileSink, ShellClipboard, ShellClipboardItem,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, CopiedItem, CopyOptions, DeviceClipboard, DeviceClipboardItem, FileSink,
 };
 use waos_headless::testing::Changes;
 
@@ -25,9 +26,11 @@ use waos_headless::testing::Changes;
 #[derive(Default)]
 pub struct TestClipboard {
     copy: Mutex<Option<(Vec<CopiedItem>, CopyOptions)>>,
-    listed: Mutex<Vec<Arc<dyn ShellClipboardItem>>>,
+    listed: Mutex<Vec<Arc<dyn DeviceClipboardItem>>>,
     /// How many copies the clipboard has held, the last being the one on it.
     copies: Arc<AtomicU64>,
+    /// How many copies another application made that the shell heard of.
+    heard: watch::Sender<u64>,
     changes: Arc<Changes>,
 }
 
@@ -40,25 +43,22 @@ impl TestClipboard {
         }
     }
 
-    /// Another application copies `items`: they are what is on the clipboard, and `engine` is
-    /// told of the change, as a shell tells it.
-    pub fn another_application_copies(
-        &self,
-        engine: &Engine,
-        items: Vec<Arc<dyn ShellClipboardItem>>,
-    ) {
-        engine.set_clipboard(self.hold(items));
+    /// Another application copies `items`: they are what is on the clipboard, and the shell
+    /// says it changed.
+    pub fn another_application_copies(&self, items: Vec<Arc<dyn DeviceClipboardItem>>) {
+        self.hold(items);
+        self.heard.send_modify(|heard| *heard += 1);
     }
 
     /// Another application copies `items` and the shell does not hear of it, as no system tells
     /// an application of a copy made while it is in the background: they are what is on the
     /// clipboard, and the engine is told nothing.
-    pub fn another_application_copies_unheard(&self, items: Vec<Arc<dyn ShellClipboardItem>>) {
+    pub fn another_application_copies_unheard(&self, items: Vec<Arc<dyn DeviceClipboardItem>>) {
         self.hold(items);
     }
 
     /// `items` are what is on the clipboard from now on; answers them as it lists them.
-    fn hold(&self, items: Vec<Arc<dyn ShellClipboardItem>>) -> Vec<Arc<dyn ShellClipboardItem>> {
+    fn hold(&self, items: Vec<Arc<dyn DeviceClipboardItem>>) -> Vec<Arc<dyn DeviceClipboardItem>> {
         let mut listed = self.listed.lock().unwrap();
         let copy = self.copies.fetch_add(1, Ordering::SeqCst) + 1;
         *listed = items
@@ -155,7 +155,7 @@ fn form<'a>(item: &'a CopiedItem, mime: &str) -> &'a Content {
     &found.unwrap_or_else(|| panic!("no {mime}")).1
 }
 
-impl ShellClipboard for TestClipboard {
+impl DeviceClipboard for TestClipboard {
     fn items(&self) -> ClipboardItemsFuture {
         Box::pin(ready(self.listed.lock().unwrap().clone()))
     }
@@ -168,22 +168,31 @@ impl ShellClipboard for TestClipboard {
         self.changes.announce();
         Box::pin(ready(Ok(listed)))
     }
+
+    fn changed(&self) -> ClipboardChangeFuture {
+        let mut heard = self.heard.subscribe();
+        Box::pin(async move {
+            if heard.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
+    }
 }
 
 /// An item as the clipboard lists it: `item`, read only while the copy it is of is the one on
 /// the clipboard.
 struct OfCopy {
-    item: Arc<dyn ShellClipboardItem>,
+    item: Arc<dyn DeviceClipboardItem>,
     copy: u64,
     copies: Arc<AtomicU64>,
 }
 
 impl OfCopy {
     fn of(
-        item: Arc<dyn ShellClipboardItem>,
+        item: Arc<dyn DeviceClipboardItem>,
         copy: u64,
         copies: &Arc<AtomicU64>,
-    ) -> Arc<dyn ShellClipboardItem> {
+    ) -> Arc<dyn DeviceClipboardItem> {
         Arc::new(OfCopy {
             item,
             copy,
@@ -192,7 +201,7 @@ impl OfCopy {
     }
 }
 
-impl ShellClipboardItem for OfCopy {
+impl DeviceClipboardItem for OfCopy {
     fn types(&self) -> &[String] {
         self.item.types()
     }
@@ -227,7 +236,7 @@ struct ListedCopy {
 }
 
 impl ListedCopy {
-    fn of(item: &CopiedItem) -> Arc<dyn ShellClipboardItem> {
+    fn of(item: &CopiedItem) -> Arc<dyn DeviceClipboardItem> {
         let given = item
             .representations
             .iter()
@@ -242,7 +251,7 @@ impl ListedCopy {
     }
 }
 
-impl ShellClipboardItem for ListedCopy {
+impl DeviceClipboardItem for ListedCopy {
     fn types(&self) -> &[String] {
         &self.types
     }
@@ -263,7 +272,7 @@ pub struct CopiedText {
 }
 
 impl CopiedText {
-    pub fn item(text: &str) -> Arc<dyn ShellClipboardItem> {
+    pub fn item(text: &str) -> Arc<dyn DeviceClipboardItem> {
         Arc::new(CopiedText {
             text: text.to_owned(),
             types: ["text/plain".to_owned()],
@@ -271,7 +280,7 @@ impl CopiedText {
     }
 }
 
-impl ShellClipboardItem for CopiedText {
+impl DeviceClipboardItem for CopiedText {
     fn types(&self) -> &[String] {
         &self.types
     }
@@ -294,7 +303,7 @@ pub struct CopiedFile {
 }
 
 impl CopiedFile {
-    pub fn item(path: &std::path::Path) -> Arc<dyn ShellClipboardItem> {
+    pub fn item(path: &std::path::Path) -> Arc<dyn DeviceClipboardItem> {
         let url = url::Url::from_file_path(path).expect("an absolute path");
         Arc::new(CopiedFile {
             url: format!("{url}\r\n"),
@@ -303,7 +312,7 @@ impl CopiedFile {
     }
 }
 
-impl ShellClipboardItem for CopiedFile {
+impl DeviceClipboardItem for CopiedFile {
     fn types(&self) -> &[String] {
         &self.types
     }

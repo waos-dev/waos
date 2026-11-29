@@ -34,7 +34,6 @@ mod sources;
 mod stream_input;
 
 use std::future::Future;
-use std::sync::Arc;
 
 use waos_capabilities::web_audio_api::context::{
     AudioContextOptions, AudioContextState, BaseAudioContext,
@@ -47,6 +46,7 @@ use crate::bindings::wasdk::platform::audio::{AudioError, MediaDeviceInfo};
 use crate::bindings::wasdk::platform::permissions::State;
 use crate::engine_time::EngineClock;
 use crate::lifecycle::{FreezeInhibitorKind, Lifecycle};
+use crate::part::{DevicePart, ShellPart};
 use crate::permissions::{Permission, ProgramPermissions, state_of};
 use crate::running::AppInstance;
 use crate::shell::{RecordingDevice, ShellAudioOutputPicker};
@@ -69,7 +69,7 @@ pub struct Audio;
 /// it, and the microphones it has open. Every clone is the same.
 #[derive(Clone)]
 pub(crate) struct ProgramAudio {
-    devices: Option<Arc<dyn AudioDevices>>,
+    devices: Option<DevicePart<dyn AudioDevices>>,
     lifecycle: Lifecycle,
     /// The engine's clock, at whose ticks each context's sound is read.
     engine_clock: EngineClock,
@@ -88,8 +88,8 @@ impl ProgramAudio {
     /// one, unless the grants `access` reads hold the picker's answer, and its microphones opened
     /// where the shell can show that it records (`recordings_shown`); with no devices it has none.
     pub(crate) fn new(
-        devices: Option<Arc<dyn AudioDevices>>,
-        output_picker: Option<Arc<dyn ShellAudioOutputPicker>>,
+        devices: Option<DevicePart<dyn AudioDevices>>,
+        output_picker: Option<ShellPart<dyn ShellAudioOutputPicker>>,
         access: ProgramAccess,
         recordings_shown: bool,
         program: &AppInstance,
@@ -115,7 +115,7 @@ impl ProgramAudio {
     }
 
     /// The devices of a program that has sound, as one holding an `audio` handle does.
-    fn devices(&self) -> wasmtime::Result<Arc<dyn AudioDevices>> {
+    fn devices(&self) -> wasmtime::Result<DevicePart<dyn AudioDevices>> {
         self.devices
             .clone()
             .ok_or_else(|| wasmtime::format_err!("sound reached by a program given none"))
@@ -287,6 +287,8 @@ fn closed() -> AudioError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
     use crate::access::{Answers, Told};
 
     #[test]

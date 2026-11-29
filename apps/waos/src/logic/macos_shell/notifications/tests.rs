@@ -11,7 +11,7 @@ use waos::{
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
     Answer, EngineTime, OpenRequest, ProgramEnvironment, ProgramGrants, ProgramOutput, Question,
-    ShellSystemPermissions, SystemPermissionState,
+    SystemPermissionState,
 };
 use waos_package::ProgramId;
 use waos_window_messages::{FromWindow, PermissionRequestId, PostId, ToWindow};
@@ -60,8 +60,8 @@ fn notifications_granted(
         Arc::clone(window_processes),
         permissions.clone(),
     ));
-    shell.notifications = Some(Arc::clone(&in_apps) as Arc<dyn ShellNotifications>);
-    shell.system_permissions = Some(in_apps as Arc<dyn ShellSystemPermissions>);
+    shell.notifications = Some(Box::new(Arc::clone(&in_apps)));
+    shell.system_permissions = Some(Box::new(in_apps));
     let engine = engine::engine_over(shell, EngineTime::Real);
     let notifications = engine
         .load(

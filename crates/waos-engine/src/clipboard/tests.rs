@@ -12,11 +12,13 @@ use super::*;
 use crate::access::Told;
 use crate::bindings::wasdk::platform::views::{Insets, Metrics};
 use crate::clock::Clock;
+use crate::device::tests::clipboard_of;
 use crate::lifecycle::{Lifecycle, Presence};
 use crate::screens::Screens;
-use crate::shell::tests::Headless;
+use crate::shell::tests::{Headless, vsync_of};
 use crate::shell::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, PlacedView, ShellView,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, PlacedView, ShellView,
 };
 use crate::views::{ProgramView, ScreenRefreshes};
 
@@ -31,11 +33,11 @@ pub(super) struct TestItem {
 
 impl TestItem {
     /// An item of a clipboard nothing else is copied onto.
-    pub(super) fn offering(types: &[&str]) -> Arc<dyn ShellClipboardItem> {
+    pub(super) fn offering(types: &[&str]) -> Arc<dyn DeviceClipboardItem> {
         TestItem::of_copy(types, 0, Arc::default())
     }
 
-    fn of_copy(types: &[&str], copy: u64, copies: Arc<AtomicU64>) -> Arc<dyn ShellClipboardItem> {
+    fn of_copy(types: &[&str], copy: u64, copies: Arc<AtomicU64>) -> Arc<dyn DeviceClipboardItem> {
         Arc::new(TestItem {
             types: types.iter().map(|mime| mime.to_string()).collect(),
             copy,
@@ -44,7 +46,7 @@ impl TestItem {
     }
 }
 
-impl ShellClipboardItem for TestItem {
+impl DeviceClipboardItem for TestItem {
     fn types(&self) -> &[String] {
         &self.types
     }
@@ -72,14 +74,14 @@ pub(super) struct TestClipboard {
 impl TestClipboard {
     /// Another writer copies items offered in `items`' types; answers them as the shell lists
     /// them, for a test whose shell tells the engine of the change.
-    pub(super) fn copy(&self, items: &[&[&str]]) -> Vec<Arc<dyn ShellClipboardItem>> {
+    pub(super) fn copy(&self, items: &[&[&str]]) -> Vec<Arc<dyn DeviceClipboardItem>> {
         let types = |item: &&[&str]| item.iter().map(|mime| mime.to_string()).collect();
         *self.held.lock().unwrap() = items.iter().map(types).collect();
         self.copies.fetch_add(1, Ordering::SeqCst);
         self.listed()
     }
 
-    fn listed(&self) -> Vec<Arc<dyn ShellClipboardItem>> {
+    fn listed(&self) -> Vec<Arc<dyn DeviceClipboardItem>> {
         let copy = self.copies.load(Ordering::SeqCst);
         let held = self.held.lock().unwrap();
         let item = |types: &Vec<String>| {
@@ -90,7 +92,7 @@ impl TestClipboard {
     }
 }
 
-impl ShellClipboard for TestClipboard {
+impl DeviceClipboard for TestClipboard {
     fn items(&self) -> ClipboardItemsFuture {
         Box::pin(ready(self.listed()))
     }
@@ -106,12 +108,17 @@ impl ShellClipboard for TestClipboard {
         let written: Vec<&[&str]> = written.iter().map(Vec::as_slice).collect();
         Box::pin(ready(Ok(self.copy(&written))))
     }
+
+    /// Never: these tests set another writer's copy on the engine's clipboard themselves.
+    fn changed(&self) -> ClipboardChangeFuture {
+        Box::pin(std::future::pending())
+    }
 }
 
 /// The engine's clipboard over a test's, which the test copies onto as another writer would.
 fn platform() -> (PlatformClipboard, Arc<TestClipboard>) {
     let shell = Arc::new(TestClipboard::default());
-    let platform = PlatformClipboard::new(Some(Arc::clone(&shell) as Arc<dyn ShellClipboard>));
+    let platform = PlatformClipboard::new(Some(clipboard_of(&shell)));
     (platform, shell)
 }
 
@@ -165,7 +172,7 @@ fn program(
         Clock::start(),
         Lifecycle::default(),
         ScreenRefreshes::new(
-            Arc::new(Headless::default()),
+            vsync_of(&Arc::new(Headless::default())),
             Screens::new(Vec::new()),
             crate::running::Programs::default(),
         ),

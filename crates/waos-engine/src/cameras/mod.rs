@@ -1,6 +1,6 @@
 //! `wasdk:platform/cameras`: the system's cameras, run for a program. The shell lists and opens
-//! them, and says when the list changes ([`ShellCameras`], each camera a `ShellCamera`, each
-//! session a `ShellCaptureSession`); the engine keeps the rules, and reads the list again at each
+//! them, and says when the list changes ([`DeviceCameras`], each camera a `DeviceCamera`, each
+//! session a `DeviceCaptureSession`); the engine keeps the rules, and reads the list again at each
 //! change for each stream of its changes a program opens. A camera opens once the user allows it, the camera question put at the
 //! first use through the program's permissions, and its opening is decided and held through the
 //! program's access (`access`); a session starts in a format its
@@ -33,11 +33,12 @@ use crate::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraIn
 use crate::bindings::wasdk::platform::permissions::State;
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::lifecycle::Lifecycle;
+use crate::part::DevicePart;
 use crate::permissions::{Permission, state_of};
 use crate::running::AppInstance;
 use crate::shell::{
-    CaptureStartFuture, OpenedCamera, RecordingDevice, ShellCamera, ShellCameras,
-    ShellCompositionLayer, ShellVideoFrameReader,
+    CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceVideoFrameReader, OpenedCamera,
+    RecordingDevice, ShellCompositionLayer,
 };
 use session::SessionState;
 pub use session::{CaptureSession, CaptureSessionReports};
@@ -56,8 +57,8 @@ pub(crate) struct ProgramCameras {
 /// The shell's two kinds of camera: the system's, and WaOS's own, simulated.
 #[derive(Clone)]
 pub(crate) struct CameraShells {
-    pub(crate) system: Option<Arc<dyn ShellCameras>>,
-    pub(crate) simulated: Option<Arc<dyn ShellCameras>>,
+    pub(crate) system: Option<DevicePart<dyn DeviceCameras>>,
+    pub(crate) simulated: Option<DevicePart<dyn DeviceCameras>>,
 }
 
 impl ProgramCameras {
@@ -90,7 +91,7 @@ pub struct Cameras {
 /// has them.
 struct InUse {
     simulated: bool,
-    shell: Option<Arc<dyn ShellCameras>>,
+    shell: Option<DevicePart<dyn DeviceCameras>>,
 }
 
 impl Cameras {
@@ -205,7 +206,7 @@ fn next_change(
 /// `cameras.camera`: a camera the shell opened for the program, with its formats, and whether it
 /// is one of WaOS's own.
 pub struct Camera {
-    shell: Box<dyn ShellCamera>,
+    shell: Box<dyn DeviceCamera>,
     formats: Vec<CameraFormat>,
     simulated: bool,
 }
@@ -273,7 +274,7 @@ pub struct CameraOutputs {
     /// The layer the system draws the preview on.
     pub preview: Option<Arc<dyn ShellCompositionLayer>>,
     /// The reader the frames go to, for the program to draw.
-    pub frames: Option<Arc<dyn ShellVideoFrameReader>>,
+    pub frames: Option<Arc<dyn DeviceVideoFrameReader>>,
     /// The size photos are taken at, one of the format's photo sizes.
     pub photos: Option<Size>,
     /// Whether the frames are to come turned and mirrored as they show, which a system that cannot
@@ -310,7 +311,7 @@ mod tests {
     #[derive(Default)]
     struct Starting(Arc<Mutex<Vec<CameraFormat>>>);
 
-    impl ShellCamera for Starting {
+    impl DeviceCamera for Starting {
         fn start(
             &self,
             format: CameraFormat,
