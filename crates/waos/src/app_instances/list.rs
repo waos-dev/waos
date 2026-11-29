@@ -5,7 +5,9 @@
 //! while an instance starts or ends, so an instance slow to end holds back no screenshot, input,
 //! open or quit, nor another app's open; the instances running, which the list writes to the watch
 //! it is handed ([`RunningInstances`]), change with the list under that lock. Each instance knows whether a later one took its place, so its
-//! end is told as `Replaced`.
+//! end is told as `Replaced`. Once the list is closed, as WaOS shuts down, an open finds it closed
+//! in its app's turn, and the close waits through every turn taken before it, so no instance is
+//! listed after the close but those whose open was under way, which the shut-down then stops.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,6 +30,8 @@ pub(super) struct InstanceList {
     serials: AtomicU64,
     /// The instances in the list, for whoever follows which apps run.
     told: watch::Sender<RunningInstances>,
+    /// Whether WaOS is shutting down, so no app opens.
+    closed: AtomicBool,
 }
 
 /// One instance in the list.
@@ -68,7 +72,26 @@ impl InstanceList {
             turns: Mutex::default(),
             serials: AtomicU64::default(),
             told,
+            closed: AtomicBool::new(false),
         }
+    }
+
+    /// Closes the list, as WaOS shuts down: an open from now on finds it closed in its app's
+    /// turn, and once every turn taken before is over, nothing more is listed.
+    pub(super) async fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let turns: Vec<_> = (self.turns.lock().unwrap_or_else(PoisonError::into_inner))
+            .values()
+            .cloned()
+            .collect();
+        for turn in turns {
+            drop(turn.lock().await);
+        }
+    }
+
+    /// Whether the list is closed: an open that finds it so in its app's turn starts nothing.
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// The turn of the app `id`, once no other open or stop of it holds it.

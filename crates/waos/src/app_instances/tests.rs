@@ -200,3 +200,54 @@ async fn an_open_is_told_optimizing_while_its_code_compiles() {
     assert!(instances.instance(&id).is_some(), "it runs");
     assert!(instances.opening().borrow().is_empty(), "no open under way");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_once_shut_down_has_begun_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let started = started_with(folder.path(), vec![forever()]);
+    let instances = started.app_instances();
+
+    instances.shut_down().await;
+    let opened = instances
+        .open(&forever_id(), OpenConfiguration::new(OpenedFor::User))
+        .await;
+
+    assert!(matches!(opened, Err(OpenError::ShuttingDown(_))), "refused");
+    assert!(instances.instance(&forever_id()).is_none(), "nothing runs");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_under_way_as_shut_down_begins_starts_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = installs::built_app_not_compiled(
+        waos_test_programs::FOREVER,
+        FOREVER,
+        "Forever",
+        folder.path(),
+    );
+    let compiler = Arc::new(HeldCompiler::default());
+    let mut setup = Setup::in_memory(folder.path(), vec![app], tokio::runtime::Handle::current());
+    setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
+    let started = start_with_no_windows(setup);
+    let (instances, id) = (Arc::clone(started.app_instances()), forever_id());
+    let mut opening = instances.opening();
+    let held = compiler.hold();
+    let open = tokio::spawn({
+        let (instances, id) = (Arc::clone(&instances), id.clone());
+        async move {
+            let configuration = OpenConfiguration::new(OpenedFor::User);
+            instances.open(&id, configuration).await.map(|_| ())
+        }
+    });
+    opening
+        .wait_for(|stages| stages.get(&id) == Some(&OpenStage::Optimizing))
+        .await
+        .expect("the open is under way");
+
+    instances.shut_down().await;
+    drop(held);
+
+    let opened = open.await.unwrap();
+    assert!(matches!(opened, Err(OpenError::ShuttingDown(_))), "refused");
+    assert!(instances.instance(&id).is_none(), "nothing runs");
+}

@@ -13,9 +13,10 @@
 //! management alone. Tests pass the tests' compiler, their prompts and their shells
 //! (`testing`).
 //!
-//! WaOS ends in order ([`WaOS::shut_down`]): app management takes no more calls and those under
-//! way finish, every app is stopped and waited for, the package manager's stops are answered at
-//! once from then on, and every app's day is kept. The tasks answering the two mailboxes hold the
+//! WaOS ends in order ([`WaOS::shut_down`]): the app instances refuse every open from then on,
+//! whichever way it comes, and stop every app and wait for it; the tasks answering app
+//! management's calls and the package manager's stops end, each call from then on answered at
+//! once; and every app's day is kept. The tasks answering the two mailboxes hold the
 //! app instances, which hold the engine, whose shell holds the mailboxes' other ends, so `WaOS`
 //! owns those tasks and ends them, at its shut-down or when it is dropped.
 //!
@@ -238,9 +239,9 @@ impl WaOS {
         &self.places
     }
 
-    /// Ends WaOS in order, once awaited: app management takes no more calls and those under way
-    /// finish, every app is stopped and waited for, the package manager's stops are answered at
-    /// once from then on, and every app's day is kept. Resolves once all that is done, on WaOS's
+    /// Ends WaOS in order, once awaited: the app instances refuse every open from then on and stop
+    /// every app and wait for it, the tasks answering app management and the package manager's
+    /// stops end, and every app's day is kept. Resolves once all that is done, on WaOS's
     /// own runtime whoever awaits it; dropped unawaited, it does nothing. As a quit agreed to, or
     /// a daemon ending, does before its process ends.
     pub fn shut_down(&self) -> impl Future<Output = ()> + Send + 'static {
@@ -249,8 +250,8 @@ impl WaOS {
         let runtime = self.runtime.clone();
         async move {
             let ending = runtime.spawn(async move {
+                instances.shut_down().await;
                 tasks.app_management.end().await;
-                instances.stop_all().await;
                 tasks.stops.end().await;
                 // Writes files.
                 let kept = tokio::task::spawn_blocking(move || engine.keep_every_day());

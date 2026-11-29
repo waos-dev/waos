@@ -30,7 +30,8 @@
 //! reading end the app instances hold and answer on a task of their own: neither has to exist
 //! before the other.
 //!
-//! The invariants: nothing starts an instance but [`AppInstances::open`]. An instance is taken out
+//! The invariants: nothing starts an instance but [`AppInstances::open`], and nothing once
+//! [`AppInstances::shut_down`] has begun. An instance is taken out
 //! of the list once it ends, by a task of the app instances' runtime, its output told how it ended
 //! first, so the list never holds an ended instance and every attach hears its end; every instance
 //! writes to an output of its own, so any app running is attached to; nothing of an instance (its
@@ -164,6 +165,8 @@ pub enum OpenError {
     /// It is a tool, which the user opened from an icon: there is nowhere for its input and output
     /// to go.
     Tool(ProgramId),
+    /// WaOS is shutting down, and opens no app.
+    ShuttingDown(ProgramId),
     /// Its program did not load, or its instance did not start, for this.
     Failed(anyhow::Error),
 }
@@ -172,6 +175,9 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpenError::Tool(id) => write!(f, "{id} could not be opened: {NO_TERMINAL}"),
+            OpenError::ShuttingDown(id) => {
+                write!(f, "{id} could not be opened: WaOS is shutting down")
+            }
             OpenError::Failed(error) => write!(f, "{error:#}"),
         }
     }
@@ -335,6 +341,9 @@ impl AppInstances {
         open.set(OpenStage::Starting);
         let program = loaded.map_err(OpenError::Failed)?;
         let turn = self.list.turn_of(id).await;
+        if self.list.is_closed() {
+            return Err(OpenError::ShuttingDown(id.clone()));
+        }
         if configuration.replaces_running {
             if self.list.end(id, true).await {
                 tracing::info!(%id, "a later instance of the app: the one before stopped");
@@ -415,7 +424,7 @@ impl AppInstances {
         self.list.instances()
     }
 
-    /// Stops every instance and waits until each has ended: once a quit is agreed to.
+    /// Stops every instance and waits until each has ended.
     pub async fn stop_all(&self) {
         let ends: Vec<_> = (self.list.instances().into_iter())
             .map(|instance| {
@@ -424,6 +433,13 @@ impl AppInstances {
             })
             .collect();
         futures::future::join_all(ends).await;
+    }
+
+    /// Refuses every open from now on, whichever way it comes, lets the opens under way finish,
+    /// then stops every instance and waits until each has ended: as WaOS shuts down.
+    pub async fn shut_down(&self) {
+        self.list.close().await;
+        self.stop_all().await;
     }
 
     /// The ids running now, as text, in no order: the tests' window.
