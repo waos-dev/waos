@@ -135,15 +135,14 @@ impl TestSystem {
         let packages = Arc::clone(waos.packages());
         let permissions = waos.permissions().clone();
         let storage = waos.storage().clone();
-        let engine = Arc::clone(waos.engine());
         let started = Rc::new(RefCell::new(None));
         let served_apps = Arc::clone(&app_management);
         let kept = Rc::clone(&started);
-        let suspended = Arc::clone(&engine);
         let platform = Rc::new(platform);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
+            let waos = Arc::new(waos);
+            super::app_suspension::follow_app_suspension(app, Arc::clone(&waos));
             app.set_singleton(waos);
-            super::app_suspension::follow_app_suspension(app, suspended);
             if let Some(opener) = opener {
                 opener.serve(app);
             }

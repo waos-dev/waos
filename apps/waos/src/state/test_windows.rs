@@ -141,12 +141,12 @@ impl Desktop {
         let instances = Arc::clone(waos.app_instances());
         let app_management = Arc::clone(waos.app_management());
         let permissions = waos.permissions().clone();
-        let engine = Arc::clone(waos.engine());
         let kept = Rc::new(RefCell::new(None));
         let shown = Rc::clone(&kept);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
+            let waos = Arc::new(waos);
+            served.serve(app, Arc::clone(&waos));
             app.set_singleton(waos);
-            served.serve(app, engine);
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,

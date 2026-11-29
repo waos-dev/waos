@@ -31,7 +31,9 @@ mod environments;
 mod held_starts;
 mod inspected_apps;
 mod launch_outputs;
+mod machine_facts;
 mod places;
+mod quitting;
 #[cfg(test)]
 mod shut_down_tests;
 mod stores;
@@ -237,6 +239,26 @@ impl WaOS {
     /// Where each app's views go.
     pub fn places(&self) -> &AppPlaces {
         &self.places
+    }
+
+    /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day
+    /// is kept, and every app is frozen at once. Resolves once the days are kept and the work the
+    /// apps gave the GPU is done.
+    pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static {
+        let gpu_work_done = self.engine.suspend();
+        let engine = Arc::clone(&self.engine);
+        // Writes files.
+        let kept = self.runtime.spawn_blocking(move || engine.keep_every_day());
+        async move {
+            gpu_work_done.await;
+            // A runtime shutting down has nobody left to keep days for.
+            let _ = kept.await;
+        }
+    }
+
+    /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again.
+    pub fn resume(&self) {
+        self.engine.resume();
     }
 
     /// Ends WaOS in order, once awaited: the app instances refuse every open from then on and stop

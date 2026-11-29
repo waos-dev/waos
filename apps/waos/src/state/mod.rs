@@ -33,7 +33,6 @@ mod app_suspension;
 mod app_thread_bound;
 pub(crate) mod cameras;
 pub(crate) mod clipboard;
-mod days_kept;
 pub(crate) mod deck;
 #[cfg(desktop)]
 pub(crate) mod desktop_host;
@@ -262,14 +261,13 @@ pub(crate) fn start(
             shell(app, parts, app_management)
         },
     )?;
-    let waos = app.set_singleton(waos);
+    let waos = app.set_singleton(Arc::new(waos));
     let domains = LibraryDomains::of(app.get(waos));
-    let (instances, app_management, engine) = {
+    let (instances, app_management) = {
         let waos = app.get(waos);
         (
             Arc::clone(waos.app_instances()),
             Arc::clone(waos.app_management()),
-            Arc::clone(waos.engine()),
         )
     };
     let MadeWithTheShell {
@@ -303,11 +301,11 @@ pub(crate) fn start(
     if let Err(error) = domains.sources.start_with(&library::first_sources()) {
         tracing::warn!("the sources WaOS comes with are not added: {error}");
     }
-    machine_facts::keep_current(app, Arc::clone(&engine));
-    days_kept::keep_every_day_when_paused(app, Arc::clone(&engine));
-    app_suspension::follow_app_suspension(app, Arc::clone(&engine));
+    let running = Arc::clone(app.get(waos));
+    machine_facts::keep_current(app, Arc::clone(&running));
+    app_suspension::follow_app_suspension(app, Arc::clone(&running));
     if let Some(clipboard) = clipboard {
-        clipboard.serve(app, Arc::clone(&engine));
+        clipboard.serve(app, Arc::clone(&running));
     }
     let posted_as_programs =
         notifications.map(|notifications| notifications.serve(app, Arc::clone(&app_management)));
@@ -676,7 +674,7 @@ fn shared_shell(
 #[cfg(desktop)]
 fn listen_for_the_command(
     app: &mut App,
-    waos: Handle<WaOS>,
+    waos: Handle<Arc<WaOS>>,
     asking: Arc<AskingNow>,
     access: DeveloperAccess,
 ) -> Result<()> {
