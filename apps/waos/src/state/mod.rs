@@ -14,17 +14,18 @@
 //!
 //! The invariant: nothing here is touched off the main thread, and the system is asked on it alone;
 //! what the programs' commands read of it, This computer's home, is kept for them
-//! (`logic::phone_files`). What reaches it from the programs'
-//! threads and the dev server's comes through a queue a task of the main thread's empties: the view
-//! requests (`logic::placement`), the clipboard's calls,
-//! which keep their order (`logic::clipboard_calls`), each view's calls (`waos-program-window`'s),
-//! on macOS what the programs' apps send (`logic::macos_shell`), the presence of each of their
-//! windows among it, what the package manager is doing (`waos::packages`), and the calls posted to
-//! a value on the main thread that serves them (`waos_thread_bound`): the questions and the
+//! (`logic::phone_files`). What reaches it from the programs' threads and the dev server's are
+//! calls posted to a value on the main thread (`waos_thread_bound`): the view requests for WaOS's
+//! own windows (`logic::placement`) and the deck's tabs (`deck::tabs`), the questions and the
 //! settings' pages the apps ask for (`prompts`), the phone's files' (`phone_files`), who records
-//! (`recordings`), the menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications' (`notifications`), the
-//! players' (`media_players`), the media
-//! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
+//! (`recordings`), the menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications'
+//! (`notifications`), the players' (`media_players`), the media assets' (`media_assets`), the
+//! image codecs' (`image_codecs`), the video decoders' (`video_decoders`), the cameras'
+//! (`cameras`) and the openings (`opener`). Beside them, each on a queue of its own: the
+//! clipboard's calls, which keep their order across their awaits (`clipboard`); each view's
+//! calls (`waos-program-window`'s), which are also what a window process is sent; on macOS what
+//! the programs' apps send (`logic::macos_shell`) and the presence of each of their windows among
+//! it; and what the package manager is doing (`waos::packages`).
 
 pub(crate) mod added_views;
 #[cfg(target_os = "android")]

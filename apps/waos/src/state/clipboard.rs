@@ -16,6 +16,12 @@
 //! engine by its listing's number and its place in it. Whether an item still reads is Waft's
 //! item's to say: it fails with `changed` once anything has replaced what it was listed from.
 //!
+//! The clipboard is the one part of the shell whose calls are not posted to a `ThreadBound`, as
+//! the others' are: a listing or a write awaits Waft before the next call is taken, so a listing
+//! after a write lists what the write left, and a wait answered by another app's copy is answered
+//! after the writes before it. A `ThreadBound` runs each call to its end and finishes the work a
+//! call starts beside the calls after it, which would let a listing overtake the write before it.
+//!
 //! The invariant: one task writes, lists and answers the waits, taking the engine's calls and
 //! Waft's word in the order they arrive, so a listing the engine makes after a wait is answered
 //! is the latest; only reads, which change nothing, run beside it.

@@ -1,5 +1,6 @@
 //! Where the programs' clipboard calls go: each to the main thread, where Waft's clipboard is
-//! (`state::clipboard`). The engine calls from a program's thread and is answered later, through
+//! (`state::clipboard`), on a channel of its own rather than a `ThreadBound`, since its calls are
+//! carried out one after another across their awaits (`state::clipboard` says why). The engine calls from a program's thread and is answered later, through
 //! the future it was given: a listing with what is on the clipboard, a write with what is on it
 //! after, a read with the item's content, and a wait for another app's copy once it comes.
 //!
