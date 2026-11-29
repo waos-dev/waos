@@ -484,7 +484,7 @@ pub(crate) mod tests {
         testing::engine::{self, NoWindows, REFUSAL, WITHIN},
         testing::installs,
     };
-    use waos_engine::{AppInstance, PlatformState, Shell};
+    use waos_engine::{AppInstance, Device, Shell};
 
     use waos_dev_protocol::{
         Answer, Asked, ClientConnection, Component, DeviceAddress, FileDialog, Fingerprint, Hello,
@@ -585,19 +585,13 @@ pub(crate) mod tests {
     impl TestServer {
         /// A server whose programs run with no windows, its store in memory.
         pub(crate) fn start(test: &str) -> TestServer {
-            TestServer::over(test, Store::InMemory, || {
-                let shell = engine::shell(Arc::new(NoWindows));
-                (shell, engine::no_screens())
-            })
+            TestServer::over(test, Store::InMemory, || engine::shell(Arc::new(NoWindows)))
         }
 
         /// A server whose programs run with no windows, its store on files in its folder: for
         /// what an install leaves on disk, its code compiled and its folder.
         pub(crate) fn on_files(test: &str) -> TestServer {
-            TestServer::over(test, Store::Files, || {
-                let shell = engine::shell(Arc::new(NoWindows));
-                (shell, engine::no_screens())
-            })
+            TestServer::over(test, Store::Files, || engine::shell(Arc::new(NoWindows)))
         }
 
         /// A server whose programs' windows draw.
@@ -614,12 +608,9 @@ pub(crate) mod tests {
 
         /// A server over `headless`, whose views it keeps for the test to wait on.
         #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-        fn drawing_over(
-            test: &str,
-            (headless, platform): (waos_headless::HeadlessShell, PlatformState),
-        ) -> TestServer {
+        fn drawing_over(test: &str, headless: waos_headless::HeadlessShell) -> TestServer {
             let shell = headless.shell();
-            let mut server = TestServer::over(test, Store::InMemory, || (shell, platform));
+            let mut server = TestServer::over(test, Store::InMemory, || shell);
             server.headless = Some(headless);
             server
         }
@@ -664,11 +655,7 @@ pub(crate) mod tests {
 
         /// A server of the test's own, its store as `store` says, over the shell `outside` makes,
         /// with nobody to ask.
-        fn over(
-            test: &str,
-            store: Store,
-            outside: impl FnOnce() -> (Shell, PlatformState),
-        ) -> TestServer {
+        fn over(test: &str, store: Store, outside: impl FnOnce() -> Shell) -> TestServer {
             let folder =
                 std::env::temp_dir().join(format!("waos-app-{}-{test}", std::process::id()));
             let _ = fs::remove_dir_all(&folder);
@@ -692,17 +679,17 @@ pub(crate) mod tests {
             let compiler = Arc::new(installs::HeldCompiler::default());
             let mut setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
             setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
-            let (shell, platform) = outside();
+            let shell = outside();
             let capabilities = waos_local::LocalCapabilities::new();
             let audio = capabilities.environment().audio;
             let (waos, asking) = WaOS::start(
                 setup.config,
                 setup.stores,
                 Arc::new(NoPrompts) as Arc<dyn Prompts>,
-                platform,
                 capabilities,
                 audio,
                 |_app_management| Ok((shell, AskingNow::new())),
+                Device::default(),
             )
             .expect("WaOS starts");
             let served = ServedDomains::of(&waos);

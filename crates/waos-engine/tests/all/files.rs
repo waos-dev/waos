@@ -52,7 +52,7 @@ const BEFORE_LATER: [&str; 26] = [
 fn a_program_uses_its_mounts_and_nothing_outside_them() {
     let machine = Machine::new();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::FILES),

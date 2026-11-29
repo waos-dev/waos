@@ -43,7 +43,7 @@ const FORMATS: [&str; 2] = [
 #[test]
 fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until_it_ends() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, Run::asking(&shell));
     for line in LISTED {
         run.output.wait_for(line);
@@ -123,7 +123,7 @@ fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until
 #[test]
 fn a_simulated_answer_opens_the_shells_own_camera_unasked_and_shows_it_simulated() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, Run::answered(&shell, Answer::Simulated));
     run.output
         .wait_for("camera waos-test-pattern: WaOS test pattern (external)");
@@ -150,9 +150,9 @@ fn a_simulated_answer_opens_the_shells_own_camera_unasked_and_shows_it_simulated
 #[test]
 fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
     let shell = TestShell::new();
-    let mut parts = shell.shell();
-    parts.simulated_cameras = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let mut device = shell.device();
+    device.simulated_cameras = None;
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, Run::answered(&shell, Answer::Simulated));
     within(run.running.ended());
     assert!(
@@ -169,7 +169,7 @@ fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
 #[test]
 fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, Run::allowed(&shell));
     run.output.wait_for("state: running");
     let cameras = listed();
@@ -184,7 +184,7 @@ fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
 #[test]
 fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, Run::allowed(&shell));
     run.output.wait_for("state: running");
     within(engine.suspend());
@@ -202,7 +202,7 @@ fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go
 #[test]
 fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, Run::asking(&shell));
     shell.changes.wait_until("the camera question is put", || {
         !shell.prompts.questions().is_empty()
@@ -217,7 +217,7 @@ fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
 #[test]
 fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.cameras.run_elsewhere_in(formats()[0].clone());
     let run = Run::start(&engine, Run::allowed(&shell));
     run.output.wait_for("started in 1920x1080");
@@ -235,7 +235,7 @@ fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
 #[test]
 fn a_format_the_camera_does_not_list_traps_the_program() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start_with(&engine, Run::allowed(&shell), &["unlisted"]);
     let end = within(run.running.ended());
     let ProgramEnd::Failed(trap) = end else {
@@ -253,17 +253,18 @@ fn a_format_the_camera_does_not_list_traps_the_program() {
 
 #[test]
 fn a_shell_without_cameras_or_without_an_indicator_gives_the_program_none() {
-    for adjust in [
-        |parts: &mut waos_engine::Shell| {
-            parts.cameras = None;
-            parts.simulated_cameras = None;
-        },
-        |parts: &mut waos_engine::Shell| parts.recording_indicator = None,
-    ] {
+    let without_cameras = |_: &mut waos_engine::Shell, device: &mut waos_engine::Device| {
+        device.cameras = None;
+        device.simulated_cameras = None;
+    };
+    let without_an_indicator = |shell: &mut waos_engine::Shell, _: &mut waos_engine::Device| {
+        shell.recording_indicator = None;
+    };
+    for adjust in [without_cameras, without_an_indicator] {
         let shell = TestShell::new();
-        let mut parts = shell.shell();
-        adjust(&mut parts);
-        let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+        let (mut parts, mut device) = (shell.shell(), shell.device());
+        adjust(&mut parts, &mut device);
+        let engine = Engine::new(config(), parts, device).unwrap();
         let run = Run::start(&engine, Run::allowed(&shell));
         assert!(matches!(
             within(run.running.ended()),

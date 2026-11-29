@@ -33,7 +33,7 @@ const BADGE: usize = 1;
 #[test]
 fn a_present_hands_the_shell_the_layers_the_view_holds_in_order_with_their_placements() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -95,7 +95,7 @@ fn a_program_hears_the_formats_the_shells_compositor_takes_that_the_engine_makes
         ["bgra8"],
         "the test shell's compositor takes BGRA, which Apple's systems make"
     );
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -118,7 +118,7 @@ const CLEAR: [u8; 4] = [0, 0, 0, 0];
 #[test]
 fn a_screenshot_shows_a_frame_on_a_layer_whole_where_the_last_picture_places_the_layer() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),
@@ -185,7 +185,7 @@ fn under_a_shell_without_a_compositor_a_program_gets_none_and_presents_no_layers
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.compositor = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::COMPOSITION_LAYERS),

@@ -31,7 +31,7 @@ const TOLERANCE: u8 = 2;
 #[test]
 fn its_window_is_titled_as_asked_and_its_picture_is_the_colour_it_drew() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert_eq!(window.window_title().as_deref(), Some("Input"));
@@ -49,7 +49,7 @@ fn its_window_is_titled_as_asked_and_its_picture_is_the_colour_it_drew() {
 #[test]
 fn a_press_reaches_it_and_the_picture_after_it_is_the_next_colour() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(within(window.picture_after_events()), "its first picture");
@@ -72,7 +72,7 @@ fn a_press_reaches_it_and_the_picture_after_it_is_the_next_colour() {
 #[test]
 fn what_it_edits_is_the_engines_copy_which_an_input_methods_change_replaces() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(window.editing_value().is_none(), "nothing edited before");
@@ -95,7 +95,7 @@ fn what_it_edits_is_the_engines_copy_which_an_input_methods_change_replaces() {
 #[test]
 fn once_its_window_is_gone_a_wait_ends_without_a_picture_and_there_is_none_to_read() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     assert!(within(window.picture_after_events()), "its first picture");

@@ -44,7 +44,7 @@ use super::clipboard::Clipboard;
 use super::file_dialogs::FileDialogs;
 use super::library::work;
 use super::menus::Menus;
-use crate::logic::machine_facts::platform_state;
+use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::prompts::PromptsOnRequest;
@@ -92,7 +92,6 @@ impl Desktop {
         let clipboard =
             MockClipboard::new().with_promised_files_folder(folder.path().join("pasted"));
         let platform = Rc::new(DesktopPlatform::new(&clipboard, tray));
-        let facts = platform_state(platform.as_ref());
         let served = Clipboard::of(platform.as_ref()).expect("the desktop's clipboard");
         let menus = Menus::of(platform.as_ref());
         let file_dialogs = FileDialogs::of(platform.as_ref()).expect("the desktop's dialogs");
@@ -114,7 +113,6 @@ impl Desktop {
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            facts,
             capabilities,
             audio,
             |app_management| {
@@ -123,10 +121,10 @@ impl Desktop {
                 let shell = waos_engine::Shell {
                     views: Arc::new(placement),
                     vsync: Arc::clone(&vsync) as Arc<dyn waos_engine::VsyncWaiter>,
+                    screens: screens(platform.as_ref()),
                     compositor: Some(Arc::new(WaftCompositor::new(
                         Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
                     ))),
-                    clipboard: Some(served.shell()),
                     // A program's menu bar is its app's, never WaOS's own windows'.
                     menu_bar: None,
                     context_menus: menus.context_menus(),
@@ -135,6 +133,14 @@ impl Desktop {
                     ..engine::shell(Arc::new(NoWindows))
                 };
                 Ok((shell, requests))
+            },
+            waos_engine::Device {
+                clipboard: Some(served.shell()),
+                locales: locales(platform.as_ref()),
+                time_zone: crate::os::time_zone(),
+                brightness: brightness(platform.as_ref()),
+                caption_style: crate::logic::caption_style::caption_style(platform.as_ref()),
+                ..waos_engine::Device::default()
             },
         )
         .expect("WaOS starts");

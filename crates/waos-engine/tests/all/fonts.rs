@@ -107,7 +107,7 @@ fn a_program_given_no_fonts_gets_empty_answers() {
 /// What `examples/fonts` printed, run in `environment` to its end.
 fn run_fonts(environment: ProgramEnvironment) -> Vec<String> {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let fonts = engine
         .load(
             Path::new(waos_test_programs::FONTS),

@@ -127,7 +127,7 @@ impl Run {
         }
         let data = data_folder;
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
         let program = engine
             .load(
                 Path::new(component),

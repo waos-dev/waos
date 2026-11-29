@@ -1,4 +1,4 @@
-//! The headless shell's clipboard: a clipboard of its own, held in memory. What a program
+//! A headless machine's clipboard: a clipboard of its own, held in memory. What a program
 //! copies is there for that program and every other one of this WaOS to paste, and nothing of
 //! it reaches the machine's own clipboard, which a WaOS with no screen has no business
 //! changing: a test's copy would replace what its user copied.

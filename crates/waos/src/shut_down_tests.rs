@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, ProgramEnd, ViewPlacement, ViewRequest};
+use waos_engine::{AppInstance, Device, ProgramEnd, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
 use waos_services::packages::AppInMemory;
 
@@ -76,7 +76,7 @@ async fn a_waos_shut_down_keeps_no_engine_though_its_shell_holds_app_management(
     let folder = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Handle::current();
     let setup = Setup::in_memory(folder.path(), Vec::new(), runtime);
-    let waos = start_asking_nobody(setup, engine::no_screens(), |app_management| {
+    let waos = start_asking_nobody(setup, Device::default(), |app_management| {
         let placement = KeepsAppManagement {
             _app_management: Arc::clone(app_management),
         };

@@ -40,7 +40,7 @@ const META_LEFT: (u64, u64) = (0x0007_00e3, 0x0002_0000_0106);
 #[test]
 fn the_menu_bar_reaches_the_shell_flat_and_a_choice_in_it_reaches_the_items_callback() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     let bar = wait_for_bar(&shell, "Greet");
@@ -78,7 +78,7 @@ fn the_menu_bar_reaches_the_shell_flat_and_a_choice_in_it_reaches_the_items_call
 #[test]
 fn its_file_dialog_goes_through_waos_whose_pick_it_reads() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let file = std::fs::canonicalize(scratch.path())
         .unwrap()
@@ -101,7 +101,7 @@ fn its_file_dialog_goes_through_waos_whose_pick_it_reads() {
 fn it_opens_a_link_and_posts_a_notification_through_waos_and_hears_its_click_and_what_is_opened_with_it()
  {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let grants = shell.permissions().of(&app());
     let (running, window) = run_with(&engine, &shell, &output, Some(grants));
@@ -157,7 +157,7 @@ fn it_opens_a_link_and_posts_a_notification_through_waos_and_hears_its_click_and
 #[test]
 fn its_text_field_leaves_command_c_to_the_host_and_acts_on_edits_commands() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("field: focused");
@@ -195,7 +195,7 @@ fn its_text_field_handles_command_c_itself_where_the_program_has_no_menu_bar() {
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.menu_bar = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("field: focused");
@@ -219,7 +219,7 @@ fn its_text_field_handles_command_c_itself_where_the_program_has_no_menu_bar() {
 #[test]
 fn its_tray_icons_menu_is_the_attached_one_where_the_icon_has_one_and_a_choice_reaches_its_item() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     let icon = shell.menus.wait_for_icon(1);
@@ -245,7 +245,7 @@ fn its_tray_icons_menu_is_the_attached_one_where_the_icon_has_one_and_a_choice_r
 fn its_tray_icons_menu_opens_at_the_icon_where_it_has_no_attached_one_and_a_choice_reaches_its_item()
  {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.menus.without_attached_menus();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
@@ -267,7 +267,7 @@ fn its_tray_icons_menu_opens_at_the_icon_where_it_has_no_attached_one_and_a_choi
 #[test]
 fn a_tray_icon_the_platform_refuses_leaves_the_app_running_without_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.menus.refusing("no tray here");
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);

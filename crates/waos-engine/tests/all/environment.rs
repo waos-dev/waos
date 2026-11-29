@@ -12,7 +12,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 #[test]
 fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::ENVIRONMENT),
@@ -42,7 +42,7 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
 #[test]
 fn a_runs_arguments_start_with_the_programs_name() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::ARGUMENTS),

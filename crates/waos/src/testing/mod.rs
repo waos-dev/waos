@@ -11,7 +11,7 @@ pub mod packages;
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
+use waos_engine::{Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
 use waos_local::LocalCapabilities;
 use waos_services::packages::{AppInMemory, PackageManager};
 use waos_services::permissions::{NoPrompts, Prompts};
@@ -65,12 +65,11 @@ impl Setup {
     }
 }
 
-/// A test's WaOS started as `setup` says, with nobody to ask, on the machine `platform` says, over
-/// the shell `shell` makes from app management, its apps running with this computer's
-/// capabilities.
+/// A test's WaOS started as `setup` says, with nobody to ask, over the shell `shell` makes from
+/// app management and `device`, its apps running with this computer's capabilities.
 pub fn start_asking_nobody(
     setup: Setup,
-    platform: PlatformState,
+    device: Device,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
     let capabilities = LocalCapabilities::new();
@@ -79,10 +78,10 @@ pub fn start_asking_nobody(
         setup.config,
         setup.stores,
         Arc::new(NoPrompts) as Arc<dyn Prompts>,
-        platform,
         capabilities,
         audio,
         |app_management| Ok((shell(app_management), ())),
+        device,
     )
     .expect("WaOS starts");
     waos
@@ -91,7 +90,7 @@ pub fn start_asking_nobody(
 /// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
 /// and no screens.
 pub fn start_with_no_windows(setup: Setup) -> WaOS {
-    start_asking_nobody(setup, engine::no_screens(), |_app_management| {
+    start_asking_nobody(setup, Device::default(), |_app_management| {
         engine::shell(Arc::new(NoWindows))
     })
 }

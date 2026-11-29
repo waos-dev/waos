@@ -26,7 +26,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, within};
 #[test]
 fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let (port, _other, flags) = serve();
     let folders = TempDir::new().unwrap();
     let data = folders.path().join("data");

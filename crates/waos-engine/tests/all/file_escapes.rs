@@ -104,7 +104,7 @@ const PRINTED: [&str; 61] = [
 fn a_program_leaves_its_mounts_by_no_name_ending_in_a_slash_and_by_no_mount_beside_another() {
     let machine = Machine::new();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_ESCAPES),

@@ -50,7 +50,7 @@ const ACTED_ON: [&str; 13] = [
 #[test]
 fn a_machine_picked_is_kept_and_acted_on_with_pipes_a_terminal_signals_and_its_root() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.answer_with(Some(THIS_COMPUTER));
     let grants = Arc::new(MachineGrants::default());
     let output = Arc::new(RecordedOutput::default());
@@ -98,7 +98,7 @@ fn until_gone(command_line: &str) {
 #[test]
 fn a_machine_granted_before_needs_no_pick() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let grants = Arc::new(MachineGrants::default());
     grants.keep_machine(THIS_COMPUTER);
     let output = Arc::new(RecordedOutput::default());
@@ -113,7 +113,7 @@ fn a_machine_granted_before_needs_no_pick() {
 fn a_pick_cancelled_or_of_a_machine_not_offered_gives_nothing_and_keeps_nothing() {
     for answer in [None, Some("build.example.com")] {
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
         shell.machine_picker.answer_with(answer);
         let grants = Arc::new(MachineGrants::default());
         let output = Arc::new(RecordedOutput::default());
@@ -135,7 +135,7 @@ fn a_machine_set_as_the_pickers_answer_is_picked_and_kept_unasked_and_one_not_of
         ("build.example.com", Vec::new()),
     ] {
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
         shell.machine_picker.answer_with(Some(THIS_COMPUTER));
         let grants = Arc::new(MachineGrants::answering_the_picker_with(set));
         let output = Arc::new(RecordedOutput::default());
@@ -190,7 +190,7 @@ fn a_program_given_no_grants_and_a_shell_with_no_picker_holds_no_machine() {
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.machine_picker = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, None, vec![this_computer()], &output);
     within(running.ended());
@@ -200,7 +200,7 @@ fn a_program_given_no_grants_and_a_shell_with_no_picker_holds_no_machine() {
 #[test]
 fn a_program_given_no_machines_has_none() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.answer_with(Some(THIS_COMPUTER));
     let output = Arc::new(RecordedOutput::default());
     let grants = Arc::new(MachineGrants::default());
@@ -213,7 +213,7 @@ fn a_program_given_no_machines_has_none() {
 #[test]
 fn a_waiting_machine_picker_is_answered_by_setting_its_row_and_drops_its_prompt() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.hold_picks();
     let grants = Arc::new(MachineGrants::default());
     let output = Arc::new(RecordedOutput::default());

@@ -28,7 +28,7 @@ fn a_component_using_cooperative_threads_loads() {
     let component = folder.path().join("yields-its-thread.wat");
     std::fs::write(&component, YIELDS_ITS_THREAD).unwrap();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     engine
         .load(&component, &folder.path().join("code"))
         .unwrap_or_else(|error| panic!("the threads' built-ins are refused: {error:#}"));

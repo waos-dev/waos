@@ -35,7 +35,7 @@ const TICK: Duration = Duration::from_millis(100);
 #[test]
 fn a_post_is_denied_without_asking_until_the_user_allows_it_then_shown_scheduled_and_removed() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", not_asked(&shell), &output);
     output.wait_for("permission: not asked");
@@ -94,7 +94,7 @@ fn a_post_is_denied_without_asking_until_the_user_allows_it_then_shown_scheduled
 #[test]
 fn a_program_given_no_grants_is_denied_every_post_and_nobody_is_asked() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = printing_to(&output);
     let program = engine
@@ -124,7 +124,7 @@ fn a_program_given_no_grants_is_denied_every_post_and_nobody_is_asked() {
 #[test]
 fn a_system_with_a_permission_per_program_is_asked_after_waos_and_its_refusal_reads_denied() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
@@ -170,7 +170,7 @@ fn a_system_with_a_permission_per_program_is_asked_after_waos_and_its_refusal_re
 #[test]
 fn a_system_that_refuses_the_program_reads_as_denied_and_the_users_answer_is_kept() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
@@ -213,7 +213,7 @@ fn a_system_that_refuses_the_program_reads_as_denied_and_the_users_answer_is_kep
 fn a_post_a_system_without_a_permission_per_program_denies_leaves_the_permission_as_the_user_set_it()
  {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
     let grants = granted(&shell);
@@ -247,7 +247,7 @@ fn refused_ids(shell: &TestShell) -> Vec<String> {
 #[test]
 fn a_click_made_before_the_program_listens_reaches_its_first_stream_and_later_ones_every_stream() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", not_asked(&shell), &output);
     shell
@@ -280,7 +280,7 @@ fn an_activation_unfreezes_a_frozen_program_until_it_has_read_it() {
         freeze: only_when_suspended,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", granted(&shell), &output);
     output.wait_for("listening for activations");
@@ -302,7 +302,7 @@ fn an_activation_unfreezes_a_frozen_program_until_it_has_read_it() {
 #[test]
 fn ids_are_each_programs_own() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let (first_output, second_output) = (
         Arc::new(RecordedOutput::default()),
         Arc::new(RecordedOutput::default()),
@@ -335,7 +335,7 @@ fn ids_are_each_programs_own() {
 #[test]
 fn a_shell_without_replies_or_scheduling_offers_neither() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.without_replies_or_scheduling();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", granted(&shell), &output);
@@ -351,7 +351,7 @@ fn a_shell_without_notifications_gives_the_program_none() {
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.notifications = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", granted(&shell), &output);
     within(running.ended());

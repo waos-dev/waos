@@ -44,8 +44,8 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use waos_engine::{
-    AudioDevices, Compiler, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
-    PlatformState, Shell,
+    AudioDevices, Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
+    Shell,
 };
 use waos_local::LocalCapabilities;
 use waos_services::activity::ActivityRecord;
@@ -116,16 +116,16 @@ pub struct WaOS {
 impl WaOS {
     /// Starts WaOS as `config` says: the services over `stores`, asking the user through
     /// `prompts`; the shell `shell` builds from app management, with what it keeps; the engine over
-    /// that shell on the machine `platform` says; and the app instances, whose apps run with
-    /// `capabilities`, `audio` their sound devices. Answers WaOS, and what `shell` kept.
+    /// that shell and `device`; and the app instances, whose apps run with `capabilities`, `audio`
+    /// their sound devices. Answers WaOS, and what `shell` kept.
     pub fn start<S>(
         config: Config,
         stores: Stores,
         prompts: Arc<dyn Prompts>,
-        platform: PlatformState,
         capabilities: LocalCapabilities,
         audio: Option<Arc<dyn AudioDevices>>,
         shell: impl FnOnce(&Arc<dyn AppManagement>) -> Result<(Shell, S)>,
+        device: Device,
     ) -> Result<(WaOS, S)> {
         let (stops, stop_requests) = stop_mailbox();
         let domains = open_domains(
@@ -148,7 +148,7 @@ impl WaOS {
             temporary_folders: config.temporary_folders,
             audit: Some(Arc::new(domains.activity.clone())),
         };
-        let engine = Engine::new(engine_config, shell, platform).context("starting the engine")?;
+        let engine = Engine::new(engine_config, shell, device).context("starting the engine")?;
         let engine = Arc::new(engine);
         let environments = AppEnvironments::new(
             capabilities,

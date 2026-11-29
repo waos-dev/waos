@@ -14,7 +14,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, within};
 #[test]
 fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     engine.set_time_zone(Some("America/New_York".into()));
     let program = engine
         .load(

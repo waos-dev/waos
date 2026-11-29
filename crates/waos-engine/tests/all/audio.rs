@@ -47,7 +47,7 @@ const BEFORE_THE_MICROPHONE: [&str; 11] = [
 #[test]
 fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let (output, devices, running) = run_sound(&engine, &shell);
     for line in BEFORE_THE_MICROPHONE {
         output.wait_for(line);
@@ -83,7 +83,7 @@ fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed()
 #[test]
 fn a_dismissed_picker_and_a_refused_microphone_say_why_and_nothing_records() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.sound.set_pick(None);
     let (output, devices, running) = run_sound(&engine, &shell);
     output.wait_for("pick refused: not-allowed");
@@ -102,7 +102,7 @@ fn a_dismissed_picker_and_a_refused_microphone_say_why_and_nothing_records() {
 #[test]
 fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is_not_found() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let grants = picking(&shell, HEADPHONES);
     let (output, devices, running) = run_sound_with(&engine, TestDevices::default(), grants);
     output.wait_for("picked: Headphones");
@@ -127,7 +127,7 @@ fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is
 #[test]
 fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.sound.hold_picks();
     let permissions = shell.permissions();
     let program = engine
@@ -168,7 +168,7 @@ fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt()
 #[test]
 fn a_simulated_microphone_records_waoss_tone_unasked_on_devices_without_one_and_shows_simulated() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let simulated = permissions_with(&shell, |own| {
         own.answers
             .set(Question::Microphone, Setting::Own(Answer::Simulated));
@@ -204,7 +204,7 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
     let mut parts = shell.shell();
     parts.audio_output_picker = None;
     parts.recording_indicator = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     let (output, _devices, running) = run_sound(&engine, &shell);
     output.wait_for("pick refused: not-supported");
     output.wait_for("microphone refused: not-supported");
@@ -218,7 +218,7 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
 #[test]
 fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let (output, _devices, running) =
         run_sound_on(&engine, &shell, TestDevices::without_microphone());
     output.wait_for("microphone refused: not-supported");
@@ -233,7 +233,7 @@ fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
 #[test]
 fn a_program_given_no_sound_devices_has_no_sound() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
@@ -277,7 +277,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
         freeze: policy,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::TONE),

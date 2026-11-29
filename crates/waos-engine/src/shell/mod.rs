@@ -76,24 +76,26 @@ use crate::media_players::MediaPlayerReports;
 use crate::menus::TrayIconReports;
 use crate::notifications::Notification;
 use crate::running::AppInstance;
+use crate::screens::Screen;
 use crate::windows::WindowConfig;
 
-/// The embedding app's parts, one per job.
+/// The embedding app's window manager and system UI, borrowed from the host, one part per job;
+/// what the user's machine has is the [`Device`](crate::Device)'s.
 #[derive(Clone)]
 pub struct Shell {
     /// Where a program's views go.
     pub views: Arc<dyn ViewPlacement>,
     /// The screens' refreshes, which serve the views' frames.
     pub vsync: Arc<dyn VsyncWaiter>,
+    /// The screens as the shell starts, the window manager's outputs; the engine's
+    /// `set_screens` keeps them current.
+    pub screens: Vec<Screen>,
     /// The system's compositor, which makes the layers a program places beneath its drawing;
     /// none for a shell without one, and then a program's `get-compositor` answers none.
     pub compositor: Option<Arc<dyn ShellCompositor>>,
     /// What the system itself allows of what a program's user allowed it; none for a shell whose
     /// system guards nothing beyond what the user allowed in WaOS.
     pub system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
-    /// The platform's clipboard; none for a shell without one, and then a program's
-    /// `get-clipboard` answers none.
-    pub clipboard: Option<Arc<dyn ShellClipboard>>,
     /// The platform's menu bar; none for a shell without one, and then a program's
     /// `get-menu-bar` answers none.
     pub menu_bar: Option<Arc<dyn ShellMenuBar>>,
@@ -115,34 +117,9 @@ pub struct Shell {
     /// The platform's file dialogs; none for a shell without them, and then a program's
     /// `get-file-dialogs` answers none.
     pub file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
-    /// The system's opener; none for a shell without one, and then a program's `get-opener`
-    /// answers none.
-    pub opener: Option<Arc<dyn ShellOpener>>,
     /// The system's notifications; none for a shell without them, and then a program's
     /// `get-notifications` answers none.
     pub notifications: Option<Arc<dyn ShellNotifications>>,
-    /// The system's players; none for a shell without them, and then a program's
-    /// `get-media-players` answers none.
-    pub media_players: Option<Arc<dyn ShellMediaPlayers>>,
-    /// The system's reading of media without playing it; none for a shell without it, and then a
-    /// program's `get-media-assets` answers none.
-    pub media_assets: Option<Arc<dyn ShellMediaAssets>>,
-    /// The system's image codecs; none for a shell without them, and then a program's
-    /// `get-image-codecs` answers none.
-    pub image_codecs: Option<Arc<dyn ShellImageCodecs>>,
-    /// The system's frame readers; none for a shell whose system hands out no frames, and then a
-    /// program's `get-video-frame-readers` answers none.
-    pub video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
-    /// The system's GPUs, each with its video decoders; none for a shell without them, and then a
-    /// program's `get-video-decoders` answers none.
-    pub gpus: Option<Arc<dyn ShellGpus>>,
-    /// The system's cameras; none for a shell without them, and then a program's `get-cameras`
-    /// answers none.
-    pub cameras: Option<Arc<dyn ShellCameras>>,
-    /// Cameras of WaOS's own, a test pattern, which a program whose camera answer is simulated
-    /// lists and opens in place of the system's; none for a shell without them, and then such a
-    /// program lists no camera.
-    pub simulated_cameras: Option<Arc<dyn ShellCameras>>,
     /// The picker of a machine for a program; none for a shell without one, and then a
     /// program's `pick` answers none, as when the user cancels.
     pub machine_picker: Option<Arc<dyn ShellMachinePicker>>,

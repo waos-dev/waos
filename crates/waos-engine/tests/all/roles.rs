@@ -43,7 +43,7 @@ fn not_granted(end: &ProgramEnd) -> Option<Role> {
 #[test]
 fn a_program_importing_wasdk_inspect_is_asked_about_at_its_start_and_refused_without_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -78,7 +78,7 @@ fn a_program_importing_wasdk_inspect_is_asked_about_at_its_start_and_refused_wit
 #[test]
 fn the_role_question_is_told_through_the_programs_access() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -105,7 +105,7 @@ fn the_role_question_is_told_through_the_programs_access() {
 #[test]
 fn a_program_with_no_grants_holds_no_role() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -126,7 +126,7 @@ fn a_program_with_no_grants_holds_no_role() {
 #[test]
 fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -216,7 +216,7 @@ impl InspectedApps for TwoPrograms {
 #[test]
 fn a_program_importing_no_role_is_asked_about_none() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let incompatible = engine
         .load(
             Path::new(waos_test_programs::INCOMPATIBLE),

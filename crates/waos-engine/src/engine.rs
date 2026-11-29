@@ -28,6 +28,7 @@ use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::code_folder;
 use crate::compiler::Compiler;
+use crate::device::Device;
 use crate::engine_time::{EngineClock, EngineTime};
 use crate::gpu::{self, GpuInstance, ProgramsAdapter};
 use crate::lifecycle::FreezePolicy;
@@ -86,21 +87,6 @@ pub struct EngineConfig {
     pub audit: Option<Arc<dyn AuditLog>>,
 }
 
-/// What the platform reports about the machine when the engine starts; the setters keep it
-/// current.
-#[derive(Clone, Debug)]
-pub struct PlatformState {
-    pub screens: Vec<Screen>,
-    pub platform_brightness: Brightness,
-    /// The user's languages, most preferred first.
-    pub locales: Vec<Locale>,
-    /// The IANA name of the user's time zone; none where the system has none.
-    pub time_zone: Option<String>,
-    /// How the user set captions to look; none where the system keeps no caption settings, and
-    /// then a program's `get-caption-settings` answers none.
-    pub caption_style: Option<CaptionStyle>,
-}
-
 /// The engine: runs programs and serves `wasdk:platform` and `wasdk:media` to them.
 pub struct Engine {
     engine: Arc<wasmtime::Engine>,
@@ -115,6 +101,7 @@ pub struct Engine {
     /// What draws the screenshots of every program's views, on the same instance.
     screenshots: Arc<Screenshots>,
     shell: Shell,
+    device: Device,
     screens: Screens,
     /// The screens' refreshes asked of the shell and not come yet, and the last each had.
     refreshes: ScreenRefreshes,
@@ -134,9 +121,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// An engine over `shell`, knowing the machine as `platform` says. Its time ticks for as
-    /// long as it lives, as `config.time` moves it.
-    pub fn new(config: EngineConfig, shell: Shell, platform: PlatformState) -> Result<Engine> {
+    /// An engine over `shell` and `device`. Its time ticks for as long as it lives, as
+    /// `config.time` moves it.
+    pub fn new(config: EngineConfig, mut shell: Shell, device: Device) -> Result<Engine> {
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
@@ -160,7 +147,13 @@ impl Engine {
                 let formats = crate::hardware_buffers::shown_formats(&accepted, hardware_buffers);
                 Compositor::new(shell, formats)
             });
-        let screens = Screens::new(platform.screens);
+        let screens = Screens::new(std::mem::take(&mut shell.screens));
+        let settings = SystemSettings::new(
+            device.brightness,
+            device.locales.clone(),
+            device.time_zone.clone(),
+        );
+        let caption_settings = device.caption_style.clone().map(CaptionSettings::new);
         let days = config
             .audit
             .map(Days::new)
@@ -179,15 +172,12 @@ impl Engine {
                 screens.clone(),
                 programs.clone(),
             ),
-            clipboard: PlatformClipboard::new(shell.clipboard.clone()),
+            clipboard: PlatformClipboard::new(device.clipboard.clone()),
             shell,
+            device,
             screens,
-            settings: SystemSettings::new(
-                platform.platform_brightness,
-                platform.locales,
-                platform.time_zone,
-            ),
-            caption_settings: platform.caption_style.map(CaptionSettings::new),
+            settings,
+            caption_settings,
             temporary_folders,
             days,
             freeze: config.freeze,
@@ -327,15 +317,15 @@ impl Engine {
             audio_output_picker: self.shell.audio_output_picker.clone(),
             recording_indicator: self.shell.recording_indicator.clone(),
             file_dialogs: self.shell.file_dialogs.clone(),
-            opener: self.shell.opener.clone(),
+            opener: self.device.opener.clone(),
             notifications: self.shell.notifications.clone(),
-            media_players: self.shell.media_players.clone(),
-            media_assets: self.shell.media_assets.clone(),
-            image_codecs: self.shell.image_codecs.clone(),
-            video_frame_readers: self.shell.video_frame_readers.clone(),
-            gpus: self.shell.gpus.clone(),
-            cameras: self.shell.cameras.clone(),
-            simulated_cameras: self.shell.simulated_cameras.clone(),
+            media_players: self.device.media_players.clone(),
+            media_assets: self.device.media_assets.clone(),
+            image_codecs: self.device.image_codecs.clone(),
+            video_frame_readers: self.device.video_frame_readers.clone(),
+            gpus: self.device.gpus.clone(),
+            cameras: self.device.cameras.clone(),
+            simulated_cameras: self.device.simulated_cameras.clone(),
             machine_picker: self.shell.machine_picker.clone(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
@@ -563,37 +553,22 @@ mod tests {
             temporary_folders: std::env::temp_dir().join("waos-tests"),
             audit: None,
         };
-        let platform = PlatformState {
-            screens: Vec::new(),
-            platform_brightness: Brightness::Light,
-            caption_style: None,
-            locales: Vec::new(),
-            time_zone: None,
-        };
         let shell_parts = Shell {
             views: Arc::new(PlacedOn(Arc::clone(shell))) as Arc<dyn ViewPlacement>,
             vsync: Arc::clone(shell) as Arc<dyn VsyncWaiter>,
+            screens: Vec::new(),
             compositor: None,
             system_permissions: None,
-            clipboard: None,
             menu_bar: None,
             context_menus: None,
             tray_icons: None,
             audio_output_picker: None,
             recording_indicator: None,
             file_dialogs: None,
-            opener: None,
             notifications: None,
-            media_players: None,
-            media_assets: None,
-            image_codecs: None,
-            video_frame_readers: None,
-            gpus: None,
-            cameras: None,
-            simulated_cameras: None,
             machine_picker: None,
         };
-        Arc::new(Engine::new(config, shell_parts, platform).expect("an engine"))
+        Arc::new(Engine::new(config, shell_parts, Device::default()).expect("an engine"))
     }
 
     /// A view of 1600 by 1000 pixels on `shell`, on its screen, in sight and focused.

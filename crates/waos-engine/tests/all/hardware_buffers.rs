@@ -48,7 +48,7 @@ const LAYER_AT: usize = 16;
 #[test]
 fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_them() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine
@@ -134,7 +134,7 @@ fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_the
 #[test]
 fn a_screenshot_is_the_canvas_over_what_its_layer_shows() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine
@@ -180,7 +180,7 @@ fn without_a_compositor_the_program_draws_its_canvas_with_no_layer() {
     let shell = TestShell::new();
     let mut parts = shell.shell();
     parts.compositor = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let engine = Engine::new(config(), parts, shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let output = Arc::new(RecordedOutput::default());
     let program = engine

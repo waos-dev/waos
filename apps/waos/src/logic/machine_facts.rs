@@ -1,6 +1,6 @@
-//! The machine's facts as Waft reports them, in the engine's terms: the screens, light or dark,
-//! the languages and the caption style, each whole, for `WaOS::new` and for the setters that keep
-//! them current; with the time zone, which Waft does not report, as the system names it.
+//! The machine's facts as Waft reports them, in the engine's terms: the screens, light or dark
+//! and the languages, each whole, for the engine's shell and device as WaOS starts and for the
+//! setters that keep them current.
 //!
 //! A screen's size is its frame's, in points, at its scale, as Flutter's `Display.size` is, and
 //! its refresh rate in millihertz; its id is Waft's, which it keeps while it stays connected; its
@@ -8,24 +8,10 @@
 
 use waft::Platform;
 use waft::ui::Screen as WaftScreen;
+use waos_engine::Screen;
 use waos_engine::bindings::wasdk::platform::screens::PixelSize;
 use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
-use waos_engine::{PlatformState, Screen};
 use waos_program_window::rect_of;
-
-use crate::logic::caption_style::caption_style;
-use crate::os;
-
-/// What `platform` reports of the machine now.
-pub(crate) fn platform_state(platform: &dyn Platform) -> PlatformState {
-    PlatformState {
-        screens: screens(platform),
-        platform_brightness: brightness(platform),
-        locales: locales(platform),
-        caption_style: caption_style(platform),
-        time_zone: os::time_zone(),
-    }
-}
 
 /// The screens `platform` lists now, the main one first; none where it reports none.
 pub(crate) fn screens(platform: &dyn Platform) -> Vec<Screen> {
@@ -85,10 +71,9 @@ mod tests {
 
     #[test]
     fn a_platform_that_reports_nothing_gives_no_screens_light_and_no_languages() {
-        let state = platform_state(&InertPlatform);
-        assert!(state.screens.is_empty());
-        assert_eq!(state.platform_brightness, Brightness::Light);
-        assert!(state.locales.is_empty());
+        assert!(screens(&InertPlatform).is_empty());
+        assert_eq!(brightness(&InertPlatform), Brightness::Light);
+        assert!(locales(&InertPlatform).is_empty());
     }
 
     #[test]

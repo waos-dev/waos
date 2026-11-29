@@ -28,7 +28,7 @@ use waos::{
 };
 use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_engine::{
-    AppInstance, EngineTime, ManualTime, OutputStream, ProgramOutput, RecordingDevice,
+    AppInstance, Device, EngineTime, ManualTime, OutputStream, ProgramOutput, RecordingDevice,
     ShellCompositor, ShellNotifications, ShellRecordingIndicator, ShellVideoFrameReaders,
 };
 use waos_package::ProgramId;
@@ -86,9 +86,10 @@ pub(crate) struct TestSystem {
 }
 
 impl TestSystem {
-    /// The app over `platform`, with an engine whose shell has the app's opener, notifications,
-    /// compositor, players, reading of media, frame readers and cameras where `platform` has them, and the app's
-    /// indicator of who records.
+    /// The app over `platform`, with an engine whose shell has the app's notifications and
+    /// compositor where `platform` has them, and the app's indicator of who records, and whose
+    /// device has the app's opener, players, reading of media, frame readers and cameras where
+    /// `platform` has them.
     pub(crate) fn new(platform: TestPlatform) -> TestSystem {
         let folder = tempfile::tempdir().unwrap();
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
@@ -102,19 +103,23 @@ impl TestSystem {
         let cameras = Cameras::of(&platform);
         let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
         let mut shell = engine::shell(Arc::new(NoWindows));
-        shell.opener = opener.as_ref().map(Opener::shell);
         shell.notifications = shell_notifications.clone();
-        shell.media_players = media_players.as_ref().map(MediaPlayers::shell);
-        shell.media_assets = media_assets.as_ref().map(MediaAssets::shell);
-        shell.image_codecs = image_codecs.as_ref().map(ImageCodecs::shell);
-        shell.gpus = video_decoders.as_ref().map(VideoDecoders::shell);
-        shell.cameras = cameras.as_ref().map(Cameras::shell);
-        shell.simulated_cameras = this_system::simulated_cameras(shell.image_codecs.clone());
         shell.recording_indicator =
             Some(Arc::new(recording_indicator) as Arc<dyn ShellRecordingIndicator>);
-        shell.video_frame_readers = platform
-            .video_frame_readers()
-            .map(|_| Arc::new(ReadersOnRequest) as Arc<dyn ShellVideoFrameReaders>);
+        let image_codecs_part = image_codecs.as_ref().map(ImageCodecs::shell);
+        let device = Device {
+            opener: opener.as_ref().map(Opener::shell),
+            media_players: media_players.as_ref().map(MediaPlayers::shell),
+            media_assets: media_assets.as_ref().map(MediaAssets::shell),
+            simulated_cameras: this_system::simulated_cameras(image_codecs_part.clone()),
+            image_codecs: image_codecs_part,
+            gpus: video_decoders.as_ref().map(VideoDecoders::shell),
+            cameras: cameras.as_ref().map(Cameras::shell),
+            video_frame_readers: platform
+                .video_frame_readers()
+                .map(|_| Arc::new(ReadersOnRequest) as Arc<dyn ShellVideoFrameReaders>),
+            ..Device::default()
+        };
         shell.compositor = platform.compositor().map(|compositor| {
             Arc::new(WaftCompositor::new(compositor)) as Arc<dyn ShellCompositor>
         });
@@ -128,7 +133,7 @@ impl TestSystem {
         let runtime = work.handle().clone();
         let mut setup = Setup::for_tests(folder.path(), stores, runtime.clone());
         setup.config.time = EngineTime::Manual(time.clone());
-        let waos = start_asking_nobody(setup, engine::no_screens(), |_app_management| shell);
+        let waos = start_asking_nobody(setup, device, |_app_management| shell);
         let domains = LibraryDomains::of(&waos);
         let runs = Arc::clone(waos.app_instances());
         let app_management = Arc::clone(waos.app_management());

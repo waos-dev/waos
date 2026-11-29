@@ -42,16 +42,15 @@ use std::sync::mpsc;
 use std::task::{Context, Poll};
 
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
-use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
+use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
-    PlatformState, Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell,
-    ShellAudioOutputPicker, ShellCameras, ShellClipboard, ShellCompositor, ShellContextMenus,
-    ShellFileDialogs, ShellGpus, ShellImageCodecs, ShellMachinePicker, ShellMediaAssets,
-    ShellMediaPlayers, ShellMenuBar, ShellNotifications, ShellOpener, ShellRecordingIndicator,
-    ShellSystemPermissions, ShellTrayIcons, ShellVideoFrameReaders, ShellView, ViewPlacement,
-    ViewRequest,
+    AppInstance, Compiler, Device, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
+    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellAudioOutputPicker,
+    ShellCameras, ShellClipboard, ShellCompositor, ShellContextMenus, ShellFileDialogs, ShellGpus,
+    ShellImageCodecs, ShellMachinePicker, ShellMediaAssets, ShellMediaPlayers, ShellMenuBar,
+    ShellNotifications, ShellOpener, ShellRecordingIndicator, ShellSystemPermissions,
+    ShellTrayIcons, ShellVideoFrameReaders, ShellView, ViewPlacement, ViewRequest,
 };
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
@@ -147,18 +146,27 @@ impl TestShell {
     pub fn shell(&self) -> Shell {
         Shell {
             compositor: Some(Arc::clone(&self.compositor) as Arc<dyn ShellCompositor>),
-            clipboard: Some(Arc::clone(&self.clipboard) as Arc<dyn ShellClipboard>),
             menu_bar: Some(Arc::clone(&self.menus) as Arc<dyn ShellMenuBar>),
             context_menus: Some(Arc::clone(&self.menus) as Arc<dyn ShellContextMenus>),
             tray_icons: Some(Arc::clone(&self.menus) as Arc<dyn ShellTrayIcons>),
             audio_output_picker: Some(Arc::clone(&self.sound) as Arc<dyn ShellAudioOutputPicker>),
             recording_indicator: Some(Arc::clone(&self.sound) as Arc<dyn ShellRecordingIndicator>),
             file_dialogs: Some(Arc::clone(&self.file_dialogs) as Arc<dyn ShellFileDialogs>),
-            opener: Some(Arc::clone(&self.opener) as Arc<dyn ShellOpener>),
             notifications: Some(Arc::clone(&self.notifications) as Arc<dyn ShellNotifications>),
             system_permissions: Some(
                 Arc::clone(&self.system_permissions) as Arc<dyn ShellSystemPermissions>
             ),
+            machine_picker: Some(Arc::clone(&self.machine_picker) as Arc<dyn ShellMachinePicker>),
+            ..self.headless.shell()
+        }
+    }
+
+    /// The machine as the engine starts with it: every stand-in there, light, in American
+    /// English, in Tokyo's time zone.
+    pub fn device(&self) -> Device {
+        Device {
+            clipboard: Some(Arc::clone(&self.clipboard) as Arc<dyn ShellClipboard>),
+            opener: Some(Arc::clone(&self.opener) as Arc<dyn ShellOpener>),
             media_players: Some(Arc::clone(&self.media_players) as Arc<dyn ShellMediaPlayers>),
             media_assets: Some(Arc::clone(&self.media_assets) as Arc<dyn ShellMediaAssets>),
             image_codecs: Some(Arc::clone(&self.image_codecs) as Arc<dyn ShellImageCodecs>),
@@ -168,8 +176,13 @@ impl TestShell {
             gpus: Some(Arc::clone(&self.gpus) as Arc<dyn ShellGpus>),
             cameras: Some(Arc::clone(&self.cameras) as Arc<dyn ShellCameras>),
             simulated_cameras: Some(Arc::clone(&self.simulated_cameras) as Arc<dyn ShellCameras>),
-            machine_picker: Some(Arc::clone(&self.machine_picker) as Arc<dyn ShellMachinePicker>),
-            ..self.headless.shell()
+            locales: vec![Locale {
+                language: "en".into(),
+                script: None,
+                region: Some("US".into()),
+            }],
+            time_zone: Some("Asia/Tokyo".into()),
+            ..Device::default()
         }
     }
 
@@ -179,22 +192,6 @@ impl TestShell {
         let prompts = Arc::clone(&self.prompts) as Arc<dyn Prompts>;
         let settings = Arc::new(SettingsInMemory::default());
         Permissions::open(settings, prompts, Arc::new(NothingInstalled))
-    }
-
-    /// The platform as the engine starts with it: the shell's one screen, light, in American
-    /// English, in Tokyo's time zone.
-    pub fn platform(&self) -> PlatformState {
-        PlatformState {
-            screens: vec![self.headless.screen()],
-            platform_brightness: Brightness::Light,
-            caption_style: None,
-            locales: vec![Locale {
-                language: "en".into(),
-                script: None,
-                region: Some("US".into()),
-            }],
-            time_zone: Some("Asia/Tokyo".into()),
-        }
     }
 }
 

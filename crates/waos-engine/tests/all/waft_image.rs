@@ -29,7 +29,7 @@ const DECODED_BGRA: [u8; 4] = [90, 200, 40, 255];
 #[test]
 fn a_memory_image_decodes_by_the_hardware_codecs_and_draws() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.image_codecs.answer_with(answers());
     let (running, view) = run(&engine, &shell);
     shell
@@ -46,9 +46,9 @@ fn a_memory_image_decodes_into_the_programs_memory_without_hardware_codecs_and_d
     let codecs = Arc::new(TestImageCodecs::without_hardware());
     codecs.answer_with(answers());
     let shell = TestShell::new();
-    let mut parts = shell.shell();
-    parts.image_codecs = Some(Arc::clone(&codecs) as _);
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let mut device = shell.device();
+    device.image_codecs = Some(Arc::clone(&codecs) as _);
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let (running, view) = run(&engine, &shell);
     shell
         .changes

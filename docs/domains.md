@@ -128,11 +128,11 @@ Shell {
 }
 ```
 
-- *Today:* `Shell` holds the device's parts too, each shared (`Arc`) and named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
+- *Today:* each part is shared (`Arc`) and named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
 
 ## The device
 
-The machine's hardware services and its settings, handed to WaOS as it starts, as CoreMediaIO, coreaudiod and the pasteboard server are, or Android's CameraService, AudioFlinger and ClipboardService. ([shell](/crates/waos-engine/src/shell/mod.rs))
+The machine's hardware services and its settings, handed to WaOS as it starts, as CoreMediaIO, coreaudiod and the pasteboard server are, or Android's CameraService, AudioFlinger and ClipboardService. ([device.rs](/crates/waos-engine/src/device.rs))
 
 - **Each hardware part lists the devices of one kind, and says when the list changes.** A camera plugged in joins the list; so can one on another machine, as an iPhone's joins a Mac's.
 - **Called by** the engine. **Calls** nothing of WaOS.
@@ -158,7 +158,7 @@ Device {
 }
 ```
 
-- *Today:* the device has no type. Its parts are in `Shell`, its settings are `PlatformState`, and its sound devices and fonts are handed to each run. The sound devices do not say when their list changes.
+- *Today:* each part is shared (`Arc`) and named with `Shell` before it, and its sound devices and fonts are handed to each run. The sound devices do not say when their list changes.
 
 ## Inside WaOS
 

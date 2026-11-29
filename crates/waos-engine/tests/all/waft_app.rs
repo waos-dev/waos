@@ -37,7 +37,7 @@ fn a_waft_app_draws_its_window_serves_its_extensions_follows_its_resize_and_quit
     }
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let app = engine
         .load(
             Path::new(waos_test_programs::NOTES),

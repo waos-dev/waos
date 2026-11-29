@@ -140,7 +140,7 @@ fn a_frozen_programs_worker_stops_counting_until_the_unfreeze() {
         },
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),
@@ -192,7 +192,7 @@ const FOCUSED: Presence = Presence {
 /// The workers program, running under an engine and a shell of its own, its output its own.
 fn run_workers() -> (Engine, AppInstance, Arc<RecordedOutput>) {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),

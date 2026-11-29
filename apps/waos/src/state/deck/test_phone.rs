@@ -237,7 +237,6 @@ impl TestPhone {
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            engine::no_screens(),
             capabilities,
             audio,
             |app_management| {
@@ -254,6 +253,7 @@ impl TestPhone {
                 };
                 Ok((engine::shell(Arc::new(placement)), requests))
             },
+            waos_engine::Device::default(),
         )
         .expect("WaOS starts");
         let domains = LibraryDomains::of(&waos);

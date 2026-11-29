@@ -39,7 +39,7 @@ struct Survey {
 /// Survey, started, once its view has arrived.
 fn survey() -> Survey {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),

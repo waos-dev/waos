@@ -30,7 +30,7 @@ const FIRST_STATES: [&str; 7] = [
 #[test]
 fn a_program_reads_its_permissions_asks_once_and_hears_each_change() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
@@ -103,7 +103,7 @@ fn a_program_reads_its_permissions_asks_once_and_hears_each_change() {
 #[test]
 fn notifications_the_user_allowed_read_denied_once_the_system_asked_after_denies_them() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let program = engine
@@ -148,7 +148,7 @@ fn notifications_the_user_allowed_read_denied_once_the_system_asked_after_denies
 #[test]
 fn a_program_given_no_grants_is_granted_nothing_and_asks_nobody() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),

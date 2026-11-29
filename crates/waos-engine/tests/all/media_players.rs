@@ -34,7 +34,7 @@ const TWO_SECONDS: Duration = Duration::from_secs(2);
 #[test]
 fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_program() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
     let player = opened(&shell, 0);
     let clip = fs::canonicalize(run.data()).unwrap().join("clip.mp4");
@@ -91,7 +91,7 @@ fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_prog
 #[test]
 fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shell() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let sources = [
         "/elsewhere/clip.mp4",
         "http://192.0.2.1/a.m3u8",
@@ -142,9 +142,9 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
 #[test]
 fn a_shell_without_players_gives_the_program_none() {
     let shell = TestShell::new();
-    let mut parts = shell.shell();
-    parts.media_players = None;
-    let engine = Engine::new(config(), parts, shell.platform()).unwrap();
+    let mut device = shell.device();
+    device.media_players = None;
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
         within(run.running.ended()),
