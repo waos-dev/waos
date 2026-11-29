@@ -10,8 +10,8 @@ use std::sync::Arc;
 use super::support::{Removals, TestPrompts, heard, triangle};
 use crate::services::packages::NothingInstalled;
 use crate::services::permissions::{
-    Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, NoPrompts,
-    Permissions, Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
+    Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, Permissions,
+    Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
 };
 use futures::FutureExt;
 
@@ -25,14 +25,16 @@ fn network_off() -> NetworkGrant {
 /// Permissions over WaOS's files in `directory`, with nobody to ask.
 fn over_files(directory: &std::path::Path) -> Permissions {
     let files = Arc::new(SettingsFiles::new(directory));
-    Permissions::open(files, Arc::new(NoPrompts), Arc::new(NothingInstalled))
+    Permissions::open(files, Arc::new(NothingInstalled))
 }
 
 /// Permissions in memory, asking the user `prompts`.
 fn asking(prompts: &Arc<TestPrompts>) -> Permissions {
     let prompts = Arc::clone(prompts) as Arc<dyn crate::services::permissions::Prompts>;
     let installed = Arc::new(NothingInstalled);
-    Permissions::open(Arc::new(SettingsInMemory::default()), prompts, installed)
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()), installed);
+    permissions.ask_through(prompts).unwrap();
+    permissions
 }
 
 fn in_memory() -> Permissions {
@@ -81,9 +83,11 @@ fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_
     let prompts = Arc::new(TestPrompts::default());
     let permissions = Permissions::open(
         Arc::new(SettingsInMemory::default()),
-        Arc::clone(&prompts) as Arc<dyn crate::services::permissions::Prompts>,
         Arc::clone(&removals) as Arc<dyn crate::services::packages::InstalledApps>,
     );
+    (permissions
+        .ask_through(Arc::clone(&prompts) as Arc<dyn crate::services::permissions::Prompts>))
+    .unwrap();
     let own_network = |permissions: &Permissions| {
         permissions
             .change_app_settings(&triangle(), |settings| {

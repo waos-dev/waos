@@ -91,7 +91,6 @@ use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
-use waos::permissions::Prompts;
 use waos::sources::SourceProxy;
 use waos::{AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
 use waos_engine::{
@@ -248,7 +247,6 @@ pub(crate) fn start(
     let (waos, made) = WaOS::start(
         config,
         stores,
-        Arc::clone(&prompts) as Arc<dyn Prompts>,
         |app_management| {
             let parts = ShellParts {
                 folders: &folders,
@@ -532,7 +530,7 @@ struct ShellParts<'a> {
     waft: &'a WaftParts,
     indicator: RecordingIndicatorOnRequest,
     places: &'a AppPlaces,
-    prompts: &'a PromptsOnRequest,
+    prompts: &'a Arc<PromptsOnRequest>,
     phone_files: Option<PhoneFilesOnRequest>,
     /// The screens, and each change of them.
     screens: watch::Receiver<Vec<Screen>>,
@@ -566,11 +564,12 @@ fn shell(
         windows: Box::new(own_windows),
     });
     let asking = AskingNow::new();
-    let pickers = Pickers {
-        output: prompts.output_picker(Arc::clone(&asking)),
-        machine: prompts.machine_picker(Arc::clone(&asking), phone_files.clone()),
+    let dialogs = Dialogs {
+        prompts: Arc::clone(prompts),
+        output_picker: prompts.output_picker(Arc::clone(&asking)),
+        machine_picker: prompts.machine_picker(Arc::clone(&asking), phone_files.clone()),
     };
-    let mut shell = shared_shell(app, waft, views, screens, indicator, pickers, &asking)?;
+    let mut shell = shared_shell(app, waft, views, screens, indicator, dialogs, &asking)?;
     shell.system_permissions =
         phone_files.map(|phone_files| Box::new(phone_files) as Box<dyn ShellSystemPermissions>);
     let (notification_permissions, permission_readings) = NotificationPermissions::new();
@@ -597,14 +596,15 @@ fn shell(
     Ok((built.shell, made))
 }
 
-/// The pickers the apps' users pick a sound's output and a machine with, on sheets put as the
-/// apps' questions are.
-struct Pickers {
-    output: OutputPickerOnRequest,
-    machine: MachinePickerOnRequest,
+/// What asks the apps' users: their questions, and the pickers they pick a sound's output and a
+/// machine with, on sheets put as their questions are.
+struct Dialogs {
+    prompts: Arc<PromptsOnRequest>,
+    output_picker: OutputPickerOnRequest,
+    machine_picker: MachinePickerOnRequest,
 }
 
-/// The engine's shell as every system has it: `views` its placement, `screens` its screens, `waft`'s parts, the pickers,
+/// The engine's shell as every system has it: `views` its placement, `screens` its screens, `waft`'s parts, the dialogs,
 /// `indicator` as its indicator of who records, WaOS.app declaring why it records, the file
 /// dialogs noted in `asking`, Waft's vsync waiter as its screens' refreshes and Waft's compositor, where it has one, as the one apps' layers are made on; no menu bar and
 /// no permissions of the system's, which a system's shell sets where it has them.
@@ -614,7 +614,7 @@ fn shared_shell(
     views: Box<dyn ViewPlacement>,
     screens: watch::Receiver<Vec<Screen>>,
     indicator: RecordingIndicatorOnRequest,
-    pickers: Pickers,
+    dialogs: Dialogs,
     asking: &Arc<AskingNow>,
 ) -> Result<Shell> {
     let waiter = app
@@ -631,11 +631,12 @@ fn shared_shell(
         vsync: Box::new(WaftVsync::new(waiter)),
         screens,
         compositor,
+        prompts: Box::new(dialogs.prompts),
         system_permissions: None,
         menu_bar: None,
         context_menus: waft.menus.context_menus(),
         tray_icons: waft.menus.tray_icons(),
-        audio_output_picker: Some(Box::new(pickers.output)),
+        audio_output_picker: Some(Box::new(dialogs.output_picker)),
         // Wherever an app may record, with either device, which each declaration decides.
         recording_indicator: (MICROPHONE_USAGE_DECLARED || CAMERA_USAGE_DECLARED)
             .then(|| Box::new(indicator) as Box<dyn ShellRecordingIndicator>),
@@ -644,7 +645,7 @@ fn shared_shell(
             Box::new(NotedFileDialogs { dialogs, asking }) as Box<dyn ShellFileDialogs>
         }),
         notifications: waft.notifications.as_ref().map(Notifications::shell),
-        machine_picker: Some(Box::new(pickers.machine)),
+        machine_picker: Some(Box::new(dialogs.machine_picker)),
     })
 }
 

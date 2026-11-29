@@ -36,8 +36,8 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
 use waos_engine::{
-    AppInstance, HardwareBuffer, OnRefresh, PlacedView, PlacedWindow, Presence, ProgramView,
-    Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
+    AppInstance, HardwareBuffer, NoPrompts, OnRefresh, PlacedView, PlacedWindow, Presence,
+    ProgramView, Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
     ShellWindowSizeLimits, ViewPlacement, ViewRequest, VsyncWaiter, WeakProgramView, WindowConfig,
 };
 
@@ -92,14 +92,15 @@ impl HeadlessShell {
         self.views.display.screen()
     }
 
-    /// The engine's shell: this shell's placement, refreshes and screen, with every other part
-    /// none, for its maker to plug in.
+    /// The engine's shell: this shell's placement, refreshes and screen, nobody to ask, and every
+    /// other part none, for its maker to plug in.
     pub fn shell(&self) -> Shell {
         Shell {
             views: Box::new(Arc::clone(&self.views)),
             vsync: Box::new(Arc::clone(&self.refresher)),
             screens: watch::channel(vec![self.screen()]).1,
             compositor: None,
+            prompts: Box::new(NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,

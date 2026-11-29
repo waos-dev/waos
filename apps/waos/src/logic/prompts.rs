@@ -236,7 +236,7 @@ impl PromptsOnRequest {
     fn put(&self, app: &App, question: ProgramQuestion) -> AnswerFuture {
         let (answer, answered) = oneshot::channel();
         let asking = Asking::Question { question, answer };
-        Box::pin(send_and_wait(&self.questions, &app.id, asking, answered))
+        send_and_wait_about(&self.questions, &app.id, asking, answered)
     }
 }
 
@@ -254,9 +254,13 @@ impl Prompts for PromptsOnRequest {
     }
 
     fn open_settings(&self, app: &App, switch: Switch) -> SettingsClosedFuture {
+        let Ok(id) = app.id.parse::<ProgramId>() else {
+            tracing::info!(program = %app.id, ?switch, "a program of no app: no settings");
+            return Box::pin(ready(()));
+        };
         let (left, leaving) = oneshot::channel();
         let opened = SettingsOpened {
-            app: app.id.clone(),
+            app: id,
             switch,
             left,
         };
@@ -319,22 +323,28 @@ impl ShellMachinePicker for MachinePickerOnRequest {
     }
 }
 
-/// [`send_and_wait`], about the app `program` is an instance of, which the engine names: answered
-/// none at once for a program the engine runs under no app's id, which no app's place shows.
+/// [`send_and_wait`], about the app `program` is an instance of, which the engine names.
 fn send_and_wait_for<T: Send + 'static>(
     questions: &UnboundedSender<Asked>,
     program: &AppInstance,
     asking: Asking,
     received: oneshot::Receiver<Option<T>>,
 ) -> BoxFuture<'static, Option<T>> {
-    match program.name().parse::<ProgramId>() {
+    send_and_wait_about(questions, program.name(), asking, received)
+}
+
+/// [`send_and_wait`], about the app of the id `app`: answered none at once for a program the
+/// engine runs under no app's id, which no app's place shows.
+fn send_and_wait_about<T: Send + 'static>(
+    questions: &UnboundedSender<Asked>,
+    app: &str,
+    asking: Asking,
+    received: oneshot::Receiver<Option<T>>,
+) -> BoxFuture<'static, Option<T>> {
+    match app.parse::<ProgramId>() {
         Ok(app) => send_and_wait(questions, &app, asking, received).boxed(),
         Err(_) => {
-            tracing::info!(
-                program = program.name(),
-                ?asking,
-                "a program of no app: unanswered"
-            );
+            tracing::info!(program = app, ?asking, "a program of no app: unanswered");
             Box::pin(ready(None))
         }
     }

@@ -444,7 +444,6 @@ pub(crate) mod tests {
     use waos::packages::{
         AppInMemory, DevelopmentBuild, InstalledProgram, InstalledVersion, Origin,
     };
-    use waos::permissions::{NoPrompts, Prompts};
 
     /// The development id of the program `id`: what `waos install` installs it as, and what a run
     /// of it runs as.
@@ -612,7 +611,6 @@ pub(crate) mod tests {
             let (waos, asking) = WaOS::start(
                 setup.config,
                 setup.stores,
-                Arc::new(NoPrompts) as Arc<dyn Prompts>,
                 |_app_management| Ok((shell, AskingNow::new())),
                 Device {
                     audio: Some(local.audio()),

@@ -146,6 +146,7 @@ impl TestShell {
     pub fn shell(&self) -> Shell {
         Shell {
             compositor: Some(Box::new(Arc::clone(&self.compositor))),
+            prompts: Box::new(waos_engine::NoPrompts),
             menu_bar: Some(Box::new(Arc::clone(&self.menus))),
             context_menus: Some(Box::new(Arc::clone(&self.menus))),
             tray_icons: Some(Box::new(Arc::clone(&self.menus))),

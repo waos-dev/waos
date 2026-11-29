@@ -9,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use crate::services::activity::{ActivityInMemory, ActivityRecord, ActivityStore};
 use crate::services::packages::InstalledApps;
-use crate::services::permissions::{NoPrompts, Permissions, SettingsInMemory};
+use crate::services::permissions::{Permissions, SettingsInMemory};
 use tokio::sync::{mpsc, watch};
 use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Setting, Uses};
 use waos_package::ProgramId;
@@ -63,7 +63,6 @@ fn record_over(
 ) -> (ActivityRecord, Permissions) {
     let permissions = Permissions::open(
         Arc::new(SettingsInMemory::default()),
-        Arc::new(NoPrompts),
         Arc::clone(installed) as Arc<dyn InstalledApps>,
     );
     let record = ActivityRecord::open(

@@ -1,21 +1,22 @@
-//! What asks the user for what an app may use ([`Prompts`]), as Permissions is handed it: the
-//! question at an app's first use, the question at its first link of a scheme of its own, the
-//! question at its start for a role it asks for, and a switch's page in its settings, opened for
-//! the user. Implemented by whatever shows WaOS's dialogs (the WaOS app, an app's own window
-//! process on macOS); [`NoPrompts`] where nobody is there to ask.
+//! What asks the user for what an app may use ([`Prompts`]), a part of the shell that WaOS's
+//! permissions ask through: the question at an app's first use, the question at its first link
+//! of a scheme of its own, the question at its start for a role it asks for, and a switch's page
+//! in its settings, opened for the user. Implemented by whatever shows WaOS's dialogs (the WaOS
+//! app, an app's own window process on macOS); [`NoPrompts`] where nobody is there to ask.
 //!
-//! The invariant: a prompt only asks. Permissions keeps the answer, and puts each question once
+//! The invariant: a prompt only asks. The permissions keep the answer, and put each question once
 //! however many wait for it, so an implementation keeps no answers and no list of its own.
 
 use std::future::ready;
+use std::sync::Arc;
 
-use waos_capabilities::{Answer, AnswerFuture, Question, Role, SettingsClosedFuture, Switch};
-use waos_package::ProgramId;
+use crate::{Answer, AnswerFuture, Question, Role, SettingsClosedFuture, Switch};
 
 /// An app, as its user is asked about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
-    pub id: ProgramId,
+    /// Its id, as its package names it (`dev.example.notes`).
+    pub id: String,
     /// What the user knows it by: its installed name, or its id where it has none.
     pub name: String,
 }
@@ -60,5 +61,24 @@ impl Prompts for NoPrompts {
 
     fn open_settings(&self, _app: &App, _switch: Switch) -> SettingsClosedFuture {
         Box::pin(ready(()))
+    }
+}
+
+/// One object that asks, shared with the other parts of a shell it fills.
+impl<T: Prompts + ?Sized> Prompts for Arc<T> {
+    fn ask(&self, app: &App, question: Question) -> AnswerFuture {
+        (**self).ask(app, question)
+    }
+
+    fn ask_to_open_links(&self, app: &App, scheme: &str) -> AnswerFuture {
+        (**self).ask_to_open_links(app, scheme)
+    }
+
+    fn ask_for_role(&self, app: &App, role: Role) -> AnswerFuture {
+        (**self).ask_for_role(app, role)
+    }
+
+    fn open_settings(&self, app: &App, switch: Switch) -> SettingsClosedFuture {
+        (**self).open_settings(app, switch)
     }
 }

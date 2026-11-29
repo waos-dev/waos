@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
-    ViewPlacement, ViewRequest, VsyncWaiter,
+    AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, NoPrompts,
+    Shell, ViewPlacement, ViewRequest, VsyncWaiter,
 };
 
 /// How long a test waits for a program or the app to do something before it fails. No wait
@@ -47,13 +47,14 @@ pub fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
 }
 
 /// The shell of an engine for the app's tests: `views` places its views, its screens never
-/// refresh, and it has nothing else.
+/// refresh, nobody is there to ask, and it has nothing else.
 pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
         views: Box::new(views),
         vsync: Box::new(NoRefreshes),
         screens: tokio::sync::watch::channel(Vec::new()).1,
         compositor: None,
+        prompts: Box::new(NoPrompts),
         system_permissions: None,
         menu_bar: None,
         context_menus: None,

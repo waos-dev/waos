@@ -27,7 +27,7 @@ use crate::services::packages::{
     AppInMemory, Caller, CodeCompiler, DevelopmentBuild, InstalledProgram, InstalledVersion,
     Origin, PackageContent, PackageManager,
 };
-use crate::services::permissions::{AppSettings, NoPrompts};
+use crate::services::permissions::AppSettings;
 use crate::services::sources::SourceProxy;
 use anyhow::Result;
 use futures::StreamExt as _;
@@ -187,9 +187,8 @@ impl CodeCompiler for MarkerCompiler {
 pub(crate) fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
     let (stops, _nobody_reads) = stop_mailbox();
-    let (compiler, prompts) = (Arc::new(MarkerCompiler), Arc::new(NoPrompts));
-    open_domains(stores, folder, compiler, stops, SourceProxy::None, prompts)
-        .expect("the domains open")
+    let compiler = Arc::new(MarkerCompiler);
+    open_domains(stores, folder, compiler, stops, SourceProxy::None).expect("the domains open")
 }
 
 /// What `app` may use, as WaOS hands it to its run: the real permissions, over settings kept in

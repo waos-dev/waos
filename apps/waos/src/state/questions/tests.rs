@@ -34,7 +34,7 @@ const FOREVER: &str = "dev.example.forever";
 /// Forever, an app with no window, as its permissions ask about it.
 fn forever() -> App {
     App {
-        id: FOREVER.parse().unwrap(),
+        id: FOREVER.to_owned(),
         name: "Forever".to_owned(),
     }
 }
@@ -65,7 +65,7 @@ fn reply(desktop: &mut Desktop, app: &ProgramId, answer: Answer) {
 #[test]
 fn an_apps_questions_are_asked_one_at_a_time() {
     let mut desktop = Desktop::new();
-    let id = forever().id;
+    let id: ProgramId = FOREVER.parse().unwrap();
     let mut camera = desktop.prompts.ask(&forever(), Question::Camera);
     let mut microphone = desktop.prompts.ask(&forever(), Question::Microphone);
     desktop.pump_until("the first question asked", |desktop| {
@@ -100,7 +100,7 @@ fn the_question_of_an_app_with_no_window_has_a_window_of_its_own_closed_once_rep
     let mut desktop = Desktop::new();
     let output = Arc::new(Lines::default());
     desktop.run_as(waos_test_programs::FOREVER, FOREVER, "Forever", &output);
-    let id = forever().id;
+    let id: ProgramId = FOREVER.parse().unwrap();
     let mut answered = desktop.prompts.ask(&forever(), Question::Camera);
     desktop.pump_until("the question's window", |desktop| {
         desktop.windows_made() == 1 && asked_now(desktop, &id).is_some()
@@ -119,7 +119,7 @@ fn a_question_whose_asker_stops_waiting_goes_with_its_prompt() {
     let mut desktop = Desktop::new();
     let output = Arc::new(Lines::default());
     desktop.run_as(waos_test_programs::FOREVER, FOREVER, "Forever", &output);
-    let id = forever().id;
+    let id: ProgramId = FOREVER.parse().unwrap();
     let answered = desktop.prompts.ask(&forever(), Question::Camera);
     desktop.pump_until("the question's window", |desktop| {
         desktop.windows_made() == 1 && asked_now(desktop, &id).is_some()

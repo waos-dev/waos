@@ -518,6 +518,7 @@ mod tests {
             vsync: Box::new(Arc::clone(shell)),
             screens: tokio::sync::watch::channel(Vec::new()).1,
             compositor: None,
+            prompts: Box::new(crate::NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,

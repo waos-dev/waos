@@ -19,7 +19,6 @@
 mod asking;
 mod error;
 mod grants;
-mod prompts;
 mod service;
 mod settings;
 mod settings_files;
@@ -27,7 +26,6 @@ mod settings_store;
 
 pub use asking::{AppQuestion, AskedQuestion};
 pub use error::SettingsError;
-pub use prompts::{App, NoPrompts, Prompts};
 pub use service::Permissions;
 pub use settings::{AnswerWith, AppSettings, GlobalSettings, PerQuestion};
 pub use settings_files::SettingsFiles;
@@ -39,3 +37,4 @@ pub use waos_capabilities::{
     Answer, AnswerFuture, Domain, DomainError, DomainRule, FileDialog, FileSystemGrant, Mount,
     NetworkGrant, Question, Role, Setting, SettingsClosedFuture, SimulatedSound, Switch,
 };
+pub use waos_capabilities::{App, NoPrompts, Prompts};

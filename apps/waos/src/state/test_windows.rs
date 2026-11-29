@@ -29,7 +29,6 @@ use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockPopupMenus, MockTrayIcons, TestPlatform,
     TestWindows,
 };
-use waos::permissions::Prompts;
 use waos::{
     WaOS,
     testing::InstalledInMemory,
@@ -108,7 +107,6 @@ impl Desktop {
         let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
-            Arc::clone(&prompts) as Arc<dyn Prompts>,
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
@@ -124,6 +122,7 @@ impl Desktop {
                     context_menus: menus.context_menus(),
                     tray_icons: menus.tray_icons(),
                     file_dialogs: Some(file_dialogs.shell()),
+                    prompts: Box::new(Arc::clone(&prompts)),
                     ..engine::shell(Arc::new(NoWindows))
                 };
                 Ok((shell, (requests, Arc::clone(app_management))))

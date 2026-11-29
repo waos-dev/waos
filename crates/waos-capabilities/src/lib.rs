@@ -55,6 +55,7 @@ mod audit;
 mod grants;
 mod inspection;
 mod machines;
+mod prompts;
 pub mod wit;
 
 use std::fmt;
@@ -78,6 +79,7 @@ pub use machines::{
     MachineChoice, MachineFiles, Machines, OperatingSystem, Platform, Signal, Terminal,
     TerminalSize, WithPipes,
 };
+pub use prompts::{App, NoPrompts, Prompts};
 pub use valo_fontmgr;
 pub use web_audio_api;
 

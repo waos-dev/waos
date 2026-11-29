@@ -44,7 +44,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use tokio::sync::watch;
 
-use waos_capabilities::{AudioOutput, MachineChoice};
+use waos_capabilities::{AudioOutput, MachineChoice, Prompts};
 
 use crate::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
 use crate::bindings::wasdk::media::image_codecs::{ImageMetadata, ImageOrientation, ImagePictures};
@@ -121,6 +121,9 @@ pub struct Shell {
     /// The platform's file dialogs; none for a shell without them, and then a program's
     /// `get-file-dialogs` answers none.
     pub file_dialogs: Option<Box<dyn ShellFileDialogs>>,
+    /// What asks the user what an app may use, which WaOS's permissions ask through: the
+    /// engine never calls it.
+    pub prompts: Box<dyn Prompts>,
     /// The system's notifications; none for a shell without them, and then a program's
     /// `get-notifications` answers none.
     pub notifications: Option<Box<dyn ShellNotifications>>,
@@ -1284,6 +1287,7 @@ pub(crate) mod tests {
             vsync: Box::new(Arc::clone(headless)),
             screens: watch::channel(Vec::new()).1,
             compositor: None,
+            prompts: Box::new(crate::NoPrompts),
             system_permissions: None,
             menu_bar: None,
             context_menus: None,

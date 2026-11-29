@@ -19,7 +19,7 @@ use waos_capabilities::{
 };
 use waos_package::ProgramId;
 
-use crate::services::permissions::prompts::App;
+use crate::services::permissions::App;
 use crate::services::permissions::service::Shared;
 use crate::services::permissions::settings::Holding;
 use crate::services::permissions::settings_store::locked;
@@ -102,7 +102,11 @@ impl Shared {
         };
         let serial = self.serials.fetch_add(1, Ordering::Relaxed);
         let listed = Listed::new(self, asked, serial);
-        let open = self.prompts.open_settings(&self.app(app), switch);
+        let Some(prompts) = self.prompts.get() else {
+            // Nobody opens a page before there is a shell, which counts as left.
+            return Box::pin(ready(()));
+        };
+        let open = prompts.open_settings(&self.app(app), switch);
         Box::pin(async move {
             open.await;
             drop(listed);
@@ -153,13 +157,16 @@ impl Shared {
         }
     }
 
-    /// The prompt that asks `asked` of the user.
+    /// The prompt that asks `asked` of the user; answered by nobody before there is a shell.
     fn show(&self, asked: &AskedQuestion) -> AnswerFuture {
+        let Some(prompts) = self.prompts.get() else {
+            return Box::pin(ready(None));
+        };
         let app = self.app(&asked.app);
         match &asked.question {
-            AppQuestion::Permission(question) => self.prompts.ask(&app, *question),
-            AppQuestion::LinkScheme(scheme) => self.prompts.ask_to_open_links(&app, scheme),
-            AppQuestion::Role(role) => self.prompts.ask_for_role(&app, *role),
+            AppQuestion::Permission(question) => prompts.ask(&app, *question),
+            AppQuestion::LinkScheme(scheme) => prompts.ask_to_open_links(&app, scheme),
+            AppQuestion::Role(role) => prompts.ask_for_role(&app, *role),
             AppQuestion::Switch(_) => unreachable!("a switch's page is opened, not answered"),
         }
     }
@@ -206,7 +213,7 @@ impl Shared {
     /// `id`, as the prompts say it to its user.
     fn app(&self, id: &ProgramId) -> App {
         App {
-            id: id.clone(),
+            id: id.to_string(),
             name: self.installed.name(id).unwrap_or_else(|| id.to_string()),
         }
     }

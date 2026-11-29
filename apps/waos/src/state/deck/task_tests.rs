@@ -17,6 +17,7 @@ use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::test_phone::{BACK, PhoneKind, SURVEY, TRIANGLE, TestPhone};
 use crate::logic::preferences::PreferencesFile;
+use waos_package::ProgramId;
 
 /// An app that never asks for a view.
 const FOREVER: &str = "dev.example.forever";
@@ -75,8 +76,9 @@ fn a_question_of_an_app_before_its_first_window_is_put_over_the_window_held_for_
     phone.settle_until("it runs, with its window", |phone| {
         phone.runs(FOREVER) && phone.windows_of(FOREVER).len() == 1
     });
+    let id: ProgramId = FOREVER.parse().unwrap();
     let app = App {
-        id: FOREVER.parse().unwrap(),
+        id: FOREVER.to_owned(),
         name: "Forever".to_owned(),
     };
     let _answer = phone.prompts.ask(&app, Question::Camera);
@@ -89,7 +91,7 @@ fn a_question_of_an_app_before_its_first_window_is_put_over_the_window_held_for_
         "no window of the question's own: it is over the app's"
     );
     let held = phone.windows_of(FOREVER)[0].test_view().id();
-    let program = phone.waos.apps().instance(&app.id).expect("it runs");
+    let program = phone.waos.apps().instance(&id).expect("it runs");
     let screen = phone
         .view_windows
         .read(&phone.shell.app())

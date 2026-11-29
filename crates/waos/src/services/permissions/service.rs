@@ -1,7 +1,8 @@
 //! [`Permissions`]: what the user lets each app use, held in memory over its store, so a check
 //! reads no file, and written through to the store under one lock, each change heard by every
 //! [`Permissions::changed`] asked for before it; and the questions being asked of the user now
-//! (`asking`), through the prompts it is handed. An app's settings are kept whether or not it is
+//! (`asking`), through the prompts of the shell once it is handed them; until then a question
+//! is answered by nobody. An app's settings are kept whether or not it is
 //! installed: `waos settings set` answers ahead for an id before its install, so nothing is
 //! forgotten but what the package manager removes.
 //!
@@ -12,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::sync::{Notify, mpsc, watch};
 use waos_capabilities::{ChangedFuture, ProgramGrants};
@@ -34,8 +35,8 @@ pub struct Permissions {
 /// What a [`Permissions`] and its apps' grants share.
 pub(crate) struct Shared {
     store: Arc<dyn SettingsStore>,
-    /// What asks the user.
-    pub(crate) prompts: Arc<dyn Prompts>,
+    /// What asks the user, once the shell is handed: until then nobody does.
+    pub(crate) prompts: OnceLock<Arc<dyn Prompts>>,
     /// What says the name of an app, and its removals.
     pub(crate) installed: Arc<dyn InstalledApps>,
     /// The questions being asked now, by what each asks.
@@ -61,17 +62,14 @@ struct Held {
 }
 
 impl Permissions {
-    /// What the user lets each app use, kept in `store`, asked of the user through `prompts`,
-    /// following what `installed` says of the apps installed.
-    pub fn open(
-        store: Arc<dyn SettingsStore>,
-        prompts: Arc<dyn Prompts>,
-        installed: Arc<dyn InstalledApps>,
-    ) -> Permissions {
+    /// What the user lets each app use, kept in `store`, following what `installed` says of the
+    /// apps installed; nobody asks the user until it is handed what asks
+    /// ([`ask_through`](Self::ask_through)).
+    pub fn open(store: Arc<dyn SettingsStore>, installed: Arc<dyn InstalledApps>) -> Permissions {
         Permissions {
             shared: Arc::new(Shared {
                 store,
-                prompts,
+                prompts: OnceLock::new(),
                 removing: installed.removing(),
                 removals: Mutex::new(installed.removals()),
                 installed,
@@ -82,6 +80,15 @@ impl Permissions {
                 changed: Arc::default(),
             }),
         }
+    }
+
+    /// Asks the user through `prompts` from now on: the shell's, handed once. An error where it
+    /// was handed some already, which it keeps.
+    pub fn ask_through(&self, prompts: Arc<dyn Prompts>) -> anyhow::Result<()> {
+        self.shared
+            .prompts
+            .set(prompts)
+            .map_err(|_| anyhow::anyhow!("the permissions ask through other prompts already"))
     }
 
     /// One app's permissions, as its run is handed them: read live, so a change the user makes

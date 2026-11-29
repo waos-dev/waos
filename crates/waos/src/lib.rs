@@ -41,6 +41,7 @@ mod quitting;
 #[cfg(test)]
 mod roles_tests;
 mod services;
+mod shell_prompts;
 #[cfg(test)]
 mod shut_down_tests;
 mod stores;
@@ -59,7 +60,7 @@ use std::sync::Arc;
 use crate::services::activity::ActivityRecord;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{CodeCompiler, InstalledApps, PackageManager};
-use crate::services::permissions::{Permissions, Prompts};
+use crate::services::permissions::Permissions;
 use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
 use waos_capabilities::Machines;
@@ -165,13 +166,12 @@ pub struct WaOS {
 }
 
 impl WaOS {
-    /// Starts WaOS as `config` says: the services over `stores`, asking the user through
-    /// `prompts`; the shell `shell` builds from app management, with what it keeps; the engine over
-    /// that shell and `device`; and the app instances. Answers WaOS, and what `shell` kept.
+    /// Starts WaOS as `config` says: the services over `stores`; the shell `shell` builds from
+    /// app management, with what it keeps, which the permissions ask the user through; the engine
+    /// over that shell and `device`; and the app instances. Answers WaOS, and what `shell` kept.
     pub fn start<S>(
         config: Config,
         stores: Stores,
-        prompts: Arc<dyn Prompts>,
         shell: impl FnOnce(&Arc<dyn AppManagement>) -> Result<(Shell, S)>,
         device: Device,
     ) -> Result<(WaOS, S)> {
@@ -182,7 +182,6 @@ impl WaOS {
             config.install_compiler,
             stops,
             config.source_proxy,
-            prompts,
         )?;
         if let Err(error) = domains.sources.start_with(&config.first_sources) {
             tracing::warn!("the sources WaOS comes with are not added: {error}");
@@ -191,6 +190,9 @@ impl WaOS {
             app_management::mailbox(Arc::clone(&domains.packages));
         let app_management = app_management as Arc<dyn AppManagement>;
         let (shell, kept) = shell(&app_management)?;
+        let shell = Arc::new(shell);
+        let prompts = shell_prompts::ShellPrompts(Arc::clone(&shell));
+        domains.permissions.ask_through(Arc::new(prompts))?;
         let engine_config = EngineConfig {
             freeze: config.freeze,
             compiler: config.compiler,
@@ -342,8 +344,8 @@ pub(crate) struct Domains {
 }
 
 /// The services over `stores`, opened in the order each needs the other: the package manager,
-/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions, asking the
-/// user through `prompts` and following the package manager's record; the sources, read through
+/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions, following
+/// the package manager's record; the sources, read through
 /// `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
 /// recording as Permissions say, of the apps the package manager holds. The first steps of
 /// [`WaOS::start`], which a test that never runs an app takes alone.
@@ -353,7 +355,6 @@ pub(crate) fn open_domains(
     compiler: Arc<dyn CodeCompiler>,
     stops: StopMailbox,
     proxy: SourceProxy,
-    prompts: Arc<dyn Prompts>,
 ) -> Result<Domains> {
     let packages = Arc::new(PackageManager::new(
         stores.installed_apps,
@@ -362,7 +363,6 @@ pub(crate) fn open_domains(
     ));
     let permissions = Permissions::open(
         stores.settings,
-        prompts,
         Arc::clone(&packages) as Arc<dyn InstalledApps>,
     );
     let sources = Sources::open(stores.sources, proxy).context("opening the sources")?;

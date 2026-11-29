@@ -56,7 +56,6 @@ use crate::state::ViewWindows;
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::Recordings;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
-use waos::permissions::Prompts;
 
 /// How far apart the frames are drawn.
 const FRAME_INTERVAL: Duration = Duration::from_millis(50);
@@ -157,14 +156,14 @@ impl LibraryDesktop {
         let (waos, (requests, app_management)) = WaOS::start(
             setup.config,
             setup.stores,
-            Arc::clone(&prompts) as Arc<dyn Prompts>,
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
-                Ok((
-                    engine::shell(Arc::new(placement)),
-                    (requests, Arc::clone(app_management)),
-                ))
+                let shell = waos_engine::Shell {
+                    prompts: Box::new(Arc::clone(&prompts)),
+                    ..engine::shell(Arc::new(placement))
+                };
+                Ok((shell, (requests, Arc::clone(app_management))))
             },
             waos_engine::Device {
                 audio: Some(Box::new(StatedOutputs)),

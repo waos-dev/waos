@@ -158,6 +158,8 @@ pub use waos_capabilities::{
     Answer, AnswerFuture, FileDialog, ProgramGrants, Question, Role, SettingsClosedFuture,
     SimulatedSound, Switch,
 };
+/// What asks the user what an app may use, a part of the shell, and the app it asks about.
+pub use waos_capabilities::{App, NoPrompts, Prompts};
 /// A program's sound devices, and an output among them as the shell's picker shows it.
 pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.

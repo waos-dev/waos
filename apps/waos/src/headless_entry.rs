@@ -17,7 +17,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
-use waos::permissions::Prompts;
 use waos::sources::SourceProxy;
 use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
 use waos_engine::bindings::wasdk::platform::system::Locale;
@@ -128,7 +127,6 @@ impl HeadlessDaemon {
         let (waos, asking) = WaOS::start(
             waos_config,
             Stores::files(&config.folders.store)?,
-            Arc::clone(&prompts) as Arc<dyn Prompts>,
             |_app_management| Ok(headless_shell(&headless, &prompts)),
             headless_device(&capabilities),
         )?;
@@ -179,9 +177,13 @@ fn headless_device(local: &LocalCapabilities) -> Device {
 
 /// A headless WaOS's shell: `headless`'s, with no window system, and the pickers put to its user
 /// through `prompts`; with what its users are asked now kept.
-fn headless_shell(headless: &HeadlessShell, prompts: &PromptsOnRequest) -> (Shell, Arc<AskingNow>) {
+fn headless_shell(
+    headless: &HeadlessShell,
+    prompts: &Arc<PromptsOnRequest>,
+) -> (Shell, Arc<AskingNow>) {
     let asking = AskingNow::new();
     let mut shell = headless.shell();
+    shell.prompts = Box::new(Arc::clone(prompts));
     shell.audio_output_picker = Some(Box::new(prompts.output_picker(Arc::clone(&asking))));
     shell.machine_picker = Some(Box::new(prompts.machine_picker(Arc::clone(&asking), None)));
     (shell, asking)
