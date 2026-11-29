@@ -8,14 +8,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ProgramEnd, ProgramEnvironment, ProgramOutput};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
 
 #[test]
 fn its_navigator_handles_back_while_it_can_pop() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_BACK),

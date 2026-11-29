@@ -58,7 +58,8 @@ impl Refresh {
 pub(crate) struct ScreenRefreshes(Arc<Refreshes>);
 
 struct Refreshes {
-    waiter: ShellPart<dyn VsyncWaiter>,
+    /// What tells each refresh; none with no shell, which has no screens to refresh.
+    waiter: Option<ShellPart<dyn VsyncWaiter>>,
     /// The screens as the system has them, whose refresh rates give their intervals.
     screens: Screens,
     /// The programs running, whose views a refresh serves.
@@ -77,9 +78,9 @@ struct ScreenRefresh {
 
 impl ScreenRefreshes {
     /// None asked yet, of the shell's `waiter`, for the screens `screens`, a refresh serving the
-    /// views of `programs`.
+    /// views of `programs`; with no waiter, as with no shell, none is ever asked.
     pub(crate) fn new(
-        waiter: ShellPart<dyn VsyncWaiter>,
+        waiter: Option<ShellPart<dyn VsyncWaiter>>,
         screens: Screens,
         programs: Programs,
     ) -> ScreenRefreshes {
@@ -93,6 +94,9 @@ impl ScreenRefreshes {
 
     /// Asks the shell for the next refresh of `screen`, unless it was asked and has not come.
     pub(crate) fn ask(&self, screen: ScreenId) {
+        let Some(waiter) = &self.0.waiter else {
+            return;
+        };
         let newly_asked = {
             let mut of_screens = locked(&self.0.of_screens);
             let of_screen = of_screens.entry(screen).or_default();
@@ -101,7 +105,7 @@ impl ScreenRefreshes {
         if newly_asked {
             // Weakly: a refresh the shell holds on to keeps nothing of an engine gone.
             let refreshes = Arc::downgrade(&self.0);
-            self.0.waiter.next_vsync(
+            waiter.next_vsync(
                 screen,
                 Box::new(move |at, display_time| {
                     refreshed(&refreshes, screen, Refresh { at, display_time });
@@ -171,7 +175,7 @@ pub(crate) mod tests {
     /// The refreshes asked of `shell`, for no screen the system says a rate of.
     pub(crate) fn refreshes_of(shell: &Arc<Headless>) -> ScreenRefreshes {
         ScreenRefreshes::new(
-            vsync_of(shell),
+            Some(vsync_of(shell)),
             Screens::new(Vec::new()),
             Programs::default(),
         )
@@ -180,7 +184,7 @@ pub(crate) mod tests {
     /// The refreshes asked of `shell`, for the screen 1, which refreshes once a second.
     pub(crate) fn refreshes_a_second_apart(shell: &Arc<Headless>) -> ScreenRefreshes {
         ScreenRefreshes::new(
-            vsync_of(shell),
+            Some(vsync_of(shell)),
             Screens::new(vec![screen_refreshing_at(1, 1_000)]),
             Programs::default(),
         )
@@ -263,7 +267,7 @@ pub(crate) mod tests {
             "the system has no screen 2 to say a rate of"
         );
         let unsaid = ScreenRefreshes::new(
-            vsync_of(&shell),
+            Some(vsync_of(&shell)),
             Screens::new(vec![screen_refreshing_at(1, 0)]),
             Programs::default(),
         );

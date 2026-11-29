@@ -28,6 +28,7 @@ use waos_engine::{
 };
 use waos_headless::{Display, HeadlessShell, Refreshes};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{DISPLAY, RecordedOutput, TestShell, config, metrics, printing_to, within};
 
 /// How long a program stays hidden before the engine freezes it, in these tests: three ticks.
@@ -198,7 +199,7 @@ fn the_app_suspending_resolves_once_every_program_has_stopped_and_resuming_lets_
 fn suspended_with_a_grace_period_a_program_hears_it_is_paused_runs_on_and_is_frozen_after() {
     let time = ManualTime::new();
     let shell = TestShell::new();
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             freeze: FreezePolicy {
                 suspend_grace_period: GRACE_PERIOD,
@@ -344,7 +345,7 @@ fn a_frozen_program_asked_to_close_its_view_hears_it_and_is_frozen_again_once_it
         },
         Refreshes::WhenAsked,
     );
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             freeze: FreezePolicy {
                 freeze_hidden_after: Some(AFTER_HIDDEN),
@@ -404,7 +405,7 @@ fn stop_ends_a_frozen_program() {
 fn engine() -> (Engine, TestShell, ManualTime) {
     let time = ManualTime::new();
     let shell = TestShell::new();
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             freeze: FreezePolicy {
                 freeze_hidden_after: Some(AFTER_HIDDEN),

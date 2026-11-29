@@ -29,6 +29,7 @@ use waos_engine::{
     ProgramEnd, ProgramEnvironment, ShellCompositionLayer, ShellView,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     DISPLAY, RecordedOutput, TestShell, WITHIN, config, pixel_of, place_view, printing_to, within,
 };
@@ -88,7 +89,7 @@ fn assert_colour(what: &str, pixel: [u8; 4], colour: [u8; 4]) {
 #[test]
 fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -135,7 +136,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
     let (placement, arrived) = place_view(Arc::clone(&held_view) as Arc<dyn ShellView>);
     let mut parts = shell.shell();
     parts.views = Box::new(placement);
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             time: EngineTime::Manual(time.clone()),
             ..config()
@@ -195,7 +196,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
 #[test]
 fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -287,7 +288,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
 #[test]
 fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let occluded = engine
         .load(
             Path::new(waos_test_programs::OCCLUDED),
@@ -322,7 +323,7 @@ fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
 fn freezing_engine() -> (Engine, TestShell, ManualTime) {
     let time = ManualTime::new();
     let shell = TestShell::new();
-    let engine = Engine::new(
+    let engine = engine_with_shell(
         EngineConfig {
             freeze: FreezePolicy {
                 freeze_hidden_after: Some(AFTER_HIDDEN),

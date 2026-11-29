@@ -31,6 +31,12 @@ impl<W, T: ?Sized> Part<W, T> {
             part,
         })
     }
+
+    /// The part of `whole` that `part` picks; none where there is no whole, as an engine with no
+    /// shell has none, or the whole has no such part.
+    pub(crate) fn within(whole: Option<&Arc<W>>, part: fn(&W) -> Option<&T>) -> Option<Part<W, T>> {
+        whole.and_then(|whole| Part::of(whole, part))
+    }
 }
 
 impl<W, T: ?Sized> Deref for Part<W, T> {

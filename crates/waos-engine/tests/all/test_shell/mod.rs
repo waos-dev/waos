@@ -49,9 +49,9 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, Device, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
-    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
-    ViewRequest,
+    AppInstance, Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
+    PlacedView, Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView,
+    ViewPlacement, ViewRequest,
 };
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
@@ -209,6 +209,18 @@ pub fn config() -> EngineConfig {
         temporary_folders: std::env::temp_dir().join("waos-tests"),
         audit: None,
     }
+}
+
+/// An engine of `config` over `device`, handed `shell` as it starts, as an app that embeds one
+/// starts it.
+pub fn engine_with_shell(
+    config: EngineConfig,
+    shell: Shell,
+    device: Device,
+) -> anyhow::Result<Engine> {
+    let engine = Engine::new(config, device)?;
+    engine.set_shell(shell)?;
+    Ok(engine)
 }
 
 // What the tests wait for with `poll_until` (`waos_headless::testing`), since no part announces

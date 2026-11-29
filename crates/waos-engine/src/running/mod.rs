@@ -170,8 +170,9 @@ pub(crate) struct ProgramStart {
     pub(crate) name: String,
     /// The file its component was loaded from, which a failure is located in.
     pub(crate) file: ComponentFile,
-    /// The shell and the device, each the whole the engine keeps once.
-    pub(crate) shell: Arc<Shell>,
+    /// The shell and the device, each the whole the engine keeps once; no shell where the engine
+    /// had none as the program started.
+    pub(crate) shell: Option<Arc<Shell>>,
     pub(crate) device: Arc<Device>,
     /// The system's compositor, which makes the program's composition layers, where the shell
     /// has one.

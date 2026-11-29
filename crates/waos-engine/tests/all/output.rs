@@ -12,8 +12,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, TraceKind, TraceStream};
+use waos_engine::{ProgramEnd, ProgramEnvironment, TraceKind, TraceStream};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, engine_log, printing_to, within};
 
 /// Forever's first two reports, in order.
@@ -22,7 +23,7 @@ const FIRST_REPORTS: [&str; 2] = ["count 1048576", "count 2097152"];
 #[test]
 fn a_chosen_output_gets_what_the_program_writes_in_order_and_the_log_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let name = "dev.test.output-to-a-chosen-output";
     let forever = engine
         .load(
@@ -48,7 +49,7 @@ fn a_chosen_output_gets_what_the_program_writes_in_order_and_the_log_nothing() {
 #[test]
 fn with_no_output_chosen_the_program_writes_to_the_log() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let name = "dev.test.output-to-the-log";
     let forever = engine
         .load(
@@ -68,7 +69,7 @@ fn with_no_output_chosen_the_program_writes_to_the_log() {
 #[test]
 fn a_listener_of_the_programs_output_hears_what_it_writes_from_then_on() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -96,7 +97,7 @@ fn a_listener_of_the_programs_output_hears_what_it_writes_from_then_on() {
 #[test]
 fn a_program_is_inspected_from_the_moment_it_starts() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -122,7 +123,7 @@ fn a_program_is_inspected_from_the_moment_it_starts() {
 #[test]
 fn a_program_started_held_writes_nothing_until_let_go_and_a_listener_hears_its_first_write() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),

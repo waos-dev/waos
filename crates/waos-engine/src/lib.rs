@@ -89,6 +89,7 @@ mod screenshots;
 mod service_extensions;
 mod set_or_shown;
 mod shell;
+mod shell_side;
 mod simulated_input;
 mod source_lines;
 mod stats;

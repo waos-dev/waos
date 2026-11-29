@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{DomainRule, NetworkGrant, ProgramFolders};
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{AppInstance, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 pub fn any() -> NetworkGrant {
@@ -67,7 +68,7 @@ impl Run {
         }
         let data = data_folder;
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+        let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
         let program = engine
             .load(
                 Path::new(component),

@@ -25,6 +25,7 @@ use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::media_players::{Destination, OpenedPlayer, PlayerCall};
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
@@ -34,7 +35,7 @@ const TWO_SECONDS: Duration = Duration::from_secs(2);
 #[test]
 fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_program() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     let player = opened(&shell, 0);
     let clip = fs::canonicalize(run.data()).unwrap().join("clip.mp4");
@@ -91,7 +92,7 @@ fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_prog
 #[test]
 fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shell() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let sources = [
         "/elsewhere/clip.mp4",
         "http://192.0.2.1/a.m3u8",
@@ -144,7 +145,7 @@ fn a_shell_without_players_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.media_players = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
         within(run.running.ended()),

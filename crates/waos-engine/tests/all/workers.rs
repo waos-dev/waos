@@ -18,6 +18,7 @@ use waos_engine::{
     AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, Presence, ProgramEnd,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, poll_until, printing_to, within};
 
 /// The primes below 200,000, which the program counts on a worker.
@@ -140,7 +141,7 @@ fn a_frozen_programs_worker_stops_counting_until_the_unfreeze() {
         },
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),
@@ -192,7 +193,7 @@ const FOCUSED: Presence = Presence {
 /// The workers program, running under an engine and a shell of its own, its output its own.
 fn run_workers() -> (Engine, AppInstance, Arc<RecordedOutput>) {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),

@@ -32,6 +32,7 @@ use waos_engine::{
 };
 
 use crate::test_shell::clipboard::{CopiedFile, CopiedText};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::menus::OpenedAt;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
@@ -41,7 +42,7 @@ const TICK: Duration = Duration::from_millis(100);
 #[test]
 fn a_key_answers_whether_the_program_handled_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
 
@@ -65,7 +66,7 @@ fn a_key_answers_whether_the_program_handled_it() {
 #[test]
 fn the_users_copy_cut_and_paste_are_free_of_the_switches() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
 
@@ -103,7 +104,7 @@ fn the_users_copy_cut_and_paste_are_free_of_the_switches() {
 #[test]
 fn a_file_the_user_pasted_is_read_and_not_written() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     let folder = tempfile::tempdir().unwrap();
@@ -125,7 +126,7 @@ fn a_file_the_user_pasted_is_read_and_not_written() {
 #[test]
 fn edits_other_commands_reach_the_view() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     for command in [
@@ -144,7 +145,7 @@ fn edits_other_commands_reach_the_view() {
 #[test]
 fn the_menu_bar_a_program_sets_is_kept_and_told_to_the_shell_and_a_choice_in_it_reaches_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("menu bar: set");
@@ -181,7 +182,7 @@ fn the_menu_bar_a_program_sets_is_kept_and_told_to_the_shell_and_a_choice_in_it_
 #[test]
 fn a_context_menu_opens_at_the_view_and_answers_the_item_chosen_or_none() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
 
@@ -212,7 +213,7 @@ fn a_context_menu_opens_at_the_view_and_answers_the_item_chosen_or_none() {
 #[test]
 fn a_tray_icon_reports_what_the_user_does_answers_its_menus_and_goes_when_the_program_ends() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("tray icon: added");
@@ -247,7 +248,7 @@ fn a_tray_icon_reports_what_the_user_does_answers_its_menus_and_goes_when_the_pr
 #[test]
 fn a_tray_icon_says_the_menus_the_platform_made_it_with_and_a_refused_one_why() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.menus.without_attached_menus();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
@@ -256,7 +257,7 @@ fn a_tray_icon_says_the_menus_the_platform_made_it_with_and_a_refused_one_why() 
     within(running.ended());
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.menus.refusing("no tray here");
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
@@ -269,7 +270,7 @@ fn a_tray_icon_says_the_menus_the_platform_made_it_with_and_a_refused_one_why() 
 #[test]
 fn every_stream_of_a_tray_icons_events_hears_each_event() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("tray icon: added");
@@ -292,7 +293,7 @@ fn an_event_on_a_frozen_programs_tray_icon_unfreezes_it_until_it_has_handled_the
         freeze: only_when_suspended,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("tray icon: added");
@@ -330,7 +331,7 @@ fn a_shell_without_menus_gives_the_program_none() {
     parts.menu_bar = None;
     parts.context_menus = None;
     parts.tray_icons = None;
-    let engine = Engine::new(config(), parts, shell.device()).unwrap();
+    let engine = engine_with_shell(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let (running, window) = run(&engine, &shell, &output);
     for line in ["menu bar: none", "tray icons: none", "context menus: none"] {

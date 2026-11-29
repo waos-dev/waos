@@ -23,6 +23,7 @@ use waos_engine::{
     Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::sound::{HEADPHONES, TestDevices};
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
@@ -181,7 +182,7 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
         audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
-    let engine = Engine::new(config(), parts, device).unwrap();
+    let engine = engine_with_shell(config(), parts, device).unwrap();
     let grants = TestGrants::new();
     let (output, running) = run_sound(&engine, &grants);
     output.wait_for("pick refused: not-supported");
@@ -211,7 +212,7 @@ fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
 #[test]
 fn a_program_given_no_sound_devices_has_no_sound() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
@@ -259,7 +260,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
         audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
-    let engine = Engine::new(config, shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), device).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::TONE),
@@ -306,7 +307,7 @@ fn engine_on(shell: &TestShell, devices: &Arc<TestDevices>) -> Engine {
         audio: Some(Box::new(Arc::clone(devices))),
         ..shell.device()
     };
-    Engine::new(config(), shell.shell(), device).unwrap()
+    engine_with_shell(config(), shell.shell(), device).unwrap()
 }
 
 /// Runs `examples/sound` on `engine` with `grants`, and answers what it prints and the program.

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use waos_engine::{Engine, EngineConfig, ProgramEnd};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
 /// How the program's rename comes: paired by inotify and Windows, each end a `moved` by FSEvents.
@@ -103,7 +104,7 @@ fn engine_with_temporary_folders(shell: &TestShell, folders: &Path) -> Engine {
         temporary_folders: folders.to_owned(),
         ..config()
     };
-    Engine::new(config, shell.shell(), shell.device()).unwrap()
+    engine_with_shell(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// What is in `folders`, by name.

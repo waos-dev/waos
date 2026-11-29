@@ -4,8 +4,7 @@
 //! component that calls the threads' built-ins directly; the experiment
 //! `2026-11-22-std-threads-on-wasip3` ran a wasdk program's `std::thread`s in the engine.
 
-use waos_engine::Engine;
-
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{TestShell, config};
 
 /// A component whose one function yields its thread and answers the thread's index, through the
@@ -28,7 +27,7 @@ fn a_component_using_cooperative_threads_loads() {
     let component = folder.path().join("yields-its-thread.wat");
     std::fs::write(&component, YIELDS_ITS_THREAD).unwrap();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     engine
         .load(&component, &folder.path().join("code"))
         .unwrap_or_else(|error| panic!("the threads' built-ins are refused: {error:#}"));

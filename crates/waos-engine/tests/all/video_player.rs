@@ -36,6 +36,7 @@ use waos_headless::HeadlessView;
 
 use waos_headless::testing::Changes;
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{Asked, ImageAnswers, ImageFacts, OpenedFrom};
 use crate::test_shell::media_assets::{AssetAnswers, FrameAsked};
 use crate::test_shell::media_players::{Destination, OpenedPlayer, PlayerCall};
@@ -50,7 +51,7 @@ const THUMBNAIL_RED: [u8; 4] = [0, 0, 255, 255];
 #[test]
 fn it_shows_its_window_under_its_menu_bar_and_quits_as_the_window_closes() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let run = Run::start(&engine, &shell, "");
     let window = run.shown.window().expect("the shell placed a window");
     assert_eq!(window.config().title, "Video Player");
@@ -84,7 +85,7 @@ fn it_shows_its_window_under_its_menu_bar_and_quits_as_the_window_closes() {
 #[test]
 fn a_video_picked_through_open_plays_and_its_keys_and_menus_reach_the_player() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let elsewhere = TempDir::new().unwrap();
     let video = fs::canonicalize(elsewhere.path()).unwrap().join("clip.mp4");
     fs::write(&video, "a clip").unwrap();
@@ -163,7 +164,7 @@ fn a_video_picked_through_open_plays_and_its_keys_and_menus_reach_the_player() {
 #[test]
 fn a_recent_video_opens_where_it_was_left_and_is_kept_where_it_stands_as_the_app_ends() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let run = Run::start(&engine, &shell, "4000\tfile:///data/clip.mp4\n");
     fs::write(run.data().join("clip.mp4"), "a clip").unwrap();
     let bar = wait_for_bar(&shell, |bar| has(bar, "clip.mp4"));
@@ -201,7 +202,7 @@ fn a_recent_video_opens_where_it_was_left_and_is_kept_where_it_stands_as_the_app
 #[test]
 fn a_folder_added_lists_its_video_which_a_click_plays_from_where_it_was_left_and_esc_leaves() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     shell.media_assets.answer_with(minute_long_red_clip());
     let elsewhere = TempDir::new().unwrap();
     let films = fs::canonicalize(elsewhere.path()).unwrap().join("Films");
@@ -285,7 +286,7 @@ fn a_folder_added_lists_its_video_which_a_click_plays_from_where_it_was_left_and
 fn a_thumbnail_is_kept_encoded_from_its_frame_and_the_next_run_draws_it_decoded_with_no_video_read()
 {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     shell.media_assets.answer_with(minute_long_red_clip());
     shell.image_codecs.answer_with(ImageAnswers {
         decoded_formats: vec!["image/png".to_owned()],

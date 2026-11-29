@@ -172,7 +172,7 @@ fn program(
         Clock::start(),
         Lifecycle::default(),
         ScreenRefreshes::new(
-            vsync_of(&Arc::new(Headless::default())),
+            Some(vsync_of(&Arc::new(Headless::default()))),
             Screens::new(Vec::new()),
             crate::running::Programs::default(),
         ),

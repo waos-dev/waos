@@ -60,6 +60,7 @@ mod media_assets;
 mod media_players;
 mod menus;
 mod network;
+mod no_shell;
 #[cfg(target_vendor = "apple")]
 mod notes;
 mod notifications;

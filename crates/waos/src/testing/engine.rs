@@ -85,7 +85,9 @@ fn config(time: EngineTime) -> EngineConfig {
 
 /// An engine of `config` over `shell`, on a machine with nothing but its defaults.
 fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
-    Engine::new(config, shell, Device::default()).expect("an engine")
+    let engine = Engine::new(config, Device::default()).expect("an engine");
+    engine.set_shell(shell).expect("the engine's one shell");
+    engine
 }
 
 /// A shell whose programs' windows draw, where the engine makes hardware buffers (or Linux

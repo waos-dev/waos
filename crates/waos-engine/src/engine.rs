@@ -1,7 +1,7 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
-//! shell and the device it asks, whose reports of their changes it follows (`reports`); the screens'
-//! refreshes every program's frames wait on; the programs running, for what the app's suspending
+//! device it asks, handed as it starts, and the shell, handed once after (`shell_side`), whose
+//! reports of their changes it follows (`reports`); the programs running, for what the app's suspending
 //! and resuming and a screen's refresh do to all of them; and the public API that loads
 //! and runs programs.
 //!
@@ -13,7 +13,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context as _, Result, ensure};
 use futures::FutureExt;
@@ -28,22 +28,19 @@ use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::device::Device;
 use crate::engine_time::{EngineClock, EngineTime};
-use crate::gpu::{self, GpuInstance, ProgramsAdapter};
+use crate::gpu::{self, GpuInstance};
 use crate::lifecycle::FreezePolicy;
-use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
-use crate::part::{DevicePart, ShellPart};
+use crate::part::DevicePart;
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
 use crate::screens::Screens;
-use crate::screenshots::Screenshots;
-use crate::shell::{AcceptedBuffers, GpuId, Shell};
+use crate::shell::{GpuId, Shell};
+use crate::shell_side::ShellSide;
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::temporary_folders::TemporaryFolders;
-use crate::views::ScreenRefreshes;
-use crate::views::host::Compositor;
 
 /// What programs' pictures are kept in on Linux, chosen once as the engine starts from what the
 /// shell's compositor shows (`os::buffer_kind`). Every other system has GPU memory alone.
@@ -92,25 +89,18 @@ pub struct Engine {
     engine: Arc<wasmtime::Engine>,
     compiler: Compiler,
     gpu: GpuInstance,
-    /// What programs' pictures are kept in.
-    hardware_buffers: BufferKind,
-    /// The adapter programs draw on.
-    programs_adapter: ProgramsAdapter,
-    /// The system's compositor as programs reach it, where the shell has one.
-    compositor: Option<Compositor>,
-    /// What draws the screenshots of every program's views, on the same instance.
-    screenshots: Arc<Screenshots>,
-    /// The shell and the device, each kept once and reached through by every program.
-    shell: Arc<Shell>,
+    /// What the engine has of no shell, which every program started before the shell runs with.
+    no_shell: ShellSide,
+    /// What the engine has of its shell, once it is handed one.
+    shell: OnceLock<ShellSide>,
+    /// The device, kept once and reached through by every program.
     device: Arc<Device>,
+    /// The screens, none until the shell says which it has.
     screens: Screens,
-    /// The screens' refreshes asked of the shell and not come yet, and the last each had.
-    refreshes: ScreenRefreshes,
     settings: SystemSettings,
     caption_settings: Option<CaptionSettings>,
     clipboard: PlatformClipboard,
-    /// The thread following what the shell and the device report of their changes, which ends
-    /// with the engine.
+    /// The thread following what the device reports of its changes, which ends with the engine.
     _reports: Reports,
     /// Where each program's `/tmp` is made.
     temporary_folders: Arc<TemporaryFolders>,
@@ -125,32 +115,21 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// An engine over `shell` and `device`. Its time ticks for as long as it lives, as
+    /// An engine over `device`, with no shell until it is handed one ([`set_shell`]): until
+    /// then a program runs as on a Linux with no desktop, every part of the shell it asks for
+    /// none and every view it asks for unsupported. Its time ticks for as long as it lives, as
     /// `config.time` moves it.
-    pub fn new(config: EngineConfig, shell: Shell, device: Device) -> Result<Engine> {
-        let (shell, device) = (Arc::new(shell), Arc::new(device));
+    ///
+    /// [`set_shell`]: Engine::set_shell
+    pub fn new(config: EngineConfig, device: Device) -> Result<Engine> {
+        let device = Arc::new(device);
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
         let programs = Programs::default();
         let clock = config.time.start(&engine, &programs)?;
         let gpu = gpu::instance();
-        let accepted = shell
-            .compositor
-            .as_ref()
-            .map(|compositor| compositor.accepted_buffers());
-        tracing::info!(?accepted, "what the shell's compositor shows");
-        let programs_adapter =
-            ProgramsAdapter::new(accepted.as_ref().and_then(AcceptedBuffers::gpu));
-        let hardware_buffers = crate::os::buffer_kind(&gpu, accepted.as_ref(), &programs_adapter);
-        tracing::info!(?hardware_buffers, "what programs' pictures are kept in");
-        let compositor = ShellPart::of(&shell, |shell| shell.compositor.as_deref())
-            .zip(accepted)
-            .map(|(shell, accepted)| {
-                let formats = crate::hardware_buffers::shown_formats(&accepted, hardware_buffers);
-                Compositor::new(shell, formats)
-            });
-        let screens = Screens::new(shell.screens.borrow().clone());
+        let screens = Screens::new(Vec::new());
         let settings = SystemSettings::new(
             *device.brightness.borrow(),
             device.locales.borrow().clone(),
@@ -162,12 +141,11 @@ impl Engine {
             device.clipboard.as_deref()
         }));
         let followers = Followers {
-            screens: screens.clone(),
             settings: settings.clone(),
             caption_settings: caption_settings.clone(),
             clipboard: clipboard.clone(),
         };
-        let reports = reports::follow(&shell, &device, followers)?;
+        let reports = reports::follow_device(&device, followers)?;
         let days = config
             .audit
             .map(Days::new)
@@ -176,19 +154,11 @@ impl Engine {
         Ok(Engine {
             engine,
             compiler,
-            screenshots: Arc::new(Screenshots::new(Arc::clone(&gpu), hardware_buffers)),
+            no_shell: ShellSide::none(&gpu, &screens, &programs),
+            shell: OnceLock::new(),
             gpu,
-            hardware_buffers,
-            compositor,
-            programs_adapter,
-            refreshes: ScreenRefreshes::new(
-                ShellPart::of(&shell, |shell| Some(&*shell.vsync)).expect("a shell's vsync"),
-                screens.clone(),
-                programs.clone(),
-            ),
             clipboard,
             _reports: reports,
-            shell,
             device,
             screens,
             settings,
@@ -200,6 +170,24 @@ impl Engine {
             clock,
             programs,
         })
+    }
+
+    /// Hands the engine its shell, once: every program started from now on reaches it, and one
+    /// started before runs on with none. The shell may be shared with whoever else answers to it,
+    /// as WaOS's permissions ask the user through its prompts. An error where the engine has a
+    /// shell already, which it keeps.
+    pub fn set_shell(&self, shell: impl Into<Arc<Shell>>) -> Result<()> {
+        ensure!(self.shell.get().is_none(), "the engine has a shell already");
+        let side = ShellSide::of(shell.into(), &self.gpu, &self.screens, &self.programs)?;
+        self.shell
+            .set(side)
+            .map_err(|_| anyhow::anyhow!("the engine has a shell already"))
+    }
+
+    /// What every program started now runs with of the shell: its shell's, or none's before it
+    /// has one.
+    fn shell_side(&self) -> &ShellSide {
+        self.shell.get().unwrap_or(&self.no_shell)
     }
 
     /// The outputs the device's sound devices offer, as a picker shows them; none without sound
@@ -280,24 +268,25 @@ impl Engine {
             program.name()
         );
         let temporary = self.temporary_folders.make(program.name());
+        let side = self.shell_side();
         let start = ProgramStart {
             engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
-            hardware_buffers: self.hardware_buffers,
-            programs_adapter: self.programs_adapter,
-            screenshots: Arc::clone(&self.screenshots),
+            hardware_buffers: side.hardware_buffers,
+            programs_adapter: side.programs_adapter,
+            screenshots: Arc::clone(&side.screenshots),
             component: program.component().clone(),
             name: program.name().to_owned(),
             file: program.file().clone(),
-            shell: Arc::clone(&self.shell),
+            shell: side.shell.clone(),
             device: Arc::clone(&self.device),
-            compositor: self.compositor.clone(),
+            compositor: side.compositor.clone(),
             screens: self.screens.clone(),
-            refreshes: self.refreshes.clone(),
+            refreshes: side.refreshes.clone(),
             settings: self.settings.clone(),
             caption_settings: self.caption_settings.clone(),
             clipboard: self.clipboard.clone(),
-            menus: MenuPlaces::of(&self.shell),
+            menus: side.menus(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),
@@ -539,7 +528,11 @@ mod tests {
             notifications: None,
             machine_picker: None,
         };
-        Arc::new(Engine::new(config, shell_parts, Device::default()).expect("an engine"))
+        let engine = Engine::new(config, Device::default()).expect("an engine");
+        engine
+            .set_shell(shell_parts)
+            .expect("the engine's one shell");
+        Arc::new(engine)
     }
 
     /// A view of 1600 by 1000 pixels on `shell`, on its screen, in sight and focused.

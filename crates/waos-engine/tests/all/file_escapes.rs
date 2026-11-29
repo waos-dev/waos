@@ -15,9 +15,10 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, ProgramFolders};
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ProgramEnd, ProgramEnvironment, ProgramGrants};
 
 use crate::files::{mount, mounting};
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
 
 /// What the program prints, in order: each escape refused, by `..` or a symlink out of its mount as
@@ -104,7 +105,7 @@ const PRINTED: [&str; 61] = [
 fn a_program_leaves_its_mounts_by_no_name_ending_in_a_slash_and_by_no_mount_beside_another() {
     let machine = Machine::new();
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_ESCAPES),

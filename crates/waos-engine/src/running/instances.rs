@@ -105,18 +105,20 @@ impl ProgramInstances {
             days: start.days.clone(),
             access: access.clone(),
         };
-        let (shell, device) = (&start.shell, &start.device);
+        let (shell, device) = (start.shell.as_ref(), &start.device);
         let user_side = UserSide {
-            placement: ShellPart::of(shell, |shell| Some(&*shell.views)),
+            placement: ShellPart::within(shell, |shell| Some(&*shell.views)),
             compositor: start.compositor,
             clipboard: start.clipboard,
             menus: start.menus,
             audio: DevicePart::of(device, |device| device.audio.as_deref()),
-            audio_output_picker: ShellPart::of(shell, |shell| shell.audio_output_picker.as_deref()),
-            recordings_shown: shell.recording_indicator.is_some(),
-            file_dialogs: ShellPart::of(shell, |shell| shell.file_dialogs.as_deref()),
+            audio_output_picker: ShellPart::within(shell, |shell| {
+                shell.audio_output_picker.as_deref()
+            }),
+            recordings_shown: shell.is_some_and(|shell| shell.recording_indicator.is_some()),
+            file_dialogs: ShellPart::within(shell, |shell| shell.file_dialogs.as_deref()),
             opener: DevicePart::of(device, |device| device.opener.as_deref()),
-            notifications: ShellPart::of(shell, |shell| shell.notifications.as_deref()),
+            notifications: ShellPart::within(shell, |shell| shell.notifications.as_deref()),
             media_players: DevicePart::of(device, |device| device.media_players.as_deref()),
             video_frame_readers: DevicePart::of(device, |device| {
                 device.video_frame_readers.as_deref()
@@ -124,7 +126,7 @@ impl ProgramInstances {
             gpus: DevicePart::of(device, |device| device.gpus.as_deref()),
             cameras: DevicePart::of(device, |device| device.cameras.as_deref()),
             simulated_cameras: DevicePart::of(device, |device| device.simulated_cameras.as_deref()),
-            machine_picker: ShellPart::of(shell, |shell| shell.machine_picker.as_deref()),
+            machine_picker: ShellPart::within(shell, |shell| shell.machine_picker.as_deref()),
             view_layers: start.view_layers,
         };
         let instances = ProgramInstances {
@@ -135,7 +137,9 @@ impl ProgramInstances {
             gpu: start.gpu,
             name: start.name,
             file: start.file,
-            system_permissions: ShellPart::of(shell, |shell| shell.system_permissions.as_deref()),
+            system_permissions: ShellPart::within(shell, |shell| {
+                shell.system_permissions.as_deref()
+            }),
             fonts: DevicePart::of(device, |device| device.fonts.as_deref()),
             screens: start.screens,
             settings: start.settings,
@@ -184,12 +188,13 @@ pub(super) fn access_of(start: &ProgramStart, program: &AppInstance) -> ProgramA
         .grants
         .clone()
         .unwrap_or_else(|| Arc::new(NothingGranted));
-    let shown = ShellPart::of(&start.shell, |shell| shell.recording_indicator.as_deref()).map(
-        |indicator| ShownRecordings {
-            indicator,
-            program: program.clone(),
-        },
-    );
+    let shown = ShellPart::within(start.shell.as_ref(), |shell| {
+        shell.recording_indicator.as_deref()
+    })
+    .map(|indicator| ShownRecordings {
+        indicator,
+        program: program.clone(),
+    });
     let kept = start.days.as_ref().map(|days| KeptIn {
         days: days.clone(),
         program: program.name().to_owned(),

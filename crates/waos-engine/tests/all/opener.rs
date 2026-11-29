@@ -22,6 +22,7 @@ use waos_engine::{
     ProgramEnd, ProgramEnvironment, ProgramGrants,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::opener::Opened;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
@@ -33,7 +34,7 @@ const TICK: Duration = Duration::from_millis(100);
 #[test]
 fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     shell.opener.without_app_for("nothing-opens:this");
     let scratch = tempfile::tempdir().unwrap();
     let own = own_folders(scratch.path());
@@ -100,7 +101,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
 #[test]
 fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = printing_to(&output);
     let program = engine
@@ -127,7 +128,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
     let shell = TestShell::new();
     let mut device = shell.device();
     device.opener = None;
-    let engine = Engine::new(config(), shell.shell(), device).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = printing_to(&output);
     let program = engine
@@ -149,7 +150,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
 #[test]
 fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mounted_writable() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
@@ -197,7 +198,7 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
         freeze: only_when_suspended,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let grants = TestGrants::new();
     for (scheme, answer) in SCHEMES {

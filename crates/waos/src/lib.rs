@@ -199,7 +199,10 @@ impl WaOS {
             temporary_folders: config.temporary_folders,
             audit: Some(Arc::new(domains.activity.clone())),
         };
-        let engine = Engine::new(engine_config, shell, device).context("starting the engine")?;
+        let engine = Engine::new(engine_config, device).context("starting the engine")?;
+        engine
+            .set_shell(shell)
+            .context("handing the engine its shell")?;
         let engine = Arc::new(engine);
         let environments = AppEnvironments::new(
             config.machines,

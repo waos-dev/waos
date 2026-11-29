@@ -24,29 +24,26 @@ use crate::screens::Screens;
 use crate::shell::{ClipboardChangeFuture, DeviceClipboard, Shell};
 use crate::system::SystemSettings;
 
-/// What programs read of the shell's and the device's reports, each kept by its own type.
+/// What programs read of the device's reports, each kept by its own type.
 pub(crate) struct Followers {
-    pub(crate) screens: Screens,
     pub(crate) settings: SystemSettings,
     pub(crate) caption_settings: Option<CaptionSettings>,
     pub(crate) clipboard: PlatformClipboard,
 }
 
-/// The thread following the reports, which ends as this is dropped.
+/// The thread following some reports, which ends as this is dropped.
 pub(crate) struct Reports {
     _stop: oneshot::Sender<()>,
 }
 
-/// From now on, each change `shell` and `device` report reaches `followers`.
-pub(crate) fn follow(shell: &Shell, device: &Arc<Device>, followers: Followers) -> Result<Reports> {
+/// From now on, each change `device` reports reaches `followers`.
+pub(crate) fn follow_device(device: &Arc<Device>, followers: Followers) -> Result<Reports> {
     let Followers {
-        screens,
         settings,
         caption_settings,
         clipboard,
     } = followers;
     let mut followed: Vec<BoxFuture<'static, ()>> = vec![
-        each_change(shell.screens.clone(), move |list| screens.set(list)),
         each_change(device.locales.clone(), {
             let settings = settings.clone();
             move |locales| settings.locales_changed(locales)
@@ -68,11 +65,25 @@ pub(crate) fn follow(shell: &Shell, device: &Arc<Device>, followers: Followers) 
         let first = shell_clipboard.changed();
         followed.push(each_copy(shell_clipboard, first, clipboard).boxed());
     }
+    on_a_thread("the device's reports", followed)
+}
+
+/// From now on, the screens `shell` has, and each change of them it reports, reach `screens`.
+pub(crate) fn follow_shell(shell: &Shell, screens: Screens) -> Result<Reports> {
+    screens.set(shell.screens.borrow().clone());
+    let followed = vec![each_change(shell.screens.clone(), move |list| {
+        screens.set(list)
+    })];
+    on_a_thread("the shell's reports", followed)
+}
+
+/// Follows each of `followed` on a thread named `name`, until the answer is dropped.
+fn on_a_thread(name: &str, followed: Vec<BoxFuture<'static, ()>>) -> Result<Reports> {
     let (stop, stopped) = oneshot::channel::<()>();
     thread::Builder::new()
-        .name("shell and device reports".into())
+        .name(name.into())
         .spawn(move || block_on(future::select(stopped, future::join_all(followed))))
-        .context("a thread for the shell's and the device's reports")?;
+        .with_context(|| format!("a thread for {name}"))?;
     Ok(Reports { _stop: stop })
 }
 

@@ -14,6 +14,7 @@ use waos_engine::bindings::wasdk::platform::windows::{MacosTitleBar, Size, Title
 use waos_engine::{AppInstance, Engine, HeldModifiers, ProgramEnd, ProgramView};
 use waos_headless::HeadlessView;
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, metrics, mouse, printing_to, within};
 
 /// A point in the band survey treats as its title bar, 28 logical points tall, in the view's
@@ -39,7 +40,7 @@ struct Survey {
 /// Survey, started, once its view has arrived.
 fn survey() -> Survey {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),

@@ -13,6 +13,7 @@ use waos_engine::{
     Compiler, Engine, EngineConfig, IncompatibleProgram, ProgramEnd, ProgramEnvironment,
 };
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{self, RecordedOutput, TestShell, printing_to, within};
 
 #[test]
@@ -190,7 +191,7 @@ fn code_compiled_with_native_unwind_information_is_never_mapped_without_it() {
 /// An engine set up as `config` says, over a test shell.
 fn engine_with(config: EngineConfig) -> Engine {
     let shell = TestShell::new();
-    Engine::new(config, shell.shell(), shell.device()).unwrap()
+    engine_with_shell(config, shell.shell(), shell.device()).unwrap()
 }
 
 /// The tests' engine, compiling with native unwind information or without it.

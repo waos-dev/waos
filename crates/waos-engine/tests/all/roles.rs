@@ -12,10 +12,9 @@ use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
-use waos_engine::{
-    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted,
-};
+use waos_engine::{Answer, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted};
 
+use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
     Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
 };
@@ -40,7 +39,7 @@ fn not_granted(end: &ProgramEnd) -> Option<Role> {
 fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refused_without_it() {
     for answer in [Some(Answer::Denied), None] {
         let shell = TestShell::new();
-        let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+        let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
         let inspector = engine
             .load(
                 Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -66,7 +65,7 @@ fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refus
 #[test]
 fn a_program_with_no_grants_holds_no_role() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
@@ -83,7 +82,7 @@ fn a_program_with_no_grants_holds_no_role() {
 #[test]
 fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -170,7 +169,7 @@ impl InspectedApps for TwoPrograms {
 #[test]
 fn a_program_importing_no_role_is_asked_about_none() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let incompatible = engine
         .load(
             Path::new(waos_test_programs::INCOMPATIBLE),
