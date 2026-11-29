@@ -223,16 +223,24 @@ impl TestGrants {
         }
     }
 
-    /// `answer` where the test set one, or else an ask of `asked`, waiting for the test.
-    fn answered_or_asked(&self, answer: Option<Answer>, asked: Asked) -> AnswerFuture {
-        if answer.is_some() {
-            return Box::pin(ready(answer));
+    /// The answer `answer` reads from what holds, where the test set one, or else an ask of
+    /// `asked`, waiting for the test: read and kept under one lock, so a setting or an answer the
+    /// test gives meanwhile either is read here or finds the ask waiting.
+    fn answered_or_asked(
+        &self,
+        answer: impl FnOnce(&Holding) -> Option<Answer>,
+        asked: Asked,
+    ) -> AnswerFuture {
+        let holding = self.holding();
+        if let Some(answer) = answer(&holding) {
+            return Box::pin(ready(Some(answer)));
         }
         let (answer, answered) = oneshot::channel();
         locked(&self.asks).push(Ask {
             asked,
             answer: Some(answer),
         });
+        drop(holding);
         self.changes.announce();
         Box::pin(answered.map(|answer| answer.unwrap_or(None)))
     }
@@ -264,7 +272,8 @@ impl ProgramGrants for TestGrants {
     }
 
     fn ask(&self, question: Question) -> AnswerFuture {
-        self.answered_or_asked(self.answer(question), Asked::Question(question))
+        let answer = |holding: &Holding| holding.answers.get(&question).copied();
+        self.answered_or_asked(answer, Asked::Question(question))
     }
 
     fn link_scheme_answer(&self, scheme: &str) -> Option<Answer> {
@@ -272,7 +281,7 @@ impl ProgramGrants for TestGrants {
     }
 
     fn ask_to_open_links(&self, scheme: &str) -> AnswerFuture {
-        let answer = self.link_scheme_answer(scheme);
+        let answer = |holding: &Holding| holding.link_schemes.get(scheme).copied();
         self.answered_or_asked(answer, Asked::LinkScheme(scheme.to_owned()))
     }
 
@@ -308,10 +317,15 @@ impl ProgramGrants for TestGrants {
         self.holding().audio_output_answer.clone()
     }
 
+    /// Read and counted under one lock, then announced: a read is counted, and its waiter woken,
+    /// only once it has read what holds.
     fn file_dialog_answer(&self, dialog: FileDialog) -> Option<Vec<PathBuf>> {
+        let holding = self.holding();
+        let answer = holding.file_dialog_answers.get(&dialog).cloned();
         *locked(&self.dialog_answer_reads).entry(dialog).or_default() += 1;
+        drop(holding);
         self.changes.announce();
-        self.holding().file_dialog_answers.get(&dialog).cloned()
+        answer
     }
 
     fn role(&self, role: Role) -> Option<Answer> {
@@ -319,7 +333,8 @@ impl ProgramGrants for TestGrants {
     }
 
     fn ask_for_role(&self, role: Role) -> AnswerFuture {
-        self.answered_or_asked(self.role(role), Asked::Role(role))
+        let answer = |holding: &Holding| holding.roles.get(&role).copied();
+        self.answered_or_asked(answer, Asked::Role(role))
     }
 
     fn changed(&self) -> ChangedFuture {
