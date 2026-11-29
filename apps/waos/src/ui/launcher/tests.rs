@@ -1,31 +1,24 @@
-//! The launcher on a desktop of the tests' own (`state::library::test_desktop`), whose one screen
-//! leaves a menu bar and a Dock out of its visible frame: summoned at launch, it is a borderless,
-//! see-through card with a shadow in the middle of the screen, showing the grid under its search
-//! row, and started closed it has no window until it is summoned, or on Linux is minimized from the
-//! start; the system's close command hides it; its empty search field draws no caret; the apps
-//! started most lately fill a first row over a line that stays at the grid's top once scrolled
-//! there, the icons slide as a search narrows them, and a highlight moved out of sight is scrolled
-//! into it; "…" reaches getting programs and the settings, each with Back to the grid, and a
-//! dismissed launcher comes back on its grid; a package opened with WaOS summons it with the
-//! question; restored on Windows, its search field has the keyboard again; and with WaOS no longer
-//! kept in the Dock, which the settings page offers, WaOS has an icon in the menu bar, whose click
-//! summons the launcher.
+//! What the launcher shows, on a desktop of the tests' own that draws
+//! (`state::library::test_desktop`): its empty search field draws no caret; the apps started most
+//! lately fill a first row over a line that stays at the grid's top once scrolled there, the icons
+//! slide as a search narrows them, and a highlight moved out of sight is scrolled into it; "…"
+//! reaches getting apps and the settings, each with Back to the grid; and restored on Windows, its
+//! search field has the keyboard again. Its window and what summons it are `state::launcher`'s
+//! tests'.
 
 use std::rc::Rc;
 
-use waft::ui::{
-    HostWindow as _, Offset, TargetPlatform, View as _, ViewId, WindowBackground, WindowLevel,
-};
+use waft::ui::{TargetPlatform, View as _, ViewId};
 use waft::{CustomScrollView, Entity, Opacity};
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
 use waft_test::TestWindow;
 use waft_winui::{FluentSymbol, FontIcon};
 
 use super::home::LauncherHome;
-use super::launcher_window;
+use crate::logic::command_line::LibraryPlace;
 use crate::state::launcher::Launcher;
-use crate::state::library::test_desktop::{DesktopKind, LibraryDesktop};
-use crate::state::waos_tray::WaosTray;
+use crate::state::library::test_desktop::LibraryDesktop;
+use crate::state::test_shell::Environment;
 use crate::ui::library::home::fluent::IconHighlight;
 use crate::ui::library::home::icon_grid::SectionLine;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -34,45 +27,24 @@ use crate::ui::library::words;
 
 const TRIANGLE: &str = "dev.example.triangle";
 
-/// How WaOS starts the launcher.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Start {
-    Shown,
-    Closed,
-}
-
-/// A desktop of `kind`, the library in the launcher, started as `start` says.
-pub(crate) fn launcher_desktop(
-    kind: DesktopKind,
-    start: Start,
-) -> (LibraryDesktop, Entity<Launcher>) {
-    LibraryDesktop::of(
-        kind,
-        Box::new(move |app, library, recordings, view_windows| {
-            let launcher = Launcher::new(app, library, view_windows.clone());
-            WaosTray::follow(app, library, &launcher);
-            launcher.update(app, |launcher, cx| match start {
-                Start::Shown => launcher.summoned("WaOS started", cx),
-                Start::Closed => launcher.started_closed(cx),
-            });
-            let window = launcher_window(&launcher, library, recordings);
-            (Some(window), launcher)
-        }),
-    )
+/// The desktop of `system`, the library in the launcher, summoned at launch.
+pub(crate) fn launcher_desktop(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
+    let desktop = LibraryDesktop::start(Environment {
+        system,
+        ..Environment::launcher(LibraryPlace::Launcher)
+    });
+    let launcher = desktop.shell.launcher();
+    (desktop, launcher)
 }
 
 /// macOS's desktop, the launcher summoned at launch.
 fn desktop() -> (LibraryDesktop, Entity<Launcher>) {
-    launcher_desktop(DesktopKind::default(), Start::Shown)
+    launcher_desktop(TargetPlatform::MacOS)
 }
 
 /// The desktop of `system`, the launcher summoned at launch.
 fn desktop_of(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
-    let kind = DesktopKind {
-        system,
-        ..DesktopKind::default()
-    };
-    launcher_desktop(kind, Start::Shown)
+    launcher_desktop(system)
 }
 
 /// The launcher's window: the first window made, before any program opened from it made its
@@ -84,21 +56,6 @@ pub(crate) fn launcher_window_of(desktop: &LibraryDesktop) -> Rc<TestWindow> {
 
 pub(crate) fn launcher_view(desktop: &LibraryDesktop) -> ViewId {
     launcher_window_of(desktop).test_view().id()
-}
-
-/// Whether the launcher is on screen: shown, and not minimized.
-fn is_on_screen(desktop: &LibraryDesktop) -> bool {
-    let window = launcher_window_of(desktop);
-    window.is_shown() && !window.is_minimized()
-}
-
-/// Something summons the launcher, as a click on WaOS's Dock icon does.
-fn summon(desktop: &mut LibraryDesktop, launcher: &Entity<Launcher>) {
-    launcher.update(&mut desktop.shell.app(), |launcher, cx| {
-        launcher.summoned("WaOS's Dock icon was clicked", cx)
-    });
-    desktop.shell.cell().checkpoint();
-    desktop.settle();
 }
 
 /// A package of `id`, named `name`, at `version`, made of `component`, installed through the
@@ -116,53 +73,6 @@ fn tap_symbol(desktop: &mut LibraryDesktop, symbol: FluentSymbol) {
     let view = launcher_view(desktop);
     let glyph = symbol.glyph().to_string();
     desktop.tap_widget::<FontIcon>(view, |icon| icon.glyph == glyph);
-}
-
-#[test]
-fn summoned_at_launch_the_launcher_is_a_floating_card_in_the_middle_of_the_screen() {
-    let (desktop, _launcher) = desktop();
-    let window = launcher_window_of(&desktop);
-    let config = window.config();
-    assert!(!config.decorations && !config.resizable && config.shadow);
-    assert_eq!(config.background, WindowBackground::Transparent);
-    assert_eq!(config.level, WindowLevel::AlwaysOnTop);
-    assert_eq!(
-        window.test_view().initial_data().as_deref(),
-        Some(crate::state::launcher::LAUNCHER_VIEW)
-    );
-    assert!(window.is_shown());
-    assert_eq!(window.frame().center(), Offset::new(864.0, 540.0));
-    assert!(
-        desktop.has::<LauncherHome>(),
-        "its search row over the grid"
-    );
-    assert!(
-        desktop.shows(words::SEARCH_PROGRAMS),
-        "{:?}",
-        desktop.labels()
-    );
-    assert!(desktop.shows(words::NO_PROGRAMS), "{:?}", desktop.labels());
-}
-
-#[test]
-fn started_closed_on_macos_the_launcher_has_no_window_until_it_is_summoned() {
-    let (mut desktop, launcher) = launcher_desktop(DesktopKind::default(), Start::Closed);
-    assert!(
-        desktop.windows().is_empty(),
-        "nothing on screen but programs"
-    );
-    summon(&mut desktop, &launcher);
-    assert!(is_on_screen(&desktop));
-    assert!(desktop.has::<LauncherHome>());
-}
-
-#[test]
-fn the_systems_close_command_hides_the_launcher_and_keeps_its_window() {
-    let (mut desktop, _launcher) = desktop();
-    let view = launcher_view(&desktop);
-    desktop.request_close(view);
-    assert!(!is_on_screen(&desktop));
-    assert_eq!(launcher_window_of(&desktop).closes(), 0);
 }
 
 /// Whether the launcher's search field draws its caret at any moment of a blink: over a second
@@ -472,44 +382,6 @@ fn a_page_rises_into_place_over_the_grid_as_winuis_pages_enter() {
     assert!(!desktop.has::<LauncherHome>(), "the grid, covered");
 }
 
-#[test]
-fn a_dismissed_launcher_comes_back_on_its_grid() {
-    let (mut desktop, launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    tap_symbol(&mut desktop, FluentSymbol::More);
-    desktop.tap(view, words::GET_PROGRAMS);
-    assert!(!desktop.has::<LauncherHome>());
-    desktop.press_escape();
-    summon(&mut desktop, &launcher);
-    assert!(desktop.has::<LauncherHome>());
-}
-
-#[test]
-fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
-    let (mut desktop, _launcher) = desktop();
-    desktop.press_escape();
-    let package = desktop.package(
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    desktop.update(|library, cx| library.open_files(vec![package], cx));
-    assert!(is_on_screen(&desktop));
-    assert!(desktop.shows("Install Triangle?"), "{:?}", desktop.labels());
-    let view = launcher_view(&desktop);
-    desktop.tap(view, words::INSTALL);
-    desktop.settle_until_operations_end();
-    assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
-}
-
 /// The field has the keyboard again because the view's focus scope gives it back to what had it,
 /// as the view regains the focus: nothing of the launcher's is needed for it.
 #[test]
@@ -522,65 +394,4 @@ fn a_minimized_launcher_the_user_restores_gives_its_search_field_the_keyboard() 
     desktop.focus(view, true);
     desktop.type_text(view, "tri");
     assert_eq!(desktop.read(|library| library.search().to_owned()), "tri");
-}
-
-#[test]
-fn started_closed_on_linux_the_launcher_is_minimized_from_the_start() {
-    let kind = DesktopKind {
-        system: TargetPlatform::Linux,
-        ..DesktopKind::default()
-    };
-    let (desktop, _launcher) = launcher_desktop(kind, Start::Closed);
-    let window = launcher_window_of(&desktop);
-    assert!(window.is_shown() && window.is_minimized());
-}
-
-/// The desktop of `system`, keeping WaOS's preferences, the launcher summoned at launch.
-fn keeping_preferences_on(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
-    let kind = DesktopKind {
-        system,
-        own_preferences: true,
-    };
-    launcher_desktop(kind, Start::Shown)
-}
-
-/// Turns "Keep WaOS in the Dock" or "in the taskbar" off or on in the launcher's settings, as the
-/// user does, and goes back to the grid.
-fn keep_in_dock(desktop: &mut LibraryDesktop, kept: bool, system: TargetPlatform) {
-    let view = launcher_view(desktop);
-    tap_symbol(desktop, FluentSymbol::More);
-    desktop.tap(view, words::SETTINGS);
-    desktop.tap(view, words::WAOS_SETTINGS);
-    assert!(
-        desktop.shows(words::keep_in_dock(system)),
-        "{:?}",
-        desktop.labels()
-    );
-    assert_eq!(desktop.read(|library| library.kept_in_dock()), Some(!kept));
-    desktop.update(|library, cx| library.keep_in_dock(kept, cx));
-    // Back to the settings' first page, and from there to the grid.
-    tap_symbol(desktop, FluentSymbol::Back);
-    tap_symbol(desktop, FluentSymbol::Back);
-}
-
-#[test]
-fn waos_is_kept_in_the_dock_with_no_tray_icon_by_default() {
-    let (desktop, _launcher) = keeping_preferences_on(TargetPlatform::MacOS);
-    assert_eq!(desktop.read(|library| library.kept_in_dock()), Some(true));
-    assert!(desktop.tray_icons().is_empty());
-}
-
-#[test]
-fn not_kept_in_the_dock_waos_has_a_tray_icon_whose_click_summons_the_launcher() {
-    let (mut desktop, _launcher) = keeping_preferences_on(TargetPlatform::MacOS);
-    keep_in_dock(&mut desktop, false, TargetPlatform::MacOS);
-    let icons = desktop.tray_icons();
-    assert_eq!(icons.len(), 1, "WaOS's icon in the menu bar");
-    assert_eq!(icons[0].tooltip.as_deref(), Some("WaOS"));
-    desktop.press_escape();
-    assert!(!is_on_screen(&desktop));
-    desktop.click_tray_icon(icons[0].id);
-    assert!(is_on_screen(&desktop));
-    keep_in_dock(&mut desktop, true, TargetPlatform::MacOS);
-    assert!(desktop.tray_icons().is_empty(), "gone with the choice");
 }

@@ -1,0 +1,162 @@
+//! The launcher's window and what summons it, on a desktop's shell of the tests' own
+//! (`state::test_shell`) whose one screen leaves a menu bar and a Dock out of its visible frame,
+//! drawing nothing: summoned at launch, the launcher's window is a borderless, see-through card
+//! with a shadow in the middle of the screen; started closed it has no window until it is summoned,
+//! or on Linux is minimized from the start; the system's close command hides it and keeps its
+//! window; dismissed, it comes back on the library's grid; a package opened with WaOS summons it
+//! with the question; and WaOS kept in the Dock has no icon in the menu bar, and not kept there it
+//! has one, whose click summons the launcher.
+//!
+//! What the launcher shows and does at a key is `ui::launcher`'s tests'.
+
+use std::rc::Rc;
+
+use waft::ui::{HostWindow as _, Offset, TargetPlatform, View as _, WindowBackground, WindowLevel};
+use waft_test::TestWindow;
+
+use crate::logic::command_line::LibraryPlace;
+use crate::state::library::{LibraryPage, Question};
+use crate::state::test_shell::{Environment, TestShell};
+
+const TRIANGLE: &str = "dev.example.triangle";
+
+/// macOS's desktop, the launcher summoned at launch, or closed, as `place` says.
+fn desktop(place: LibraryPlace) -> TestShell {
+    TestShell::start(Environment::launcher(place))
+}
+
+/// The desktop of `system`, the launcher closed at launch.
+fn started_closed_on(system: TargetPlatform) -> TestShell {
+    TestShell::start(Environment {
+        system,
+        ..Environment::launcher(LibraryPlace::ClosedLauncher)
+    })
+}
+
+/// The launcher's window: the first window made.
+fn launcher_window(desktop: &TestShell) -> Rc<TestWindow> {
+    Rc::clone(desktop.windows().first().expect("the launcher's window"))
+}
+
+/// Whether the launcher is on screen: shown, and not minimized.
+fn is_on_screen(desktop: &TestShell) -> bool {
+    let window = launcher_window(desktop);
+    window.is_shown() && !window.is_minimized()
+}
+
+/// Something summons the launcher, as a click on WaOS's Dock icon does.
+fn summon(desktop: &mut TestShell) {
+    let launcher = desktop.launcher();
+    desktop.update(&launcher, |launcher, cx| {
+        launcher.summoned("WaOS's Dock icon was clicked", cx);
+    });
+}
+
+/// The launcher is dismissed, as Escape does.
+fn dismiss(desktop: &mut TestShell) {
+    let launcher = desktop.launcher();
+    desktop.update(&launcher, |launcher, cx| launcher.dismissed(cx));
+}
+
+#[test]
+fn summoned_at_launch_the_launcher_is_a_floating_card_in_the_middle_of_the_screen() {
+    let desktop = desktop(LibraryPlace::Launcher);
+    let window = launcher_window(&desktop);
+    let config = window.config();
+    assert!(!config.decorations && !config.resizable && config.shadow);
+    assert_eq!(config.background, WindowBackground::Transparent);
+    assert_eq!(config.level, WindowLevel::AlwaysOnTop);
+    assert_eq!(
+        window.test_view().initial_data().as_deref(),
+        Some(crate::state::launcher::LAUNCHER_VIEW)
+    );
+    assert!(window.is_shown());
+    assert_eq!(window.frame().center(), Offset::new(864.0, 540.0));
+}
+
+#[test]
+fn started_closed_on_macos_the_launcher_has_no_window_until_it_is_summoned() {
+    let mut desktop = desktop(LibraryPlace::ClosedLauncher);
+    assert!(desktop.windows().is_empty(), "nothing on screen but apps");
+    summon(&mut desktop);
+    desktop.run_until("the launcher's window", |desktop| {
+        desktop.windows_made() == 1
+    });
+    assert!(is_on_screen(&desktop));
+}
+
+#[test]
+fn started_closed_on_linux_the_launcher_is_minimized_from_the_start() {
+    let desktop = started_closed_on(TargetPlatform::Linux);
+    let window = launcher_window(&desktop);
+    assert!(window.is_shown() && window.is_minimized());
+}
+
+#[test]
+fn the_systems_close_command_hides_the_launcher_and_keeps_its_window() {
+    let mut desktop = desktop(LibraryPlace::Launcher);
+    let view = launcher_window(&desktop).test_view().id();
+    // The close request reaches the launcher through its window's widget, which a frame builds.
+    desktop.draw_until_still();
+    desktop.request_close(view);
+    assert!(!is_on_screen(&desktop));
+    assert_eq!(launcher_window(&desktop).closes(), 0);
+}
+
+#[test]
+fn a_dismissed_launcher_comes_back_on_the_librarys_grid() {
+    let mut desktop = desktop(LibraryPlace::Launcher);
+    desktop.update_library(|library, cx| library.show_page(LibraryPage::AppStore, cx));
+    dismiss(&mut desktop);
+    summon(&mut desktop);
+    assert!(is_on_screen(&desktop));
+    assert_eq!(
+        desktop.read_library(|library| library.page().clone()),
+        LibraryPage::Home
+    );
+}
+
+#[test]
+fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
+    let mut desktop = desktop(LibraryPlace::Launcher);
+    dismiss(&mut desktop);
+    let package = desktop.package(
+        TRIANGLE,
+        "Triangle",
+        "1.0.0",
+        waos::testing::installs::EMPTY_COMPONENT,
+    );
+    desktop.update_library(|library, cx| library.open_files(vec![package], cx));
+    desktop.run_until("the question", |desktop| {
+        desktop.read_library(|library| matches!(library.question(), Some(Question::Install(_))))
+    });
+    assert!(is_on_screen(&desktop));
+}
+
+#[test]
+fn waos_is_kept_in_the_dock_with_no_tray_icon_by_default() {
+    let desktop = desktop(LibraryPlace::Launcher);
+    assert_eq!(
+        desktop.read_library(|library| library.kept_in_dock()),
+        Some(true)
+    );
+    assert!(desktop.platform.tray.icons().is_empty());
+}
+
+#[test]
+fn not_kept_in_the_dock_waos_has_a_tray_icon_whose_click_summons_the_launcher() {
+    let mut desktop = desktop(LibraryPlace::Launcher);
+    desktop.update_library(|library, cx| library.keep_in_dock(false, cx));
+    let icons = desktop.platform.tray.icons();
+    assert_eq!(icons.len(), 1, "WaOS's icon in the menu bar");
+    assert_eq!(icons[0].tooltip.as_deref(), Some("WaOS"));
+    dismiss(&mut desktop);
+    assert!(!is_on_screen(&desktop));
+    desktop.click_tray_icon(icons[0].id);
+    assert!(is_on_screen(&desktop));
+    desktop.update_library(|library, cx| library.keep_in_dock(true, cx));
+    assert!(
+        desktop.platform.tray.icons().is_empty(),
+        "gone with the choice"
+    );
+}

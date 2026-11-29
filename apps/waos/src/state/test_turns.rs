@@ -22,8 +22,9 @@ use waos::testing::engine::WITHIN;
 pub(crate) enum Turn {
     /// What the test waits for has happened.
     Done,
-    /// A frame is asked for: the next turn draws it.
-    FrameAsked,
+    /// Something is ready to turn for at once: a frame asked for, a window made, a vsync waited
+    /// for or a timer due.
+    Ready,
     /// Nothing until a task wakes the app.
     Idle,
 }
@@ -39,7 +40,7 @@ pub(crate) fn turn_until(platform: &TestPlatform, what: &str, mut turn: impl FnM
         assert!(!left.is_zero(), "never within {WITHIN:?}: {what}");
         match turn() {
             Turn::Done => return,
-            Turn::FrameAsked => {}
+            Turn::Ready => {}
             Turn::Idle => platform.wait_for_wake(wakes, left),
         }
     }

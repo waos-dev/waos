@@ -67,11 +67,11 @@ pub(crate) mod quitting;
 pub(crate) mod recordings;
 pub(crate) mod shells;
 #[cfg(test)]
+pub(crate) mod test_shell;
+#[cfg(test)]
 pub(crate) mod test_system;
 #[cfg(test)]
 pub(crate) mod test_turns;
-#[cfg(test)]
-pub(crate) mod test_windows;
 #[cfg(test)]
 mod tests;
 pub(crate) mod video_decoders;

@@ -1,37 +1,37 @@
-//! Programs as Android's tasks, on a phone of the tests' own that makes a window for each request
-//! (`test_phone`'s `PhoneKind::Tasks`): a program opened from the library asks for its windows,
-//! each made with the program's name and icon and naming the program and whether it is its first
-//! window, and none takes a tab; one opened again while it runs brings its window forward; a first
-//! window the system restores starts its program again in it, and an extra one closes; Back
-//! goes to a program that handles it, and otherwise asks the program to close the window, as a
-//! desktop's close button does; a window swiped away ends its view, and the program with its last; and with
-//! tabs chosen as the container, which the user's preferences keep, a program opened after takes a
-//! tab, as in the deck's own tests.
+//! Apps as Android's tasks, on an Android phone's shell of the tests' own that makes a window for
+//! each request (`test_phone::android`): an app opened from the library asks for its windows, each
+//! made with the app's name and icon and naming the app and whether it is its first window, and
+//! none takes a tab; one opened again while it runs brings its window forward; a first window the
+//! system restores starts its app again in it, and an extra one closes; Back at an app's first
+//! screen asks the app to close the window, as a desktop's close button does, and goes to an app
+//! that handles it; a window swiped away ends its view, and the app with its last; and with tabs
+//! chosen as the container, which the user's preferences keep, an app opened after takes a tab,
+//! as in the deck's own tests.
+//!
+//! What reaches an app through its window's widget, which a frame builds (a tap, and Back once the
+//! app handles it), is played on a phone that draws (`TestPhone`); the rest draws nothing.
 
 use waft::Offset;
 use waft::ui::{HostWindow, View};
 use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
 use waos_program_window::{WindowRestoration, WindowRole};
 
-use super::test_phone::{BACK, PhoneKind, SURVEY, TRIANGLE, TestPhone};
+use super::test_phone::{
+    BACK, SURVEY, TRIANGLE, TestPhone, android, app_views, open, start_opening, tab_kinds,
+};
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::window_manager::LaunchContainer;
+use crate::state::test_shell::TestShell;
 
-/// A phone of tasks with `programs` installed, each a test program's component under an id and a
-/// name.
-fn tasks_with(programs: &[(&str, &str, &str)]) -> TestPhone {
-    TestPhone::of(PhoneKind::Tasks, programs)
-}
-
-fn with_triangle_installed() -> TestPhone {
-    tasks_with(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")])
+fn with_triangle_installed() -> TestShell {
+    android(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")])
 }
 
 /// Opens `id` from the library and waits for its first window to arrive.
-fn open_in_a_window(phone: &mut TestPhone, id: &str) {
-    phone.start_opening(id);
-    phone.settle_until("its window arrives", |phone| {
-        phone.runs(id) && !phone.program_views(id).is_empty()
+fn open_in_a_window(phone: &mut TestShell, id: &str) {
+    start_opening(phone, id);
+    phone.run_until("its window arrives", |phone| {
+        phone.runs(id) && !app_views(phone, id).is_empty()
     });
 }
 
@@ -44,7 +44,7 @@ fn first_window_of(id: &str) -> String {
 }
 
 #[test]
-fn a_program_opened_gets_its_window_with_its_name_its_icon_and_what_names_it() {
+fn an_app_opened_gets_its_window_with_its_name_its_icon_and_what_names_it() {
     let mut phone = with_triangle_installed();
     open_in_a_window(&mut phone, TRIANGLE);
     let windows = phone.windows_of(TRIANGLE);
@@ -58,37 +58,32 @@ fn a_program_opened_gets_its_window_with_its_name_its_icon_and_what_names_it() {
         window.test_view().initial_data(),
         Some(first_window_of(TRIANGLE))
     );
-    let views = phone.program_views(TRIANGLE);
+    let views = app_views(&phone, TRIANGLE);
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].request_id(), 1, "its first request took it");
-    assert_eq!(phone.tab_kinds(), ["home"], "no tab of its own");
+    assert_eq!(tab_kinds(&phone), ["home"], "no tab of its own");
 }
 
 #[test]
-fn a_program_opened_again_brings_its_window_forward() {
+fn an_app_opened_again_brings_its_window_forward() {
     let mut phone = with_triangle_installed();
     open_in_a_window(&mut phone, TRIANGLE);
     let window = phone.windows_of(TRIANGLE).remove(0);
     let before = window.activations();
-    phone.start_opening(TRIANGLE);
-    phone.settle();
-    assert_eq!(
-        window.activations(),
-        before + 1,
-        "its window activated once"
-    );
+    start_opening(&mut phone, TRIANGLE);
+    phone.run_until("its window activated", |_| window.activations() > before);
+    assert_eq!(window.activations(), before + 1, "once");
     assert_eq!(phone.windows_of(TRIANGLE).len(), 1, "no second window");
 }
 
 #[test]
-fn a_first_window_brought_back_starts_its_program_in_it() {
+fn a_first_window_brought_back_starts_its_app_in_it() {
     let mut phone = with_triangle_installed();
     let restored = phone.restore_window(&first_window_of(TRIANGLE));
-    phone.settle_until("triangle runs", |phone| phone.runs(TRIANGLE));
-    phone.settle_until("its view is the window brought back", |phone| {
-        !phone.program_views(TRIANGLE).is_empty()
+    phone.run_until("its view is the window brought back", |phone| {
+        phone.runs(TRIANGLE) && !app_views(phone, TRIANGLE).is_empty()
     });
-    let views = phone.program_views(TRIANGLE);
+    let views = app_views(&phone, TRIANGLE);
     assert_eq!(views.len(), 1);
     assert_eq!(
         views[0].request_id(),
@@ -104,15 +99,16 @@ fn a_first_window_brought_back_starts_its_program_in_it() {
 
 #[test]
 fn a_first_window_brought_back_is_followed_as_one_asked_for() {
-    let mut phone = with_triangle_installed();
-    let restored = phone.restore_window(&first_window_of(TRIANGLE));
+    let mut phone = TestPhone::android(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
+    let restored = phone.shell.restore_window(&first_window_of(TRIANGLE));
     phone.settle_until("triangle runs in it", |phone| {
-        phone.runs(TRIANGLE) && !phone.program_views(TRIANGLE).is_empty()
+        phone.runs(TRIANGLE) && !app_views(phone, TRIANGLE).is_empty()
     });
-    phone.wait_until_running_still(TRIANGLE);
+    phone.shell.run_until_idle(TRIANGLE);
     restored.set_minimized(true);
-    phone.report_window_changed(restored.test_view().id());
-    let views = phone.program_views(TRIANGLE);
+    phone.shell.report_window_changed(restored.test_view().id());
+    phone.pump();
+    let views = app_views(&phone.shell, TRIANGLE);
     assert!(
         !views[0].presence().on_screen,
         "its task went to the background"
@@ -122,7 +118,7 @@ fn a_first_window_brought_back_is_followed_as_one_asked_for() {
         phone.back_in(restored.test_view().id()),
         "Back is WaOS's there too"
     );
-    phone.swipe_away(&restored);
+    phone.shell.swipe_away(&restored);
     phone.settle_until("triangle ends with its window", |phone| {
         !phone.runs(TRIANGLE)
     });
@@ -136,20 +132,20 @@ fn an_extra_window_brought_back_closes_at_once() {
         role: WindowRole::Extra,
     };
     let restored = phone.restore_window(&extra.initial_data());
-    phone.settle_until("the library's work", |phone| {
-        phone.library.read(&phone.shell.app()).is_idle()
+    phone.run_until("the library's work", |phone| {
+        phone.read_library(|library| library.is_idle())
     });
     assert_eq!(restored.closes(), 1);
     assert!(!phone.runs(TRIANGLE), "nothing started for it");
 }
 
 #[test]
-fn back_at_a_programs_first_screen_asks_it_to_close_its_window() {
+fn back_at_an_apps_first_screen_asks_it_to_close_its_window() {
     let mut phone = with_triangle_installed();
     open_in_a_window(&mut phone, TRIANGLE);
     let window = phone.windows_of(TRIANGLE).remove(0);
     assert!(phone.back_in(window.test_view().id()), "WaOS handled it");
-    phone.settle_until("its program closes the window, as it decides", |_| {
+    phone.run_until("its app closes the window, as it decides", |_| {
         window.closes() == 1
     });
     assert!(
@@ -159,52 +155,54 @@ fn back_at_a_programs_first_screen_asks_it_to_close_its_window() {
 }
 
 #[test]
-fn back_in_a_program_that_handles_it_is_the_programs() {
-    let mut phone = tasks_with(&[(waos_test_programs::BACK, BACK, "Back")]);
-    open_in_a_window(&mut phone, BACK);
-    let window = phone.windows_of(BACK).remove(0);
+fn back_in_an_app_that_handles_it_is_the_apps() {
+    let mut phone = TestPhone::android(&[(waos_test_programs::BACK, BACK, "Back")]);
+    start_opening(&mut phone.shell, BACK);
+    phone.settle_until("its window arrives", |phone| {
+        phone.runs(BACK) && !app_views(phone, BACK).is_empty()
+    });
+    let window = phone.shell.windows_of(BACK).remove(0);
     let view = window.test_view().id();
     phone.tap_in(view, Offset::new(100.0, 100.0));
     phone.settle_until("it says it handles Back", |phone| {
-        phone.program_views(BACK)[0].handles_back()
+        app_views(phone, BACK)[0].handles_back()
     });
     assert!(phone.back_in(view));
     phone.settle_until("it went back to its first page", |phone| {
-        !phone.program_views(BACK)[0].handles_back()
+        !app_views(phone, BACK)[0].handles_back()
     });
-    assert_eq!(window.closes(), 0, "the program's own Back");
+    assert_eq!(window.closes(), 0, "the app's own Back");
 }
 
 #[test]
-fn a_programs_last_window_swiped_away_ends_it() {
-    let mut phone = tasks_with(&[(waos_test_programs::SURVEY, SURVEY, "Survey")]);
+fn an_apps_last_window_swiped_away_ends_it() {
+    let mut phone = android(&[(waos_test_programs::SURVEY, SURVEY, "Survey")]);
     open_in_a_window(&mut phone, SURVEY);
-    phone.wait_until_running_still(SURVEY);
+    phone.run_until_idle(SURVEY);
     let window = phone.windows_of(SURVEY).remove(0);
     phone.swipe_away(&window);
-    phone.settle_until("survey ends", |phone| !phone.runs(SURVEY));
+    phone.run_until("survey ends", |phone| !phone.runs(SURVEY));
 }
 
 #[test]
-fn with_tabs_chosen_a_program_opened_takes_a_tab() {
+fn with_tabs_chosen_an_app_opened_takes_a_tab() {
     let mut phone = with_triangle_installed();
+    let chosen = |phone: &TestShell| phone.read_library(|library| library.chosen_container());
     assert_eq!(
-        phone.chosen_container(),
+        chosen(&phone),
         Some(LaunchContainer::Window),
         "tasks by default"
     );
-    phone.library.update(&mut phone.shell.app(), |library, cx| {
-        library.choose_container(LaunchContainer::Tab, cx)
-    });
-    assert_eq!(phone.chosen_container(), Some(LaunchContainer::Tab));
+    phone.update_library(|library, cx| library.choose_container(LaunchContainer::Tab, cx));
+    assert_eq!(chosen(&phone), Some(LaunchContainer::Tab));
     let kept = PreferencesFile::at(phone.folder.path().join("preferences.toml")).read();
     assert_eq!(
         kept.chosen_container,
         LaunchContainer::Tab,
         "kept in the preferences"
     );
-    phone.open(TRIANGLE);
-    assert_eq!(phone.tab_kinds(), [TRIANGLE]);
+    open(&mut phone, TRIANGLE);
+    assert_eq!(tab_kinds(&phone), [TRIANGLE]);
     assert!(phone.windows_of(TRIANGLE).is_empty(), "no window asked for");
-    assert_eq!(phone.program_views(TRIANGLE)[0].request_id(), 1);
+    assert_eq!(app_views(&phone, TRIANGLE)[0].request_id(), 1);
 }

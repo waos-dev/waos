@@ -4,38 +4,48 @@
 use std::time::{Duration, SystemTime};
 
 use waft::IntoWidget;
-use waft::ui::{View as _, ViewId};
+use waft::ui::{TargetPlatform, View as _, ViewId};
 use waos_engine::AuditDay;
 use waos_package::Category;
 
 use super::LaidOutLibrary;
 use crate::state::library::Listing;
-use crate::state::library::test_desktop::{DesktopKind, LibraryDesktop};
+use crate::state::library::test_desktop::LibraryDesktop;
 use crate::state::phone_window::in_phone_window;
-use crate::ui::launcher::tests::{Start, launcher_desktop, launcher_view};
+use crate::state::test_shell::{Environment, LibraryShown};
+use crate::ui::launcher::tests::{launcher_desktop, launcher_view};
 
 /// The desktop with the library in its launcher, shown.
 pub(crate) fn in_launcher() -> (LibraryDesktop, ViewId) {
-    in_launcher_of(DesktopKind::default())
+    in_launcher_of(TargetPlatform::MacOS)
 }
 
-/// The desktop of `kind` with the library in its launcher, shown.
-pub(crate) fn in_launcher_of(kind: DesktopKind) -> (LibraryDesktop, ViewId) {
-    let (desktop, _launcher) = launcher_desktop(kind, Start::Shown);
+/// The desktop of `system` with the library in its launcher, shown.
+pub(crate) fn in_launcher_of(system: TargetPlatform) -> (LibraryDesktop, ViewId) {
+    let (desktop, _launcher) = launcher_desktop(system);
     let view = launcher_view(&desktop);
     (desktop, view)
 }
 
-/// The desktop with the library in a window of a phone's size.
+/// macOS's desktop with the library in a window of a phone's size, as WaOS starts it for
+/// `waos phone`.
+pub(crate) fn library_in_a_phones_window() -> LibraryDesktop {
+    LibraryDesktop::start(Environment {
+        library: LibraryShown::InWindow(Box::new(|app, library, recordings| {
+            let page = LaidOutLibrary {
+                library: library.clone(),
+                recordings: recordings.clone(),
+                questions_here: true,
+            };
+            in_phone_window(app, page.into_widget())
+        })),
+        ..Environment::desktop()
+    })
+}
+
+/// The desktop with the library in a window of a phone's size, and that window's view.
 pub(crate) fn on_phone() -> (LibraryDesktop, ViewId) {
-    let (desktop, ()) = LibraryDesktop::new(|app, library, recordings, _view_windows| {
-        let page = LaidOutLibrary {
-            library: library.clone(),
-            recordings: recordings.clone(),
-            questions_here: true,
-        };
-        (Some(in_phone_window(app, page.into_widget())), ())
-    });
+    let desktop = library_in_a_phones_window();
     let view = desktop.windows()[0].test_view().id();
     (desktop, view)
 }
@@ -88,6 +98,6 @@ pub(crate) fn started_yesterday(desktop: &mut LibraryDesktop, id: &str, starts: 
     let yesterday = SystemTime::UNIX_EPOCH + Duration::from_secs((now / DAY - 1) * DAY);
     let mut day = AuditDay::starting(yesterday);
     day.starts = starts;
-    waos::testing::keep_day(&desktop.waos, &id.parse().expect("an id"), &day);
+    waos::testing::keep_day(&desktop.shell.waos, &id.parse().expect("an id"), &day);
     desktop.update(|library, cx| library.read_often_used(cx));
 }

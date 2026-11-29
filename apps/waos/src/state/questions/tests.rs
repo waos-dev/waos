@@ -1,5 +1,5 @@
 //! The questions apps put to their user. Their rules, on a desktop of the tests' own for the apps'
-//! windows over the one startup kept in memory (`state::test_windows`): an app's questions are
+//! windows over the one startup kept in memory (`state::test_shell`): an app's questions are
 //! asked one at a time, the next once the first is replied to; the question of an app with a
 //! window is put over that window, and one of an app with none has a window of its own, closed
 //! once it is replied to; and a question whose asker stops waiting goes, its prompt with it.
@@ -25,8 +25,8 @@ use waos_package::ProgramId;
 
 use crate::logic::prompts::{Asking, ProgramQuestion, Reply};
 use crate::state::library::test_desktop::LibraryDesktop;
+use crate::state::test_shell::{Environment, TestShell};
 use crate::state::test_system::Lines;
-use crate::state::test_windows::Desktop;
 
 const PERMISSIONS: &str = "dev.example.permissions";
 const FOREVER: &str = "dev.example.forever";
@@ -40,7 +40,7 @@ fn forever() -> AppInfo {
 }
 
 /// The permission `app`'s user is asked about now, if a permission is what they are asked.
-fn asked_now(desktop: &Desktop, app: &ProgramId) -> Option<Question> {
+fn asked_now(desktop: &TestShell, app: &ProgramId) -> Option<Question> {
     let app_state = desktop.shell.app();
     let questions = desktop.questions.read(&app_state);
     match &questions.asked_of(app)?.asking {
@@ -53,7 +53,7 @@ fn asked_now(desktop: &Desktop, app: &ProgramId) -> Option<Question> {
 }
 
 /// `app`'s user replies `answer` to the question they are asked now.
-fn reply(desktop: &mut Desktop, app: &ProgramId, answer: Answer) {
+fn reply(desktop: &mut TestShell, app: &ProgramId, answer: Answer) {
     let reply = Some(Reply::Answer(answer));
     desktop
         .questions
@@ -64,17 +64,17 @@ fn reply(desktop: &mut Desktop, app: &ProgramId, answer: Answer) {
 
 #[test]
 fn an_apps_questions_are_asked_one_at_a_time() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let id: ProgramId = FOREVER.parse().unwrap();
     let mut camera = desktop.prompts.ask(&forever(), Question::Camera);
     let mut microphone = desktop.prompts.ask(&forever(), Question::Microphone);
-    desktop.pump_until("the first question asked", |desktop| {
+    desktop.run_until("the first question asked", |desktop| {
         asked_now(desktop, &id) == Some(Question::Camera)
     });
 
     reply(&mut desktop, &id, Answer::Granted);
 
-    desktop.pump_until("the next question asked", |desktop| {
+    desktop.run_until("the next question asked", |desktop| {
         asked_now(desktop, &id) == Some(Question::Microphone)
     });
     assert_eq!(camera.as_mut().now_or_never(), Some(Some(Answer::Granted)));
@@ -84,12 +84,12 @@ fn an_apps_questions_are_asked_one_at_a_time() {
 
 #[test]
 fn the_question_of_an_app_with_a_window_is_put_over_that_window() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let component = waos_test_programs::PERMISSIONS;
     desktop.run_as(component, PERMISSIONS, "Permissions", &output);
     let id: ProgramId = PERMISSIONS.parse().unwrap();
-    desktop.pump_until("its window, and its question", |desktop| {
+    desktop.run_until("its window, and its question", |desktop| {
         desktop.windows_made() == 1 && asked_now(desktop, &id) == Some(Question::Notifications)
     });
     assert_eq!(desktop.windows_made(), 1, "no window of the question's own");
@@ -97,12 +97,12 @@ fn the_question_of_an_app_with_a_window_is_put_over_that_window() {
 
 #[test]
 fn the_question_of_an_app_with_no_window_has_a_window_of_its_own_closed_once_replied_to() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     desktop.run_as(waos_test_programs::FOREVER, FOREVER, "Forever", &output);
     let id: ProgramId = FOREVER.parse().unwrap();
     let mut answered = desktop.prompts.ask(&forever(), Question::Camera);
-    desktop.pump_until("the question's window", |desktop| {
+    desktop.run_until("the question's window", |desktop| {
         desktop.windows_made() == 1 && asked_now(desktop, &id).is_some()
     });
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
@@ -110,33 +110,31 @@ fn the_question_of_an_app_with_no_window_has_a_window_of_its_own_closed_once_rep
 
     reply(&mut desktop, &id, Answer::Denied);
 
-    desktop.pump_until("the question's window closes", |_| window.closes() == 1);
+    desktop.run_until("the question's window closes", |_| window.closes() == 1);
     assert_eq!(answered.as_mut().now_or_never(), Some(Some(Answer::Denied)));
 }
 
 #[test]
 fn a_question_whose_asker_stops_waiting_goes_with_its_prompt() {
-    let mut desktop = Desktop::new();
+    let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     desktop.run_as(waos_test_programs::FOREVER, FOREVER, "Forever", &output);
     let id: ProgramId = FOREVER.parse().unwrap();
     let answered = desktop.prompts.ask(&forever(), Question::Camera);
-    desktop.pump_until("the question's window", |desktop| {
+    desktop.run_until("the question's window", |desktop| {
         desktop.windows_made() == 1 && asked_now(desktop, &id).is_some()
     });
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
 
     drop(answered);
 
-    desktop.pump_until("the question's window closes", |_| window.closes() == 1);
+    desktop.run_until("the question's window closes", |_| window.closes() == 1);
     assert_eq!(asked_now(&desktop, &id), None, "the question went");
 }
 
 /// The desktop with no library window: only the programs' and the questions'.
 fn library_desktop() -> LibraryDesktop {
-    let (desktop, ()) =
-        LibraryDesktop::new(|_app, _library, _recordings, _view_windows| (None, ()));
-    desktop
+    LibraryDesktop::start(Environment::desktop())
 }
 
 /// Installs the console program `id`, named `name`, made of the test program at `component`, and
@@ -151,7 +149,7 @@ fn start_console_program(desktop: &mut LibraryDesktop, id: &str, name: &str, com
         reply: None,
     };
     desktop.update(|library, cx| library.notification_activated(&id, click, cx));
-    let runs = desktop.waos.clone();
+    let runs = desktop.shell.waos.clone();
     let named = id.to_string();
     desktop.settle_until("the program runs", move |_| {
         waos::testing::apps_running(&runs).contains(&named)
@@ -173,7 +171,14 @@ fn view_of(window: &TestWindow) -> ViewId {
 
 /// The one program running.
 fn the_program(desktop: &LibraryDesktop) -> AppInstance {
-    let programs = desktop.waos.apps().unwrap().running().borrow().clone();
+    let programs = desktop
+        .shell
+        .waos
+        .apps()
+        .unwrap()
+        .running()
+        .borrow()
+        .clone();
     assert_eq!(programs.len(), 1);
     programs.into_values().next().unwrap()
 }
@@ -196,6 +201,7 @@ fn a_programs_question_about_a_link_scheme_is_put_as_the_others_are() {
         waos_test_programs::FOREVER,
     );
     let mut answered = desktop
+        .shell
         .prompts
         .ask_to_open_links(&the_app(&desktop, "Forever"), "zoommtg");
     desktop.settle_until("the question's window", |desktop| {
@@ -208,7 +214,7 @@ fn a_programs_question_about_a_link_scheme_is_put_as_the_others_are() {
         answered.as_mut().now_or_never(),
         Some(Some(Answer::Granted))
     );
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.shell.waos));
 }
 
 #[test]
@@ -221,6 +227,7 @@ fn a_programs_question_about_a_role_says_what_the_role_sees() {
         waos_test_programs::FOREVER,
     );
     let mut answered = desktop
+        .shell
         .prompts
         .ask_for_role(&the_app(&desktop, "Forever"), waos_engine::Role::Inspector);
     desktop.settle_until("the question's window", |desktop| {
@@ -230,7 +237,7 @@ fn a_programs_question_about_a_role_says_what_the_role_sees() {
     desktop.tap(view_of(&window), "Don't allow");
     desktop.settle_until("the answer", |_| true);
     assert_eq!(answered.as_mut().now_or_never(), Some(Some(Answer::Denied)));
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.shell.waos));
 }
 
 #[test]
@@ -255,7 +262,7 @@ fn a_picker_of_outputs_answers_the_output_tapped() {
         Some(Some("headphones".to_owned()))
     );
     assert_eq!(window.closes(), 1, "closed once picked");
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.shell.waos));
 }
 
 #[test]
@@ -273,7 +280,7 @@ fn a_picker_cancelled_picks_nothing() {
     desktop.tap(view_of(&window), "Cancel");
     desktop.settle_until("the cancel", |_| true);
     assert_eq!(picked.as_mut().now_or_never(), Some(None));
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.shell.waos));
 }
 
 #[test]
@@ -294,6 +301,7 @@ fn a_picker_of_machines_answers_the_machine_tapped_or_none_when_cancelled() {
         ("Cancel", None),
     ] {
         let mut answered = desktop
+            .shell
             .machine_picker
             .pick(&the_program(&desktop), vec![this_computer.clone()]);
         desktop.settle_until("the machines to pick from", |desktop| {
@@ -304,7 +312,7 @@ fn a_picker_of_machines_answers_the_machine_tapped_or_none_when_cancelled() {
         desktop.settle_until("the pick", |_| true);
         assert_eq!(answered.as_mut().now_or_never(), Some(picked), "{tapped}");
     }
-    futures::executor::block_on(waos::testing::stop_every_app(&desktop.waos));
+    futures::executor::block_on(waos::testing::stop_every_app(&desktop.shell.waos));
 }
 
 /// The one program running asks its user to pick one of two outputs, as the engine asks for it.
@@ -321,5 +329,8 @@ fn pick(desktop: &LibraryDesktop) -> AudioOutputPickedFuture {
             label: "Headphones".to_owned(),
         },
     ];
-    desktop.output_picker.pick(&the_program(desktop), outputs)
+    desktop
+        .shell
+        .output_picker
+        .pick(&the_program(desktop), outputs)
 }
