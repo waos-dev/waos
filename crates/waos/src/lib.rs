@@ -33,6 +33,8 @@ mod inspected_apps;
 mod launch_outputs;
 mod places;
 #[cfg(test)]
+mod roles_tests;
+#[cfg(test)]
 mod shut_down_tests;
 mod stores;
 #[cfg(any(test, feature = "test-support"))]
