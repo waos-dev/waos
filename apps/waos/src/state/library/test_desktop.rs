@@ -176,7 +176,7 @@ impl LibraryDesktop {
                 )
             },
             |before, (prompts, prompted)| {
-                let faces = ProgramFaces::new(Arc::clone(before.packages), None);
+                let faces = ProgramFaces::new(Arc::clone(before.app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
                 let shell = test_engine::shell(Arc::new(placement));
                 let capabilities = waos_local::LocalCapabilities::new();
@@ -191,7 +191,7 @@ impl LibraryDesktop {
         let domains = LibraryDomains::of(&started);
         let startup::Started {
             instances: runs,
-            packages,
+            app_management,
             permissions,
             activity,
             ..
@@ -213,7 +213,7 @@ impl LibraryDesktop {
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(Arc::clone(&packages), None),
+                ProgramFaces::new(Arc::clone(&app_management), None),
             );
             let phone_files = phone_files
                 .zip(phone_files_followed)
@@ -222,9 +222,10 @@ impl LibraryDesktop {
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&packages),
+                Arc::clone(&app_management),
             );
-            let recordings = Recordings::listen(app, recording_changes, Arc::clone(&packages));
+            let recordings =
+                Recordings::listen(app, recording_changes, Arc::clone(&app_management));
             let library = open_library(
                 app,
                 domains,

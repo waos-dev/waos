@@ -75,7 +75,11 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     let (window_presences, presences) = mpsc::unbounded();
     let app_nap_exemption = app_nap_exemption::start(app);
     app_nap_exemption::follow_windows(app, app_nap_exemption.clone(), presences);
-    app_nap_exemption::follow_sessions(app, app_nap_exemption.clone(), shared.packages.sessions());
+    app_nap_exemption::follow_sessions(
+        app,
+        app_nap_exemption.clone(),
+        shared.app_management.sessions(),
+    );
     let opening = shared.app_management.opening();
     app_nap_exemption::follow_starts(app, app_nap_exemption, opening);
     let (dialogs, dialog_reports) = mpsc::unbounded();
@@ -89,9 +93,8 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         data: shared.folders.data.clone(),
         installed: shared.folders.installed_apps.clone(),
     };
-    let packages = Arc::clone(&shared.packages);
     let app_management = Arc::clone(&shared.app_management);
-    let started = macos_shell::start(apps_folders, packages, app_management, routes);
+    let started = macos_shell::start(apps_folders, app_management, routes);
     let window_processes = match started {
         Ok(window_processes) => window_processes,
         Err(error) => {

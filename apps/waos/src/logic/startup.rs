@@ -74,7 +74,6 @@ pub(crate) struct Setup {
 /// What the engine's shell is made from: the domains opened before the engine, and app
 /// management, which the app instances made after it answer.
 pub(crate) struct BeforeTheEngine<'a> {
-    pub(crate) packages: &'a Arc<PackageManager>,
     pub(crate) permissions: &'a Permissions,
     pub(crate) places: &'a ProgramPlaces,
     pub(crate) app_management: &'a Arc<dyn AppManagement>,
@@ -115,6 +114,8 @@ impl<S> Outside<S> {
 /// what uses it, never this whole.
 pub(crate) struct Started {
     pub(crate) instances: Arc<AppInstances>,
+    /// What is installed and what runs, as the shells and the library open and stop apps.
+    pub(crate) app_management: Arc<dyn AppManagement>,
     pub(crate) packages: Arc<PackageManager>,
     pub(crate) permissions: Permissions,
     pub(crate) sources: Sources,
@@ -140,8 +141,6 @@ pub(crate) fn start<P, S>(
     outside: impl FnOnce(BeforeTheEngine<'_>, P) -> Result<Outside<S>>,
 ) -> Result<(Started, S)> {
     let (stops, stop_requests) = stop_mailbox();
-    let (app_management, app_management_calls) = app_management::mailbox();
-    let app_management = app_management as Arc<dyn AppManagement>;
     let (prompts, prompted) = prompts();
     let domains = open_domains(
         setup.stores,
@@ -151,9 +150,11 @@ pub(crate) fn start<P, S>(
         setup.source_proxy,
         prompts,
     )?;
+    let (app_management, app_management_calls) =
+        app_management::mailbox(Arc::clone(&domains.packages));
+    let app_management = app_management as Arc<dyn AppManagement>;
     let places = ProgramPlaces::new(setup.usual_place);
     let before = BeforeTheEngine {
-        packages: &domains.packages,
         permissions: &domains.permissions,
         places: &places,
         app_management: &app_management,
@@ -194,6 +195,7 @@ pub(crate) fn start<P, S>(
     } = domains;
     let started = Started {
         instances,
+        app_management,
         packages,
         permissions,
         sources,

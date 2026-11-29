@@ -375,3 +375,32 @@ opt-level = 3
 # program they install: unoptimized, deflate was 35% of the CPU of the app's deck tests.
 [profile.dev.package.zlib-rs]
 opt-level = 3
+
+# Waft with `App::set_singleton` (waos-dev/waft#175), which the WaOS app keeps the whole in, until
+# Waft releases it: every Waft crate the workspace builds, so none comes twice.
+[patch.crates-io]
+waft = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-animation = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-android = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-apple = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-default = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-ios = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-web = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-foundation = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-gestures = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-macros = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-painting = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-physics = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-rendering = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-scheduler = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-service-protocol = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-services = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-shell = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-single-instance = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-test = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-video-codecs = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft-winui = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }

@@ -133,6 +133,7 @@ impl TestSystem {
         let domains = LibraryDomains::of(&started);
         let startup::Started {
             instances: runs,
+            app_management,
             packages,
             permissions,
             storage,
@@ -140,7 +141,7 @@ impl TestSystem {
             ..
         } = started;
         let started = Rc::new(RefCell::new(None));
-        let served_packages = Arc::clone(&packages);
+        let served_apps = Arc::clone(&app_management);
         let kept = Rc::clone(&started);
         let suspended = Arc::clone(&engine);
         let platform = Rc::new(platform);
@@ -150,7 +151,7 @@ impl TestSystem {
                 opener.serve(app);
             }
             let posted_as_programs =
-                notifications.map(|notifications| notifications.serve(app, served_packages));
+                notifications.map(|notifications| notifications.serve(app, served_apps));
             if let Some(video_decoders) = video_decoders {
                 video_decoders.serve(app);
             }

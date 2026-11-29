@@ -3,20 +3,21 @@
 
 use waos_engine::AppInstance;
 use waos_package::ProgramId;
-use waos_services::packages::PackageManager;
 
-/// `program`'s name: its name in `packages` where it is installed there, else what it runs as.
-pub(crate) fn program_name(packages: &PackageManager, program: &AppInstance) -> String {
-    name_of(packages, program.name())
+use super::app_management::AppManagement;
+
+/// `program`'s name: its name where `apps` has it installed, else what it runs as.
+pub(crate) fn program_name(apps: &dyn AppManagement, program: &AppInstance) -> String {
+    name_of(apps, program.name())
 }
 
-/// The name of the program that runs as `runs_as`: its name in `packages` where it is installed
-/// there, else `runs_as`.
-pub(crate) fn name_of(packages: &PackageManager, runs_as: &str) -> String {
+/// The name of the program that runs as `runs_as`: its name where `apps` has it installed, else
+/// `runs_as`.
+pub(crate) fn name_of(apps: &dyn AppManagement, runs_as: &str) -> String {
     let installed = runs_as
         .parse::<ProgramId>()
         .ok()
-        .and_then(|id| packages.installed_program(&id));
+        .and_then(|id| apps.installed_app(&id));
     match installed {
         Some(installed) => installed.name(),
         None => runs_as.to_owned(),

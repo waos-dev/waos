@@ -15,7 +15,6 @@ use std::sync::Arc;
 
 use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
-use waos_services::packages::PackageManager;
 
 use crate::logic::app_management::AppManagement;
 use crate::logic::asking_now::AskingNow;
@@ -55,9 +54,8 @@ pub(crate) struct SharedParts<'a> {
     pub(crate) asking: Arc<AskingNow>,
     /// Where WaOS keeps its files, the system's own among them.
     pub(crate) folders: &'a AppFolders,
-    /// What is installed, which the system lists.
-    pub(crate) packages: Arc<PackageManager>,
-    /// What opens an app the user opens through the system, and tells which apps run.
+    /// What is installed, which the system lists, and what opens an app the user opens through
+    /// the system, and tells which apps run.
     pub(crate) app_management: Arc<dyn AppManagement>,
     /// The apps' prompts in WaOS's own windows.
     pub(crate) prompt_windows: Rc<PromptWindows>,

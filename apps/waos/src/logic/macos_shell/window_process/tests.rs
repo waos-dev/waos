@@ -21,7 +21,7 @@ use waos_window_messages::{ViewCall, WindowCall};
 use super::super::canvases::{CanvasCall, CanvasPlace};
 use super::*;
 use crate::logic::placement::WindowsOnRequest;
-use crate::logic::placement::tests::packages_in;
+use crate::logic::placement::tests::apps_in;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::test_engine::{self, WITHIN};
 
@@ -103,7 +103,7 @@ fn window_process_of_keeping(
 async fn survey() -> (AppInstance, ViewRequest) {
     let folder = tempfile::tempdir().unwrap();
     let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
     let engine = test_engine::engine(Arc::new(placement));
     let survey = engine
         .load(
@@ -868,7 +868,7 @@ impl Printed {
 async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, ViewRequest) {
     let folder = tempfile::tempdir().unwrap();
     let (placement, mut requests) =
-        WindowsOnRequest::new(ProgramFaces::new(packages_in(folder.path()), None));
+        WindowsOnRequest::new(ProgramFaces::new(apps_in(folder.path()), None));
     let mut shell = test_engine::shell(Arc::new(placement));
     shell.menu_bar = Some(Arc::new(app_menus.clone()));
     shell.context_menus = Some(Arc::new(app_menus.clone()));

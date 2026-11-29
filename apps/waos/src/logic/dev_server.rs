@@ -25,6 +25,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::app_instances::AppInstances;
+use super::app_management::AppManagement;
 use super::asking_now::AskingNow;
 use super::dev_attach::{self, AttachContext};
 use super::dev_extensions;
@@ -62,6 +63,8 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub(crate) struct ServedDomains {
     pub(crate) instances: Arc<AppInstances>,
+    /// What opens an app to hand it files, as a shell opens one.
+    pub(crate) app_management: Arc<dyn AppManagement>,
     pub(crate) packages: Arc<PackageManager>,
     pub(crate) permissions: Permissions,
     pub(crate) environments: Arc<ProgramEnvironments>,
@@ -415,9 +418,9 @@ async fn serve_request(
                 files,
                 links: Vec::new(),
             };
-            let app_management = Arc::clone(runs) as Arc<dyn super::app_management::AppManagement>;
-            let packages = &context.served.packages;
-            opening::answer(connection, &app_management, packages, &id, request).await;
+            let (app_management, packages) =
+                (&context.served.app_management, &context.served.packages);
+            opening::answer(connection, app_management, packages, &id, request).await;
         }
         Request::Screenshot { id, window } => {
             dev_screenshot::answer(connection, runs, &context.asking, &id, window).await;
@@ -688,6 +691,7 @@ pub(crate) mod tests {
             .expect("WaOS starts");
             let startup::Started {
                 instances,
+                app_management,
                 packages,
                 permissions,
                 engine,
@@ -696,6 +700,7 @@ pub(crate) mod tests {
             } = started;
             let served = ServedDomains {
                 instances: Arc::clone(&instances),
+                app_management: Arc::clone(&app_management),
                 packages: Arc::clone(&packages),
                 permissions: permissions.clone(),
                 environments,

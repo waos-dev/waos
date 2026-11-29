@@ -23,13 +23,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::logic::app_management::AppManagement;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt, StreamExt};
 use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
 use waft::{App, AsyncApp};
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
 use waos_engine::{AppInstance, Notification, ShellNotifications};
-use waos_services::packages::PackageManager;
 
 use crate::logic::notification_calls::{
     NotificationCall, NotificationRequest, NotificationsOnRequest, Offered,
@@ -63,17 +63,17 @@ impl Notifications {
     }
 
     /// From now on, each call of a program's is carried out through Waft's notifications, the
-    /// program named as `packages` names it to its user. Answers where the clicks on the
+    /// program named as `apps` names it to its user. Answers where the clicks on the
     /// notifications posted as a program arrive, which WaOS's own handler never hears.
     pub(crate) fn serve(
         self,
         app: &mut App,
-        packages: Arc<PackageManager>,
+        apps: Arc<dyn AppManagement>,
     ) -> UnboundedReceiver<NotificationActivation> {
         let (clicks, arriving_clicks) = mpsc::unbounded();
         let mut serving = Serving {
             platform: app.platform(),
-            packages,
+            apps,
             permission_asked: false,
             as_programs: HashMap::new(),
             clicks,
@@ -92,7 +92,7 @@ impl Notifications {
 struct Serving {
     platform: PlatformRef,
     /// Where an installed program's name is read.
-    packages: Arc<PackageManager>,
+    apps: Arc<dyn AppManagement>,
     /// Whether the system was asked for WaOS's permission.
     permission_asked: bool,
     /// The notifications posted as each program, by its identity, made at its first; none for a
@@ -167,7 +167,7 @@ impl Serving {
                 None => return failed("the system has no notifications"),
             },
         };
-        let name = program_name(&self.packages, program);
+        let name = program_name(self.apps.as_ref(), program);
         let shown = system_notification(
             program.name(),
             &name,
@@ -186,7 +186,7 @@ impl Serving {
     /// The notifications `program`'s are posted as it through, where it is installed and the
     /// system lets WaOS post as it; none where they are WaOS's, titled after the program.
     fn posted_as(&mut self, program: &AppInstance) -> Option<Rc<dyn ui::Notifications>> {
-        let (_, app_id) = installed_app_id(&self.packages, program.name())?;
+        let (_, app_id) = installed_app_id(self.apps.as_ref(), program.name())?;
         self.notifications_as(&app_id)
     }
 

@@ -568,28 +568,5 @@ fn answer_calls(instances: Arc<AppInstances>, mut calls: UnboundedReceiver<AppMa
     });
 }
 
-/// The app instances are app management, as the shells made after them reach it.
-impl super::app_management::AppManagement for AppInstances {
-    fn open(
-        self: Arc<Self>,
-        app: ProgramId,
-        configuration: OpenConfiguration,
-    ) -> BoxFuture<'static, Result<Opened, OpenError>> {
-        async move { AppInstances::open(&self, &app, configuration).await }.boxed()
-    }
-
-    fn stop(self: Arc<Self>, app: ProgramId) -> BoxFuture<'static, bool> {
-        async move { AppInstances::stop(&self, &app).await }.boxed()
-    }
-
-    fn running(&self) -> watch::Receiver<RunningInstances> {
-        AppInstances::running(self)
-    }
-
-    fn opening(&self) -> watch::Receiver<Opening> {
-        AppInstances::opening(self)
-    }
-}
-
 #[cfg(test)]
 mod tests;

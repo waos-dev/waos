@@ -140,6 +140,7 @@ impl HeadlessDaemon {
         )?;
         let startup::Started {
             instances,
+            app_management,
             packages,
             permissions,
             engine,
@@ -148,6 +149,7 @@ impl HeadlessDaemon {
         } = started;
         let served = ServedDomains {
             instances: Arc::clone(&instances),
+            app_management: Arc::clone(&app_management),
             packages,
             permissions,
             environments,

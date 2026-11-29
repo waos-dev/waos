@@ -115,7 +115,7 @@ impl Desktop {
         };
         let (started, (prompts, prompted, requests)) =
             startup::start(setup, prompts, |before, (prompts, prompted)| {
-                let faces = ProgramFaces::new(Arc::clone(before.packages), None);
+                let faces = ProgramFaces::new(Arc::clone(before.app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
                 let shell = waos_engine::Shell {
                     views: Arc::new(placement),
@@ -138,7 +138,7 @@ impl Desktop {
             .expect("WaOS starts");
         let startup::Started {
             instances,
-            packages,
+            app_management,
             permissions,
             engine,
             ..
@@ -151,10 +151,14 @@ impl Desktop {
             let prompt_windows = questions::prompt_windows(
                 app,
                 windows.clone(),
-                ProgramFaces::new(Arc::clone(&packages), None),
+                ProgramFaces::new(Arc::clone(&app_management), None),
             );
-            let questions =
-                Questions::listen(app, prompted.questions, prompt_windows.clone(), packages);
+            let questions = Questions::listen(
+                app,
+                prompted.questions,
+                prompt_windows.clone(),
+                app_management,
+            );
             let program_windows = program_windows(&windows, &prompt_windows);
             run_widget(
                 app,

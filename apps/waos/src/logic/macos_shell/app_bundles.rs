@@ -17,12 +17,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::logic::app_management::AppManagement;
 use anyhow::{Context, Result};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use waos_package::{ProgramId, ProgramKind};
-use waos_services::packages::PackageManager;
 use waos_window_messages::bundle::LAUNCHED_BY_WAOS;
 use waos_window_messages::os::macos::AuditToken;
 
@@ -41,21 +41,21 @@ pub(crate) struct AppsFolders {
     pub(crate) installed: PathBuf,
 }
 
-/// One app bundle per installed app, at its version, as the package manager says.
+/// One app bundle per installed app, at its version, as app management says.
 pub(crate) struct AppBundles {
     files: BundleFiles,
-    packages: Arc<PackageManager>,
+    apps: Arc<dyn AppManagement>,
     /// Where bundles are written and the package manager is followed.
     runtime: tokio::runtime::Handle,
 }
 
 impl AppBundles {
-    /// The bundles in `folders` of the apps `packages` installs, written on `runtime`; why there
+    /// The bundles in `folders` of the apps `apps` has installed, written on `runtime`; why there
     /// can be none, as when WaOS's window library or loader is not there or the Keychain keeps no
     /// key to vouch for their code hashes with.
     pub(crate) fn open(
         folders: AppsFolders,
-        packages: Arc<PackageManager>,
+        apps: Arc<dyn AppManagement>,
         runtime: tokio::runtime::Handle,
     ) -> Result<AppBundles> {
         let waos = waos_files(&folders.data)?;
@@ -73,18 +73,18 @@ impl AppBundles {
         );
         Ok(AppBundles {
             files,
-            packages,
+            apps,
             runtime,
         })
     }
 
-    /// From now on, each app the package manager has installed has its bundle, at its version,
+    /// From now on, each app installed, as app management says, has its bundle, at its version,
     /// and an app removed has none: now, and again at each change it announces. Every bundle
     /// signed on another version of the system, or made from other files of WaOS's than these, is
     /// rebuilt first, so an app the user opens from the Dock loads this WaOS's window code.
     pub(crate) fn follow_installed(self: &Arc<Self>) {
         self.rebuild_stale();
-        let (bundles, mut changes) = (Arc::clone(self), self.packages.installed_changes());
+        let (bundles, mut changes) = (Arc::clone(self), self.apps.installed_changes());
         self.runtime.spawn(async move {
             loop {
                 changes.borrow_and_update();
@@ -102,7 +102,7 @@ impl AppBundles {
     /// program has none, and a tool has none among the user's applications, its bundle written
     /// only when it shows something (`launch_now`).
     fn match_installed(&self) {
-        let installed: Vec<ProgramId> = (self.packages.installed().iter())
+        let installed: Vec<ProgramId> = (self.apps.installed().iter())
             .map(|app| app.manifest.id().clone())
             .collect();
         for removed in self.files.programs() {
@@ -199,12 +199,12 @@ impl AppBundles {
     /// What `id`'s bundle is written from: its install, a development install's as any other's;
     /// none for an app not installed, which has no bundle, since every app that runs is installed.
     fn describe(&self, id: &ProgramId) -> Option<ProgramDescription> {
-        let installed = self.packages.installed_program(id)?;
+        let installed = self.apps.installed_app(id)?;
         Some(ProgramDescription {
             id: id.clone(),
             name: installed.name(),
             version: installed.manifest.version().to_string(),
-            icon: self.packages.icon(id),
+            icon: self.apps.icon(id),
             category: installed.manifest.category(),
             file_associations: installed.manifest.file_associations().to_vec(),
             kind: installed.manifest.kind(),
@@ -242,7 +242,7 @@ impl Bundles for AppBundles {
     }
 
     fn name(&self, app: &ProgramId) -> String {
-        name_of(&self.packages, app.as_str())
+        name_of(self.apps.as_ref(), app.as_str())
     }
 }
 

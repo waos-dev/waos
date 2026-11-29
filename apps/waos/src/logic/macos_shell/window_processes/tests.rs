@@ -18,6 +18,7 @@ use crate::logic::macos_shell::CanvasCall;
 use crate::logic::macos_shell::window_process::tests::{Served, window_process, window_process_of};
 use crate::logic::test_engine;
 use crate::logic::test_engine::WITHIN;
+use crate::logic::test_installs;
 
 /// The id survey runs under, as an installed program's.
 const SURVEY: &str = "dev.example.survey";
@@ -86,7 +87,8 @@ impl Launches {
             window_presences,
         };
         let bundles = Arc::clone(&self.0) as Arc<dyn Bundles>;
-        let (app_management, calls) = app_management::mailbox();
+        let packages = test_installs::domains_never_run(&std::env::temp_dir()).packages;
+        let (app_management, calls) = app_management::mailbox(packages);
         let window_processes =
             WindowProcesses::start(runtime, bundles, app_management, routes, &name)
                 .expect("the window processes listen");

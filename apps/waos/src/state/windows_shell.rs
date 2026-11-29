@@ -34,7 +34,7 @@ pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
     let start_menu = StartMenu {
         folder: shared.folders.start_menu.clone(),
     };
-    ProgramEntries::follow_installed(Box::new(start_menu), shared.folders, &shared.packages);
+    ProgramEntries::follow_installed(Box::new(start_menu), shared.folders, &shared.app_management);
     BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
 }
 

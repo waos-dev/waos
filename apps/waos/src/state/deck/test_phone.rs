@@ -240,8 +240,10 @@ impl TestPhone {
                     )
                 },
                 |before, (prompts, prompted)| {
-                    let (own_windows, requests) =
-                        WindowsOnRequest::new(ProgramFaces::new(Arc::clone(before.packages), None));
+                    let (own_windows, requests) = WindowsOnRequest::new(ProgramFaces::new(
+                        Arc::clone(before.app_management),
+                        None,
+                    ));
                     let windows: Arc<dyn ViewPlacement> = match kind {
                         PhoneKind::Tabs => Arc::new(NoWindows),
                         PhoneKind::Tasks => Arc::new(own_windows),
@@ -264,7 +266,7 @@ impl TestPhone {
         let domains = LibraryDomains::of(&started);
         let startup::Started {
             instances: runs,
-            packages,
+            app_management,
             ..
         } = started;
         let screen = Rc::new(PhoneScreen::new());
@@ -281,7 +283,7 @@ impl TestPhone {
         let platform = Rc::new(platform);
         let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
         let deck_runs = Arc::clone(&runs);
-        let served_packages = Arc::clone(&packages);
+        let served_apps = Arc::clone(&app_management);
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
@@ -289,15 +291,15 @@ impl TestPhone {
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),
-                ProgramFaces::new(Arc::clone(&served_packages), None),
+                ProgramFaces::new(Arc::clone(&served_apps), None),
             );
             Questions::listen(
                 app,
                 prompted.questions,
                 prompt_windows.clone(),
-                Arc::clone(&served_packages),
+                Arc::clone(&served_apps),
             );
-            let recordings = Recordings::listen(app, recording_changes, served_packages);
+            let recordings = Recordings::listen(app, recording_changes, served_apps);
             let library =
                 open_library(app, domains, copies, programs_open, Some(preferences), work);
             bring_opened_programs_forward(app, &library, &view_windows);

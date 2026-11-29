@@ -96,7 +96,6 @@ use waos_engine::{
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 use waos_program_window::{PromptWindows, WaftCompositor};
-use waos_services::packages::PackageManager;
 use waos_services::permissions::Prompts;
 use waos_services::sources::SourceProxy;
 
@@ -264,6 +263,7 @@ pub(crate) fn start(
     )?;
     let startup::Started {
         instances,
+        app_management,
         packages,
         permissions,
         sources,
@@ -308,7 +308,7 @@ pub(crate) fn start(
         clipboard.serve(app, Arc::clone(&engine));
     }
     let posted_as_programs =
-        notifications.map(|notifications| notifications.serve(app, Arc::clone(&packages)));
+        notifications.map(|notifications| notifications.serve(app, Arc::clone(&app_management)));
     // What a tab closed on a phone stops its app's instance among.
     let tabs_runs = Arc::clone(&instances);
     #[cfg(desktop)]
@@ -316,6 +316,7 @@ pub(crate) fn start(
     #[cfg(desktop)]
     let served = ServedDomains {
         instances: Arc::clone(&instances),
+        app_management: Arc::clone(&app_management),
         packages: Arc::clone(&packages),
         permissions: permissions.clone(),
         environments: Arc::clone(&environments),
@@ -323,11 +324,11 @@ pub(crate) fn start(
     };
     #[cfg(desktop)]
     listen_for_the_command(app, served, asking, developer_access.clone())?;
-    let recordings = Recordings::listen(app, recording_changes, Arc::clone(&packages));
+    let recordings = Recordings::listen(app, recording_changes, Arc::clone(&app_management));
     let domains = LibraryDomains {
         sources,
         packages: Arc::clone(&packages),
-        app_management: Arc::clone(&instances) as Arc<dyn AppManagement>,
+        app_management: Arc::clone(&app_management),
         permissions,
         environments,
         places,
@@ -385,7 +386,7 @@ pub(crate) fn start(
     if let Some(shortcuts) = shortcuts {
         keep_system_shortcuts(app, &library, shortcuts);
     }
-    Questions::listen(app, prompted.questions, prompts.placement, packages);
+    Questions::listen(app, prompted.questions, prompts.placement, app_management);
     let program_windows = program_windows(&view_windows, &prompt_windows);
     let prompt_windows_for_dialogs = Rc::clone(&prompt_windows);
     let windows = every_window(
@@ -538,7 +539,7 @@ fn outside(
 ) -> Result<Outside<MadeWithTheShell>> {
     let Asked { prompts, prompted } = asked;
     let facts = platform_state(app.platform().as_ref());
-    let faces = program_faces(before.packages, folders);
+    let faces = program_faces(before.app_management, folders);
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
@@ -570,7 +571,6 @@ fn outside(
         tabs,
         asking: Arc::clone(&asking),
         folders,
-        packages: Arc::clone(before.packages),
         app_management: Arc::clone(before.app_management),
         prompt_windows: Rc::clone(&prompt_windows),
         notification_permissions: notification_permissions.clone(),
@@ -838,10 +838,10 @@ fn phone_deck(
     window
 }
 
-/// The faces of the programs in `packages`, with the identities of the installed ones where a window
-/// is an app of its own, their icons for the system among `folders`.
-fn program_faces(packages: &Arc<PackageManager>, folders: &AppFolders) -> ProgramFaces {
-    ProgramFaces::new(Arc::clone(packages), this_system::app_identities(folders))
+/// The faces of the programs `apps` has installed, with the identities of the installed ones where
+/// a window is an app of its own, their icons for the system among `folders`.
+fn program_faces(apps: &Arc<dyn AppManagement>, folders: &AppFolders) -> ProgramFaces {
+    ProgramFaces::new(Arc::clone(apps), this_system::app_identities(folders))
 }
 
 /// Whether WaOS was started with `WAOS_NATIVE_UNWIND_INFO=1` in its environment, asking for

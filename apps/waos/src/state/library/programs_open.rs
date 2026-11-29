@@ -108,7 +108,7 @@ impl Library {
             });
             return;
         }
-        let face = program_face(&self.packages, id.as_str());
+        let face = program_face(self.app_management.as_ref(), id.as_str());
         windows.update(cx, |windows, _| {
             windows.adopt_window(view, id.as_str(), &face)
         });

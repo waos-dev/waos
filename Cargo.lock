@@ -8696,8 +8696,7 @@ dependencies = [
 [[package]]
 name = "waft"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df5a9975c540bd13e5ee324d5ae30a38f985218113a786b3457660cf23362a20"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-embedder",
  "waft-embedder-default",
@@ -8713,8 +8712,7 @@ dependencies = [
 [[package]]
 name = "waft-animation"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31e33606dad76a2b40d9cfd193f9059cf21f7d19131c1085d929f0b9436230d6"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -8738,8 +8736,7 @@ dependencies = [
 [[package]]
 name = "waft-cupertino"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d89676fcd8cb223d86aa335e251d965b881055fc8d403d541687d48efa6636b"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "indexmap",
  "waft-animation",
@@ -8757,8 +8754,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8de1d588d29f745a601842b9540e038fe466e99bc4f04cf27bac792c52077c3"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "bytes",
  "http",
@@ -8779,8 +8775,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-android"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31e3ea8756f53fe6e410e314c78bb1885a2928b38b61391768a290ccddaa1cea"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "ash",
  "jni",
@@ -8802,8 +8797,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-apple"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74ad11fdfba2b5166a336c28ffd501d877d599bd6bbaf8e61ec4a05e82a8e28c"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8838,8 +8832,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-default"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0930cd88e1cdbccbb8cc86a45f408e618a03bc3576431f3becd2b86d3676de7"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-embedder",
  "waft-embedder-android",
@@ -8851,8 +8844,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-ios"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4e87fa1aa02e86be56c9c1b7b8f9ecc62f05f6ee7264e0d33f4718998ba6ac"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8875,8 +8867,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-web"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "759598cd2dec5870f011ce45595901673dc4c60f4fd5e51c4bd5744bb238c03e"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -8894,8 +8885,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-winit"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "958edacd9d829ec1743f4d53576f5fd5b20b06bbba810cd10a4c4d6f03c9fb36"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "arboard",
  "ash",
@@ -8937,8 +8927,7 @@ dependencies = [
 [[package]]
 name = "waft-foundation"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbe5945f33b2af047c1a1a31c398e5ef825711598f0a434761fc955c2d730d27"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "async-task",
  "indexmap",
@@ -8951,8 +8940,7 @@ dependencies = [
 [[package]]
 name = "waft-gestures"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df64d6403de899f0d08a7abeb4b552811b4fcf2566888e41244c6b5e08bd3b7c"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -8999,8 +8987,7 @@ dependencies = [
 [[package]]
 name = "waft-macros"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b72ead8c01f63d4309c1c97193ef38f046f9318fb06c74952f21a853abfa6dd"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9023,8 +9010,7 @@ dependencies = [
 [[package]]
 name = "waft-painting"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce740e0fc2d61784f94b39b64cb6fc977551d752f323ab5c7ffcfb5d6c9fc6b"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "http",
  "indexmap",
@@ -9039,8 +9025,7 @@ dependencies = [
 [[package]]
 name = "waft-physics"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09c715d2426723a4c535a1aa071f11f7f7e777b8a6ce1781926409de2095b55d"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-embedder",
 ]
@@ -9048,8 +9033,7 @@ dependencies = [
 [[package]]
 name = "waft-rendering"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "691418b7f6302efd6310445546a965707e7244538147d3de962317f19619fa67"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "indexmap",
  "unicode-general-category",
@@ -9065,8 +9049,7 @@ dependencies = [
 [[package]]
 name = "waft-scheduler"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c25e261d3cde1be25e76eeb761045556cf0a478f37817e15bb2abe3d0c1a3c49"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -9076,8 +9059,7 @@ dependencies = [
 [[package]]
 name = "waft-service-protocol"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f81650005324df73e3d8eada02f6c3ed2f0a90ac3cbb5892fa3d5f0528a9cb9d"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "serde",
  "serde_json",
@@ -9086,8 +9068,7 @@ dependencies = [
 [[package]]
 name = "waft-services"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "096e0a7335aadff7f953e7ef5012b2129e690c30ad1c49b54a23b5af3f61b7c0"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "indexmap",
  "unicode-segmentation",
@@ -9100,8 +9081,7 @@ dependencies = [
 [[package]]
 name = "waft-shell"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "916ec2a9669487f019b0a71cc171b6920be1ca65da41a6679d0ce1d589d5a369"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -9115,8 +9095,7 @@ dependencies = [
 [[package]]
 name = "waft-single-instance"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b10b5adc2a77182182f223c9efcf9f73ee8b65afde7bf8d1a033c25a0df5b794"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "windows-sys 0.60.2",
  "zbus",
@@ -9125,8 +9104,7 @@ dependencies = [
 [[package]]
 name = "waft-test"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8bb785e8d41f4190e28ae0c51cb696dce24cef5d28a6ab53ad02e83d47804c2"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "http",
  "valo-system-fonts",
@@ -9149,8 +9127,7 @@ dependencies = [
 [[package]]
 name = "waft-video-codecs"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "059886c8f0c5a94584bc4a3d9a97f24ff85964e12a13c05c4833fa785e8fa2f7"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "h264-reader",
  "scuffle-av1",
@@ -9163,8 +9140,7 @@ dependencies = [
 [[package]]
 name = "waft-widgets"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35a426b31aef7530e8e7999c9af84b08d966f242f83d33cf643b603faa9b0218"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "base64 0.22.1",
  "cssparser",
@@ -9188,8 +9164,7 @@ dependencies = [
 [[package]]
 name = "waft-winui"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2256f9c534a2b498a024a16ca67da31c54cdf3b624d179770ab51ef9221bb1b1"
+source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
 dependencies = [
  "waft-animation",
  "waft-embedder",

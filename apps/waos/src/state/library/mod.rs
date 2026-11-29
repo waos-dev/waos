@@ -326,7 +326,7 @@ impl LibraryDomains {
         LibraryDomains {
             sources: started.sources.clone(),
             packages: Arc::clone(&started.packages),
-            app_management: Arc::clone(&started.instances) as Arc<dyn AppManagement>,
+            app_management: Arc::clone(&started.app_management),
             permissions: started.permissions.clone(),
             environments: Arc::clone(&started.environments),
             places: started.places.clone(),
@@ -853,7 +853,7 @@ impl Library {
             .installed_program(id)
             .is_none_or(|installed| installed.manifest.kind() == ProgramKind::App);
         if self.programs_open == ProgramsOpen::AsChosen && is_an_app && !self.is_running(id) {
-            let face = program_face(&self.packages, id.as_str());
+            let face = program_face(self.app_management.as_ref(), id.as_str());
             cx.emit(FirstWindowWanted {
                 id: id.clone(),
                 face,
