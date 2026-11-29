@@ -1,6 +1,6 @@
 //! The programs' openings, over Waft's opener: the engine asks from a program's thread once its
 //! rules allow what is opened, a file by where it is on the machine; each opening is posted to the
-//! App's thread (`main_thread`), where a link is opened in the app the system picks for its
+//! App's thread (`waos_thread_bound`), where a link is opened in the app the system picks for its
 //! scheme, a file in the app it picks for its type or shown in its file manager, and answered with
 //! whether the system handed it on. The opener is the engine's shell's only where Waft's platform
 //! has one.
@@ -16,19 +16,22 @@ use waft::ui::{self, Platform, PlatformRef};
 use waos_engine::bindings::wasdk::platform::opener::OpenError;
 use waos_engine::{AppInstance, DeviceOpener, OpenFuture};
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::serve_on_main_thread;
 
 /// Waft's opener, served to the engine as its shell's.
 pub(crate) struct Opener {
-    shell: MainThread<PlatformRef>,
-    calls: MainThreadCalls<PlatformRef>,
+    shell: WaftOpener,
+    calls: ThreadBoundCalls<PlatformRef>,
 }
 
 impl Opener {
     /// Waft's opener on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Opener> {
         platform.opener()?;
-        let (shell, calls) = MainThread::later();
+        let (platform, calls) = ThreadBound::new();
+        let shell = WaftOpener(platform);
         Some(Opener { shell, calls })
     }
 
@@ -40,17 +43,17 @@ impl Opener {
 
     /// From now on, each opening a program asks for is carried out through Waft's opener.
     pub(crate) fn serve(self, app: &mut App) {
-        self.calls.serve(app, app.platform());
+        serve_on_main_thread(app, self.calls, app.platform());
     }
 }
 
 /// Hands `opening` to Waft's opener on the main thread, and answers whether the system handed it
 /// on.
 fn open_with(
-    platform: &MainThread<PlatformRef>,
+    platform: &ThreadBound<PlatformRef>,
     opening: impl FnOnce(&dyn ui::Opener) -> ui::OpenFuture + Send + 'static,
 ) -> OpenFuture {
-    let opened = platform.call_then(move |platform, _| {
+    let opened = platform.call_then(move |platform| {
         let opening = match platform.opener() {
             Some(opener) => opening(opener),
             None => Box::pin(std::future::ready(Err(ui::OpenError::Failed(
@@ -64,24 +67,27 @@ fn open_with(
     }))
 }
 
-/// The app's opener, as the engine reaches it: every opening is posted to the main thread.
-impl DeviceOpener for MainThread<PlatformRef> {
+/// Waft's opener, as the engine reaches it: every opening is posted to the main thread.
+#[derive(Clone)]
+struct WaftOpener(ThreadBound<PlatformRef>);
+
+impl DeviceOpener for WaftOpener {
     fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
         tracing::info!(program = program.name(), link, "a program opens a link");
         let link = link.to_owned();
-        open_with(self, move |opener| opener.open_link(&link))
+        open_with(&self.0, move |opener| opener.open_link(&link))
     }
 
     fn open_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
         tracing::info!(program = program.name(), ?path, "a program opens a file");
         let path = path.to_owned();
-        open_with(self, move |opener| opener.open_file(&path))
+        open_with(&self.0, move |opener| opener.open_file(&path))
     }
 
     fn reveal_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
         tracing::info!(program = program.name(), ?path, "a program reveals a file");
         let path = path.to_owned();
-        open_with(self, move |opener| opener.reveal_file(&path))
+        open_with(&self.0, move |opener| opener.reveal_file(&path))
     }
 }
 

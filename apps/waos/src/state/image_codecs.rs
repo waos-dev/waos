@@ -1,5 +1,5 @@
 //! The programs' image codecs, over Waft's: the engine opens, decodes and encodes from a
-//! program's thread; each call is posted to the main thread (`main_thread`), where the image
+//! program's thread; each call is posted to the main thread (`waos_thread_bound`), where the image
 //! is opened on Waft's codecs, kept once it opened until the program lets it go, and decoded and
 //! encoded as asked, its answer sent back once Waft has it, in the program's terms
 //! (`logic::image_values`), a buffer the hardware codecs decoded as the platform's own
@@ -35,7 +35,9 @@ use waos_engine::{
     ImageFuture, OpenedImage,
 };
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::serve_on_main_thread;
 use crate::logic::hardware_buffers::{engine_buffer, waft_buffer};
 use crate::logic::image_values::{
     program_error, program_facts, program_pixels, waft_pixels, waft_size,
@@ -47,7 +49,7 @@ type ImageKey = u64;
 /// Waft's image codecs, served to the engine as its shell's.
 pub(crate) struct ImageCodecs {
     shell: Arc<WaftImageCodecs>,
-    calls: MainThreadCalls<OpenImages>,
+    calls: ThreadBoundCalls<OpenImages>,
 }
 
 impl ImageCodecs {
@@ -55,10 +57,10 @@ impl ImageCodecs {
     /// have hardware codecs read now; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<ImageCodecs> {
         let codecs = platform.image_codecs()?;
-        let (images, calls) = MainThread::later();
+        let (images, calls) = ThreadBound::new();
         let hardware = codecs.hardware_image_codecs().is_some();
         let shell = WaftImageCodecs {
-            hardware: hardware.then(|| Arc::new(images.clone())),
+            hardware: hardware.then(|| Arc::new(WaftHardwareCodecs(images.clone()))),
             images,
             decoded_formats: codecs.decoded_formats(),
             encoded_formats: codecs.encoded_formats(),
@@ -83,17 +85,17 @@ impl ImageCodecs {
             platform: app.platform(),
             open: Rc::default(),
         };
-        self.calls.serve(app, images);
+        serve_on_main_thread(app, self.calls, images);
     }
 }
 
 /// The app's image codecs, as the engine reaches them: the formats as they were read, and every
 /// call posted to the main thread.
 struct WaftImageCodecs {
-    images: MainThread<OpenImages>,
+    images: ThreadBound<OpenImages>,
     decoded_formats: Vec<String>,
     encoded_formats: Vec<String>,
-    hardware: Option<Arc<MainThread<OpenImages>>>,
+    hardware: Option<Arc<WaftHardwareCodecs>>,
     last_image: AtomicU64,
 }
 
@@ -159,8 +161,10 @@ impl DeviceImageCodecs for WaftImageCodecs {
     }
 }
 
-/// The app's hardware codecs, as the engine reaches them: every call posted to the main thread.
-impl DeviceHardwareImageCodecs for MainThread<OpenImages> {
+/// Waft's hardware codecs, as the engine reaches them: every call posted to the main thread.
+struct WaftHardwareCodecs(ThreadBound<OpenImages>);
+
+impl DeviceHardwareImageCodecs for WaftHardwareCodecs {
     /// Waft's buffer, as the engine's: the platform's own behind it.
     fn decode(
         &self,
@@ -177,7 +181,7 @@ impl DeviceHardwareImageCodecs for MainThread<OpenImages> {
         };
         let image = image.image;
         let max_size = max_size.map(waft_size);
-        let decoding = ask(self, move |images| {
+        let decoding = ask(&self.0, move |images| {
             let decoding = images
                 .opened(image)
                 .zip(images.hardware())
@@ -204,7 +208,7 @@ impl DeviceHardwareImageCodecs for MainThread<OpenImages> {
             ))));
         };
         let format = format.to_owned();
-        ask(self, move |images| {
+        ask(&self.0, move |images| {
             let encoding = images
                 .hardware()
                 .map(|hardware| hardware.encode(waft.as_ref(), &format, quality));
@@ -217,7 +221,7 @@ impl DeviceHardwareImageCodecs for MainThread<OpenImages> {
 /// removal as it drops.
 struct WaftImage {
     image: ImageKey,
-    images: MainThread<OpenImages>,
+    images: ThreadBound<OpenImages>,
 }
 
 impl DeviceImageSource for WaftImage {
@@ -236,7 +240,7 @@ impl DeviceImageSource for WaftImage {
 impl Drop for WaftImage {
     fn drop(&mut self) {
         let image = self.image;
-        let _ = self.images.post(move |images, _| {
+        let _ = self.images.post(move |images| {
             images.open.borrow_mut().remove(&image);
         });
     }
@@ -245,10 +249,10 @@ impl Drop for WaftImage {
 /// Asks `call` of the open images on the main thread, and answers what the future it starts
 /// there resolves to, in the program's terms, or that WaOS is quitting where nothing will.
 fn ask<A: Send + 'static, F: Future<Output = Result<A, codecs::ImageError>> + 'static>(
-    images: &MainThread<OpenImages>,
+    images: &ThreadBound<OpenImages>,
     call: impl FnOnce(&mut OpenImages) -> F + Send + 'static,
 ) -> ImageFuture<A> {
-    let answered = images.call_then(|images, _| call(images));
+    let answered = images.call_then(|images| call(images));
     Box::pin(answered.map(|answer| match answer {
         Ok(answer) => answer.map_err(program_error),
         Err(_) => Err(program_error(quitting())),
@@ -282,7 +286,7 @@ impl OpenImages {
         &mut self,
         image: ImageKey,
         source: ImageSource,
-        images: MainThread<OpenImages>,
+        images: ThreadBound<OpenImages>,
     ) -> impl Future<Output = Result<OpenedImage, codecs::ImageError>> + use<> {
         let opening = self.codecs().map(|codecs| match source {
             ImageSource::Bytes(data) => codecs.open(Arc::from(data)),

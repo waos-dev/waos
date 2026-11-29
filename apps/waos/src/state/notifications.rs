@@ -33,7 +33,9 @@ use waos_engine::{
     AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
 };
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::serve_on_main_thread;
 use crate::logic::program_identities::installed_app_id;
 use crate::logic::program_name::program_name;
 use crate::logic::system_notifications::{Titled, system_id, system_notification};
@@ -41,7 +43,7 @@ use crate::logic::system_notifications::{Titled, system_id, system_notification}
 /// Waft's notifications, served to the engine as its shell's.
 pub(crate) struct Notifications {
     shell: WaftNotifications,
-    calls: MainThreadCalls<OpenNotifications>,
+    calls: ThreadBoundCalls<OpenNotifications>,
 }
 
 impl Notifications {
@@ -50,7 +52,7 @@ impl Notifications {
     /// the same for as long as WaOS runs.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Notifications> {
         let notifications = platform.notifications()?;
-        let (open, calls) = MainThread::later();
+        let (open, calls) = ThreadBound::new();
         let shell = WaftNotifications {
             open,
             replies: notifications.replies().is_some(),
@@ -81,7 +83,7 @@ impl Notifications {
             as_programs: HashMap::new(),
             clicks,
         };
-        self.calls.serve(app, open);
+        serve_on_main_thread(app, self.calls, open);
         arriving_clicks
     }
 }
@@ -91,7 +93,7 @@ impl Notifications {
 /// the system has it; at once, failed, where WaOS is quitting.
 #[derive(Clone)]
 struct WaftNotifications {
-    open: MainThread<OpenNotifications>,
+    open: ThreadBound<OpenNotifications>,
     replies: bool,
     scheduling: bool,
 }
@@ -105,7 +107,7 @@ impl WaftNotifications {
         at: Option<SystemTime>,
     ) -> NotificationFuture {
         let (program, notification) = (program.clone(), notification.clone());
-        let shown = (self.open).call_then(move |open, _| open.show(&program, &notification, at));
+        let shown = (self.open).call_then(move |open| open.show(&program, &notification, at));
         Box::pin(shown.map(|shown| shown.unwrap_or_else(|_| Err(quitting()))))
     }
 }
@@ -117,7 +119,7 @@ impl ShellNotifications for WaftNotifications {
 
     fn remove(&self, program: &AppInstance, id: &str) {
         let (program, id) = (program.clone(), id.to_owned());
-        let removed = self.open.post(move |open, _| open.remove(&program, &id));
+        let removed = self.open.post(move |open| open.remove(&program, &id));
         if removed.is_err() {
             tracing::info!("WaOS is quitting: a notification is left as it is");
         }

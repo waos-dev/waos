@@ -9324,6 +9324,7 @@ dependencies = [
  "waos-package",
  "waos-program-window",
  "waos-test-programs",
+ "waos-thread-bound",
  "waos-window-messages",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -9550,6 +9551,14 @@ dependencies = [
 [[package]]
 name = "waos-test-programs"
 version = "0.8.1"
+
+[[package]]
+name = "waos-thread-bound"
+version = "0.8.1"
+dependencies = [
+ "futures",
+ "tracing",
+]
 
 [[package]]
 name = "waos-window"

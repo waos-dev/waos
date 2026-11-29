@@ -31,7 +31,9 @@ use waos_engine::{
 };
 use waos_program_window::{waft_image, waft_menu};
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::{AppEntity, serve_on_main_thread};
 use crate::logic::menu_bar::waos_bar;
 use crate::state::ViewWindows;
 
@@ -41,7 +43,7 @@ type IconKey = u64;
 /// Waft's menus, served to the engine as its shell's.
 pub(crate) struct Menus {
     shell: WaftMenus,
-    calls: MainThreadCalls<Entity<ShownMenus>>,
+    calls: ThreadBoundCalls<AppEntity<ShownMenus>>,
     has_context_menus: bool,
     has_tray: bool,
 }
@@ -49,7 +51,7 @@ pub(crate) struct Menus {
 impl Menus {
     /// Waft's menus on `platform`, to serve to the engine.
     pub(crate) fn of(platform: &dyn Platform) -> Menus {
-        let (shown, calls) = MainThread::later();
+        let (shown, calls) = ThreadBound::new();
         Menus {
             shell: WaftMenus {
                 shown,
@@ -85,7 +87,8 @@ impl Menus {
             view_windows,
             icons: HashMap::new(),
         });
-        self.calls.serve(app, shown);
+        let shown = AppEntity::new(app, shown);
+        serve_on_main_thread(app, self.calls, shown);
     }
 }
 
@@ -94,7 +97,7 @@ impl Menus {
 /// it; at once, with none, where WaOS is quitting. Every clone reaches the same.
 #[derive(Clone)]
 struct WaftMenus {
-    shown: MainThread<Entity<ShownMenus>>,
+    shown: ThreadBound<AppEntity<ShownMenus>>,
     last_icon: Arc<AtomicU64>,
 }
 
@@ -108,8 +111,9 @@ impl ShellContextMenus for WaftMenus {
         entries: &[MenuEntry],
     ) -> MenuChosenFuture {
         let (program, entries) = (program.clone(), entries.to_vec());
-        let chosen = self.shown.call_then(move |shown, app| {
-            let opened = open_context_menu(app, shown, &program, view, (x, y), &entries);
+        let chosen = self.shown.call_then(move |shown| {
+            let opened = shown
+                .with(|app, shown| open_context_menu(app, shown, &program, view, (x, y), &entries));
             closed(opened)
         });
         Box::pin(chosen.map(|chosen| chosen.unwrap_or(None)))
@@ -127,15 +131,17 @@ impl ShellTrayIcons for WaftMenus {
         let icon = self.last_icon.fetch_add(1, Ordering::Relaxed) + 1;
         let (added, answered) = oneshot::channel();
         let (image, tooltip) = (image.clone(), tooltip.map(str::to_owned));
-        let posted = self.shown.post(move |shown, app| {
-            add_icon(
-                app,
-                shown,
-                icon,
-                (&image, tooltip.as_deref()),
-                reports,
-                added,
-            );
+        let posted = self.shown.post(move |shown| {
+            shown.with(|app, shown| {
+                add_icon(
+                    app,
+                    shown,
+                    icon,
+                    (&image, tooltip.as_deref()),
+                    reports,
+                    added,
+                );
+            });
         });
         if posted.is_err() {
             tracing::info!("WaOS is quitting: a tray icon is not added");
@@ -171,7 +177,7 @@ fn quitting() -> TrayIconError {
 /// made, and its removal last, as it drops.
 struct WaftTrayIcon {
     icon: IconKey,
-    shown: MainThread<Entity<ShownMenus>>,
+    shown: ThreadBound<AppEntity<ShownMenus>>,
     /// The menus it offers, as Waft's icon said.
     offers: IconMenus,
 }
@@ -180,8 +186,8 @@ impl WaftTrayIcon {
     /// Asks `request` of Waft's icon on the main thread, while Waft holds it.
     fn post(&self, request: impl FnOnce(&dyn TrayIcon) + Send + 'static) {
         let icon = self.icon;
-        let posted = (self.shown).post(move |shown, app| {
-            on_icon(app, shown, icon, request);
+        let posted = (self.shown).post(move |shown| {
+            shown.with(|app, shown| on_icon(app, shown, icon, request));
         });
         if posted.is_err() {
             tracing::info!("WaOS is quitting: a tray icon's call goes nowhere");
@@ -225,10 +231,12 @@ impl ShellAttachedMenu for WaftTrayIcon {
 impl ShellMenuAtIcon for WaftTrayIcon {
     fn show(&self, entries: &[MenuEntry]) -> MenuChosenFuture {
         let (icon, entries) = (self.icon, entries.to_vec());
-        let chosen = self.shown.call_then(move |shown, app| {
-            let opened = on_icon(app, shown, icon, |waft| {
-                let menu = waft.menu_at_icon()?;
-                Some(menu.show(&waft_menu(&entries)))
+        let chosen = self.shown.call_then(move |shown| {
+            let opened = shown.with(|app, shown| {
+                on_icon(app, shown, icon, |waft| {
+                    let menu = waft.menu_at_icon()?;
+                    Some(menu.show(&waft_menu(&entries)))
+                })
             });
             closed(opened.flatten())
         });
@@ -241,7 +249,7 @@ impl Drop for WaftTrayIcon {
         let icon = self.icon;
         let removed = self
             .shown
-            .post(move |shown, app| remove_icon(app, shown, icon));
+            .post(move |shown| shown.with(|app, shown| remove_icon(app, shown, icon)));
         if removed.is_err() {
             tracing::info!("WaOS is quitting: a tray icon's removal goes nowhere");
         }

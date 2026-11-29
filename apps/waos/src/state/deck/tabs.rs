@@ -49,7 +49,9 @@ use crate::logic::tab_list::{TabId, TabKind, TabList};
 use crate::logic::tab_page::page_metrics;
 use crate::logic::tab_stages::TabStages;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
-use crate::state::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use crate::state::main_thread::{AppEntity, serve_on_main_thread};
 
 pub(crate) struct Tabs {
     list: TabList,
@@ -100,7 +102,7 @@ impl Tabs {
         app: &mut App,
         waos: WaOSHandle,
         policy: PlacementPolicy,
-        requests: MainThreadCalls<WeakEntity<Tabs>>,
+        requests: ThreadBoundCalls<AppEntity<Tabs>>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
             list: TabList::new(),
@@ -117,7 +119,7 @@ impl Tabs {
             tabs: tabs.downgrade(),
         });
         WidgetsBinding::instance(app).add_observer(app, reports);
-        requests.serve(app, tabs.downgrade());
+        serve_on_main_thread(app, requests, AppEntity::new(app, tabs.clone()));
         tabs
     }
 
@@ -525,17 +527,26 @@ impl Tabs {
 }
 
 /// The deck's tabs, as the engine reaches them from any thread: each view an app asks for in a
-/// tab is posted to the main thread, where the deck opens a tab for it; refused where the deck is
-/// gone, or WaOS is quitting.
-pub(crate) type DeckTabs = MainThread<WeakEntity<Tabs>>;
+/// tab is posted to the main thread, where the deck opens a tab for it; refused where WaOS is
+/// quitting.
+#[derive(Clone)]
+pub(crate) struct DeckTabs(ThreadBound<AppEntity<Tabs>>);
+
+impl DeckTabs {
+    /// The deck's tabs, and the requests for them, which [`Tabs::listen`] takes on the main
+    /// thread; where no deck takes them, every request is refused.
+    pub(crate) fn new() -> (DeckTabs, ThreadBoundCalls<AppEntity<Tabs>>) {
+        let (tabs, requests) = ThreadBound::new();
+        (DeckTabs(tabs), requests)
+    }
+}
 
 impl ViewPlacement for DeckTabs {
     fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
         let name = program.name().to_owned();
         let program = program.clone();
-        let posted = self.post(move |tabs, app| match tabs.upgrade() {
-            Some(tabs) => tabs.update(app, |tabs, cx| tabs.view_requested(program, request, cx)),
-            None => program.view_request_failed(request.id, ViewError::Unsupported),
+        let posted = self.0.post(move |tabs| {
+            tabs.update(|tabs, cx| tabs.view_requested(program, request, cx));
         });
         posted.map_err(|_| ViewError::Unsupported)?;
         tracing::info!(program = name, "a tab was asked for");

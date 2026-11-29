@@ -1,5 +1,5 @@
 //! The programs' cameras, over Waft's: the engine lists, opens, starts and takes photos from a
-//! program's thread; each call is posted to the main thread (`main_thread`), where it is
+//! program's thread; each call is posted to the main thread (`waos_thread_bound`), where it is
 //! carried out on Waft's cameras and answered once Waft has: the list, its next change as it
 //! comes, a camera named by its id among those Waft lists opened and kept with its formats, a
 //! session started on one in the Waft format the program named, its preview on Waft's layer behind
@@ -34,7 +34,9 @@ use waos_engine::{
 };
 use waos_program_window::waft_layer;
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::serve_on_main_thread;
 use crate::logic::camera_values::{
     program_angles, program_camera, program_error, program_format, program_photo, program_state,
     waft_format, waft_size,
@@ -48,14 +50,14 @@ type CameraKey = u64;
 /// Waft's cameras, served to the engine as its shell's.
 pub(crate) struct Cameras {
     shell: Arc<WaftCameras>,
-    calls: MainThreadCalls<OpenCameras>,
+    calls: ThreadBoundCalls<OpenCameras>,
 }
 
 impl Cameras {
     /// Waft's cameras on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Cameras> {
         platform.cameras()?;
-        let (cameras, calls) = MainThread::later();
+        let (cameras, calls) = ThreadBound::new();
         let shell = WaftCameras {
             cameras,
             last_key: Arc::default(),
@@ -79,7 +81,7 @@ impl Cameras {
             app: app.to_async(),
             held: Rc::default(),
         };
-        self.calls.serve(app, cameras);
+        serve_on_main_thread(app, self.calls, cameras);
     }
 }
 
@@ -87,7 +89,7 @@ impl Cameras {
 /// the keys it carries.
 #[derive(Clone)]
 struct WaftCameras {
-    cameras: MainThread<OpenCameras>,
+    cameras: ThreadBound<OpenCameras>,
     last_key: Arc<AtomicU64>,
 }
 
@@ -100,13 +102,13 @@ impl WaftCameras {
 impl DeviceCameras for WaftCameras {
     /// None once WaOS quits.
     fn list(&self) -> CameraListFuture {
-        let listed = self.cameras.call_then(|cameras, _| cameras.list());
+        let listed = self.cameras.call_then(|cameras| cameras.list());
         Box::pin(listed.map(Result::unwrap_or_default))
     }
 
     /// Never once WaOS quits, when no change can be heard.
     fn changed(&self) -> CameraChangeFuture {
-        let heard = self.cameras.call_then(|cameras, _| cameras.changed());
+        let heard = self.cameras.call_then(|cameras| cameras.changed());
         Box::pin(async move {
             if heard.await.is_err() {
                 pending::<()>().await;
@@ -121,7 +123,7 @@ impl DeviceCameras for WaftCameras {
         let handle = self.clone();
         let opened = self
             .cameras
-            .call_then(move |cameras, _| cameras.open(camera, id, handle));
+            .call_then(move |cameras| cameras.open(camera, id, handle));
         Box::pin(opened.map(|opened| opened.unwrap_or_else(|_| Err(quitting()))))
     }
 }
@@ -151,7 +153,7 @@ impl DeviceCamera for WaftCamera {
         let started = self
             .cameras
             .cameras
-            .call_then(move |cameras, _| cameras.start(starting, handle));
+            .call_then(move |cameras| cameras.start(starting, handle));
         Box::pin(started.map(|started| started.unwrap_or_else(|_| Err(quitting()))))
     }
 }
@@ -159,7 +161,7 @@ impl DeviceCamera for WaftCamera {
 impl Drop for WaftCamera {
     fn drop(&mut self) {
         let camera = self.camera;
-        let _ = self.cameras.cameras.post(move |cameras, _| {
+        let _ = self.cameras.cameras.post(move |cameras| {
             cameras.held.borrow_mut().cameras.remove(&camera);
         });
     }
@@ -169,7 +171,7 @@ impl Drop for WaftCamera {
 /// removal as it drops.
 struct WaftSession {
     session: CameraKey,
-    cameras: MainThread<OpenCameras>,
+    cameras: ThreadBound<OpenCameras>,
 }
 
 impl DeviceCaptureSession for WaftSession {
@@ -177,7 +179,7 @@ impl DeviceCaptureSession for WaftSession {
         let session = self.session;
         let taken = self
             .cameras
-            .call_then(move |cameras, _| cameras.take_photo(session));
+            .call_then(move |cameras| cameras.take_photo(session));
         Box::pin(taken.map(|taken| taken.unwrap_or_else(|_| Err(quitting()))))
     }
 }
@@ -185,7 +187,7 @@ impl DeviceCaptureSession for WaftSession {
 impl Drop for WaftSession {
     fn drop(&mut self) {
         let session = self.session;
-        let _ = self.cameras.post(move |cameras, _| {
+        let _ = self.cameras.post(move |cameras| {
             cameras.held.borrow_mut().sessions.remove(&session);
         });
     }
@@ -290,7 +292,7 @@ impl OpenCameras {
     fn start(
         &self,
         starting: Starting,
-        cameras: MainThread<OpenCameras>,
+        cameras: ThreadBound<OpenCameras>,
     ) -> impl Future<Output = Result<StartedSession, CameraError>> + use<> {
         let Starting {
             camera,

@@ -20,7 +20,7 @@
 //! which keep their order (`logic::clipboard_calls`), each view's calls (`waos-program-window`'s),
 //! on macOS what the programs' apps send (`logic::macos_shell`), the presence of each of their
 //! windows among it, what the package manager is doing (`waos::packages`), and the calls posted to
-//! a value on the main thread that serves them (`main_thread`): who records (`recordings`), the
+//! a value on the main thread that serves them (`waos_thread_bound`): who records (`recordings`), the
 //! menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications' (`notifications`), the
 //! players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
@@ -85,7 +85,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
-use waft::{App, Entity, IntoWidget, WeakEntity, run_widget};
+use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
@@ -139,7 +139,7 @@ use library::{
     open_library, open_settings_when_asked, request_to_open_with_waos, show_phone_files,
     take_files_opened_with_waos, take_notification_clicks,
 };
-use main_thread::MainThreadCalls;
+use main_thread::AppEntity;
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
 use menus::Menus;
@@ -151,6 +151,7 @@ use questions::Questions;
 use recordings::{RecordingIndicator, Recordings};
 use shells::{AppPrompts, SharedParts, this_system};
 use video_decoders::VideoDecoders;
+use waos_thread_bound::ThreadBoundCalls;
 #[cfg(desktop)]
 use waos_tray::WaosTray;
 
@@ -227,7 +228,7 @@ pub(crate) fn start(
         })?;
     let work = library::work()?;
     let waft = WaftParts::of(app);
-    let (recording_indicator, recording_changes) = RecordingIndicator::later();
+    let (recording_indicator, recording_changes) = RecordingIndicator::new();
     let (prompts, prompted) = PromptsOnRequest::new();
     let prompts = Arc::new(prompts);
     let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
@@ -510,7 +511,7 @@ struct MadeWithTheShell {
         NotificationPermissions,
         UnboundedReceiver<NotificationPermissionReading>,
     ),
-    tab_requests: MainThreadCalls<WeakEntity<Tabs>>,
+    tab_requests: ThreadBoundCalls<AppEntity<Tabs>>,
     /// What the programs' users are asked now, which the dev server tells; a phone has none.
     #[cfg_attr(mobile, expect(dead_code, reason = "the dev server's alone"))]
     asking: Arc<AskingNow>,
@@ -551,7 +552,7 @@ fn shell(
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
-    let (tabs, tab_requests) = DeckTabs::later();
+    let (tabs, tab_requests) = DeckTabs::new();
     let views = Box::new(WindowManager {
         policy: policy.clone(),
         tabs: Box::new(tabs.clone()),
@@ -729,7 +730,7 @@ fn library_window(
     library: Entity<Library>,
     recordings: Entity<Recordings>,
     waos: WaOSHandle,
-    (policy, tab_requests): (PlacementPolicy, MainThreadCalls<WeakEntity<Tabs>>),
+    (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     match place {

@@ -7,16 +7,25 @@
 //! with it until it says it stopped, which it says once, its end among the ways, so nothing here
 //! watches the programs.
 
-use waft::{App, Context, Entity, WeakEntity};
+use waft::{App, Context, Entity};
 use waos::WaOSHandle;
 use waos_engine::{AppInstance, RecordingDevice, ShellRecordingIndicator};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use super::main_thread::{AppEntity, serve_on_main_thread};
 use crate::logic::program_name::program_name;
 
 /// The app's indicator of who records, as the engine reaches it from any thread: each change is
-/// posted to the main thread, to the recordings while they are there.
-pub(crate) type RecordingIndicator = MainThread<WeakEntity<Recordings>>;
+/// posted to the recordings on the main thread, in the order told.
+pub(crate) struct RecordingIndicator(ThreadBound<AppEntity<Recordings>>);
+
+impl RecordingIndicator {
+    /// The indicator, and its changes, which [`Recordings::listen`] takes on the main thread.
+    pub(crate) fn new() -> (RecordingIndicator, ThreadBoundCalls<AppEntity<Recordings>>) {
+        let (recordings, changes) = ThreadBound::new();
+        (RecordingIndicator(recordings), changes)
+    }
+}
 
 pub(crate) struct Recordings {
     /// The programs recording, each with what and with its name as its user knows it, in the
@@ -31,14 +40,14 @@ impl Recordings {
     /// program's name is read from `waos`.
     pub(crate) fn listen(
         app: &mut App,
-        changes: MainThreadCalls<WeakEntity<Recordings>>,
+        changes: ThreadBoundCalls<AppEntity<Recordings>>,
         waos: WaOSHandle,
     ) -> Entity<Recordings> {
         let recordings = app.new_entity(|_| Recordings {
             recording: Vec::new(),
             waos,
         });
-        changes.serve(app, recordings.downgrade());
+        serve_on_main_thread(app, changes, AppEntity::new(app, recordings.clone()));
         recordings
     }
 
@@ -90,12 +99,8 @@ impl ShellRecordingIndicator for RecordingIndicator {
     fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
         let name = program.name().to_owned();
         let program = program.clone();
-        let posted = self.post(move |recordings, app| {
-            if let Some(recordings) = recordings.upgrade() {
-                recordings.update(app, |recordings, cx| {
-                    recordings.changed(program, device, recording, cx);
-                });
-            }
+        let posted = self.0.post(move |recordings| {
+            recordings.update(|recordings, cx| recordings.changed(program, device, recording, cx));
         });
         if posted.is_err() {
             tracing::info!(

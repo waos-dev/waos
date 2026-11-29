@@ -33,6 +33,8 @@ waos-dev-protocol.workspace = true
 # The programs' windows WaOS shows in its own process, and the link they reach the engine's programs
 # through.
 waos-program-window.workspace = true
+# What reaches each part of the shell on the thread its objects live on, from any thread.
+waos-thread-bound.workspace = true
 # A program's calls on a view as values: what a phone's tab queues for its view, and on macOS what
 # WaOS and a program's window process say to each other.
 waos-window-messages.workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "waos-thread-bound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A value that lives on one thread, reached from any thread by posting closures to it, as Chromium's base::SequenceBound is."
+homepage.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[dependencies]
+# The calls' channel, each answer's, and the serving loop that drives the work a call starts.
+futures.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

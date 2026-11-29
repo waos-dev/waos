@@ -224,7 +224,7 @@ impl TestPhone {
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
         let policy = PlacementPolicy::new(fixed, LaunchContainer::Window);
-        let (tabs_on_request, tab_requests) = DeckTabs::later();
+        let (tabs_on_request, tab_requests) = DeckTabs::new();
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let local = waos_local::LocalCapabilities::new();
@@ -265,7 +265,7 @@ impl TestPhone {
                 .with_windows(Rc::clone(&windows));
         }
         let platform = Rc::new(platform);
-        let (_indicator, recording_changes) = RecordingIndicator::later();
+        let (_indicator, recording_changes) = RecordingIndicator::new();
         let served = waos.clone();
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);

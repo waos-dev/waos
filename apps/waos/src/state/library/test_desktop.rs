@@ -175,7 +175,7 @@ impl LibraryDesktop {
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let machine_picker = Arc::new(prompts.machine_picker(asking, None));
-        let (_indicator, recording_changes) = RecordingIndicator::later();
+        let (_indicator, recording_changes) = RecordingIndicator::new();
         let platform = Rc::new(LibraryPlatform::new(kind.system));
         let started = Rc::new(RefCell::new(None));
         let (kept, served) = (Rc::clone(&started), waos.clone());

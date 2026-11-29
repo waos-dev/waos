@@ -13,7 +13,7 @@ use std::rc::Rc;
 use futures::FutureExt;
 use futures::channel::oneshot;
 use waft::ui::{self, Platform, ViewId};
-use waft::{App, Center, Directionality, Entity, IntoWidget, Text, TextDirection};
+use waft::{App, AsyncApp, Center, Directionality, Entity, IntoWidget, Text, TextDirection};
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_engine::bindings::wasdk::platform::views;
 use waos_engine::{
@@ -25,20 +25,23 @@ use waos_program_window::{
     waft_open_options, waft_save_options,
 };
 
-use super::main_thread::{MainThread, MainThreadCalls};
+use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
+
+use super::main_thread::serve_on_main_thread;
 use crate::state::ViewWindows;
 
 /// Waft's file dialogs, served to the engine as its shell's.
 pub(crate) struct FileDialogs {
-    shell: MainThread<OpenDialogs>,
-    calls: MainThreadCalls<OpenDialogs>,
+    shell: WaftFileDialogs,
+    calls: ThreadBoundCalls<OpenDialogs>,
 }
 
 impl FileDialogs {
     /// Waft's file dialogs on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<FileDialogs> {
         platform.file_dialogs()?;
-        let (shell, calls) = MainThread::later();
+        let (dialogs, calls) = ThreadBound::new();
+        let shell = WaftFileDialogs(dialogs);
         Some(FileDialogs { shell, calls })
     }
 
@@ -62,11 +65,12 @@ impl FileDialogs {
         phone_storage: Option<PathBuf>,
     ) {
         let open = OpenDialogs {
+            app: app.to_async(),
             view_windows,
             screens_of_their_own,
             phone_storage,
         };
-        self.calls.serve(app, open);
+        serve_on_main_thread(app, self.calls, open);
     }
 }
 
@@ -80,6 +84,7 @@ enum Dialog {
 
 /// What the dialogs are shown over, on the main thread.
 struct OpenDialogs {
+    app: AsyncApp,
     view_windows: Entity<ViewWindows>,
     screens_of_their_own: Option<Rc<PromptWindows>>,
     phone_storage: Option<PathBuf>,
@@ -97,12 +102,23 @@ impl OpenDialogs {
         program: AppInstance,
         parent: Option<views::ViewId>,
         dialog: Dialog,
-        mut chosen: oneshot::Sender<Chosen>,
-        app: &mut App,
+        chosen: oneshot::Sender<Chosen>,
     ) {
         if chosen.is_canceled() {
             return;
         }
+        self.app
+            .update(|app| self.show_on(app, program, parent, dialog, chosen));
+    }
+
+    fn show_on(
+        &self,
+        app: &mut App,
+        program: AppInstance,
+        parent: Option<views::ViewId>,
+        dialog: Dialog,
+        mut chosen: oneshot::Sender<Chosen>,
+    ) {
         let over = parent_view(app, &self.view_windows, &program, parent);
         let screen = match (over, &self.screens_of_their_own) {
             (None, Some(prompt_windows)) => Some(screen_of_its_own(app, prompt_windows, &program)),
@@ -135,15 +151,14 @@ impl OpenDialogs {
 /// Posts `dialog` of `program`'s to the main thread, a sheet on its view `parent`, and answers the
 /// paths chosen in it; failed, at once, where WaOS is quitting.
 fn ask(
-    dialogs: &MainThread<OpenDialogs>,
+    dialogs: &ThreadBound<OpenDialogs>,
     program: &AppInstance,
     parent: Option<views::ViewId>,
     dialog: Dialog,
 ) -> impl Future<Output = Chosen> + Send + use<> {
     let (chosen, answered) = oneshot::channel();
     let program = program.clone();
-    let posted =
-        dialogs.post(move |dialogs, app| dialogs.show(program, parent, dialog, chosen, app));
+    let posted = dialogs.post(move |dialogs| dialogs.show(program, parent, dialog, chosen));
     if posted.is_err() {
         tracing::info!("WaOS is quitting: a file dialog is not shown");
     }
@@ -152,8 +167,11 @@ fn ask(
     })
 }
 
-/// The app's dialogs, as the engine reaches them: every one is posted to the main thread.
-impl ShellFileDialogs for MainThread<OpenDialogs> {
+/// Waft's dialogs, as the engine reaches them: every one is posted to the main thread.
+#[derive(Clone)]
+struct WaftFileDialogs(ThreadBound<OpenDialogs>);
+
+impl ShellFileDialogs for WaftFileDialogs {
     fn open_file(
         &self,
         program: &AppInstance,
@@ -161,7 +179,7 @@ impl ShellFileDialogs for MainThread<OpenDialogs> {
         options: OpenOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
         let dialog = Dialog::OpenFile(waft_open_options(options));
-        let asked = ask(self, program, parent, dialog);
+        let asked = ask(&self.0, program, parent, dialog);
         Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
     }
 
@@ -172,7 +190,7 @@ impl ShellFileDialogs for MainThread<OpenDialogs> {
         options: OpenOptions,
     ) -> FileDialogFuture<Vec<PathBuf>> {
         let dialog = Dialog::OpenFiles(waft_open_options(options));
-        Box::pin(ask(self, program, parent, dialog))
+        Box::pin(ask(&self.0, program, parent, dialog))
     }
 
     fn open_folder(
@@ -182,7 +200,7 @@ impl ShellFileDialogs for MainThread<OpenDialogs> {
         options: FolderOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
         let dialog = Dialog::OpenFolder(waft_folder_options(options));
-        let asked = ask(self, program, parent, dialog);
+        let asked = ask(&self.0, program, parent, dialog);
         Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
     }
 
@@ -193,7 +211,7 @@ impl ShellFileDialogs for MainThread<OpenDialogs> {
         options: SaveOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
         let dialog = Dialog::SaveFile(waft_save_options(options));
-        let asked = ask(self, program, parent, dialog);
+        let asked = ask(&self.0, program, parent, dialog);
         Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
     }
 }
