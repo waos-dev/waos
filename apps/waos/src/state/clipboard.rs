@@ -33,13 +33,11 @@ use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{CopiedItem, CopyOptions, DeviceClipboard};
 
 use crate::logic::clipboard::{program_error, waft_items, waft_options};
-use crate::logic::clipboard_calls::{
-    ClipboardCall, ClipboardOnRequest, Listed, ListedPlace, Written,
-};
+use crate::logic::clipboard_calls::{ClipboardCall, Listed, ListedPlace, WaftClipboard, Written};
 
 /// Waft's clipboard, served to the engine as its shell's.
 pub(crate) struct Clipboard {
-    calls: ClipboardOnRequest,
+    calls: WaftClipboard,
     arriving: UnboundedReceiver<ClipboardCall>,
 }
 
@@ -47,7 +45,7 @@ impl Clipboard {
     /// Waft's clipboard on `platform`, to serve to the engine; none where the platform has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<Clipboard> {
         platform.clipboard()?;
-        let (calls, arriving) = ClipboardOnRequest::new();
+        let (calls, arriving) = WaftClipboard::new();
         Some(Clipboard { calls, arriving })
     }
 
@@ -97,7 +95,7 @@ fn changes_told(app: &mut App) -> UnboundedReceiver<()> {
 /// Waft's clipboard as the task serves it: its listings, and the calls each item's handle
 /// makes.
 struct Served {
-    calls: ClipboardOnRequest,
+    calls: WaftClipboard,
     listings: Listings,
     /// The engine's waits for another app's copy.
     waiting: Vec<oneshot::Sender<()>>,

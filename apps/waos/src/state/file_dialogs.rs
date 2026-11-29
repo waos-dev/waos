@@ -10,37 +10,42 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::UnboundedReceiver;
+use futures::FutureExt;
 use futures::channel::oneshot;
-use waft::ui::{Platform, ViewId};
+use waft::ui::{self, Platform, ViewId};
 use waft::{App, Center, Directionality, Entity, IntoWidget, Text, TextDirection};
-use waos_engine::ShellFileDialogs;
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
+use waos_engine::bindings::wasdk::platform::views;
+use waos_engine::{
+    AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
+};
 use waos_package::ProgramId;
-use waos_program_window::{PromptWindows, ShownPrompt, picked_file_paths, picked_folder_path};
+use waos_program_window::{
+    PromptWindows, ShownPrompt, picked_file_paths, picked_folder_path, waft_folder_options,
+    waft_open_options, waft_save_options,
+};
 
-use crate::logic::file_dialog_calls::{Dialog, DialogCall, FileDialogsOnRequest};
+use super::main_thread::{MainThread, MainThreadCalls};
 use crate::state::ViewWindows;
 
 /// Waft's file dialogs, served to the engine as its shell's.
 pub(crate) struct FileDialogs {
-    calls: FileDialogsOnRequest,
-    arriving: UnboundedReceiver<DialogCall>,
+    shell: MainThread<OpenDialogs>,
+    calls: MainThreadCalls<OpenDialogs>,
 }
 
 impl FileDialogs {
     /// Waft's file dialogs on `platform`, to serve to the engine; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<FileDialogs> {
         platform.file_dialogs()?;
-        let (calls, arriving) = FileDialogsOnRequest::new();
-        Some(FileDialogs { calls, arriving })
+        let (shell, calls) = MainThread::later();
+        Some(FileDialogs { shell, calls })
     }
 
-    /// The dialogs as the engine's shell has them: each goes to the main thread, where
+    /// The dialogs as the engine's shell has them: each is posted to the main thread, where
     /// [`serve`](Self::serve) shows it.
     pub(crate) fn shell(&self) -> Box<dyn ShellFileDialogs> {
-        Box::new(self.calls.clone())
+        Box::new(self.shell.clone())
     }
 
     /// From now on, each dialog a program asks for is shown through Waft's, on the window of
@@ -56,54 +61,140 @@ impl FileDialogs {
         screens_of_their_own: Option<Rc<PromptWindows>>,
         phone_storage: Option<PathBuf>,
     ) {
-        let mut arriving = self.arriving;
-        app.spawn(async move |cx| {
-            while let Some(call) = arriving.next().await {
-                let parent = call.parent_of();
-                let program = call.program.clone();
-                let DialogCall {
-                    dialog, mut chosen, ..
-                } = call;
-                if chosen.is_canceled() {
-                    continue;
-                }
-                let over = cx.update(|app| parent_view(app, &view_windows, &program, parent));
-                let (over, screen_of_its_own) = match (over, &screens_of_their_own) {
-                    (None, Some(prompt_windows)) => {
-                        let (shown, arrived) =
-                            cx.update(|app| screen_of_its_own(app, prompt_windows, &program));
-                        (arrived.await.ok(), Some(shown))
-                    }
-                    (over, _) => (over, None),
-                };
-                let shown = cx.update(|app| show(app, over, dialog, phone_storage.clone()));
-                cx.update(|app| {
-                    app.spawn(async move |_cx| {
-                        let mut shown = std::pin::pin!(shown);
-                        let outcome =
-                            match futures::future::select(shown.as_mut(), chosen.cancellation())
-                                .await
-                            {
-                                futures::future::Either::Left((picked, _)) => Some(picked),
-                                futures::future::Either::Right(((), _)) => None,
-                            };
-                        // The screen opened for the dialog closes once it is answered.
-                        drop(screen_of_its_own);
-                        if let Some(picked) = outcome {
-                            // A program that ended meanwhile hears nothing.
-                            let _ = chosen.send(picked);
-                        }
-                    })
-                });
-            }
-        });
+        let open = OpenDialogs {
+            view_windows,
+            screens_of_their_own,
+            phone_storage,
+        };
+        self.calls.serve(app, open);
     }
 }
 
-impl DialogCall {
-    /// The program and its view the dialog is a sheet on.
-    fn parent_of(&self) -> Option<(waos_engine::AppInstance, u64)> {
-        self.parent.map(|view| (self.program.clone(), view))
+/// A dialog of each kind, with what it offers, in Waft's terms.
+enum Dialog {
+    OpenFile(ui::OpenOptions),
+    OpenFiles(ui::OpenOptions),
+    OpenFolder(ui::FolderOptions),
+    SaveFile(ui::SaveOptions),
+}
+
+/// What the dialogs are shown over, on the main thread.
+struct OpenDialogs {
+    view_windows: Entity<ViewWindows>,
+    screens_of_their_own: Option<Rc<PromptWindows>>,
+    phone_storage: Option<PathBuf>,
+}
+
+/// The paths a dialog's user chose; none when the user cancelled.
+type Chosen = Result<Vec<PathBuf>, DialogError>;
+
+impl OpenDialogs {
+    /// Shows `program`'s `dialog`, a sheet on the window of its view `parent` names or over its
+    /// own screen, and tells `chosen` the paths the user chose; the dialog goes unanswered where
+    /// the program stops waiting first.
+    fn show(
+        &self,
+        program: AppInstance,
+        parent: Option<views::ViewId>,
+        dialog: Dialog,
+        mut chosen: oneshot::Sender<Chosen>,
+        app: &mut App,
+    ) {
+        if chosen.is_canceled() {
+            return;
+        }
+        let over = parent_view(app, &self.view_windows, &program, parent);
+        let screen = match (over, &self.screens_of_their_own) {
+            (None, Some(prompt_windows)) => Some(screen_of_its_own(app, prompt_windows, &program)),
+            _ => None,
+        };
+        let phone_storage = self.phone_storage.clone();
+        // Dropping the task's handle detaches it.
+        drop(app.spawn(async move |cx| {
+            let (over, screen_of_its_own) = match screen {
+                Some((shown, arrived)) => (arrived.await.ok(), Some(shown)),
+                None => (over, None),
+            };
+            let shown = cx.update(|app| show(app, over, dialog, phone_storage));
+            let mut shown = std::pin::pin!(shown);
+            let outcome = match futures::future::select(shown.as_mut(), chosen.cancellation()).await
+            {
+                futures::future::Either::Left((picked, _)) => Some(picked),
+                futures::future::Either::Right(((), _)) => None,
+            };
+            // The screen opened for the dialog closes once it is answered.
+            drop(screen_of_its_own);
+            if let Some(picked) = outcome {
+                // A program that ended meanwhile hears nothing.
+                let _ = chosen.send(picked);
+            }
+        }));
+    }
+}
+
+/// Posts `dialog` of `program`'s to the main thread, a sheet on its view `parent`, and answers the
+/// paths chosen in it; failed, at once, where WaOS is quitting.
+fn ask(
+    dialogs: &MainThread<OpenDialogs>,
+    program: &AppInstance,
+    parent: Option<views::ViewId>,
+    dialog: Dialog,
+) -> impl Future<Output = Chosen> + Send + use<> {
+    let (chosen, answered) = oneshot::channel();
+    let program = program.clone();
+    let posted =
+        dialogs.post(move |dialogs, app| dialogs.show(program, parent, dialog, chosen, app));
+    if posted.is_err() {
+        tracing::info!("WaOS is quitting: a file dialog is not shown");
+    }
+    answered.map(|chosen| {
+        chosen.unwrap_or_else(|_| Err(DialogError::Failed("WaOS is quitting".to_owned())))
+    })
+}
+
+/// The app's dialogs, as the engine reaches them: every one is posted to the main thread.
+impl ShellFileDialogs for MainThread<OpenDialogs> {
+    fn open_file(
+        &self,
+        program: &AppInstance,
+        parent: Option<views::ViewId>,
+        options: OpenOptions,
+    ) -> FileDialogFuture<Option<PathBuf>> {
+        let dialog = Dialog::OpenFile(waft_open_options(options));
+        let asked = ask(self, program, parent, dialog);
+        Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
+    }
+
+    fn open_files(
+        &self,
+        program: &AppInstance,
+        parent: Option<views::ViewId>,
+        options: OpenOptions,
+    ) -> FileDialogFuture<Vec<PathBuf>> {
+        let dialog = Dialog::OpenFiles(waft_open_options(options));
+        Box::pin(ask(self, program, parent, dialog))
+    }
+
+    fn open_folder(
+        &self,
+        program: &AppInstance,
+        parent: Option<views::ViewId>,
+        options: FolderOptions,
+    ) -> FileDialogFuture<Option<PathBuf>> {
+        let dialog = Dialog::OpenFolder(waft_folder_options(options));
+        let asked = ask(self, program, parent, dialog);
+        Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
+    }
+
+    fn save_file(
+        &self,
+        program: &AppInstance,
+        parent: Option<views::ViewId>,
+        options: SaveOptions,
+    ) -> FileDialogFuture<Option<PathBuf>> {
+        let dialog = Dialog::SaveFile(waft_save_options(options));
+        let asked = ask(self, program, parent, dialog);
+        Box::pin(asked.map(|chosen| Ok(chosen?.into_iter().next())))
     }
 }
 
@@ -112,13 +203,13 @@ impl DialogCall {
 fn parent_view(
     app: &App,
     view_windows: &Entity<ViewWindows>,
-    program: &waos_engine::AppInstance,
-    parent: Option<(waos_engine::AppInstance, u64)>,
+    program: &AppInstance,
+    parent: Option<views::ViewId>,
 ) -> Option<ViewId> {
     let windows = view_windows.read(app);
-    let named = parent.and_then(|(program, view)| {
+    let named = parent.and_then(|view| {
         let (waft_view, _ratio) = windows.waft_view_of(app, |shown, shown_view| {
-            *shown == program && shown_view.id() == view
+            shown == program && shown_view.id() == view
         })?;
         Some(waft_view)
     });
@@ -131,7 +222,7 @@ fn parent_view(
 fn screen_of_its_own(
     app: &mut App,
     prompt_windows: &PromptWindows,
-    program: &waos_engine::AppInstance,
+    program: &AppInstance,
 ) -> (ShownPrompt, oneshot::Receiver<ViewId>) {
     let Ok(id) = program.name().parse::<ProgramId>() else {
         let (_none, arrived) = oneshot::channel();

@@ -16,12 +16,13 @@
 //! what the programs' commands read of it, This computer's home, is kept for them
 //! (`logic::phone_files`). What reaches it from the programs'
 //! threads and the dev server's comes through a queue a task of the main thread's empties: the view
-//! requests (`logic::placement`), the questions (`logic::prompts`), who records
-//! (`recordings`), the clipboard's calls (`logic::clipboard_calls`), the menus'
-//! calls (`logic::menu_calls`), the notifications' calls (`notifications`), each view's calls (`waos-program-window`'s), on macOS what
-//! the programs' apps send (`logic::macos_shell`), the presence of each of their windows among
-//! it, what the package manager is doing (`waos::packages`), and the calls posted to a value
-//! on the main thread that serves them (`main_thread`): the players' (`media_players`), the media
+//! requests (`logic::placement`), the questions (`logic::prompts`), the clipboard's calls,
+//! which keep their order (`logic::clipboard_calls`), each view's calls (`waos-program-window`'s),
+//! on macOS what the programs' apps send (`logic::macos_shell`), the presence of each of their
+//! windows among it, what the package manager is doing (`waos::packages`), and the calls posted to
+//! a value on the main thread that serves them (`main_thread`): who records (`recordings`), the
+//! menus' (`menus`), the file dialogs' (`file_dialogs`), the notifications' (`notifications`), the
+//! players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
 
 #[cfg(target_os = "android")]

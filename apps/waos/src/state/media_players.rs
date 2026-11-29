@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use waft::ui::{self, MediaPlayer, Platform};
 use waft::App;
+use waft::ui::{self, MediaPlayer, Platform};
 use waos_engine::bindings::wasdk::media::media_players::SeekTolerance;
 use waos_engine::{
     AppInstance, DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, VideoOutput,

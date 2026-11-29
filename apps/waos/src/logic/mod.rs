@@ -16,7 +16,7 @@
 //! (`program_name`), and whether WaOS may reach the phone's files, which a pick of This computer
 //! asks for on Android (`phone_files`);
 //! their clipboard calls (`clipboard_calls`), with what goes between their clipboard and Waft's
-//! (`clipboard`); their menu calls (`menu_calls`), and WaOS's own menu bar (`menu_bar`); their
+//! (`clipboard`); WaOS's own menu bar (`menu_bar`); their
 //! notifications as the system shows them (`system_notifications`); their players' state and
 //! metadata (`player_states`) and its cues (`cues`) as the program reads them, and their frame
 //! readers, Waft's once a player is given one (`frame_readers`); an image's values as the program
@@ -76,7 +76,6 @@ pub(crate) mod dev_settings;
 pub(crate) mod developer_access;
 #[cfg(desktop)]
 pub(crate) mod driven;
-pub(crate) mod file_dialog_calls;
 pub(crate) mod folders;
 #[cfg(target_os = "macos")]
 pub(crate) mod forwarded_pointers;
@@ -93,7 +92,6 @@ pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
 pub(crate) mod menu_bar;
-pub(crate) mod menu_calls;
 #[cfg(desktop)]
 pub(crate) mod network_addresses;
 pub(crate) mod noted_file_dialogs;
