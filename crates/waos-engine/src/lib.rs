@@ -157,7 +157,7 @@ pub use waos_capabilities::{
     SimulatedSound, Switch,
 };
 /// A program's sound devices, and an output among them as the shell's picker shows it.
-pub use waos_capabilities::{AudioDeviceError, AudioDevices, AudioOutput};
+pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.
 pub use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Uses};
 pub use waos_capabilities::{OutputStream, ProgramEnvironment, ProgramOutput};

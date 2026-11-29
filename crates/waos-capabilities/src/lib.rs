@@ -62,7 +62,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-pub use audio::{AudioDeviceError, AudioDevices, AudioOutput};
+pub use audio::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 pub use audit::{
     AskedQuestion, AuditDay, AuditLog, DAYS_KEPT, DeviceSession, FolderUses, LIST_CAPS, ListCaps,
     MachineCommand, MountKind, NamedUses, Overflow, Uses,

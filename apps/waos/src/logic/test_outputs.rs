@@ -3,7 +3,7 @@
 
 use waos_capabilities::web_audio_api::context::{AudioContext, AudioContextOptions};
 use waos_capabilities::web_audio_api::media_streams::MediaStream;
-use waos_engine::{AudioDeviceError, AudioDevices, AudioOutput};
+use waos_engine::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 
 /// The outputs a picker offers in the tests.
 pub(crate) const STATED_OUTPUTS: [(&str, &str); 2] =
@@ -28,6 +28,11 @@ impl AudioDevices for StatedOutputs {
                 label: (*label).to_owned(),
             })
             .collect()
+    }
+
+    /// Never: the stated outputs stay as they are.
+    fn changed(&self) -> AudioDeviceChangeFuture {
+        Box::pin(std::future::pending())
     }
 
     fn set_output(&self, _context: &AudioContext, _sink_id: &str) -> Result<(), AudioDeviceError> {

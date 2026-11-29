@@ -12,8 +12,8 @@ use waos_capabilities::web_audio_api::AudioBuffer;
 use waos_capabilities::web_audio_api::context::{AudioContext, AudioContextOptions};
 use waos_capabilities::web_audio_api::media_streams::{MediaStream, MediaStreamTrack};
 use waos_engine::{
-    AppInstance, AudioDeviceError, AudioDevices, AudioOutput, AudioOutputPickedFuture,
-    RecordingDevice, ShellAudioOutputPicker, ShellRecordingIndicator,
+    AppInstance, AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput,
+    AudioOutputPickedFuture, RecordingDevice, ShellAudioOutputPicker, ShellRecordingIndicator,
 };
 use waos_headless::testing::Changes;
 
@@ -73,6 +73,11 @@ impl AudioDevices for TestDevices {
                 label: "Headphones".to_owned(),
             },
         ]
+    }
+
+    /// Never: the test's outputs stay as they are.
+    fn changed(&self) -> AudioDeviceChangeFuture {
+        Box::pin(std::future::pending())
     }
 
     fn set_output(&self, _context: &AudioContext, sink_id: &str) -> Result<(), AudioDeviceError> {
