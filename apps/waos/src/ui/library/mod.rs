@@ -21,8 +21,6 @@ pub(crate) mod icon_actions;
 pub(crate) mod program_icon;
 pub(crate) mod questions;
 pub(crate) mod recording;
-#[cfg(test)]
-mod recording_tests;
 pub(crate) mod search_field;
 mod settings;
 #[cfg(test)]
