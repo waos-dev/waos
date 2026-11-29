@@ -37,7 +37,6 @@ use waos_engine::{AppInstance, Engine, HeldProgram, Program, ProgramEnvironment,
 use waos_package::ProgramId;
 
 use crate::launch_outputs::{LaunchOutput, LaunchOutputs};
-use crate::places::AppPlace;
 use list::{InstanceList, Run};
 
 /// Why a tool the user opens does not open: there is nowhere for its input and output to go.
@@ -56,24 +55,12 @@ pub enum OpenedFor {
     Development,
 }
 
-/// Where an open puts the app's views.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenPlace {
-    /// Where they went before, or where apps usually go for an app not placed yet: a launch's.
-    AsItWas,
-    /// Where apps usually go.
-    Usual,
-    /// Where the configuration names.
-    Named(AppPlace),
-}
-
 /// How an app is opened, as macOS's `NSWorkspace.OpenConfiguration` says it.
 pub struct OpenConfiguration {
     pub opened_for: OpenedFor,
     /// Whether the instance running is stopped, ending `Replaced`, and the app started again, as
     /// `waos launch` does; otherwise the one running is left as it is.
     pub replaces_running: bool,
-    pub place: OpenPlace,
     pub arguments: Vec<String>,
     /// The variables it alone adds to its environment.
     pub variables: Vec<(String, String)>,
@@ -82,13 +69,11 @@ pub struct OpenConfiguration {
 }
 
 impl OpenConfiguration {
-    /// An open for `opened_for`, the app's views going where apps usually go; the instance running
-    /// left as it is.
+    /// An open for `opened_for`; the instance running left as it is.
     pub fn new(opened_for: OpenedFor) -> OpenConfiguration {
         OpenConfiguration {
             opened_for,
             replaces_running: false,
-            place: OpenPlace::Usual,
             arguments: Vec::new(),
             variables: Vec::new(),
             held: false,

@@ -44,11 +44,12 @@ use waos::{
 };
 use waos_package::{Category, Manifest, SigningKey};
 
-use super::{Library, ProgramsOpen, open_library, open_settings_when_asked, work};
+use super::{Library, open_library, open_settings_when_asked, work};
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
+use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::test_outputs::StatedOutputs;
@@ -196,7 +197,7 @@ impl LibraryDesktop {
                 app,
                 served,
                 copies,
-                ProgramsOpen::InWindows,
+                AppPlaces::new(ProgramsOpen::InWindows, false),
                 preferences,
                 work,
             )

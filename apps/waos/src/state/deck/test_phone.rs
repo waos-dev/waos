@@ -35,7 +35,7 @@ use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{BarsShown, MockCompositor, TestPlatform, TestView, TestWindow, TestWindows};
 use waft_winui::install_icon_font;
 use waos::{
-    AppPlace, AppPlaces, WaOS, WaOSHandle,
+    WaOS, WaOSHandle,
     testing::Setup,
     testing::engine::{self, NoWindows},
     testing::installs,
@@ -50,12 +50,12 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{PlacedWhereOpened, TabsOnRequest};
+use crate::logic::program_places::{AppPlaces, ProgramsOpen, TabsOnRequest, TabsOrWindows};
 use crate::logic::prompts::PromptsOnRequest;
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
-use crate::state::library::{Library, ProgramsOpen, open_library, work};
+use crate::state::library::{Library, open_library, work};
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::Recordings;
 use crate::state::{bring_opened_programs_forward, phone_deck};
@@ -195,13 +195,9 @@ pub(crate) struct TestPhone {
     compositor: MockCompositor,
     pub(crate) library: Entity<Library>,
     pub(crate) tabs: Entity<Tabs>,
-    /// The programs' windows, on a phone of tasks.
-    pub(crate) view_windows: Entity<ViewWindows>,
     pub(crate) waos: WaOSHandle,
     /// WaOS, which the phone keeps and lets go of as it ends.
     _owner: WaOS,
-    /// Where the programs' questions to their user are put.
-    pub(crate) prompts: Arc<PromptsOnRequest>,
     pub(crate) folder: TempDir,
     pub(crate) key: SigningKey,
     /// The time of the frame drawn last.
@@ -220,15 +216,14 @@ impl TestPhone {
             })
             .collect();
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
-        let (usual, programs_open) = match kind {
-            PhoneKind::Tabs => (AppPlace::Tab, ProgramsOpen::InTabs),
-            PhoneKind::Tasks => (AppPlace::Windows, ProgramsOpen::AsChosen),
+        let programs_open = match kind {
+            PhoneKind::Tabs => ProgramsOpen::InTabs,
+            PhoneKind::Tasks => ProgramsOpen::AsChosen,
         };
         let preferences = PreferencesFile::at(folder.path().join("preferences.toml"));
         let work = work().unwrap();
-        let mut setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let places = AppPlaces::new(usual);
-        setup.config.places = places.clone();
+        let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
+        let places = AppPlaces::new(programs_open, false);
         let (tabs_on_request, tab_requests) = TabsOnRequest::new();
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
@@ -247,8 +242,8 @@ impl TestPhone {
             PhoneKind::Tabs => Box::new(NoWindows),
             PhoneKind::Tasks => Box::new(own_windows),
         };
-        let placement = PlacedWhereOpened {
-            places,
+        let placement = TabsOrWindows {
+            places: places.clone(),
             tabs: tabs_on_request,
             windows,
         };
@@ -287,15 +282,9 @@ impl TestPhone {
                 served.clone(),
             );
             let recordings = Recordings::listen(app, recording_changes, served.clone());
-            let library = open_library(
-                app,
-                served.clone(),
-                copies,
-                programs_open,
-                Some(preferences),
-                work,
-            )
-            .expect("WaOS runs");
+            let library =
+                open_library(app, served.clone(), copies, places, Some(preferences), work)
+                    .expect("WaOS runs");
             bring_opened_programs_forward(app, &library, &view_windows);
             let tabs = Tabs::listen(app, served, tab_requests);
             let deck = phone_deck(
@@ -312,9 +301,9 @@ impl TestPhone {
             );
             install_icon_font(app);
             install_cupertino_icon_font(app);
-            *kept.borrow_mut() = Some((library, tabs, view_windows));
+            *kept.borrow_mut() = Some((library, tabs));
         });
-        let (library, tabs, view_windows) = started.borrow_mut().take().expect("the app started");
+        let (library, tabs) = started.borrow_mut().take().expect("the app started");
         let mut phone = TestPhone {
             shell,
             platform,
@@ -324,10 +313,8 @@ impl TestPhone {
             compositor,
             library,
             tabs,
-            view_windows,
             waos,
             _owner: owner,
-            prompts,
             folder,
             key: SigningKey::generate(),
             elapsed: Duration::ZERO,
@@ -404,11 +391,9 @@ impl TestPhone {
             .map(read)
     }
 
-    /// How far the tab of `id` got: starting, running or ended; none without a tab.
+    /// How far the tab of `id` got: running or ended; none without a tab.
     pub(crate) fn stage(&self, id: &str) -> Option<&'static str> {
         self.read_stage(id, |stage| match stage {
-            TabStage::Starting => "starting",
-            TabStage::Waiting => "waiting",
             TabStage::Running(_) => "running",
             TabStage::Ended { .. } => "ended",
         })

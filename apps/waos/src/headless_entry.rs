@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
 use waos::sources::SourceProxy;
-use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS, WaOSHandle};
+use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::{Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
 use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
@@ -117,7 +117,6 @@ impl HeadlessDaemon {
             http_proxy: HttpProxy::System,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
-            places: AppPlaces::new(AppPlace::Windows),
             runtime: runtime.clone(),
             machines: vec![capabilities.machines()],
         };

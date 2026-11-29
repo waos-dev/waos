@@ -1,7 +1,7 @@
 //! What a test of WaOS, or of an app over it, starts WaOS with: the stand-ins for the slow
 //! outside. A test's configuration (`Setup`) compiles with the tests' compiler, each component once
-//! in a test run (`installs`), reaches no network and puts its apps' views in windows; it starts,
-//! then is handed a shell that makes no windows (`engine`), or the test's own; and the packages it installs are written as a
+//! in a test run (`installs`) and reaches no network; it starts, then is handed a shell that makes
+//! no windows (`engine`), or the test's own; and the packages it installs are written as a
 //! publisher writes them (`packages`).
 
 pub mod engine;
@@ -21,7 +21,7 @@ use waos_package::ProgramId;
 use crate::services::permissions::{NoPrompts, Prompts};
 use crate::services::sources::SourceProxy;
 
-use crate::{AppPlace, AppPlaces, Config, Stores, WaOS, WaOSHandle};
+use crate::{Config, Stores, WaOS, WaOSHandle};
 use engine::NoWindows;
 
 /// What a test's WaOS starts with: its configuration and its stores.
@@ -33,7 +33,7 @@ pub struct Setup {
 impl Setup {
     /// A test's WaOS over `stores`, the apps' own folders and their `/tmp` in `folder`: the tests'
     /// compiler, compiling each component once in a test run (`installs`), no proxy, the real
-    /// time, its apps in windows, this computer as the machine they may be given, and its tasks on
+    /// time, this computer as the machine they may be given, and its tasks on
     /// `runtime`.
     pub fn for_tests(folder: &Path, stores: Stores, runtime: tokio::runtime::Handle) -> Setup {
         let config = Config {
@@ -46,7 +46,6 @@ impl Setup {
             http_proxy: HttpProxy::None,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
-            places: AppPlaces::new(AppPlace::Windows),
             runtime,
             machines: vec![LocalCapabilities::new().machines()],
         };

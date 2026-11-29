@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use waos::{AppPlace, OpenConfiguration, OpenPlace, OpenedFor, WaOSHandle};
+use waos::{OpenConfiguration, OpenedFor, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
@@ -196,10 +196,7 @@ impl Hellos {
         } else {
             OpenedFor::User
         };
-        let configuration = OpenConfiguration {
-            place: OpenPlace::Named(AppPlace::Windows),
-            ..OpenConfiguration::new(opened_for)
-        };
+        let configuration = OpenConfiguration::new(opened_for);
         let apps = self.waos.apps().map_err(|error| error.to_string())?;
         let instance = futures::executor::block_on(apps.open(app, configuration))
             .map(|opened| opened.instance().clone())

@@ -9,11 +9,10 @@
 //! installed); then the app instances start it, or find the one running and leave it as it is:
 //! opened again by the user, it is told so, with a request to open neither files nor links, as
 //! macOS's reopen event and Android's `onNewIntent` tell an app, and the shell that asked brings
-//! its windows forward. What it runs with is made only as it starts, by the closure
-//! the app instances run in the app's turn: its place set where the open says (an open from an
-//! icon or for an inspector sets it, a launch leaves it as it was), the grants of its own settings
-//! and its own folders, the machines, its arguments and variables, and, for an inspector, the
-//! apps it sees. A tool, an app its manifest declares has no UI, opened by the user from an icon
+//! its windows forward. Where the app shows is the shell's alone, which places each view it asks
+//! for. What it runs with is made only as it starts, by the closure the app instances run in the
+//! app's turn: the grants of its own settings and its own folders, the machines, its arguments
+//! and variables, and, for an inspector, the apps it sees. A tool, an app its manifest declares has no UI, opened by the user from an icon
 //! is refused: no opening here has a terminal for its input and output. A start the app instances
 //! find outdated, an install or a removal having landed since the load, is loaded again from
 //! what is installed now.
@@ -30,8 +29,8 @@ use crate::inspected_apps::AppsOnThisComputer;
 use crate::opens::{Open, OpenStage};
 use crate::services::packages::InstalledProgram;
 use crate::{
-    LaunchOutput, OpenConfiguration, OpenError, OpenPlace, Opened, OpenedFor, Opening,
-    RunningInstances, Services, WaOSHandle,
+    LaunchOutput, OpenConfiguration, OpenError, Opened, OpenedFor, Opening, RunningInstances,
+    Services, WaOSHandle,
 };
 
 /// WaOS's calls about what runs.
@@ -214,8 +213,7 @@ async fn installs_of(waos: &Services, app: &ProgramId) {
         .await;
 }
 
-/// What `app`, installed as `installed`, runs with as `configuration` opens it: its views going
-/// where the configuration says; the grants of its settings, its questions naming it as its user
+/// What `app`, installed as `installed`, runs with as `configuration` opens it: the grants of its settings, its questions naming it as its user
 /// knows it, and its own folders, made at its first run; the machines; its arguments and
 /// variables; and where it `inspects`, the apps on this computer as an inspector sees them,
 /// through `handle`. Made only for a start, in the app's turn.
@@ -227,11 +225,6 @@ fn environment_of(
     configuration: &OpenConfiguration,
     inspects: bool,
 ) -> anyhow::Result<ProgramEnvironment> {
-    match configuration.place {
-        OpenPlace::AsItWas => {}
-        OpenPlace::Usual => waos.places.set(app, waos.places.usual()),
-        OpenPlace::Named(place) => waos.places.set(app, place),
-    }
     let environment = waos.environments.of(app, &installed.name())?;
     let inspected = inspects.then(|| {
         let apps = AppsOnThisComputer::new(handle.clone(), waos.runtime.clone());

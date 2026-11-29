@@ -90,7 +90,7 @@ use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
 use waos::sources::SourceProxy;
-use waos::{AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS, WaOSHandle};
+use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
@@ -115,7 +115,9 @@ use crate::logic::phone_files::{PhoneFilesAccess, PhoneFilesOnRequest, ThisCompu
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{PlacedWhereOpened, TabRequest, TabsOnRequest};
+use crate::logic::program_places::{
+    AppPlaces, ProgramsOpen, TabRequest, TabsOnRequest, TabsOrWindows,
+};
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
@@ -136,9 +138,9 @@ use launcher::Launcher;
 #[cfg(desktop)]
 use library::offer_developer_access;
 use library::{
-    FirstWindowWanted, Library, ProgramOpened, ProgramsOpen, follow_notification_permissions,
-    keep_system_shortcuts, open_library, open_settings_when_asked, request_to_open_with_waos,
-    show_phone_files, take_files_opened_with_waos, take_notification_clicks,
+    Library, ProgramOpened, follow_notification_permissions, keep_system_shortcuts, open_library,
+    open_settings_when_asked, request_to_open_with_waos, show_phone_files,
+    take_files_opened_with_waos, take_notification_clicks,
 };
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
@@ -230,15 +232,11 @@ pub(crate) fn start(
     let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
     let (prompts, prompted) = PromptsOnRequest::new();
     let prompts = Arc::new(prompts);
-    let places = AppPlaces::new(usual_place(place));
+    let inside_waos = (preferences.as_ref()).is_some_and(|file| file.read().programs_inside_waos);
+    let places = AppPlaces::new(programs_open, inside_waos);
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let config = desktop_config(
-        &folders,
-        places.clone(),
-        work.handle().clone(),
-        &capabilities,
-    )?;
+    let config = desktop_config(&folders, work.handle().clone(), &capabilities)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
     let device = device::device(app, &waft, &facts, &capabilities);
@@ -307,7 +305,7 @@ pub(crate) fn start(
         app,
         running.clone(),
         package_copies,
-        programs_open,
+        places,
         preferences,
         work,
     )?;
@@ -325,7 +323,7 @@ pub(crate) fn start(
             activation_token,
         }) => {
             library.update(app, |library, cx| {
-                library.show_program(&id, activation_token, cx)
+                library.open_for_launch(&id, activation_token, cx)
             });
         }
         // Waits for the library to take the files opened with WaOS, below.
@@ -402,11 +400,9 @@ pub(crate) fn start(
 
 /// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, compiling with
 /// native unwind information where it was asked for, through the system's proxy, freezing an app
-/// out of sight as the system does, its apps' views going where `places` says, and its own tasks
-/// on `runtime`.
+/// out of sight as the system does, and its own tasks on `runtime`.
 fn desktop_config(
     folders: &AppFolders,
-    places: AppPlaces,
     runtime: tokio::runtime::Handle,
     capabilities: &LocalCapabilities,
 ) -> Result<Config> {
@@ -425,7 +421,6 @@ fn desktop_config(
         http_proxy: HttpProxy::System,
         freeze: crate::os::freeze_policy(),
         time: EngineTime::Real,
-        places,
         runtime,
         machines: vec![capabilities.machines()],
     })
@@ -559,7 +554,7 @@ fn shell(
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
     let (tabs, tab_requests) = TabsOnRequest::new();
-    let views = Box::new(PlacedWhereOpened {
+    let views = Box::new(TabsOrWindows {
         places: places.clone(),
         tabs: tabs.clone(),
         windows: Box::new(own_windows),
@@ -672,18 +667,7 @@ fn listen_for_the_command(
     Ok(())
 }
 
-/// Where a program goes in WaOS shown in `place` unless it was opened somewhere else: in windows,
-/// a desktop's or on Android a task each, but in the deck's tabs in a phone's place on a desktop,
-/// where nothing else shows a program.
-fn usual_place(place: LibraryPlace) -> AppPlace {
-    if place == LibraryPlace::Phone && !this_system::APPS_OPEN_AS_CHOSEN {
-        AppPlace::Tab
-    } else {
-        AppPlace::Windows
-    }
-}
-
-/// Where the programs the library opens open in WaOS shown in `place`: in windows on a desktop, in
+/// Where the programs the user opens show in WaOS shown in `place`: in windows on a desktop, in
 /// the deck's tabs in a phone's place there, and on Android where the user chose.
 fn programs_open(place: LibraryPlace) -> ProgramsOpen {
     if this_system::APPS_OPEN_AS_CHOSEN {
@@ -705,9 +689,7 @@ fn own_preferences(place: LibraryPlace, folders: &AppFolders) -> Option<Preferen
 
 /// A program opened from `library` that has windows of its own among `windows` brings its front
 /// one forward, as its task comes forward on Android, with the activation token of the launch that
-/// opened it, which a program with no window yet shows its next one with; and one about to start
-/// as a task of its own has its first window opened among `windows` now, which starts it once it
-/// arrives, the library saying so where none opens.
+/// opened it, which a program with no window yet shows its next one with.
 pub(crate) fn bring_opened_programs_forward(
     app: &mut App,
     library: &Entity<Library>,
@@ -721,23 +703,6 @@ pub(crate) fn bring_opened_programs_forward(
                 windows.bring_forward_for_launch(id, token, cx);
             });
         }
-    })
-    .detach();
-    let (first, starting) = (windows.downgrade(), library.downgrade());
-    app.subscribe(library, move |app, wanted: &FirstWindowWanted| {
-        let (Some(windows), Some(library)) = (first.upgrade(), starting.upgrade()) else {
-            return;
-        };
-        let opened = windows.update(app, |windows, cx| {
-            windows.prepare_window(wanted.id.as_str(), &wanted.face, cx)
-        });
-        library.update(app, |library, cx| match opened {
-            Ok(()) => library.start_in_its_window(&wanted.id, windows, cx),
-            Err(error) => {
-                let why = format!("no window opened for it: {error:?}");
-                library.first_window_refused(&wanted.id, &why, cx);
-            }
-        });
     })
     .detach();
 }
@@ -810,6 +775,7 @@ fn phone_deck(
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     library.update(app, |library, _| library.open_in(tabs.clone()));
+    bring_opened_tabs_forward(app, &library, &tabs);
     keep_library_with_the_home(app, &library, &tabs);
     let deck = Deck {
         tabs: tabs.clone(),
@@ -819,6 +785,18 @@ fn phone_deck(
     let window = in_phone_window(app, deck.into_widget());
     follow_given_views(app, &library, &tabs, view_windows);
     window
+}
+
+/// A program opened from `library` that has a tab among `tabs` has the deck head to it, as its
+/// windows come forward on a desktop.
+fn bring_opened_tabs_forward(app: &mut App, library: &Entity<Library>, tabs: &Entity<Tabs>) {
+    let tabs = tabs.downgrade();
+    app.subscribe(library, move |app, opened: &ProgramOpened| {
+        if let Some(tabs) = tabs.upgrade() {
+            tabs.update(app, |tabs, cx| tabs.show_program(&opened.id, cx));
+        }
+    })
+    .detach();
 }
 
 /// The faces of the programs `waos` has installed, with the identities of the installed ones where

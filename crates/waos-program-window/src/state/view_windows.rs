@@ -18,9 +18,9 @@
 //! launch's activation token on Linux, where a desktop lets a window take the focus only for the
 //! launch it meant it for; a program with no window yet shows its next one with the token.
 //!
-//! A program's first window may be open before the program asks for it: opened here at its launch
-//! (`prepare_window`), or brought back by the system and handed here (`adopt_window`). Such a
-//! prepared window waits for the program's first request, and that request is shown in it exactly
+//! A program's first window may be open before the program asks for it: brought back by the system
+//! and handed here (`adopt_window`), as Android does a task from Recents. Such a prepared window
+//! waits for the program's first request, and that request is shown in it exactly
 //! as in a window made for it; until then it shows the program's questions, and its dialogs are
 //! shown over it (`screen_of`). Each window asked for carries, as its view's initial data, the
 //! program it shows and whether it is the program's first window or an extra one
@@ -52,7 +52,6 @@ use waft::{
     App, AppLifecycleState, Context, Entity, Subscription, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver, WindowRef,
 };
-use waos_engine::WindowConfig;
 use waos_engine::bindings::wasdk::platform::views::{RequestId, ViewError as ProgramViewError};
 use waos_engine::bindings::wasdk::platform::windows::{TitleBarAction, WindowBackground};
 use waos_window_messages::{ViewCall, WindowCall};
@@ -79,19 +78,15 @@ pub struct ViewWindows<P: ProgramLink> {
     activation_tokens: HashMap<String, String>,
 }
 
-/// A program's first window, open before the program asks for it, waiting for its first request.
+/// A program's first window, which the system brought back before the program asked for it,
+/// waiting for its first request.
 struct PreparedWindow<P> {
     /// The name the program runs as, which its first request comes from.
     name: String,
-    /// What Waft answered the request for the window with, where it was asked for here; none for
-    /// one the system brought back.
-    asked: Option<waft::ui::RequestId>,
-    /// The window's view, once it arrived.
-    view: Option<ViewRef>,
+    /// The window's view.
+    view: ViewRef,
     /// The program, once it has started.
     program: Option<P>,
-    /// Whether the program will never ask for it, which closes it once it arrives.
-    unused: bool,
 }
 
 /// A window Waft is making for a program's request.
@@ -172,10 +167,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             .shown
             .iter()
             .any(|window| window.program.name() == name);
-        shown
-            || self
-                .prepared_for(name)
-                .is_some_and(|prepared| prepared.view.is_some())
+        shown || self.prepared_for(name).is_some()
     }
 
     /// The Waft view of `program`'s screen a dialog is shown over: its front window, its focused
@@ -188,17 +180,12 @@ impl<P: ProgramLink> ViewWindows<P> {
             .filter(|window| window.program == *program);
         front_of(windows)
             .map(|window| window.waft_view.id())
-            .or_else(|| {
-                let prepared = self.prepared_for(program.name())?;
-                prepared.view.as_ref().map(|view| view.id())
-            })
+            .or_else(|| Some(self.prepared_for(program.name())?.view.id()))
     }
 
     /// The first window of the program running as `name`, open before it asked for it.
     fn prepared_for(&self, name: &str) -> Option<&PreparedWindow<P>> {
-        self.prepared
-            .iter()
-            .find(|prepared| prepared.name == name && !prepared.unused)
+        self.prepared.iter().find(|prepared| prepared.name == name)
     }
 
     /// The program of the window of `view`, where that is a program's first window open before
@@ -206,7 +193,7 @@ impl<P: ProgramLink> ViewWindows<P> {
     pub(crate) fn prepared_in(&self, view: ViewId) -> Option<Option<&P>> {
         self.prepared
             .iter()
-            .find(|prepared| prepared.view.as_ref().is_some_and(|own| own.id() == view))
+            .find(|prepared| prepared.view.id() == view)
             .map(|prepared| prepared.program.as_ref())
     }
 
@@ -260,10 +247,8 @@ impl<P: ProgramLink> ViewWindows<P> {
         }
         self.prepared.push(PreparedWindow {
             name: name.to_owned(),
-            asked: None,
-            view: Some(view),
+            view,
             program: None,
-            unused: false,
         });
     }
 
@@ -283,22 +268,12 @@ impl<P: ProgramLink> ViewWindows<P> {
         cx.notify();
     }
 
-    /// The program running as `name` will not ask for the first window opened for it: it closes,
-    /// now or once it arrives.
+    /// The program running as `name` will not ask for the first window the system gave back for
+    /// it: it closes.
     pub fn prepared_unused(&mut self, name: &str) {
-        let Some(index) = self
-            .prepared
-            .iter()
-            .position(|prepared| prepared.name == name)
-        else {
-            return;
-        };
-        match self.prepared[index].view.take() {
-            Some(view) => {
-                self.prepared.remove(index);
-                close_window_of(&view);
-            }
-            None => self.prepared[index].unused = true,
+        if let Some(index) = (self.prepared.iter()).position(|prepared| prepared.name == name) {
+            let prepared = self.prepared.remove(index);
+            close_window_of(&prepared.view);
         }
     }
 
@@ -324,9 +299,10 @@ impl<P: ProgramLink> ViewWindows<P> {
         let asked = view.request_id();
         let is_asked = |of: Option<waft::ui::RequestId>| asked.is_some() && of == asked;
         self.shown.iter().any(|window| window.waft_view.id() == id)
-            || self.prepared.iter().any(|prepared| {
-                prepared.view.as_ref().is_some_and(|own| own.id() == id) || is_asked(prepared.asked)
-            })
+            || self
+                .prepared
+                .iter()
+                .any(|prepared| prepared.view.id() == id)
             || self
                 .awaiting
                 .iter()
@@ -363,39 +339,11 @@ impl<P: ProgramLink> ViewWindows<P> {
         let prepared = self
             .prepared
             .iter()
-            .find_map(|prepared| prepared.view.as_ref().filter(|own| own.id() == view));
+            .find(|prepared| prepared.view.id() == view);
         if let Some(prepared) = prepared {
-            close_window_of(prepared);
+            close_window_of(&prepared.view);
         }
         prepared.is_some()
-    }
-
-    /// Opens the first window of the program running as `program`, about to start, as the
-    /// platform's ordinary window named and shown as `face` says, so the program shows from its
-    /// launch; it waits for the program's first request. Why not, where Waft refuses it at once.
-    pub fn prepare_window(
-        &mut self,
-        program: &str,
-        face: &ProgramFace,
-        cx: &mut Context<ViewWindows<P>>,
-    ) -> Result<(), ViewError> {
-        let activation_token = self.activation_tokens.remove(program);
-        let config = window_config_of(&WindowConfig::default(), face, activation_token);
-        let first = WindowRestoration {
-            program: program.to_owned(),
-            role: WindowRole::First,
-        };
-        let asked = cx
-            .platform()
-            .request_view(config, Some(first.initial_data()))?;
-        self.prepared.push(PreparedWindow {
-            name: program.to_owned(),
-            asked: Some(asked),
-            view: None,
-            program: None,
-            unused: false,
-        });
-        Ok(())
     }
 
     /// Asks Waft for the window `asked` wants; a request Waft refuses at once fails.
@@ -412,22 +360,19 @@ impl<P: ProgramLink> ViewWindows<P> {
         if let Some(index) = self
             .prepared
             .iter()
-            .position(|prepared| prepared.name == program.name() && !prepared.unused)
+            .position(|prepared| prepared.name == program.name())
         {
             let prepared = self.prepared.remove(index);
             let platform = waft::WindowConfig::default();
             let awaiting = AwaitingWindow {
-                asked: prepared.asked,
+                asked: None,
                 program,
                 request: request.id,
                 background: request.config.background,
                 visible: platform.visible,
                 activating: platform.activating,
             };
-            match prepared.view {
-                Some(view) => self.show(awaiting, view, cx),
-                None => self.awaiting.push(awaiting),
-            }
+            self.show(awaiting, prepared.view, cx);
             return;
         }
         let activation_token = self.activation_tokens.remove(program.name());
@@ -457,26 +402,10 @@ impl<P: ProgramLink> ViewWindows<P> {
     }
 
     /// Waft added `view`: a window a program asked for is shown for it, or closed unseen where
-    /// the program ended meanwhile; a program's first window opened before it asked waits for its
-    /// first request, or closes where it will not come; any other view is not the windows' to
-    /// show.
+    /// the program ended meanwhile; any other view is not the windows' to show.
     fn view_added(&mut self, view: &ViewRef, cx: &mut Context<ViewWindows<P>>) {
         let asked = view.request_id();
         if asked.is_none() {
-            return;
-        }
-        if let Some(index) = self
-            .prepared
-            .iter()
-            .position(|prepared| prepared.asked == asked)
-        {
-            if self.prepared[index].unused {
-                self.prepared.remove(index);
-                close_window_of(view);
-            } else {
-                self.prepared[index].view = Some(Rc::clone(view));
-                cx.notify();
-            }
             return;
         }
         let Some(index) = self
@@ -505,8 +434,6 @@ impl<P: ProgramLink> ViewWindows<P> {
                 .remove(index)
                 .fail(program_error_of(error.clone()));
         }
-        self.prepared
-            .retain(|prepared| prepared.asked != Some(asked));
     }
 
     /// What the next window `program` asks for is: its first while it has none shown or coming,
@@ -651,8 +578,7 @@ impl<P: ProgramLink> ViewWindows<P> {
     /// Waft removed `view`, its window gone: a program's view in it is taken away, the program
     /// hearing so, and a window the platform gave is let go of.
     fn view_removed(&mut self, view: ViewId, cx: &mut Context<ViewWindows<P>>) {
-        self.prepared
-            .retain(|prepared| prepared.view.as_ref().is_none_or(|own| own.id() != view));
+        self.prepared.retain(|prepared| prepared.view.id() != view);
         let Some(index) = self
             .shown
             .iter()

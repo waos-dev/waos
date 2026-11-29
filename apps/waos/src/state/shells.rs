@@ -14,14 +14,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use waos::{AppPlaces, WaOSHandle};
+use waos::WaOSHandle;
 use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
 
 use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
 use crate::logic::notification_permissions::NotificationPermissions;
-use crate::logic::program_places::TabsOnRequest;
+use crate::logic::program_places::{AppPlaces, TabsOnRequest};
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::ui::every_window::ViewContent;
 

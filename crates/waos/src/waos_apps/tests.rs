@@ -1,6 +1,6 @@
 //! Opening an app in a test's WaOS kept in memory, its apps prefilled from the test programs'
-//! builds: an app opened again runs once; a launch replaces the instance running and leaves the
-//! app's place as it was; a tool opened from an icon is refused, one opened for files runs; an
+//! builds: an app opened again runs once, and is told so; a launch replaces the instance running;
+//! a tool opened from an icon is refused, one opened for files runs; an
 //! update or a removal of a running app stops its instance first; an app opened while it installs
 //! opens once it is installed; and an open whose code this engine has not compiled is told
 //! optimizing while it compiles.
@@ -18,9 +18,7 @@ use crate::launch_outputs::Frames;
 use crate::testing::Setup;
 use crate::testing::installs::{self, HeldCompiler};
 use crate::testing::start_with_no_windows;
-use crate::{
-    AppPlace, OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor, WaOS,
-};
+use crate::{OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
 
 const FOREVER: &str = "dev.example.forever";
 
@@ -67,18 +65,16 @@ async fn an_app_opened_again_runs_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_launch_replaces_the_instance_running_and_leaves_the_apps_place_as_it_was() {
+async fn a_launch_replaces_the_instance_running() {
     let folder = tempfile::tempdir().unwrap();
     let started = started_with(folder.path(), vec![forever()]);
     let (instances, id) = (started.handle().apps().unwrap(), forever_id());
     let user = OpenConfiguration::new(OpenedFor::User);
     instances.open(&id, user).await.expect("it opens");
     let output = instances.output(&id).expect("its output").attach();
-    started.services().places.set(&id, AppPlace::Tab);
 
     let launch = OpenConfiguration {
         replaces_running: true,
-        place: OpenPlace::AsItWas,
         ..OpenConfiguration::new(OpenedFor::Development)
     };
     let launched = instances.open(&id, launch).await.expect("it launches");
@@ -89,7 +85,6 @@ async fn a_launch_replaces_the_instance_running_and_leaves_the_apps_place_as_it_
         Some(RunEvent::Ended(RunEnd::Replaced)),
         "the one before ends replaced"
     );
-    assert_eq!(started.services().places.place_of(&id), AppPlace::Tab);
 }
 
 #[tokio::test(flavor = "multi_thread")]

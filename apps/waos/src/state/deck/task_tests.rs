@@ -10,17 +10,11 @@
 
 use waft::Offset;
 use waft::ui::{HostWindow, View};
-use waos::permissions::{App, Prompts};
 use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
-use waos_engine::Question;
 use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::test_phone::{BACK, PhoneKind, SURVEY, TRIANGLE, TestPhone};
 use crate::logic::preferences::PreferencesFile;
-use waos_package::ProgramId;
-
-/// An app that never asks for a view.
-const FOREVER: &str = "dev.example.forever";
 
 /// A phone of tasks with `programs` installed, each a test program's component under an id and a
 /// name.
@@ -67,50 +61,6 @@ fn a_program_opened_gets_its_window_with_its_name_its_icon_and_what_names_it() {
     assert_eq!(views.len(), 1);
     assert_eq!(views[0].request_id(), 1, "its first request took it");
     assert_eq!(phone.tab_kinds(), ["home"], "no tab of its own");
-}
-
-#[test]
-fn a_question_of_an_app_before_its_first_window_is_put_over_the_window_held_for_it() {
-    let mut phone = tasks_with(&[(waos_test_programs::FOREVER, FOREVER, "Forever")]);
-    phone.start_opening(FOREVER);
-    phone.settle_until("it runs, with its window", |phone| {
-        phone.runs(FOREVER) && phone.windows_of(FOREVER).len() == 1
-    });
-    let id: ProgramId = FOREVER.parse().unwrap();
-    let app = App {
-        id: FOREVER.to_owned(),
-        name: "Forever".to_owned(),
-    };
-    let _answer = phone.prompts.ask(&app, Question::Camera);
-    phone.settle_until("the question is put", |phone| {
-        phone.shows("Allow Forever to use the camera?")
-    });
-    assert_eq!(
-        phone.windows.made().len(),
-        1,
-        "no window of the question's own: it is over the app's"
-    );
-    let held = phone.windows_of(FOREVER)[0].test_view().id();
-    let program = phone.waos.apps().unwrap().instance(&id).expect("it runs");
-    let screen = phone
-        .view_windows
-        .read(&phone.shell.app())
-        .screen_of(&program);
-    assert_eq!(screen, Some(held), "its dialogs are shown over it too");
-}
-
-#[test]
-fn an_app_opened_has_its_window_from_its_launch_though_it_never_asks_for_one() {
-    let mut phone = tasks_with(&[(waos_test_programs::FOREVER, FOREVER, "Forever")]);
-    phone.start_opening(FOREVER);
-    phone.settle_until("it runs, with its window", |phone| {
-        phone.runs(FOREVER) && phone.windows_of(FOREVER).len() == 1
-    });
-    assert!(
-        phone.program_views(FOREVER).is_empty(),
-        "made at the launch, before any request"
-    );
-    assert_eq!(phone.windows_of(FOREVER)[0].config().title, "Forever");
 }
 
 #[test]

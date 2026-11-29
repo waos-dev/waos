@@ -25,11 +25,12 @@ use waos::{
     testing::packages::{write_package, write_package_of},
     testing::start_with_no_windows,
 };
-use waos_package::{Manifest, SigningKey};
+use waos_package::{Manifest, ProgramKind, SigningKey};
 
 use super::test_server::Server;
 use super::*;
 use crate::logic::package_copies::PackageCopies;
+use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
@@ -85,11 +86,14 @@ impl TestLibrary {
         let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
+        let inside_waos =
+            (preferences.as_ref()).is_some_and(|file| file.read().programs_inside_waos);
+        let places = AppPlaces::new(programs_open, inside_waos);
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),
             copies,
-            programs_open,
+            places,
             preferences,
             work,
         )
@@ -483,7 +487,7 @@ fn a_removed_source_takes_its_listing_with_it() {
 fn a_launch_for_a_program_no_longer_installed_says_so() {
     let library = TestLibrary::new();
     let gone: ProgramId = "dev.example.gone".parse().unwrap();
-    library.update(|library, cx| library.show_program(&gone, None, cx));
+    library.update(|library, cx| library.open_for_launch(&gone, None, cx));
     assert_eq!(
         library.read(|library| library.problem().map(str::to_owned)),
         Some("dev.example.gone is not installed, or its files cannot be read".to_owned())

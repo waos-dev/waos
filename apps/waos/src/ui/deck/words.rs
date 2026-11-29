@@ -16,9 +16,6 @@ pub(crate) fn tab_count(count: usize) -> String {
     }
 }
 
-/// Under a program's name, on its page, while it starts.
-pub(crate) const STARTING: &str = "Starting…";
-
 /// How a program ended, as its tab says it: a plain line, and, for a failure, the engine's own
 /// words beneath, for the user to read and report.
 #[derive(Clone, Debug, PartialEq)]

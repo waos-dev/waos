@@ -74,7 +74,6 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* the shell reads where each app's views go from `WaOSHandle::places`. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 
@@ -133,8 +132,6 @@ Shell {
     system_permissions: Option<Box<dyn ShellSystemPermissions>>,
 }
 ```
-
-- *Today:* the library decides where an app shows before it opens it.
 
 ## The device
 

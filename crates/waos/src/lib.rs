@@ -16,9 +16,9 @@
 //! which hold types alone.
 //!
 //! What differs between one WaOS and another is passed in: where each service keeps what it owns
-//! ([`Stores`]); where the apps' own folders are, where their views usually go, and how WaOS
-//! compiles, reaches the network and keeps time ([`Config`]); the device; and the shell. Tests
-//! pass the tests' compiler, their prompts and their shells (`testing`).
+//! ([`Stores`]); where the apps' own folders are, and how WaOS compiles, reaches the network and
+//! keeps time ([`Config`]); the device; and the shell. Tests pass the tests' compiler, their
+//! prompts and their shells (`testing`).
 //!
 //! WaOS ends in order ([`WaOS::shut_down`]): every call through a handle answers [`ShutDown`]
 //! from then on; the app instances stop every app and wait for it; every app's day is kept; and
@@ -37,7 +37,6 @@ mod environments;
 mod inspected_apps;
 mod launch_outputs;
 mod opens;
-mod places;
 mod quitting;
 #[cfg(test)]
 mod roles_tests;
@@ -72,12 +71,9 @@ use waos_engine::{
     Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
 };
 
-pub use app_instances::{
-    OpenConfiguration, OpenError, OpenPlace, Opened, OpenedFor, RunningInstances,
-};
+pub use app_instances::{OpenConfiguration, OpenError, Opened, OpenedFor, RunningInstances};
 pub use launch_outputs::{Frames, LaunchOutput};
 pub use opens::{OpenStage, Opening};
-pub use places::{AppPlace, AppPlaces};
 pub use stores::Stores;
 pub use waos_activity::WaOSActivity;
 pub use waos_apps::WaOSApps;
@@ -116,8 +112,8 @@ pub mod sources {
     pub use crate::services::sources::{Source, SourceError, SourceListError, SourceProxy, Url};
 }
 
-/// Where a WaOS keeps the apps' folders, where their views usually go, how it compiles, reaches
-/// the network and keeps time, and the sources it comes with.
+/// Where a WaOS keeps the apps' folders, how it compiles, reaches the network and keeps time, and
+/// the sources it comes with.
 pub struct Config {
     /// The directory app storage keeps each app's own data and cache folders in, in a folder of
     /// its own, made the first time the app runs (`AppStorage`).
@@ -140,8 +136,6 @@ pub struct Config {
     pub freeze: FreezePolicy,
     /// What moves the engine's time.
     pub time: EngineTime,
-    /// Where each app's views go, the usual place among it, which the shell reads too.
-    pub places: AppPlaces,
     /// Where WaOS's own tasks run: the opens, the installs and the app instances' waits for each
     /// instance's end.
     pub runtime: tokio::runtime::Handle,
@@ -212,7 +206,6 @@ pub(crate) struct Services {
     audit_log: Arc<WaOSAuditLog>,
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
-    places: AppPlaces,
     /// Where WaOS's own tasks run, its shut-down among them.
     runtime: tokio::runtime::Handle,
 }
@@ -276,7 +269,6 @@ impl WaOS {
             audit_log,
             engine,
             environments,
-            places: config.places,
             runtime: config.runtime,
         };
         let inner = Inner {
@@ -416,11 +408,6 @@ impl WaOSHandle {
         Ok(WaOSActivity {
             waos: self.inner.services()?,
         })
-    }
-
-    /// Where each app's views go.
-    pub fn places(&self) -> Result<AppPlaces, ShutDown> {
-        Ok(self.inner.services()?.places.clone())
     }
 
     /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day

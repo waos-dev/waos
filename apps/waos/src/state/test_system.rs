@@ -6,6 +6,7 @@
 //! on time that stands still, with no windows and nobody to ask. The test plays the host: it
 //! runs the app's tasks, and reports through Waft's client what the system does.
 
+use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::state::test_turns::{Turn, turn_until, wake_once};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
 use waft_test::TestPlatform;
 use waos::{
-    OpenConfiguration, OpenPlace, OpenedFor, WaOS, WaOSHandle,
+    OpenConfiguration, OpenedFor, WaOS, WaOSHandle,
     testing::InstalledInMemory,
     testing::Setup,
     testing::engine::{self, NoWindows},
@@ -39,9 +40,7 @@ use waos_program_window::WaftCompositor;
 
 use super::cameras::Cameras;
 use super::image_codecs::ImageCodecs;
-use super::library::{
-    Library, ProgramsOpen, WantsToBeSeen, open_library, take_notification_clicks, work,
-};
+use super::library::{Library, WantsToBeSeen, open_library, take_notification_clicks, work};
 use super::media_assets::MediaAssets;
 use super::media_players::MediaPlayers;
 use super::notifications::Notifications;
@@ -163,8 +162,15 @@ impl TestSystem {
             if let Some(cameras) = cameras {
                 cameras.serve(app);
             }
-            let library = open_library(app, served, copies, ProgramsOpen::InWindows, None, work)
-                .expect("WaOS runs");
+            let library = open_library(
+                app,
+                served,
+                copies,
+                AppPlaces::new(ProgramsOpen::InWindows, false),
+                None,
+                work,
+            )
+            .expect("WaOS runs");
             take_notification_clicks(app, &library, posted_as_programs);
             *kept.borrow_mut() = Some(library);
         });
@@ -279,7 +285,6 @@ pub(crate) fn run_heard(
 ) -> AppInstance {
     let configuration = OpenConfiguration {
         replaces_running: true,
-        place: OpenPlace::AsItWas,
         ..OpenConfiguration::new(OpenedFor::Development)
     };
     let opened = runtime

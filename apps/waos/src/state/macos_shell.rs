@@ -40,7 +40,7 @@ use crate::logic::macos_shell::{
 };
 use crate::logic::noted_file_dialogs::NotedFileDialogs;
 use crate::logic::program_identities::Identities;
-use crate::logic::program_places::PlacedWhereOpened;
+use crate::logic::program_places::TabsOrWindows;
 use crate::logic::simulated_cameras::SimulatedCameras;
 use crate::os::LayerContext;
 use crate::state::app_nap_exemption;
@@ -113,7 +113,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         dialogs: Box::new(Arc::clone(&window_processes)),
         asking: Arc::clone(&shared.asking),
     };
-    let views = PlacedWhereOpened {
+    let views = TabsOrWindows {
         places: shared.places,
         tabs: shared.tabs,
         windows: Box::new(Arc::clone(&window_processes)),
@@ -137,7 +137,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
 /// The shell where there can be no window processes, for `why`: every window an app asks for
 /// fails with it, none of their parts is there, and the apps' prompts are in WaOS's own windows.
 fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell {
-    let views = PlacedWhereOpened {
+    let views = TabsOrWindows {
         places: shared.places,
         tabs: shared.tabs,
         windows: Box::new(NoWindowProcesses::new(why)),

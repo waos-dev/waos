@@ -1,62 +1,27 @@
-//! Where the programs the library opens open, and the windows the system restores to them: on a
-//! desktop in windows each program asks for; where nothing else can show a program, as `waos
-//! phone`'s window, in the deck's tabs; and on Android where the user chose, each a task of its own
-//! by default, or inside WaOS in the deck's tabs, the choice kept in WaOS's preferences and holding
-//! for programs opened after it. A program running opens where it runs.
-//!
-//! A program's first window that Android brings back from Recents after the process died starts
-//! its program again with that window as its first, as a view the platform gave it.
+//! Where the programs the user opens show, as the library's settings choose it: on Android each a
+//! task of its own by default, or inside WaOS in the deck's tabs, the choice kept in WaOS's
+//! preferences and holding for programs opened after it, which the shell's places follow
+//! (`logic::program_places`). And a program's first window that Android brings back from Recents
+//! after the process died: the program starts again, its first view in that window.
 //!
 //! The invariant: what the user chose is kept in WaOS's preferences before it holds
 //! (`logic::preferences`), so a WaOS started again opens programs as the user last saw it do.
 
 use waft::ui::ViewRef;
 use waft::{Context, Entity};
-use waos::{AppPlace, OpenConfiguration, OpenPlace, OpenedFor};
+use waos::{OpenConfiguration, OpenedFor};
 use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};
+use crate::logic::program_places::ProgramsOpen;
 use crate::state::ViewWindows;
 
-/// Where the programs opened from the library open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProgramsOpen {
-    /// In windows each program asks for, as on a desktop.
-    InWindows,
-    /// In the deck's tabs, where nothing else can show a program.
-    InTabs,
-    /// Where the user chose, as WaOS's preferences say: each in windows of its own, a task each on
-    /// Android, or inside WaOS in the deck's tabs.
-    AsChosen,
-}
-
 impl Library {
-    /// Whether a program not running opens in a tab.
-    pub(super) fn programs_open_in_tabs(&self) -> bool {
-        match self.programs_open {
-            ProgramsOpen::InWindows => false,
-            ProgramsOpen::InTabs => true,
-            ProgramsOpen::AsChosen => self.programs_inside_waos() == Some(true),
-        }
-    }
-
-    /// Where the program `id` opens: where it runs, or where programs open.
-    pub(super) fn place_to_open(&self, id: &ProgramId) -> AppPlace {
-        if self.is_running(id) {
-            return self.places.place_of(id);
-        }
-        if self.programs_open_in_tabs() {
-            AppPlace::Tab
-        } else {
-            AppPlace::Windows
-        }
-    }
-
     /// Whether programs opened from now on show inside WaOS, in the deck's tabs; none where WaOS
     /// offers no choice.
     pub(crate) fn programs_inside_waos(&self) -> Option<bool> {
-        if self.programs_open != ProgramsOpen::AsChosen {
+        if self.places.programs_open() != ProgramsOpen::AsChosen {
             return None;
         }
         let preferences = self.preferences.as_ref()?;
@@ -64,18 +29,22 @@ impl Library {
     }
 
     /// Programs opened from now on show inside WaOS, or each as a task of its own, as `inside`
-    /// says, kept in WaOS's preferences; where they cannot be kept, nothing changes, and that is
-    /// the library's problem. Nothing changes where WaOS offers no choice.
+    /// says, kept in WaOS's preferences, then followed by the shell's places; where it cannot be
+    /// kept, nothing changes, and that is the library's problem. Nothing changes where WaOS
+    /// offers no choice.
     pub(crate) fn show_programs_inside_waos(&mut self, inside: bool, cx: &mut Context<Library>) {
-        if self.programs_open == ProgramsOpen::AsChosen {
+        if self.places.programs_open() == ProgramsOpen::AsChosen {
             self.choose_preferences(|chosen| chosen.programs_inside_waos = inside, cx);
+            if let Some(inside) = self.programs_inside_waos() {
+                self.places.choose_inside_waos(inside);
+            }
             self.match_shortcuts(cx);
         }
     }
 
     /// Starts the installed program `id` again with `view`, its first window, which the platform
     /// brought back to a WaOS started afresh, as Android does a card from Recents: the window waits
-    /// in `windows` for the program's first request, however long that takes. Where the program
+    /// in `windows` for the program's first view, however long that takes. Where the program
     /// runs already, the window closes and the running program comes forward. One no longer
     /// installed, as a tap on a removed program's home-screen icon asks for before WaOS disabled
     /// it, closes the window, brings WaOS's own forward to say so, and disables the icon.
@@ -86,13 +55,7 @@ impl Library {
         windows: &Entity<ViewWindows>,
         cx: &mut Context<Library>,
     ) {
-        if self
-            .waos
-            .packages()
-            .ok()
-            .and_then(|packages| packages.get(id))
-            .is_none()
-        {
+        if self.installed_now(id).is_none() {
             close_window_of(&view);
             // Brought forward while the window is in sight, which Android requires of an app.
             cx.emit(WantsToBeSeen);
@@ -114,38 +77,10 @@ impl Library {
         windows.update(cx, |windows, _| {
             windows.adopt_window(view, id.as_str(), &face)
         });
-        self.start_in_its_window(id, windows.clone(), cx);
-    }
-
-    /// Starts the installed program `id`, whose first window is open in `windows`, waiting for its
-    /// first request; where it cannot start, the window closes, and that is the library's problem.
-    /// A program that starts goes first among WaOS's recent programs.
-    pub(crate) fn start_in_its_window(
-        &mut self,
-        id: &ProgramId,
-        windows: Entity<ViewWindows>,
-        cx: &mut Context<Library>,
-    ) {
-        if self
-            .waos
-            .packages()
-            .ok()
-            .and_then(|packages| packages.get(id))
-            .is_none()
-        {
-            windows.update(cx, |windows, _| windows.prepared_unused(id.as_str()));
-            return self.failed(
-                format!("{id} is not installed, or its files cannot be read"),
-                cx,
-            );
-        }
+        self.places.first_in_given_window(id.as_str());
         self.add_recent(id, cx);
-        let configuration = OpenConfiguration {
-            place: OpenPlace::Named(AppPlace::Windows),
-            ..OpenConfiguration::new(OpenedFor::User)
-        };
-        let opening = self.open_now(id, configuration);
-        let name = id.as_str().to_owned();
+        let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
+        let (name, windows) = (id.as_str().to_owned(), windows.clone());
         self.work_then(
             opening,
             move |library, started, cx| match started {

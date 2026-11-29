@@ -13,7 +13,7 @@
 //! how it ended and the list never holds an ended instance.
 
 use tracing::Instrument;
-use waos::{OpenConfiguration, OpenError, OpenPlace, OpenStage, OpenedFor, WaOSHandle};
+use waos::{OpenConfiguration, OpenError, OpenStage, OpenedFor, WaOSHandle};
 use waos_dev_protocol::{
     Launch, LaunchAnswer, Refusal, ServerConnection, ServerReadHalf, ServerWriteHalf, StopAnswer,
 };
@@ -56,7 +56,6 @@ async fn start(
     } = launch;
     let configuration = OpenConfiguration {
         replaces_running: true,
-        place: OpenPlace::AsItWas,
         arguments,
         variables,
         ..OpenConfiguration::new(OpenedFor::Development)

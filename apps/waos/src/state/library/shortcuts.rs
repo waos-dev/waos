@@ -32,7 +32,7 @@ pub(crate) fn keep_system_shortcuts(
         let library = taps_to.clone();
         cx.post(move |app| {
             if let Some(library) = library.upgrade() {
-                library.update(app, |library, cx| library.show_program(&id, None, cx));
+                library.update(app, |library, cx| library.open_for_launch(&id, None, cx));
             }
         });
     }));
@@ -303,7 +303,7 @@ impl Library {
     /// What a tap on a shortcut opens: the program's own task, or WaOS with the program in a tab,
     /// as programs open now.
     fn shortcut_opens(&self) -> ShortcutOpens {
-        if self.programs_open_in_tabs() {
+        if self.places.open_in_tabs() {
             ShortcutOpens::InsideWaos
         } else {
             ShortcutOpens::OwnTask

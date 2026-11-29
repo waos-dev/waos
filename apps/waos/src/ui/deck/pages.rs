@@ -41,11 +41,9 @@ const ENDED_DIMMING: f64 = 0.75;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum PageShown {
     Home,
-    Starting(ProgramId),
     Running(Entity<ShownView>),
-    /// The program's view, which keeps its last picture, where it asked for one, and how it
-    /// ended, in words.
-    Ended(Option<Entity<ShownView>>, Ending),
+    /// The program's view, which keeps its last picture, and how it ended, in words.
+    Ended(Entity<ShownView>, Ending),
 }
 
 /// A program as its tab names it.
@@ -83,11 +81,10 @@ impl NamedProgram {
 impl PageShown {
     /// What the page of a tab holding `content` shows, its program named `program`.
     pub(super) fn of(content: &TabContent, program: Option<&NamedProgram>) -> PageShown {
-        let TabContent::Program { id, stage } = content else {
+        let TabContent::Program { stage, .. } = content else {
             return PageShown::Home;
         };
         match stage {
-            TabStage::Starting | TabStage::Waiting => PageShown::Starting((*id).clone()),
             TabStage::Running(shown) => PageShown::Running(shown.clone()),
             TabStage::Ended { shown, end } => {
                 let name = program.map_or("", |program| program.name.as_str());
@@ -116,7 +113,6 @@ impl StatelessWidget for TabPage {
                 questions_here: false,
             }
             .into_widget(),
-            PageShown::Starting(_) => self.starting(app, context),
             PageShown::Running(shown) => ProgramCanvas::new(shown.clone()).into_widget(),
             PageShown::Ended(shown, how) => self.ended(shown, how, app, context),
         }
@@ -124,47 +120,23 @@ impl StatelessWidget for TabPage {
 }
 
 impl TabPage {
-    /// The program's icon and name in the middle of the page's background, over a word that it
-    /// starts.
-    fn starting(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let secondary = resolved(CupertinoColors::SECONDARY_LABEL, app, context);
-        let mut lines = self.identity(app, context);
-        lines.push(SizedBox::new().height(8.0).into_widget());
-        lines.push(
-            Text::new(words::STARTING)
-                .style(TextStyle::new().color(secondary).font_size(15.0))
-                .text_align(TextAlign::Center)
-                .into_widget(),
-        );
-        let background = resolved(CupertinoColors::SYSTEM_BACKGROUND, app, context);
-        ColoredBox::new(background)
-            .child(Center::new().child(padded(lines)))
-            .into_widget()
-    }
-
-    /// The program's last picture, dimmed, where it had one, under its icon, its name and how it
-    /// ended.
+    /// The program's last picture, dimmed, under its icon, its name and how it ended.
     fn ended(
         &self,
-        shown: &Option<Entity<ShownView>>,
+        shown: &Entity<ShownView>,
         ending: &Ending,
         app: &mut App,
         context: BuildContext,
     ) -> WidgetRef {
         let background = resolved(CupertinoColors::SYSTEM_BACKGROUND, app, context);
-        let picture = match shown {
-            Some(shown) => {
-                let dimming = background.with_values(Some(ENDED_DIMMING), None, None, None, None);
-                Stack::new()
-                    .fit(StackFit::Expand)
-                    .children([
-                        ProgramPicture::new(shown.clone()).into_widget(),
-                        ColoredBox::new(dimming).into_widget(),
-                    ])
-                    .into_widget()
-            }
-            None => ColoredBox::new(background).into_widget(),
-        };
+        let dimming = background.with_values(Some(ENDED_DIMMING), None, None, None, None);
+        let picture = Stack::new()
+            .fit(StackFit::Expand)
+            .children([
+                ProgramPicture::new(shown.clone()).into_widget(),
+                ColoredBox::new(dimming).into_widget(),
+            ])
+            .into_widget();
         Stack::new()
             .fit(StackFit::Expand)
             .children([picture, self.ending(ending, app, context)])
