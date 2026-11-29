@@ -80,6 +80,7 @@ mod opener;
 mod os;
 mod permissions;
 mod program;
+mod reports;
 mod roles;
 mod running;
 mod screens;
@@ -129,11 +130,11 @@ pub use screens::Screen;
 pub use service_extensions::{ExtensionAnswer, ExtensionError, ProgramServiceExtensions};
 pub use shell::{
     AcceptedBuffers, AcceptedFormat, AudioOutputPickedFuture, CameraChangeFuture, CameraListFuture,
-    CameraOpenFuture, CaptureStartFuture, ClipboardItemsFuture, ClipboardReadFuture,
-    ClipboardWriteFuture, Content, ContentFuture, CopiedItem, DecodedFrame, FileDialogFuture,
-    FileSink, FileWriteFuture, GpuId, GpuMemory, HardwareBuffer, ImageFuture, LayerPicture,
-    MachinePickedFuture, MediaAssetFuture, MenuChosenFuture, NotificationFuture, OnRefresh,
-    OpenFuture, OpenedCamera, OpenedImage, OpenedVideoDecoder, PhotoFuture, PlacedView,
+    CameraOpenFuture, CaptureStartFuture, ClipboardChangeFuture, ClipboardItemsFuture,
+    ClipboardReadFuture, ClipboardWriteFuture, Content, ContentFuture, CopiedItem, DecodedFrame,
+    FileDialogFuture, FileSink, FileWriteFuture, GpuId, GpuMemory, HardwareBuffer, ImageFuture,
+    LayerPicture, MachinePickedFuture, MediaAssetFuture, MenuChosenFuture, NotificationFuture,
+    OnRefresh, OpenFuture, OpenedCamera, OpenedImage, OpenedVideoDecoder, PhotoFuture, PlacedView,
     PlacedWindow, RecordingDevice, Shell, ShellAttachedMenu, ShellAudioOutputPicker, ShellCamera,
     ShellCameras, ShellCaptureSession, ShellClipboard, ShellClipboardItem, ShellCompositionLayer,
     ShellCompositor, ShellContextMenus, ShellFileDialogs, ShellGpus, ShellHardwareImageCodecs,

@@ -1,6 +1,6 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
-//! shell it asks; the machine's facts, set whole and worked out into what changed; the screens'
+//! shell and the device it asks, whose reports of their changes it follows (`reports`); the screens'
 //! refreshes every program's frames wait on; the programs running, for what the app's suspending
 //! and resuming and a screen's refresh do to all of them; and the public API that loads
 //! and runs programs.
@@ -22,8 +22,6 @@ use waos_capabilities::{AuditDay, AuditLog, ProgramEnvironment};
 use wasmtime::{Config, WasmBacktraceDetails};
 
 use crate::access::Days;
-use crate::bindings::wasdk::media::caption_settings::CaptionStyle;
-use crate::bindings::wasdk::platform::system::{Brightness, Locale};
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::code_folder;
@@ -35,10 +33,11 @@ use crate::lifecycle::FreezePolicy;
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::program::Program;
+use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
-use crate::screens::{Screen, Screens};
+use crate::screens::Screens;
 use crate::screenshots::Screenshots;
-use crate::shell::{AcceptedBuffers, GpuId, Shell, ShellClipboardItem};
+use crate::shell::{AcceptedBuffers, GpuId, Shell};
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::temporary_folders::TemporaryFolders;
@@ -108,6 +107,9 @@ pub struct Engine {
     settings: SystemSettings,
     caption_settings: Option<CaptionSettings>,
     clipboard: PlatformClipboard,
+    /// The thread following what the shell and the device report of their changes, which ends
+    /// with the engine.
+    _reports: Reports,
     /// Where each program's `/tmp` is made.
     temporary_folders: Arc<TemporaryFolders>,
     /// The days of what each program did, counted in memory and kept by their writer, where the
@@ -123,7 +125,7 @@ pub struct Engine {
 impl Engine {
     /// An engine over `shell` and `device`. Its time ticks for as long as it lives, as
     /// `config.time` moves it.
-    pub fn new(config: EngineConfig, mut shell: Shell, device: Device) -> Result<Engine> {
+    pub fn new(config: EngineConfig, shell: Shell, device: Device) -> Result<Engine> {
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
@@ -147,13 +149,22 @@ impl Engine {
                 let formats = crate::hardware_buffers::shown_formats(&accepted, hardware_buffers);
                 Compositor::new(shell, formats)
             });
-        let screens = Screens::new(std::mem::take(&mut shell.screens));
+        let screens = Screens::new(shell.screens.borrow().clone());
         let settings = SystemSettings::new(
-            device.brightness,
-            device.locales.clone(),
-            device.time_zone.clone(),
+            *device.brightness.borrow(),
+            device.locales.borrow().clone(),
+            device.time_zone.borrow().clone(),
         );
-        let caption_settings = device.caption_style.clone().map(CaptionSettings::new);
+        let caption_settings = (device.caption_style.as_ref())
+            .map(|style| CaptionSettings::new(style.borrow().clone()));
+        let clipboard = PlatformClipboard::new(device.clipboard.clone());
+        let followers = Followers {
+            screens: screens.clone(),
+            settings: settings.clone(),
+            caption_settings: caption_settings.clone(),
+            clipboard: clipboard.clone(),
+        };
+        let reports = reports::follow(&shell, &device, followers)?;
         let days = config
             .audit
             .map(Days::new)
@@ -172,7 +183,8 @@ impl Engine {
                 screens.clone(),
                 programs.clone(),
             ),
-            clipboard: PlatformClipboard::new(device.clipboard.clone()),
+            clipboard,
+            _reports: reports,
             shell,
             device,
             screens,
@@ -185,45 +197,6 @@ impl Engine {
             clock,
             programs,
         })
-    }
-
-    /// The platform's screens now, the whole list, each time it changes; programs hear which
-    /// were added, removed or changed.
-    pub fn set_screens(&self, screens: Vec<Screen>) {
-        self.screens.set(screens);
-    }
-
-    /// The user's light or dark preference now; programs hear of a change.
-    pub fn set_platform_brightness(&self, brightness: Brightness) {
-        self.settings.brightness_changed(brightness);
-    }
-
-    /// The user's languages now, most preferred first; programs hear of a change.
-    pub fn set_locales(&self, locales: Vec<Locale>) {
-        self.settings.locales_changed(locales);
-    }
-
-    /// The IANA name of the user's time zone now, none where the system has none; programs hear
-    /// of a change, and their offsets from UTC follow it.
-    pub fn set_time_zone(&self, name: Option<String>) {
-        self.settings.time_zone_changed(name);
-    }
-
-    /// How the user set captions to look now; programs hear it. Where the system kept no caption
-    /// settings as the engine started, programs have none, and this changes nothing.
-    pub fn set_caption_style(&self, style: CaptionStyle) {
-        if let Some(settings) = &self.caption_settings {
-            settings.style_changed(style);
-        }
-    }
-
-    /// What is on the platform's clipboard now, as the shell lists it, each time a writer other
-    /// than the engine's programs changes it: a change, which replaces the copy before it.
-    /// Programs with a focused view hear of it. A program's own write is not reported here: the
-    /// shell answers it with its listing (`ShellClipboard::write`). What a program lists or the
-    /// user pastes is not taken from here: the shell is asked then (`ShellClipboard::items`).
-    pub fn set_clipboard(&self, items: Vec<Arc<dyn ShellClipboardItem>>) {
-        self.clipboard.set(items);
     }
 
     /// The compiler it was made with, whose code it maps.
@@ -556,7 +529,7 @@ mod tests {
         let shell_parts = Shell {
             views: Arc::new(PlacedOn(Arc::clone(shell))) as Arc<dyn ViewPlacement>,
             vsync: Arc::clone(shell) as Arc<dyn VsyncWaiter>,
-            screens: Vec::new(),
+            screens: tokio::sync::watch::channel(Vec::new()).1,
             compositor: None,
             system_permissions: None,
             menu_bar: None,

@@ -40,6 +40,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use tokio::sync::watch;
 
 use waos_capabilities::{AudioOutput, MachineChoice};
 
@@ -87,9 +88,9 @@ pub struct Shell {
     pub views: Arc<dyn ViewPlacement>,
     /// The screens' refreshes, which serve the views' frames.
     pub vsync: Arc<dyn VsyncWaiter>,
-    /// The screens as the shell starts, the window manager's outputs; the engine's
-    /// `set_screens` keeps them current.
-    pub screens: Vec<Screen>,
+    /// The screens, the window manager's outputs, and each change of them: the whole list each
+    /// time.
+    pub screens: watch::Receiver<Vec<Screen>>,
     /// The system's compositor, which makes the layers a program places beneath its drawing;
     /// none for a shell without one, and then a program's `get-compositor` answers none.
     pub compositor: Option<Arc<dyn ShellCompositor>>,
@@ -425,10 +426,9 @@ pub trait ShellWindowSizeLimits: Send + Sync {
 }
 
 /// The shell's side of `clipboard.clipboard`, minus what the engine keeps (the focus, the
-/// switches, and what programs are told changed): listing and writing the platform's clipboard.
-/// What another writer put on it the shell also sets on the engine each time it hears of the
-/// change (`WaOS::set_clipboard`), which is when programs are told; a listing waits for no such
-/// word.
+/// switches, and what programs are told changed): listing and writing the platform's clipboard,
+/// and saying when another writer changed it ([`changed`](Self::changed)), which is when programs
+/// are told; a listing waits for no such word.
 pub trait ShellClipboard: Send + Sync {
     /// What is on the platform's clipboard at this call, as the shell lists it: the platform is
     /// asked as the call is made, not as the answer is first awaited, so a paste is the
@@ -438,11 +438,19 @@ pub trait ShellClipboard: Send + Sync {
 
     /// Replaces the platform's clipboard with `items`, each in its forms, treated as `options`
     /// says, and resolves with what is on it then, as the shell lists it: what programs are told
-    /// it changed to, as `WaOS::set_clipboard` sets one. The shell reports no change for this
-    /// write: a change it reports after it is another writer's, which replaces the program's
-    /// copy. Called from the program's thread.
+    /// it changed to. The shell reports no change for this write: a change it reports after it
+    /// is another writer's, which replaces the program's copy. Called from the program's thread.
     fn write(&self, items: Vec<CopiedItem>, options: CopyOptions) -> ClipboardWriteFuture;
+
+    /// Resolves once a writer other than the engine's programs has changed what is on the
+    /// clipboard since this was called, or a copy expired and was cleared, as the shell hears of
+    /// it; never once the shell hears of no more changes. Called from the engine's thread of
+    /// reports.
+    fn changed(&self) -> ClipboardChangeFuture;
 }
+
+/// What [`ShellClipboard::changed`] answers.
+pub type ClipboardChangeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// What [`ShellClipboard::items`] answers: what is on the clipboard.
 pub type ClipboardItemsFuture =

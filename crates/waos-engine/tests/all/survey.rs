@@ -67,8 +67,8 @@ fn asks_for_a_view_sees_it_arrive_and_ends_when_it_is_taken_away() {
         shown,
         view,
         output,
-        _engine: engine,
-        ..
+        shell,
+        _engine,
     } = survey();
     assert_eq!(view.request_id(), 1);
     let window = shown.window().expect("in a window");
@@ -87,7 +87,9 @@ fn asks_for_a_view_sees_it_arrive_and_ends_when_it_is_taken_away() {
     view.metrics_changed(metrics(800, 600));
     output.wait_for("view 1: now 800x600");
 
-    engine.set_time_zone(Some("America/Sao_Paulo".into()));
+    shell
+        .time_zone
+        .send_replace(Some("America/Sao_Paulo".into()));
     output.wait_for("system: time zone now Some(\"America/Sao_Paulo\")");
 
     running.remove_view(view.id());

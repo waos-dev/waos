@@ -184,7 +184,7 @@ fn its_text_field_leaves_command_c_to_the_host_and_acts_on_edits_commands() {
     );
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("pasted by the user")]);
+        .another_application_copies(vec![CopiedText::item("pasted by the user")]);
     window.paste();
     output.wait_for("field: pasted by the user");
     close(&running, &window);

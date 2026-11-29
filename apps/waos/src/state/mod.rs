@@ -85,6 +85,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 use waft::{App, Entity, Handle, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
@@ -93,7 +94,7 @@ use waos::{
     AppInstances, AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS,
 };
 use waos_engine::{
-    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Shell, ShellCompositor,
+    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement, VsyncWaiter,
 };
 use waos_local::LocalCapabilities;
@@ -109,7 +110,6 @@ use crate::logic::dev_server::{DevServer, ServedDomains};
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::AppFolders;
-use crate::logic::machine_facts::screens;
 use crate::logic::noted_file_dialogs::NotedFileDialogs;
 use crate::logic::notification_permissions::{
     NotificationPermissionReading, NotificationPermissions,
@@ -238,7 +238,8 @@ pub(crate) fn start(
     let places = AppPlaces::new(usual_place(place));
     let config = desktop_config(&folders, places.clone(), work.handle().clone())?;
     let stores = Stores::files(&folders.store)?;
-    let device = device::device(app, &waft);
+    let facts = machine_facts::follow(app);
+    let device = device::device(app, &waft, &facts);
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
     let audio = capabilities.environment().audio;
@@ -256,6 +257,7 @@ pub(crate) fn start(
                 places: &places,
                 prompts: &prompts,
                 phone_files: phone_files.on_request.clone(),
+                screens: facts.screens.clone(),
             };
             shell(app, parts, app_management)
         },
@@ -302,11 +304,10 @@ pub(crate) fn start(
     if let Err(error) = domains.sources.start_with(&library::first_sources()) {
         tracing::warn!("the sources WaOS comes with are not added: {error}");
     }
-    machine_facts::keep_current(app, Arc::clone(&engine));
     days_kept::keep_every_day_when_paused(app, Arc::clone(&engine));
     app_suspension::follow_app_suspension(app, Arc::clone(&engine));
     if let Some(clipboard) = clipboard {
-        clipboard.serve(app, Arc::clone(&engine));
+        clipboard.serve(app);
     }
     let posted_as_programs =
         notifications.map(|notifications| notifications.serve(app, Arc::clone(&app_management)));
@@ -544,6 +545,8 @@ struct ShellParts<'a> {
     places: &'a AppPlaces,
     prompts: &'a PromptsOnRequest,
     phone_files: Option<PhoneFilesOnRequest>,
+    /// The screens, and each change of them.
+    screens: watch::Receiver<Vec<Screen>>,
 }
 
 /// The engine's shell in the WaOS app, made from `parts` and `app_management`: the parts every
@@ -561,6 +564,7 @@ fn shell(
         places,
         prompts,
         phone_files,
+        screens,
     } = parts;
     let faces = program_faces(app_management, folders);
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
@@ -577,7 +581,7 @@ fn shell(
         output: prompts.output_picker(Arc::clone(&asking)),
         machine: prompts.machine_picker(Arc::clone(&asking), phone_files.clone()),
     };
-    let mut shell = shared_shell(app, waft, views, indicator, pickers, &asking)?;
+    let mut shell = shared_shell(app, waft, views, screens, indicator, pickers, &asking)?;
     shell.system_permissions =
         phone_files.map(|phone_files| Arc::new(phone_files) as Arc<dyn ShellSystemPermissions>);
     let (notification_permissions, permission_readings) = NotificationPermissions::new();
@@ -611,15 +615,15 @@ struct Pickers {
     machine: MachinePickerOnRequest,
 }
 
-/// The engine's shell as every system has it: `views` its placement, `waft`'s parts, the pickers,
+/// The engine's shell as every system has it: `views` its placement, `screens` its screens, `waft`'s parts, the pickers,
 /// `indicator` as its indicator of who records, WaOS.app declaring why it records, the file
-/// dialogs noted in `asking`, Waft's screens and vsync waiter as its screens and their refreshes
-/// and Waft's compositor, where it has one, as the one apps' layers are made on; no menu bar and
+/// dialogs noted in `asking`, Waft's vsync waiter as its screens' refreshes and Waft's compositor, where it has one, as the one apps' layers are made on; no menu bar and
 /// no permissions of the system's, which a system's shell sets where it has them.
 fn shared_shell(
     app: &App,
     waft: &WaftParts,
     views: Arc<dyn ViewPlacement>,
+    screens: watch::Receiver<Vec<Screen>>,
     indicator: RecordingIndicatorOnRequest,
     pickers: Pickers,
     asking: &Arc<AskingNow>,
@@ -636,7 +640,7 @@ fn shared_shell(
     Ok(Shell {
         views,
         vsync: Arc::clone(&vsync) as Arc<dyn VsyncWaiter>,
-        screens: screens(app.platform().as_ref()),
+        screens,
         compositor,
         system_permissions: None,
         menu_bar: None,

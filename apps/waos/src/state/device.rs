@@ -1,6 +1,6 @@
 //! The engine's device in the WaOS app: Waft's hardware services (the clipboard, opener, players,
 //! reading of media, image codecs, video decoders and cameras), Waft's frame readers, this
-//! system's simulated cameras, and the machine's settings as Waft reports them as WaOS starts.
+//! system's simulated cameras, and the machine's settings with their changes.
 
 use waft::App;
 use waos_engine::{Device, ShellVideoFrameReaders};
@@ -8,14 +8,13 @@ use waos_engine::{Device, ShellVideoFrameReaders};
 use std::sync::Arc;
 
 use super::WaftParts;
+use super::machine_facts::MachineFacts;
 use super::shells::this_system;
-use crate::logic::caption_style::caption_style;
 use crate::logic::frame_readers::ReadersOnRequest;
-use crate::logic::machine_facts::{brightness, locales};
-use crate::os;
 
-/// The machine `app` runs on, with `waft`'s parts as its hardware services.
-pub(super) fn device(app: &App, waft: &WaftParts) -> Device {
+/// The machine `app` runs on, with `waft`'s parts as its hardware services and the settings of
+/// `facts`.
+pub(super) fn device(app: &App, waft: &WaftParts, facts: &MachineFacts) -> Device {
     let platform = app.platform();
     let platform = platform.as_ref();
     let image_codecs = waft.image_codecs.as_ref().map(super::ImageCodecs::shell);
@@ -34,9 +33,9 @@ pub(super) fn device(app: &App, waft: &WaftParts) -> Device {
         media_assets: waft.media_assets.as_ref().map(super::MediaAssets::shell),
         clipboard: waft.clipboard.as_ref().map(super::Clipboard::shell),
         opener: waft.opener.as_ref().map(super::Opener::shell),
-        locales: locales(platform),
-        time_zone: os::time_zone(),
-        brightness: brightness(platform),
-        caption_style: caption_style(platform),
+        locales: facts.locales.clone(),
+        time_zone: facts.time_zone.clone(),
+        brightness: facts.brightness.clone(),
+        caption_style: facts.caption_style.clone(),
     }
 }

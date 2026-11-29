@@ -98,7 +98,7 @@ impl HeadlessShell {
         Shell {
             views: Arc::clone(&self.views) as Arc<dyn ViewPlacement>,
             vsync: Arc::clone(&self.refresher) as Arc<dyn VsyncWaiter>,
-            screens: vec![self.screen()],
+            screens: watch::channel(vec![self.screen()]).1,
             compositor: None,
             system_permissions: None,
             menu_bar: None,

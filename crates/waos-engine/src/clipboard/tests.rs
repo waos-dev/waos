@@ -16,7 +16,8 @@ use crate::lifecycle::{Lifecycle, Presence};
 use crate::screens::Screens;
 use crate::shell::tests::Headless;
 use crate::shell::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, PlacedView, ShellView,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, PlacedView, ShellView,
 };
 use crate::views::{ProgramView, ScreenRefreshes};
 
@@ -105,6 +106,11 @@ impl ShellClipboard for TestClipboard {
             .collect();
         let written: Vec<&[&str]> = written.iter().map(Vec::as_slice).collect();
         Box::pin(ready(Ok(self.copy(&written))))
+    }
+
+    /// Never: these tests set another writer's copy on the engine's clipboard themselves.
+    fn changed(&self) -> ClipboardChangeFuture {
+        Box::pin(std::future::pending())
     }
 }
 

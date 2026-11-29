@@ -1,7 +1,7 @@
 //! The platform's clipboard as the engine's shell has it: Waft's, on the main thread. Each
 //! listing, write and read the engine asks for, arriving from `logic::clipboard_calls`, is
-//! carried out through it when it is asked, and what is on it is told to the engine as WaOS
-//! starts, and each time Waft says another app changed it or a copy expired and was cleared
+//! carried out through it when it is asked, and the engine's waits for another app's copy are
+//! answered each time Waft says another app changed it or a copy expired and was cleared
 //! (`ServicesBinding::clipboard`).
 //!
 //! When WaOS hears of another app's copy is Waft's host's to say, and decides only when the
@@ -16,9 +16,9 @@
 //! engine by its listing's number and its place in it. Whether an item still reads is Waft's
 //! item's to say: it fails with `changed` once anything has replaced what it was listed from.
 //!
-//! The invariant: one task writes and lists, taking the engine's calls and Waft's word in the
-//! order they arrive, so what the engine is told the clipboard changed to is always the latest
-//! listing; only reads, which change nothing, run beside it.
+//! The invariant: one task writes, lists and answers the waits, taking the engine's calls and
+//! Waft's word in the order they arrive, so a listing the engine makes after a wait is answered
+//! is the latest; only reads, which change nothing, run beside it.
 
 use std::collections::HashMap;
 use std::future::ready;
@@ -31,7 +31,7 @@ use waft::ui::{ClipboardError as WaftError, ClipboardReadFuture, DataTransferIte
 use waft::{App, AsyncApp, ListenableObject, Listener};
 use waft_services::ServicesBinding;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos_engine::{CopiedItem, CopyOptions, Engine, ShellClipboard};
+use waos_engine::{CopiedItem, CopyOptions, ShellClipboard};
 
 use crate::logic::clipboard::{program_error, waft_items, waft_options};
 use crate::logic::clipboard_calls::{
@@ -58,20 +58,20 @@ impl Clipboard {
         Arc::new(self.calls.clone())
     }
 
-    /// From now on, the engine's calls are carried out through Waft's clipboard, and `engine` is
-    /// told what is on it: now, and at each change Waft tells.
-    pub(crate) fn serve(self, app: &mut App, engine: Arc<Engine>) {
+    /// From now on, the engine's calls are carried out through Waft's clipboard, its waits for
+    /// another app's copy answered at each change Waft tells.
+    pub(crate) fn serve(self, app: &mut App) {
         let calls = self.arriving.map(Arrival::Call);
         let changes = changes_told(app).map(|()| Arrival::Changed);
         let mut arrivals = stream::select(calls, changes);
         let mut served = Served {
             calls: self.calls,
             listings: Listings::default(),
+            waiting: Vec::new(),
         };
         app.spawn(async move |cx| {
-            engine.set_clipboard(served.list(cx).await);
             while let Some(arrival) = arrivals.next().await {
-                served.take(cx, &engine, arrival).await;
+                served.take(cx, arrival).await;
             }
         });
     }
@@ -100,6 +100,8 @@ fn changes_told(app: &mut App) -> UnboundedReceiver<()> {
 struct Served {
     calls: ClipboardOnRequest,
     listings: Listings,
+    /// The engine's waits for another app's copy.
+    waiting: Vec<oneshot::Sender<()>>,
 }
 
 /// Waft's listings of the clipboard that the engine still holds an item of, each by its number,
@@ -113,9 +115,9 @@ struct Listings {
 
 impl Served {
     /// Carries out what arrived: a listing and a write answered once done, a read beside this
-    /// task, a listing the engine is done with forgotten, and a change Waft tells told to
-    /// `engine`.
-    async fn take(&mut self, cx: &mut AsyncApp, engine: &Engine, arrival: Arrival) {
+    /// task, a listing the engine is done with forgotten, a wait kept, and a change Waft tells
+    /// answering every wait kept.
+    async fn take(&mut self, cx: &mut AsyncApp, arrival: Arrival) {
         match arrival {
             Arrival::Call(ClipboardCall::List { listed }) => {
                 let _ = listed.send(self.list(cx).await);
@@ -133,7 +135,12 @@ impl Served {
                 content,
             }) => self.read(cx, item, &mime, content),
             Arrival::Call(ClipboardCall::Forget { listing }) => self.listings.forget(listing),
-            Arrival::Changed => engine.set_clipboard(self.list(cx).await),
+            Arrival::Call(ClipboardCall::Changed { heard }) => self.waiting.push(heard),
+            Arrival::Changed => {
+                for heard in self.waiting.drain(..) {
+                    let _ = heard.send(());
+                }
+            }
         }
     }
 

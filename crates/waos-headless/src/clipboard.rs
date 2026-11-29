@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, ContentFuture,
-    CopiedItem, CopyOptions, ShellClipboard, ShellClipboardItem,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, ContentFuture, CopiedItem, CopyOptions, ShellClipboard, ShellClipboardItem,
 };
 
 /// The type a file is listed and read in: its `file:` URL.
@@ -44,6 +44,11 @@ impl ShellClipboard for HeadlessClipboard {
             .map(|item| HeldItem::of(item, copy, &self.copies))
             .collect();
         Box::pin(ready(Ok(held.clone())))
+    }
+
+    /// Never: nothing but this WaOS's apps writes to this clipboard.
+    fn changed(&self) -> ClipboardChangeFuture {
+        Box::pin(std::future::pending())
     }
 }
 

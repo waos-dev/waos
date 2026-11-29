@@ -71,7 +71,7 @@ fn the_users_copy_cut_and_paste_are_free_of_the_switches() {
 
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("from another app")]);
+        .another_application_copies(vec![CopiedText::item("from another app")]);
     window.paste();
     output.wait_for("paste: from another app");
 
@@ -112,7 +112,7 @@ fn a_file_the_user_pasted_is_read_and_not_written() {
 
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedFile::item(&file)]);
+        .another_application_copies(vec![CopiedFile::item(&file)]);
     window.paste();
     output.wait_for("pasted file: a pasted line");
     output.wait_for("pasted file written to: no");

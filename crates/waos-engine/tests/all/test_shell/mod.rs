@@ -41,6 +41,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::task::{Context, Poll};
 
+use tokio::sync::watch;
+
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
@@ -110,6 +112,8 @@ pub struct TestShell {
     pub cameras: Arc<TestCameras>,
     pub simulated_cameras: Arc<TestCameras>,
     pub machine_picker: Arc<TestMachinePicker>,
+    /// The user's time zone, which a test changes as the user would.
+    pub time_zone: watch::Sender<Option<String>>,
 }
 
 impl TestShell {
@@ -138,6 +142,7 @@ impl TestShell {
             cameras: Arc::new(TestCameras::announcing(&changes)),
             simulated_cameras: Arc::new(TestCameras::simulated(&changes)),
             machine_picker: Arc::new(TestMachinePicker::announcing(&changes)),
+            time_zone: watch::Sender::new(Some("Asia/Tokyo".into())),
             changes,
         }
     }
@@ -176,12 +181,13 @@ impl TestShell {
             gpus: Some(Arc::clone(&self.gpus) as Arc<dyn ShellGpus>),
             cameras: Some(Arc::clone(&self.cameras) as Arc<dyn ShellCameras>),
             simulated_cameras: Some(Arc::clone(&self.simulated_cameras) as Arc<dyn ShellCameras>),
-            locales: vec![Locale {
+            locales: watch::channel(vec![Locale {
                 language: "en".into(),
                 script: None,
                 region: Some("US".into()),
-            }],
-            time_zone: Some("Asia/Tokyo".into()),
+            }])
+            .1,
+            time_zone: self.time_zone.subscribe(),
             ..Device::default()
         }
     }

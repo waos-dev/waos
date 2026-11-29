@@ -65,7 +65,7 @@ fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replac
 
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("another copy")]);
+        .another_application_copies(vec![CopiedText::item("another copy")]);
     output.wait_for("replaced");
     window.close_requested();
     output.wait_for("flushed");
@@ -161,7 +161,7 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
     output.wait_for("a window");
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("from another app")]);
+        .another_application_copies(vec![CopiedText::item("from another app")]);
     output.wait_for("read refused: denied");
     output.wait_for("write refused: denied");
     let end = within(running.ended());
@@ -220,7 +220,7 @@ fn an_waft_app_hears_another_applications_copy_and_reads_it() {
     output.wait_for("clipboard changed: copied by copy-paste");
     shell
         .clipboard
-        .another_application_copies(&engine, vec![CopiedText::item("another copy")]);
+        .another_application_copies(vec![CopiedText::item("another copy")]);
     output.wait_for("clipboard changed: another copy");
     window.close_requested();
     let end = within(running.ended());
@@ -243,7 +243,7 @@ fn run_until_written(
     output.wait_for("a window");
     shell
         .clipboard
-        .another_application_copies(engine, vec![CopiedText::item("from another app")]);
+        .another_application_copies(vec![CopiedText::item("from another app")]);
     output.wait_for("changed: text/plain");
     output.wait_for("read: from another app");
     output.wait_for("written");

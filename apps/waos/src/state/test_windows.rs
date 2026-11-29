@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
+use tokio::sync::watch;
 
 use tempfile::TempDir;
 use waft::ui::{
@@ -121,7 +122,7 @@ impl Desktop {
                 let shell = waos_engine::Shell {
                     views: Arc::new(placement),
                     vsync: Arc::clone(&vsync) as Arc<dyn waos_engine::VsyncWaiter>,
-                    screens: screens(platform.as_ref()),
+                    screens: watch::channel(screens(platform.as_ref())).1,
                     compositor: Some(Arc::new(WaftCompositor::new(
                         Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
                     ))),
@@ -136,10 +137,11 @@ impl Desktop {
             },
             waos_engine::Device {
                 clipboard: Some(served.shell()),
-                locales: locales(platform.as_ref()),
-                time_zone: crate::os::time_zone(),
-                brightness: brightness(platform.as_ref()),
-                caption_style: crate::logic::caption_style::caption_style(platform.as_ref()),
+                locales: watch::channel(locales(platform.as_ref())).1,
+                time_zone: watch::channel(crate::os::time_zone()).1,
+                brightness: watch::channel(brightness(platform.as_ref())).1,
+                caption_style: crate::logic::caption_style::caption_style(platform.as_ref())
+                    .map(|style| watch::channel(style).1),
                 ..waos_engine::Device::default()
             },
         )
@@ -147,12 +149,11 @@ impl Desktop {
         let instances = Arc::clone(waos.app_instances());
         let app_management = Arc::clone(waos.app_management());
         let permissions = waos.permissions().clone();
-        let engine = Arc::clone(waos.engine());
         let kept = Rc::new(RefCell::new(None));
         let shown = Rc::clone(&kept);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
             app.set_singleton(waos);
-            served.serve(app, engine);
+            served.serve(app);
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,

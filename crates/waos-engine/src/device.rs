@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use tokio::sync::watch;
+
 use crate::bindings::wasdk::media::caption_settings::CaptionStyle;
 use crate::bindings::wasdk::platform::system::{Brightness, Locale};
 use crate::shell::{
@@ -36,16 +38,16 @@ pub struct Device {
     pub clipboard: Option<Arc<dyn ShellClipboard>>,
     /// The machine's opener, which hands a link or a file to another app.
     pub opener: Option<Arc<dyn ShellOpener>>,
-    /// The user's languages as the engine starts, most preferred first.
-    pub locales: Vec<Locale>,
-    /// The IANA name of the user's time zone as the engine starts; none where the system has
-    /// none.
-    pub time_zone: Option<String>,
-    /// The user's light or dark preference as the engine starts.
-    pub brightness: Brightness,
-    /// How the user set captions to look as the engine starts; none where the system keeps no
+    /// The user's languages, most preferred first, and each change of them.
+    pub locales: watch::Receiver<Vec<Locale>>,
+    /// The IANA name of the user's time zone, none where the system has none, and each change of
+    /// it.
+    pub time_zone: watch::Receiver<Option<String>>,
+    /// The user's light or dark preference, and each change of it.
+    pub brightness: watch::Receiver<Brightness>,
+    /// How the user set captions to look, and each change of it; none where the system keeps no
     /// caption settings, and then a program's `get-caption-settings` answers none.
-    pub caption_style: Option<CaptionStyle>,
+    pub caption_style: Option<watch::Receiver<CaptionStyle>>,
 }
 
 /// A machine with no hardware services, light, in no language and no time zone.
@@ -61,9 +63,9 @@ impl Default for Device {
             media_assets: None,
             clipboard: None,
             opener: None,
-            locales: Vec::new(),
-            time_zone: None,
-            brightness: Brightness::Light,
+            locales: watch::channel(Vec::new()).1,
+            time_zone: watch::channel(None).1,
+            brightness: watch::channel(Brightness::Light).1,
             caption_style: None,
         }
     }

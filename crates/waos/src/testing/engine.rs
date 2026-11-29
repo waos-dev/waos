@@ -52,7 +52,7 @@ pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
         views,
         vsync: Arc::new(NoRefreshes) as Arc<dyn VsyncWaiter>,
-        screens: Vec::new(),
+        screens: tokio::sync::watch::channel(Vec::new()).1,
         compositor: None,
         system_permissions: None,
         menu_bar: None,

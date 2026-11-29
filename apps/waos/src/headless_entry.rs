@@ -165,13 +165,13 @@ impl HeadlessDaemon {
 }
 
 /// The machine a headless WaOS runs on: a clipboard of its own, the system's video decoders,
-/// light, in the system's locales and time zone.
+/// light, in the system's locales and time zone as it starts.
 fn headless_device() -> Device {
     Device {
         clipboard: Some(Arc::new(HeadlessClipboard::default())),
         gpus: video_decoder_thread::start(),
-        locales: system_locales(),
-        time_zone: os::time_zone(),
+        locales: watch::channel(system_locales()).1,
+        time_zone: watch::channel(os::time_zone()).1,
         ..Device::default()
     }
 }

@@ -14,8 +14,10 @@ use crate::test_shell::{RecordedOutput, TestShell, config, within};
 #[test]
 fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     let shell = TestShell::new();
+    shell
+        .time_zone
+        .send_replace(Some("America/New_York".into()));
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
-    engine.set_time_zone(Some("America/New_York".into()));
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_TIME),

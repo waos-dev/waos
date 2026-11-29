@@ -128,7 +128,7 @@ fn a_new_note_is_kept_as_it_is_typed_and_found_by_its_text() {
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
 
-    type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
+    type_new_note(&shell, &running, &window, SHOPPING, SHOPPING_TITLE);
     poll_until("the note is kept as it is typed", || {
         kept_notes(&folders) == [kept(SHOPPING)]
     });
@@ -136,7 +136,7 @@ fn a_new_note_is_kept_as_it_is_typed_and_found_by_its_text() {
     wait_for_title(&shell.changes, &window, "New Note");
 
     running.menu_chosen(id_of(&bar, "Edit", "Search"));
-    paste(&engine, &shell, &window, "eggs");
+    paste(&shell, &window, "eggs");
     wait_for_title(&shell.changes, &window, SHOPPING_TITLE);
     close(&running, &window);
 }
@@ -149,7 +149,7 @@ fn a_deleted_note_goes_to_recently_deleted_and_is_recovered_from_there() {
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
-    type_new_note(&engine, &shell, &running, &window, "Plans", "Plans");
+    type_new_note(&shell, &running, &window, "Plans", "Plans");
 
     running.menu_chosen(id_of(&bar, "File", "Delete"));
     wait_for_title(&shell.changes, &window, "Notes");
@@ -182,7 +182,7 @@ fn at_a_phones_width_the_list_is_a_pane_over_the_note_that_search_opens() {
     let bar = wait_for_bar(&shell);
     window.metrics_changed(metrics(PHONE_WIDTH, DISPLAY.height));
 
-    type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
+    type_new_note(&shell, &running, &window, SHOPPING, SHOPPING_TITLE);
     running.menu_chosen(id_of(&bar, "File", "New Note"));
     wait_for_title(&shell.changes, &window, "New Note");
     running.menu_chosen(id_of(&bar, "Edit", "Search"));
@@ -190,7 +190,7 @@ fn at_a_phones_width_the_list_is_a_pane_over_the_note_that_search_opens() {
         "the search field has the focus, once the pane has opened",
         || matches!(shown.text_input_type(), Some(TextInputType::Text)),
     );
-    paste(&engine, &shell, &window, "milk");
+    paste(&shell, &window, "milk");
     wait_for_title(&shell.changes, &window, SHOPPING_TITLE);
     close(&running, &window);
 }
@@ -202,7 +202,7 @@ fn the_notes_kept_are_there_at_the_next_launch() {
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
-    type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
+    type_new_note(&shell, &running, &window, SHOPPING, SHOPPING_TITLE);
     assert_eq!(
         within(running.request_exit()),
         AppExitResponse::Exit,
@@ -308,7 +308,7 @@ fn a_reminder_is_scheduled_a_minute_later_with_the_notes_title_and_its_click_sho
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
-    type_new_note(&engine, &shell, &running, &window, "Call Mum", "Call Mum");
+    type_new_note(&shell, &running, &window, "Call Mum", "Call Mum");
 
     let asked_at = SystemTime::now();
     running.menu_chosen(id_of(&bar, "File", "Remind Me in 1 Minute"));
@@ -406,7 +406,7 @@ fn a_text_file_opened_from_the_open_dialog_is_edited_where_it_is_and_closed_from
     shell.file_dialogs.answer_next(vec![todo.path.clone()]);
     running.menu_chosen(id_of(&bar, "File", "Open…"));
     wait_for_title(&shell.changes, &window, "todo.txt");
-    paste(&engine, &shell, &window, "eggs, ");
+    paste(&shell, &window, "eggs, ");
     poll_until("the file is saved where it is as it is typed", || {
         todo.text() == "eggs, milk"
     });
@@ -429,14 +429,14 @@ fn a_text_file_the_system_opens_notes_with_arrives_through_an_open_request() {
     let grants = shell.permissions().of(&app());
     let letter = TextFile::new("letter.txt", "Dear Sam,");
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
-    type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
+    type_new_note(&shell, &running, &window, SHOPPING, SHOPPING_TITLE);
 
     running.open_requested(OpenRequest {
         files: vec![letter.path.clone()],
         links: Vec::new(),
     });
     wait_for_title(&shell.changes, &window, "letter.txt");
-    paste(&engine, &shell, &window, "Hello. ");
+    paste(&shell, &window, "Hello. ");
     poll_until("the file is saved where it is as it is typed", || {
         letter.text() == "Hello. Dear Sam,"
     });
@@ -524,7 +524,6 @@ fn close(running: &AppInstance, window: &ProgramView) {
 /// Makes a note with New Note, once the window has drawn, and pastes `text` into it, waiting until
 /// the window is titled after it, `title`.
 fn type_new_note(
-    engine: &Engine,
     shell: &TestShell,
     running: &AppInstance,
     window: &ProgramView,
@@ -534,14 +533,14 @@ fn type_new_note(
     assert!(within(window.picture_after_events()), "notes draws");
     running.menu_chosen(id_of(&wait_for_bar(shell), "File", "New Note"));
     wait_for_title(&shell.changes, window, "New Note");
-    paste(engine, shell, window, text);
+    paste(shell, window, text);
     wait_for_title(&shell.changes, window, title);
 }
 
 /// Pastes `text` where the window's focus is.
-fn paste(engine: &Engine, shell: &TestShell, window: &ProgramView, text: &str) {
+fn paste(shell: &TestShell, window: &ProgramView, text: &str) {
     let copied = vec![CopiedText::item(text)];
-    shell.clipboard.another_application_copies(engine, copied);
+    shell.clipboard.another_application_copies(copied);
     window.paste();
 }
 

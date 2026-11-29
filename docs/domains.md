@@ -95,7 +95,7 @@ AppInstance::notification_activated(&self, activation)
 AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
 ```
 
-- *Today:* the engine is made with its shell (`Engine::new(config, shell, platform)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. The shell sets the machine's facts in it (`set_screens`, `set_locales` and four more). An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
+- *Today:* the engine is made with its shell (`Engine::new(config, shell, device)`). It decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
 
 ## The shell
 

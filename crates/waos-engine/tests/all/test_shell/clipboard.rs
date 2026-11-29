@@ -1,7 +1,7 @@
 //! The shell's clipboard: what a program writes, held in memory as the platform holds it and
 //! listed back after each write, and pastes a test makes of it as another application would,
 //! each form given, promised or a file; and what another application copies, which replaces
-//! what is on it and which the shell tells the engine of.
+//! what is on it and which the shell says changed it.
 //!
 //! An item listed reads only while the copy it is of is the one on the clipboard.
 
@@ -13,10 +13,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
+use tokio::sync::watch;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
-    ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture, Content, CopiedItem,
-    CopyOptions, Engine, FileSink, ShellClipboard, ShellClipboardItem,
+    ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
+    Content, CopiedItem, CopyOptions, FileSink, ShellClipboard, ShellClipboardItem,
 };
 use waos_headless::testing::Changes;
 
@@ -28,6 +29,8 @@ pub struct TestClipboard {
     listed: Mutex<Vec<Arc<dyn ShellClipboardItem>>>,
     /// How many copies the clipboard has held, the last being the one on it.
     copies: Arc<AtomicU64>,
+    /// How many copies another application made that the shell heard of.
+    heard: watch::Sender<u64>,
     changes: Arc<Changes>,
 }
 
@@ -40,14 +43,11 @@ impl TestClipboard {
         }
     }
 
-    /// Another application copies `items`: they are what is on the clipboard, and `engine` is
-    /// told of the change, as a shell tells it.
-    pub fn another_application_copies(
-        &self,
-        engine: &Engine,
-        items: Vec<Arc<dyn ShellClipboardItem>>,
-    ) {
-        engine.set_clipboard(self.hold(items));
+    /// Another application copies `items`: they are what is on the clipboard, and the shell
+    /// says it changed.
+    pub fn another_application_copies(&self, items: Vec<Arc<dyn ShellClipboardItem>>) {
+        self.hold(items);
+        self.heard.send_modify(|heard| *heard += 1);
     }
 
     /// Another application copies `items` and the shell does not hear of it, as no system tells
@@ -167,6 +167,15 @@ impl ShellClipboard for TestClipboard {
         *self.copy.lock().unwrap() = Some((items, options));
         self.changes.announce();
         Box::pin(ready(Ok(listed)))
+    }
+
+    fn changed(&self) -> ClipboardChangeFuture {
+        let mut heard = self.heard.subscribe();
+        Box::pin(async move {
+            if heard.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
     }
 }
 

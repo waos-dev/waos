@@ -17,7 +17,7 @@
 //! engine keeps, the listing the shell last told it, serves two things only: the changes
 //! programs are told, and a program's copy being replaced.
 //!
-//! The invariant: the kept listing changes only by the shell's word, `WaOS::set_clipboard` for
+//! The invariant: the kept listing changes only by the shell's word, its `changed` for
 //! another writer's copy and a write's answer for a program's own, so a change counted after a
 //! program's write is a copy that replaced it; a switch is read at each read and each write,
 //! inside its decision, never copied; and only a paste's items read past the read switch, and
