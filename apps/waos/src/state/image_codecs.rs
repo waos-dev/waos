@@ -1,5 +1,5 @@
 //! The programs' image codecs, over Waft's: the engine opens, decodes and encodes from a
-//! program's thread; each call is posted to the App's thread (`app_thread_bound`), where the image
+//! program's thread; each call is posted to the main thread (`main_thread`), where the image
 //! is opened on Waft's codecs, kept once it opened until the program lets it go, and decoded and
 //! encoded as asked, its answer sent back once Waft has it, in the program's terms
 //! (`logic::image_values`), a buffer the hardware codecs decoded as the platform's own
@@ -8,7 +8,7 @@
 //! platform's own buffer, on Apple's systems Waft's surface buffer over the program's `IOSurface`.
 //! The codecs are the engine's shell's only where Waft's platform has them.
 //!
-//! The invariant: an image's calls reach the App's thread after its opening, which answers the
+//! The invariant: an image's calls reach the main thread after its opening, which answers the
 //! image the engine then holds, and its removal last, posted as the engine lets go of it, or as
 //! its opening's answer is dropped unheard, so none is kept that no program holds; and every call
 //! is answered once, with what Waft answered, with a failure where the image is not open there, or
@@ -35,7 +35,7 @@ use waos_engine::{
     ImageFuture, OpenedImage,
 };
 
-use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
+use super::main_thread::{MainThread, MainThreadCalls};
 use crate::logic::hardware_buffers::{engine_buffer, waft_buffer};
 use crate::logic::image_values::{
     program_error, program_facts, program_pixels, waft_pixels, waft_size,
@@ -46,8 +46,8 @@ type ImageKey = u64;
 
 /// Waft's image codecs, served to the engine as its shell's.
 pub(crate) struct ImageCodecs {
-    shell: Arc<CodecsOnRequest>,
-    calls: AppThreadCalls<OpenImages>,
+    shell: Arc<WaftImageCodecs>,
+    calls: MainThreadCalls<OpenImages>,
 }
 
 impl ImageCodecs {
@@ -55,10 +55,10 @@ impl ImageCodecs {
     /// have hardware codecs read now; none where it has none.
     pub(crate) fn of(platform: &dyn Platform) -> Option<ImageCodecs> {
         let codecs = platform.image_codecs()?;
-        let (images, calls) = AppThreadBound::new();
+        let (images, calls) = MainThread::later();
         let hardware = codecs.hardware_image_codecs().is_some();
-        let shell = CodecsOnRequest {
-            hardware: hardware.then(|| Arc::new(HardwareOnRequest(images.clone()))),
+        let shell = WaftImageCodecs {
+            hardware: hardware.then(|| Arc::new(images.clone())),
             images,
             decoded_formats: codecs.decoded_formats(),
             encoded_formats: codecs.encoded_formats(),
@@ -70,7 +70,7 @@ impl ImageCodecs {
         })
     }
 
-    /// The codecs as the engine's shell has them: each call is posted to the App's thread, where
+    /// The codecs as the engine's shell has them: each call is posted to the main thread, where
     /// [`serve`](Self::serve) runs it.
     pub(crate) fn shell(&self) -> Box<dyn DeviceImageCodecs> {
         Box::new(Arc::clone(&self.shell))
@@ -88,12 +88,12 @@ impl ImageCodecs {
 }
 
 /// The app's image codecs, as the engine reaches them: the formats as they were read, and every
-/// call posted to the App's thread.
-struct CodecsOnRequest {
-    images: AppThreadBound<OpenImages>,
+/// call posted to the main thread.
+struct WaftImageCodecs {
+    images: MainThread<OpenImages>,
     decoded_formats: Vec<String>,
     encoded_formats: Vec<String>,
-    hardware: Option<Arc<HardwareOnRequest>>,
+    hardware: Option<Arc<MainThread<OpenImages>>>,
     last_image: AtomicU64,
 }
 
@@ -104,8 +104,8 @@ enum ImageSource {
     File(PathBuf),
 }
 
-impl CodecsOnRequest {
-    /// The image `source` holds, opened on the App's thread for `program`.
+impl WaftImageCodecs {
+    /// The image `source` holds, opened on the main thread for `program`.
     fn open(&self, program: &AppInstance, source: ImageSource) -> ImageFuture<OpenedImage> {
         tracing::info!(program = program.name(), "a program opens an image");
         let image = self.last_image.fetch_add(1, Ordering::Relaxed) + 1;
@@ -116,7 +116,7 @@ impl CodecsOnRequest {
     }
 }
 
-impl DeviceImageCodecs for CodecsOnRequest {
+impl DeviceImageCodecs for WaftImageCodecs {
     fn decoded_formats(&self) -> Vec<String> {
         self.decoded_formats.clone()
     }
@@ -126,11 +126,11 @@ impl DeviceImageCodecs for CodecsOnRequest {
     }
 
     fn open(&self, program: &AppInstance, data: Vec<u8>) -> ImageFuture<OpenedImage> {
-        CodecsOnRequest::open(self, program, ImageSource::Bytes(data))
+        WaftImageCodecs::open(self, program, ImageSource::Bytes(data))
     }
 
     fn open_file(&self, program: &AppInstance, path: &Path) -> ImageFuture<OpenedImage> {
-        CodecsOnRequest::open(self, program, ImageSource::File(path.to_owned()))
+        WaftImageCodecs::open(self, program, ImageSource::File(path.to_owned()))
     }
 
     fn encode_pixels(
@@ -159,10 +159,8 @@ impl DeviceImageCodecs for CodecsOnRequest {
     }
 }
 
-/// The app's hardware codecs, as the engine reaches them: every call posted to the App's thread.
-struct HardwareOnRequest(AppThreadBound<OpenImages>);
-
-impl DeviceHardwareImageCodecs for HardwareOnRequest {
+/// The app's hardware codecs, as the engine reaches them: every call posted to the main thread.
+impl DeviceHardwareImageCodecs for MainThread<OpenImages> {
     /// Waft's buffer, as the engine's: the platform's own behind it.
     fn decode(
         &self,
@@ -171,7 +169,7 @@ impl DeviceHardwareImageCodecs for HardwareOnRequest {
         max_size: Option<Size>,
     ) -> ImageFuture<HardwareBuffer> {
         let image: &dyn std::any::Any = image;
-        let Some(image) = image.downcast_ref::<ImageOnRequest>() else {
+        let Some(image) = image.downcast_ref::<WaftImage>() else {
             // Not `ready`, which would hold a buffer's type, which crosses threads only held.
             return Box::pin(
                 async move { Err(unsupported("an image the app's codecs did not open")) },
@@ -179,7 +177,7 @@ impl DeviceHardwareImageCodecs for HardwareOnRequest {
         };
         let image = image.image;
         let max_size = max_size.map(waft_size);
-        let decoding = ask(&self.0, move |images| {
+        let decoding = ask(self, move |images| {
             let decoding = images
                 .opened(image)
                 .zip(images.hardware())
@@ -206,7 +204,7 @@ impl DeviceHardwareImageCodecs for HardwareOnRequest {
             ))));
         };
         let format = format.to_owned();
-        ask(&self.0, move |images| {
+        ask(self, move |images| {
             let encoding = images
                 .hardware()
                 .map(|hardware| hardware.encode(waft.as_ref(), &format, quality));
@@ -215,14 +213,14 @@ impl DeviceHardwareImageCodecs for HardwareOnRequest {
     }
 }
 
-/// One image, as the engine holds it: its decodings are posted to the App's thread, and its
+/// One image, as the engine holds it: its decodings are posted to the main thread, and its
 /// removal as it drops.
-struct ImageOnRequest {
+struct WaftImage {
     image: ImageKey,
-    images: AppThreadBound<OpenImages>,
+    images: MainThread<OpenImages>,
 }
 
-impl DeviceImageSource for ImageOnRequest {
+impl DeviceImageSource for WaftImage {
     fn decode_pixels(&self, index: u32, max_size: Option<Size>) -> ImageFuture<PixelBuffer> {
         let image = self.image;
         let max_size = max_size.map(waft_size);
@@ -235,29 +233,29 @@ impl DeviceImageSource for ImageOnRequest {
     }
 }
 
-impl Drop for ImageOnRequest {
+impl Drop for WaftImage {
     fn drop(&mut self) {
         let image = self.image;
-        let _ = self.images.post(move |images| {
+        let _ = self.images.post(move |images, _| {
             images.open.borrow_mut().remove(&image);
         });
     }
 }
 
-/// Asks `call` of the open images on the App's thread, and answers what the future it starts
+/// Asks `call` of the open images on the main thread, and answers what the future it starts
 /// there resolves to, in the program's terms, or that WaOS is quitting where nothing will.
 fn ask<A: Send + 'static, F: Future<Output = Result<A, codecs::ImageError>> + 'static>(
-    images: &AppThreadBound<OpenImages>,
+    images: &MainThread<OpenImages>,
     call: impl FnOnce(&mut OpenImages) -> F + Send + 'static,
 ) -> ImageFuture<A> {
-    let answered = images.ask(call);
+    let answered = images.call_then(|images, _| call(images));
     Box::pin(answered.map(|answer| match answer {
         Ok(answer) => answer.map_err(program_error),
         Err(_) => Err(program_error(quitting())),
     }))
 }
 
-/// Waft's images the programs opened, by the app's key for each, on the App's thread; shared with
+/// Waft's images the programs opened, by the app's key for each, on the main thread; shared with
 /// the openings, which keep an image once Waft has opened it.
 struct OpenImages {
     platform: PlatformRef,
@@ -284,7 +282,7 @@ impl OpenImages {
         &mut self,
         image: ImageKey,
         source: ImageSource,
-        images: AppThreadBound<OpenImages>,
+        images: MainThread<OpenImages>,
     ) -> impl Future<Output = Result<OpenedImage, codecs::ImageError>> + use<> {
         let opening = self.codecs().map(|codecs| match source {
             ImageSource::Bytes(data) => codecs.open(Arc::from(data)),
@@ -296,7 +294,7 @@ impl OpenImages {
             let facts = program_facts(waft.as_ref());
             open.borrow_mut().insert(image, Rc::from(waft));
             Ok(OpenedImage {
-                image: Box::new(ImageOnRequest { image, images }),
+                image: Box::new(WaftImage { image, images }),
                 mime_type: facts.mime_type,
                 size: facts.size,
                 pictures: facts.pictures,
@@ -314,7 +312,7 @@ fn unsupported(message: &str) -> ImageError {
     }
 }
 
-/// What a call answers once the App's thread no longer takes calls.
+/// What a call answers once the main thread no longer takes calls.
 fn quitting() -> codecs::ImageError {
     codecs::ImageError::new(codecs::ImageErrorKind::Other, "WaOS is quitting")
 }

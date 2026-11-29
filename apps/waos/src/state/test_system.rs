@@ -15,7 +15,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use waft::ui::Dispatcher;
 
-use futures::channel::mpsc::UnboundedReceiver;
 use tempfile::TempDir;
 use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
@@ -49,7 +48,6 @@ use super::shells::this_system;
 use super::video_decoders::VideoDecoders;
 use crate::logic::frame_readers::ReadersOnRequest;
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::recording_indicator::{RecordingChanged, RecordingIndicatorOnRequest};
 
 /// `path` as the engine hands it to the system: its links resolved, named as the system's apps
 /// name it (`waos_engine::machine_paths::plain`).
@@ -76,9 +74,8 @@ pub(crate) struct TestSystem {
     pub(crate) library: Entity<Library>,
     /// How many times the library asked to be seen.
     asked_to_be_seen: Rc<Cell<usize>>,
-    /// What the app's indicator of who records was told, as it arrives, and what arrived so far.
-    recording_changes: RefCell<UnboundedReceiver<RecordingChanged>>,
-    recording_told: RefCell<Vec<(String, RecordingDevice, bool)>>,
+    /// What the engine's indicator of who records was told, in order.
+    recording_told: Arc<ToldRecordings>,
     _seen: Subscription,
     /// The engine's time, which stands still, so no program freezes for being out of sight.
     _time: ManualTime,
@@ -103,12 +100,12 @@ impl TestSystem {
         let image_codecs = ImageCodecs::of(&platform);
         let video_decoders = VideoDecoders::of(&platform);
         let cameras = Cameras::of(&platform);
-        let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+        let recording_told = Arc::new(ToldRecordings::default());
         let mut shell = engine::shell(Arc::new(NoWindows));
         shell.notifications = (shell_notifications.clone())
             .map(|notifications| Box::new(notifications) as Box<dyn ShellNotifications>);
         shell.recording_indicator =
-            Some(Box::new(recording_indicator) as Box<dyn ShellRecordingIndicator>);
+            Some(Box::new(Arc::clone(&recording_told)) as Box<dyn ShellRecordingIndicator>);
         let photo_codecs = (image_codecs.as_ref())
             .map(|codecs| Arc::<dyn DeviceImageCodecs>::from(codecs.shell()));
         let device = Device {
@@ -193,8 +190,7 @@ impl TestSystem {
             runtime,
             library,
             asked_to_be_seen,
-            recording_changes: RefCell::new(recording_changes),
-            recording_told: RefCell::default(),
+            recording_told,
             _seen: seen,
             _time: time,
             _folder: folder,
@@ -239,16 +235,7 @@ impl TestSystem {
     /// What the app's indicator of who records was told so far, in order: which program, with
     /// what, and whether it records.
     pub(crate) fn recording_told(&self) -> Vec<(String, RecordingDevice, bool)> {
-        let mut changes = self.recording_changes.borrow_mut();
-        let mut told = self.recording_told.borrow_mut();
-        while let Ok(change) = changes.try_recv() {
-            told.push((
-                change.program.name().to_owned(),
-                change.device,
-                change.recording,
-            ));
-        }
-        told.clone()
+        self.recording_told.0.lock().unwrap().clone()
     }
 
     /// Runs the app's tasks as they wake until `done`, failing after `WITHIN`.
@@ -374,5 +361,17 @@ impl ProgramOutput for Lines {
             self.write(bytes);
         }
         std::task::Poll::Ready(bytes.len())
+    }
+}
+
+/// An indicator of who records that keeps what it is told, in order: which program, with what,
+/// and whether it records.
+#[derive(Default)]
+struct ToldRecordings(Mutex<Vec<(String, RecordingDevice, bool)>>);
+
+impl ShellRecordingIndicator for ToldRecordings {
+    fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
+        let told = (program.name().to_owned(), device, recording);
+        self.0.lock().unwrap().push(told);
     }
 }

@@ -51,7 +51,6 @@ use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::prompts::PromptsOnRequest;
-use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::window_manager::{
     LaunchContainer, PlacementPolicy, TabsOnRequest, WindowManager,
 };
@@ -59,6 +58,7 @@ use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
 use crate::state::library::{Library, open_library, work};
 use crate::state::questions::{self, Questions};
+use crate::state::recordings::RecordingIndicator;
 use crate::state::recordings::Recordings;
 use crate::state::{bring_opened_programs_forward, phone_deck};
 use crate::ui::every_window::{every_window, program_windows};
@@ -267,7 +267,7 @@ impl TestPhone {
                 .with_windows(Rc::clone(&windows));
         }
         let platform = Rc::new(platform);
-        let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+        let (_indicator, recording_changes) = RecordingIndicator::later();
         let served = waos.clone();
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);

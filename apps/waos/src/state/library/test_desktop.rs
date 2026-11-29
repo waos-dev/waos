@@ -50,11 +50,11 @@ use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
-use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::ViewWindows;
 use crate::state::questions::{self, Questions};
+use crate::state::recordings::RecordingIndicator;
 use crate::state::recordings::Recordings;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 
@@ -175,7 +175,7 @@ impl LibraryDesktop {
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let machine_picker = Arc::new(prompts.machine_picker(asking, None));
-        let (_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+        let (_indicator, recording_changes) = RecordingIndicator::later();
         let platform = Rc::new(LibraryPlatform::new(kind.system));
         let started = Rc::new(RefCell::new(None));
         let (kept, served) = (Rc::clone(&started), waos.clone());

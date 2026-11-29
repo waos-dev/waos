@@ -17,12 +17,11 @@
 //! (`logic::phone_files`). What reaches it from the programs'
 //! threads and the dev server's comes through a queue a task of the main thread's empties: the view
 //! requests (`logic::placement`), the questions (`logic::prompts`), who records
-//! (`logic::recording_indicator`), the clipboard's calls (`logic::clipboard_calls`), the menus'
-//! calls (`logic::menu_calls`), the notifications' calls
-//! (`logic::notification_calls`), each view's calls (`waos-program-window`'s), on macOS what
+//! (`recordings`), the clipboard's calls (`logic::clipboard_calls`), the menus'
+//! calls (`logic::menu_calls`), the notifications' calls (`notifications`), each view's calls (`waos-program-window`'s), on macOS what
 //! the programs' apps send (`logic::macos_shell`), the presence of each of their windows among
 //! it, what the package manager is doing (`waos::packages`), and the calls posted to a value
-//! on the main thread that serves them (`app_thread_bound`): the players' (`media_players`), the media
+//! on the main thread that serves them (`main_thread`): the players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
 
 #[cfg(target_os = "android")]
@@ -30,7 +29,6 @@ pub(crate) mod android_shell;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod app_nap_exemption;
 mod app_suspension;
-mod app_thread_bound;
 pub(crate) mod cameras;
 pub(crate) mod clipboard;
 pub(crate) mod deck;
@@ -50,6 +48,7 @@ pub(crate) mod linux_shell;
 pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
+mod main_thread;
 pub(crate) mod media_assets;
 pub(crate) mod media_players;
 pub(crate) mod menus;
@@ -117,7 +116,6 @@ use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
-use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{
     LaunchContainer, PlacementPolicy, TabRequest, TabsOnRequest, WindowManager,
@@ -150,7 +148,7 @@ use opener::Opener;
 use phone_files::{PhoneFiles, follow_phone_files, phone_files_on_request};
 use phone_window::in_phone_window;
 use questions::Questions;
-use recordings::Recordings;
+use recordings::{RecordingIndicator, Recordings};
 use shells::{AppPrompts, SharedParts, this_system};
 use video_decoders::VideoDecoders;
 #[cfg(desktop)]
@@ -229,7 +227,7 @@ pub(crate) fn start(
         })?;
     let work = library::work()?;
     let waft = WaftParts::of(app);
-    let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
+    let (recording_indicator, recording_changes) = RecordingIndicator::later();
     let (prompts, prompted) = PromptsOnRequest::new();
     let prompts = Arc::new(prompts);
     let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
@@ -524,7 +522,7 @@ struct MadeWithTheShell {
 struct ShellParts<'a> {
     folders: &'a AppFolders,
     waft: &'a WaftParts,
-    indicator: RecordingIndicatorOnRequest,
+    indicator: RecordingIndicator,
     policy: &'a PlacementPolicy,
     prompts: &'a Arc<PromptsOnRequest>,
     phone_files: Option<PhoneFilesOnRequest>,
@@ -609,7 +607,7 @@ fn shared_shell(
     waft: &WaftParts,
     views: Box<dyn ViewPlacement>,
     screens: watch::Receiver<Vec<Screen>>,
-    indicator: RecordingIndicatorOnRequest,
+    indicator: RecordingIndicator,
     dialogs: Dialogs,
     asking: &Arc<AskingNow>,
 ) -> Result<Shell> {

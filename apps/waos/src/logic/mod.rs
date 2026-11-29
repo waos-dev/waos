@@ -14,11 +14,10 @@
 //! goes (`launcher_rules`), and where it shows (`launcher_placement`); where the programs' prompts go (`prompts`), their questions
 //! and the picker of their sound's output among them, with a program's name as its user knows it
 //! (`program_name`), and whether WaOS may reach the phone's files, which a pick of This computer
-//! asks for on Android (`phone_files`), and where the engine's indicator of who records goes (`recording_indicator`);
+//! asks for on Android (`phone_files`);
 //! their clipboard calls (`clipboard_calls`), with what goes between their clipboard and Waft's
 //! (`clipboard`); their menu calls (`menu_calls`), and WaOS's own menu bar (`menu_bar`); their
-//! notifications (`notification_calls`), as the system shows them
-//! (`system_notifications`); their players' state and
+//! notifications as the system shows them (`system_notifications`); their players' state and
 //! metadata (`player_states`) and its cues (`cues`) as the program reads them, and their frame
 //! readers, Waft's once a player is given one (`frame_readers`); an image's values as the program
 //! reads them (`image_values`), a
@@ -98,7 +97,6 @@ pub(crate) mod menu_calls;
 #[cfg(desktop)]
 pub(crate) mod network_addresses;
 pub(crate) mod noted_file_dialogs;
-pub(crate) mod notification_calls;
 #[cfg_attr(
     not(target_os = "macos"),
     allow(
@@ -134,7 +132,6 @@ pub(crate) mod program_identities;
 pub(crate) mod program_name;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
-pub(crate) mod recording_indicator;
 pub(crate) mod setting_changes;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod simulated_cameras;
