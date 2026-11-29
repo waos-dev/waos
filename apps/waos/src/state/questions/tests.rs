@@ -15,7 +15,7 @@ use std::sync::Arc;
 use futures::FutureExt;
 use waft::ui::{View as _, ViewId};
 use waft_test::TestWindow;
-use waos::permissions::{App, Prompts};
+use waos::permissions::{AppInfo, Prompts};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
     Answer, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice, Question,
@@ -32,8 +32,8 @@ const PERMISSIONS: &str = "dev.example.permissions";
 const FOREVER: &str = "dev.example.forever";
 
 /// Forever, an app with no window, as its permissions ask about it.
-fn forever() -> App {
-    App {
+fn forever() -> AppInfo {
+    AppInfo {
         id: FOREVER.to_owned(),
         name: "Forever".to_owned(),
     }
@@ -179,8 +179,8 @@ fn the_program(desktop: &LibraryDesktop) -> AppInstance {
 }
 
 /// The one program running, as its permissions ask about it.
-fn the_app(desktop: &LibraryDesktop, name: &str) -> App {
-    App {
+fn the_app(desktop: &LibraryDesktop, name: &str) -> AppInfo {
+    AppInfo {
         id: the_program(desktop).name().parse().unwrap(),
         name: name.to_owned(),
     }

@@ -37,4 +37,4 @@ pub use waos_capabilities::{
     Answer, AnswerFuture, Domain, DomainError, DomainRule, FileDialog, FileSystemGrant, Mount,
     NetworkGrant, Question, Role, Setting, SettingsClosedFuture, SimulatedSound, Switch,
 };
-pub use waos_capabilities::{App, NoPrompts, Prompts};
+pub use waos_capabilities::{AppInfo, NoPrompts, Prompts};

@@ -19,6 +19,7 @@ use super::{Library, follow};
 use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts, changes_for, shortcut_icon,
 };
+use crate::logic::window_manager::LaunchContainer;
 
 /// The installed apps' shortcuts kept in `system` through `library`, and each tap on one opening
 /// its app as the library opens it, through WaOS, or bringing it forward where it runs.
@@ -303,7 +304,7 @@ impl Library {
     /// What a tap on a shortcut opens: the program's own task, or WaOS with the program in a tab,
     /// as programs open now.
     fn shortcut_opens(&self) -> ShortcutOpens {
-        if self.places.open_in_tabs() {
+        if self.policy.container() == LaunchContainer::Tab {
             ShortcutOpens::InsideWaos
         } else {
             ShortcutOpens::OwnTask

@@ -92,7 +92,7 @@ impl<P: ProgramLink> ProgramWindow<P> {
             .windows
             .view_windows
             .read(app)
-            .prepared_in(self.view)
+            .restored_in(self.view)
             .flatten()
             .cloned();
         match program {

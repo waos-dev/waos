@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::services::permissions::{
-    Answer, AnswerFuture, App, Prompts, Question, Role, SettingsClosedFuture, Switch,
+    Answer, AnswerFuture, AppInfo, Prompts, Question, Role, SettingsClosedFuture, Switch,
 };
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -96,7 +96,7 @@ impl TestPrompts {
         }
     }
 
-    fn put(&self, app: &App, question: String) -> AnswerFuture {
+    fn put(&self, app: &AppInfo, question: String) -> AnswerFuture {
         let (answer, answered) = oneshot::channel();
         self.asked.lock().unwrap().push(Put {
             app: app.name.clone(),
@@ -108,19 +108,19 @@ impl TestPrompts {
 }
 
 impl Prompts for TestPrompts {
-    fn ask(&self, app: &App, question: Question) -> AnswerFuture {
+    fn ask(&self, app: &AppInfo, question: Question) -> AnswerFuture {
         self.put(app, format!("{question:?}"))
     }
 
-    fn ask_to_open_links(&self, app: &App, scheme: &str) -> AnswerFuture {
+    fn ask_to_open_links(&self, app: &AppInfo, scheme: &str) -> AnswerFuture {
         self.put(app, format!("links of {scheme}"))
     }
 
-    fn ask_for_role(&self, app: &App, role: Role) -> AnswerFuture {
+    fn ask_for_role(&self, app: &AppInfo, role: Role) -> AnswerFuture {
         self.put(app, format!("the {role:?} role"))
     }
 
-    fn open_settings(&self, app: &App, switch: Switch) -> SettingsClosedFuture {
+    fn open_settings(&self, app: &AppInfo, switch: Switch) -> SettingsClosedFuture {
         let (leave, left) = oneshot::channel();
         let page = (app.name.clone(), switch, Some(leave));
         self.pages.lock().unwrap().push(page);

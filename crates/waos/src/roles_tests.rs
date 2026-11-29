@@ -6,7 +6,7 @@ use std::future::ready;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::services::permissions::{App, Prompts};
+use crate::services::permissions::{AppInfo, Prompts};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use tokio::sync::mpsc;
@@ -114,21 +114,21 @@ impl RolePrompts {
 }
 
 impl Prompts for RolePrompts {
-    fn ask(&self, _app: &App, _question: Question) -> AnswerFuture {
+    fn ask(&self, _app: &AppInfo, _question: Question) -> AnswerFuture {
         Box::pin(ready(None))
     }
 
-    fn ask_to_open_links(&self, _app: &App, _scheme: &str) -> AnswerFuture {
+    fn ask_to_open_links(&self, _app: &AppInfo, _scheme: &str) -> AnswerFuture {
         Box::pin(ready(None))
     }
 
-    fn ask_for_role(&self, _app: &App, role: Role) -> AnswerFuture {
+    fn ask_for_role(&self, _app: &AppInfo, role: Role) -> AnswerFuture {
         let (answer, answered) = oneshot::channel();
         let _ = self.asked.send((role, answer));
         Box::pin(answered.map(|answer| answer.unwrap_or(None)))
     }
 
-    fn open_settings(&self, _app: &App, _switch: Switch) -> SettingsClosedFuture {
+    fn open_settings(&self, _app: &AppInfo, _switch: Switch) -> SettingsClosedFuture {
         Box::pin(ready(()))
     }
 }

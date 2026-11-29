@@ -49,10 +49,10 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
 use crate::logic::test_outputs::StatedOutputs;
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::ViewWindows;
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::Recordings;
@@ -197,7 +197,7 @@ impl LibraryDesktop {
                 app,
                 served,
                 copies,
-                AppPlaces::new(ProgramsOpen::InWindows, false),
+                PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
                 preferences,
                 work,
             )

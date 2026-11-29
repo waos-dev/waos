@@ -50,9 +50,11 @@ use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{AppPlaces, ProgramsOpen, TabsOnRequest, TabsOrWindows};
 use crate::logic::prompts::PromptsOnRequest;
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
+use crate::logic::window_manager::{
+    LaunchContainer, PlacementPolicy, TabsOnRequest, WindowManager,
+};
 use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
 use crate::state::library::{Library, open_library, work};
@@ -216,14 +218,14 @@ impl TestPhone {
             })
             .collect();
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
-        let programs_open = match kind {
-            PhoneKind::Tabs => ProgramsOpen::InTabs,
-            PhoneKind::Tasks => ProgramsOpen::AsChosen,
+        let fixed = match kind {
+            PhoneKind::Tabs => Some(LaunchContainer::Tab),
+            PhoneKind::Tasks => None,
         };
         let preferences = PreferencesFile::at(folder.path().join("preferences.toml"));
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
-        let places = AppPlaces::new(programs_open, false);
+        let policy = PlacementPolicy::new(fixed, LaunchContainer::Window);
         let (tabs_on_request, tab_requests) = TabsOnRequest::new();
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
@@ -242,9 +244,9 @@ impl TestPhone {
             PhoneKind::Tabs => Box::new(NoWindows),
             PhoneKind::Tasks => Box::new(own_windows),
         };
-        let tab_places = places.clone();
-        let placement = TabsOrWindows {
-            places: places.clone(),
+        let tab_policy = policy.clone();
+        let placement = WindowManager {
+            policy: policy.clone(),
             tabs: tabs_on_request,
             windows,
         };
@@ -287,13 +289,13 @@ impl TestPhone {
                 app,
                 served.clone(),
                 copies,
-                places.clone(),
+                policy.clone(),
                 Some(preferences),
                 work,
             )
             .expect("WaOS runs");
             bring_opened_programs_forward(app, &library, &view_windows);
-            let tabs = Tabs::listen(app, served, tab_places, tab_requests);
+            let tabs = Tabs::listen(app, served, tab_policy, tab_requests);
             let deck = phone_deck(
                 app,
                 library.clone(),
@@ -522,9 +524,9 @@ impl TestPhone {
         program.views()
     }
 
-    /// Whether programs opened from now on show inside WaOS, as the library says.
-    pub(crate) fn programs_inside_waos(&self) -> Option<bool> {
-        self.library.read(&self.shell.app()).programs_inside_waos()
+    /// The container apps opened from now on open in, as the library says the user chose.
+    pub(crate) fn chosen_container(&self) -> Option<LaunchContainer> {
+        self.library.read(&self.shell.app()).chosen_container()
     }
 
     /// Turns of the host's loop until the program `id`, started, has stood still once its start

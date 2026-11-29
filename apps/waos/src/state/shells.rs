@@ -21,8 +21,8 @@ use waos_program_window::{PromptPlacement, PromptWindows};
 use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
 use crate::logic::notification_permissions::NotificationPermissions;
-use crate::logic::program_places::{AppPlaces, TabsOnRequest};
 use crate::logic::program_shortcuts::SystemShortcuts;
+use crate::logic::window_manager::{PlacementPolicy, TabsOnRequest};
 use crate::ui::every_window::ViewContent;
 
 #[cfg(target_os = "android")]
@@ -48,7 +48,7 @@ pub(crate) struct SharedParts<'a> {
     /// tabs, as each was opened, Waft's parts, and this system's simulated cameras.
     pub(crate) shell: Shell,
     /// Where each app's views go, a tab or windows.
-    pub(crate) places: AppPlaces,
+    pub(crate) policy: PlacementPolicy,
     /// Where the apps' views in tabs go.
     pub(crate) tabs: TabsOnRequest,
     /// What the apps' users are asked now, a file dialog among it.

@@ -55,7 +55,7 @@ struct Held {
 
 impl Permissions {
     /// What the user lets each app use, kept in `store`; nobody asks the user until it is handed
-    /// what asks ([`ask_through`](Self::ask_through)).
+    /// what asks ([`set_prompts`](Self::set_prompts)).
     pub fn open(store: Arc<dyn SettingsStore>) -> Permissions {
         Permissions {
             shared: Arc::new(Shared {
@@ -72,7 +72,7 @@ impl Permissions {
 
     /// Asks the user through `prompts` from now on: the shell's, handed once. An error where it
     /// was handed some already, which it keeps.
-    pub fn ask_through(&self, prompts: Arc<dyn Prompts>) -> anyhow::Result<()> {
+    pub fn set_prompts(&self, prompts: Arc<dyn Prompts>) -> anyhow::Result<()> {
         let mut asking = locked(&self.shared.prompts);
         anyhow::ensure!(
             asking.is_none(),
@@ -84,7 +84,7 @@ impl Permissions {
 
     /// Asks the user nothing from now on, letting go of the prompts, as WaOS lets go of its
     /// shell: a question is then answered by nobody.
-    pub fn stop_asking(&self) {
+    pub fn clear_prompts(&self) {
         locked(&self.shared.prompts).take();
     }
 

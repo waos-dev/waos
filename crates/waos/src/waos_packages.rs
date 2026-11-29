@@ -204,7 +204,7 @@ impl WaOSPackages {
         let (activity, app) = (self.waos.activity.clone(), app.clone());
         Either::Right(async move {
             let removal = removal.await?;
-            let removed = PackageChange::Removal(removal.sequence());
+            let removed = PackageChange::Removed(removal.sequence());
             instances.stop_for_change(&app, removed).await;
             let forgotten = app.clone();
             blocking(move || {
@@ -244,15 +244,15 @@ impl WaOSPackages {
         content: PackageContent,
         caller: Caller,
     ) -> (InstallSession, impl Future<Output = ()> + Send + 'static) {
-        let (session, work) = self.waos.packages.install(&content, caller);
+        let (session, request) = self.waos.packages.install(&content, caller);
         let instances = Arc::clone(&self.waos.app_instances);
         let installing = async move {
-            let installed = work.install(content).await;
+            let installed = request.install(content).await;
             if let Ok(installed) = &installed {
-                let replaced = PackageChange::Install(installed.sequence);
-                instances.stop_for_change(work.app(), replaced).await;
+                let replaced = PackageChange::Replaced(installed.sequence);
+                instances.stop_for_change(request.app(), replaced).await;
             }
-            work.answer(installed.map(|installed| installed.program));
+            request.answer(installed.map(|installed| installed.program));
         };
         (session, installing)
     }

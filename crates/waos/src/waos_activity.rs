@@ -53,11 +53,11 @@ impl WaOSAuditLog {
     /// Forgets what is kept of every app no longer recorded: as WaOS starts, and as the user turns
     /// a record off.
     pub(crate) fn forget_unrecorded(&self) {
-        self.activity.forget_unrecorded(|app| self.records(app));
+        self.activity.forget_unrecorded(|app| self.is_recorded(app));
     }
 
     /// Whether days are kept of `app`: it is installed, and its user keeps a record of it.
-    fn records(&self, app: &ProgramId) -> bool {
+    fn is_recorded(&self, app: &ProgramId) -> bool {
         self.packages.installed_program(app).is_some() && self.permissions.keeps_record(app)
     }
 }
@@ -66,7 +66,7 @@ impl AuditLog for WaOSAuditLog {
     /// Keeps `day` of `program`, an app's id; nothing for a name that is no app recorded.
     fn keep(&self, program: &str, day: &AuditDay) {
         if let Ok(app) = program.parse::<ProgramId>() {
-            self.activity.keep(&app, day, |app| self.records(app));
+            self.activity.keep(&app, day, |app| self.is_recorded(app));
         }
     }
 
@@ -74,6 +74,6 @@ impl AuditLog for WaOSAuditLog {
         let Ok(app) = program.parse::<ProgramId>() else {
             return Vec::new();
         };
-        self.activity.days(&app, |app| self.records(app))
+        self.activity.days(&app, |app| self.is_recorded(app))
     }
 }

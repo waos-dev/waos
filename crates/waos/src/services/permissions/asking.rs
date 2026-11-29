@@ -19,7 +19,7 @@ use waos_capabilities::{
 };
 use waos_package::ProgramId;
 
-use crate::services::permissions::App;
+use crate::services::permissions::AppInfo;
 use crate::services::permissions::service::Shared;
 use crate::services::permissions::settings::Holding;
 use crate::services::permissions::settings_store::locked;
@@ -125,7 +125,7 @@ impl Shared {
     async fn answered(
         self: Arc<Shared>,
         asked: AskedQuestion,
-        app: App,
+        app: AppInfo,
         serial: u64,
     ) -> Option<Answer> {
         let _listed = Listed::new(&self, asked.clone(), serial);
@@ -171,7 +171,7 @@ impl Shared {
 
     /// The prompt that asks `asked` of the user about `app`; answered by nobody where there is no
     /// shell.
-    fn show(&self, asked: &AskedQuestion, app: &App) -> AnswerFuture {
+    fn show(&self, asked: &AskedQuestion, app: &AppInfo) -> AnswerFuture {
         let Some(prompts) = self.prompts() else {
             return Box::pin(ready(None));
         };
@@ -224,8 +224,8 @@ impl Shared {
 }
 
 /// The app `id`, which its user knows as `name`, as the prompts say it.
-fn named(id: &ProgramId, name: &str) -> App {
-    App {
+fn named(id: &ProgramId, name: &str) -> AppInfo {
+    AppInfo {
         id: id.to_string(),
         name: name.to_owned(),
     }

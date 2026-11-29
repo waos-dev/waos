@@ -6,9 +6,9 @@
 //! library is on (`settings`), and what the user searches the installed programs for. Every layout
 //! of the library shows this one state. A click on a program's notification reaches the program
 //! through it, as a program opened from it does. A program opened from it is opened by WaOS, as
-//! every launcher opens one, and shows where the shell puts its views (`logic::program_places`);
+//! every launcher opens one, and shows where the shell puts its views (`logic::window_manager`);
 //! a program running is told it is opened again, and its windows come forward, or its tab. On
-//! Android the user chooses between tasks and tabs (`programs_open`), which holds for programs
+//! Android the user chooses between tasks and tabs (`launch_container`), which holds for programs
 //! opened after, and the installed programs have shortcuts on the home screen and on WaOS's icon's menu
 //! (`shortcuts`), and the global settings say whether WaOS may reach the phone's files
 //! (`phone_files`).
@@ -33,9 +33,9 @@
 
 #[cfg(desktop)]
 mod developer_access;
+mod launch_container;
 mod package_picker;
 mod phone_files;
-mod programs_open;
 mod settings;
 mod shortcuts;
 #[cfg(test)]
@@ -45,7 +45,7 @@ pub(crate) mod test_server;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -84,10 +84,10 @@ use crate::logic::opening;
 use crate::logic::package_copies::{PackageCopies, document_name};
 use crate::logic::preferences::{KeptPreferences, Preferences, PreferencesFile};
 use crate::logic::program_faces::program_face;
-use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::setting_changes::Offered;
 use crate::logic::system_notifications::program_activation;
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::deck::tabs::Tabs;
 use crate::state::phone_files::PhoneFiles;
 #[cfg(desktop)]
@@ -121,7 +121,7 @@ pub(crate) struct Library {
     waos: WaOSHandle,
     /// Where each app's views go, the shell's, which the library's settings tell what the user
     /// chose.
-    places: AppPlaces,
+    policy: PlacementPolicy,
     /// The deck's tabs, whose closing stops a program, on a phone; none on a desktop, where a
     /// program closes its own windows.
     tabs: Option<Entity<Tabs>>,
@@ -148,7 +148,7 @@ pub(crate) struct Library {
     #[cfg(test)]
     works: usize,
     /// The opens under way, with their stage.
-    starting: watch::Receiver<BTreeMap<ProgramId, OpenStage>>,
+    opening: watch::Receiver<Opening>,
     /// What the user is asked now, and then the packages opened with WaOS waiting their turn.
     questions: Vec<Question>,
     /// Why what was asked last failed.
@@ -292,87 +292,69 @@ pub(crate) fn work() -> Result<Arc<Runtime>> {
     Ok(Arc::new(work))
 }
 
-/// The library over `waos`, telling `places`, the shell's, where the user chooses programs show,
+/// The library over `waos`, telling `policy`, the shell's, the container the user chooses,
 /// copying the packages handed without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
 /// keeps them, on `work`, made by [`work`]; none where WaOS has shut down already.
 pub(crate) fn open_library(
     app: &mut App,
     waos: WaOSHandle,
     package_copies: PackageCopies,
-    places: AppPlaces,
+    policy: PlacementPolicy,
     preferences: Option<PreferencesFile>,
     work: Arc<Runtime>,
 ) -> Result<Entity<Library>, ShutDown> {
-    let preferences = preferences.map(KeptPreferences::of);
-    let followed = Followed::of(&waos)?;
-    let made = |cx: &mut Context<Library>| {
-        let start = LibraryStart {
-            package_copies,
-            places,
-            preferences,
-            work,
-        };
-        Library::new(waos, &followed, start, cx)
+    let config = LibraryConfig {
+        package_copies,
+        policy,
+        preferences: preferences.map(KeptPreferences::of),
+        work,
     };
+    let packages = waos.packages()?;
+    let apps = waos.apps()?;
+    let (running, opening) = (apps.running(), apps.opening());
+    let made =
+        |cx: &mut Context<Library>| Library::new(waos, &packages, running, opening, config, cx);
     Ok(app.new_entity(made))
 }
 
-/// How the library opens: where it copies packages, the shell's places, WaOS's own preferences and
+/// How the library opens: where it copies packages, the shell's placement policy, WaOS's own preferences and
 /// where it works.
-struct LibraryStart {
+struct LibraryConfig {
     package_copies: PackageCopies,
-    places: AppPlaces,
+    policy: PlacementPolicy,
     preferences: Option<KeptPreferences>,
     work: Arc<Runtime>,
 }
 
-/// What the library reads of WaOS as it opens, and follows from then on.
-struct Followed {
-    packages: WaOSPackages,
-    running: watch::Receiver<RunningInstances>,
-    starting: watch::Receiver<Opening>,
-}
-
-impl Followed {
-    /// What the library follows of `waos`; [`ShutDown`] where it has shut down.
-    fn of(waos: &WaOSHandle) -> Result<Followed, ShutDown> {
-        let apps = waos.apps()?;
-        Ok(Followed {
-            packages: waos.packages()?,
-            running: apps.running(),
-            starting: apps.opening(),
-        })
-    }
-}
-
 impl Library {
-    /// The library over `waos`, `followed` read of it, opened as `start` says; what each source lists is read now. It holds only
-    /// the handle of WaOS, so it keeps no WaOS that has shut down.
+    /// The library over `waos`, opened as `config` says, following `packages`, the apps
+    /// `running` and the opens under way (`opening`); what each source lists is read now. It
+    /// holds only the handle of WaOS, so it keeps no WaOS that has shut down.
     fn new(
         waos: WaOSHandle,
-        followed: &Followed,
-        start: LibraryStart,
+        packages: &WaOSPackages,
+        running: watch::Receiver<RunningInstances>,
+        opening: watch::Receiver<Opening>,
+        config: LibraryConfig,
         cx: &mut Context<Library>,
     ) -> Library {
-        let LibraryStart {
+        let LibraryConfig {
             package_copies,
-            places,
+            policy,
             preferences,
             work,
-        } = start;
-        let packages = &followed.packages;
+        } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
         let sessions = packages.installing();
         let removing = packages.removing();
-        let starting = followed.starting.clone();
         let mut library = Library {
             icons: icons_of(packages, &installed),
             installed,
             installed_at,
             running: BTreeSet::new(),
             listings: Vec::new(),
-            places,
+            policy,
             waos,
             tabs: None,
             preferences,
@@ -381,7 +363,7 @@ impl Library {
             removing,
             #[cfg(test)]
             works: 0,
-            starting,
+            opening: opening.clone(),
             questions: Vec::new(),
             problem: None,
             package_copies,
@@ -406,9 +388,9 @@ impl Library {
             developer_access: None,
         };
         library.read_sources(cx);
-        library.follow_running(followed.running.clone(), cx);
+        library.follow_running(running, cx);
         library.follow_sessions(packages, cx);
-        library.follow_starts(followed.starting.clone(), cx);
+        library.follow_opens(opening, cx);
         library.follow_installed(packages, cx);
         library.often_used = library.most_started_lately();
         library
@@ -460,8 +442,8 @@ impl Library {
 
     /// Shows the opens under way and their stage each time they change, from now on; they are
     /// read from the app instances as the library is shown.
-    fn follow_starts(&mut self, starting: watch::Receiver<Opening>, cx: &mut Context<Library>) {
-        follow(starting, |_library, _starting, cx| cx.notify(), cx);
+    fn follow_opens(&mut self, opening: watch::Receiver<Opening>, cx: &mut Context<Library>) {
+        follow(opening, |_library, _opening, cx| cx.notify(), cx);
     }
 
     /// From now on a program opened from the library may open in a tab of `tabs`, as on a phone,
@@ -734,13 +716,13 @@ impl Library {
     /// Where a start of the app `id` under way is: optimizing its code or starting it; none while
     /// no start of it is under way.
     pub(crate) fn start_stage(&self, id: &ProgramId) -> Option<OpenStage> {
-        self.starting.borrow().get(id).copied()
+        self.opening.borrow().get(id).copied()
     }
 
     /// Whether the library closes the programs it opened: where they open in tabs; not where they
     /// open in windows, which are a program's own to close.
     pub(crate) fn closes_programs(&self) -> bool {
-        self.tabs.is_some() && self.places.open_in_tabs()
+        self.tabs.is_some() && self.policy.container() == LaunchContainer::Tab
     }
 
     /// Closes the program `id`'s tab, which stops it without asking, as a phone's switcher ends an
@@ -1319,7 +1301,7 @@ impl Library {
     /// Whether WaOS is kept in the Dock or the taskbar; none where WaOS is no desktop's launcher,
     /// as where programs do not open in windows of their own, or keeps no preferences.
     pub(crate) fn kept_in_dock(&self) -> Option<bool> {
-        if self.places.programs_open() != ProgramsOpen::InWindows {
+        if self.policy.fixed() != Some(LaunchContainer::Window) {
             return None;
         }
         let preferences = self.preferences.as_ref()?;

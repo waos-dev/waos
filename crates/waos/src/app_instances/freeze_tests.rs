@@ -87,16 +87,13 @@ impl Freezing {
             )
             .unwrap()
             .named(forever_shown().as_str());
-        let start = Start {
-            program,
-            sequence: SequenceNumber::nth(0),
-            replaces_running: false,
-            held: false,
-        };
+        let configuration = OpenConfiguration::new(OpenedFor::User);
         let opened = (self.instances)
             .start(
                 &forever_shown(),
-                start,
+                &program,
+                SequenceNumber::nth(0),
+                &configuration,
                 || Ok(ProgramEnvironment::default()),
             )
             .await

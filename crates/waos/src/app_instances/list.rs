@@ -148,7 +148,7 @@ impl InstanceList {
     /// Whether a start of the install numbered `sequence` is older than a change of the app `id`
     /// the list was told of. The caller holds the app's turn.
     pub(super) fn is_outdated(&self, id: &ProgramId, sequence: SequenceNumber) -> bool {
-        self.changed()
+        self.latest_changes()
             .get(id)
             .is_some_and(|newest| sequence < *newest)
     }
@@ -156,8 +156,8 @@ impl InstanceList {
     /// Notes the change of the app `id` numbered `sequence`, unless the list knows a newer one;
     /// answers whether the instance listed runs an install older than it. The caller holds the
     /// app's turn.
-    pub(super) fn change(&self, id: &ProgramId, sequence: SequenceNumber) -> bool {
-        let mut changes = self.changed();
+    pub(super) fn record_change(&self, id: &ProgramId, sequence: SequenceNumber) -> bool {
+        let mut changes = self.latest_changes();
         let newest = changes.entry(id.clone()).or_default();
         *newest = (*newest).max(sequence);
         drop(changes);
@@ -239,7 +239,7 @@ impl InstanceList {
     }
 
     /// The newest change of each app, for a moment: never held across an await.
-    fn changed(&self) -> MutexGuard<'_, HashMap<ProgramId, SequenceNumber>> {
+    fn latest_changes(&self) -> MutexGuard<'_, HashMap<ProgramId, SequenceNumber>> {
         self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

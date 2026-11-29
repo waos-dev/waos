@@ -89,7 +89,7 @@ mod screenshots;
 mod service_extensions;
 mod set_or_shown;
 mod shell;
-mod shell_side;
+mod shell_presentation;
 mod simulated_input;
 mod source_lines;
 mod stats;
@@ -159,7 +159,7 @@ pub use waos_capabilities::{
     SimulatedSound, Switch,
 };
 /// What asks the user what an app may use, a part of the shell, and the app it asks about.
-pub use waos_capabilities::{App, NoPrompts, Prompts};
+pub use waos_capabilities::{AppInfo, NoPrompts, Prompts};
 /// A program's sound devices, and an output among them as the shell's picker shows it.
 pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.

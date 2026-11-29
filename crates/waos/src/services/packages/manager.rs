@@ -114,18 +114,18 @@ impl SequenceNumber {
     }
 }
 
-/// An install that landed: the app as it is installed, and the number of the change.
-pub struct Installed {
+/// What an install that landed came to: the app as it is installed, and the number of the change.
+pub struct InstallResult {
     pub program: InstalledProgram,
     pub sequence: SequenceNumber,
 }
 
 /// What [`PackageManager::load`] answers: the app as it is installed, the number of the change
 /// that installed it, and what was made of its version.
-pub struct Loaded<T> {
+pub struct LoadedVersion<T> {
     pub installed: InstalledProgram,
     pub sequence: SequenceNumber,
-    pub opened: T,
+    pub value: T,
 }
 
 /// The apps installed on this device, and every change to them.
@@ -222,14 +222,14 @@ impl PackageManager {
     /// Begins installing `content` for `caller`, a new app or an update, in a session that is
     /// among [`sessions`](Self::sessions) at once; a newer session of the same caller for the
     /// same app cancels its older one. Answers the session, for whoever waits for it, and its
-    /// work, which the caller runs ([`SessionWork::install`]) and answers
-    /// ([`SessionWork::answer`]) once it has done what follows the install: until then the
+    /// work, which the caller runs ([`InstallRequest::install`]) and answers
+    /// ([`InstallRequest::answer`]) once it has done what follows the install: until then the
     /// session is under way.
     pub fn install(
         &self,
         content: &PackageContent,
         caller: Caller,
-    ) -> (InstallSession, SessionWork) {
+    ) -> (InstallSession, InstallRequest) {
         let app = content.app();
         let first = content.first_progress();
         let Begun {
@@ -240,7 +240,7 @@ impl PackageManager {
         let (progress, watched) = watch::channel(first);
         let (answer, answered) = oneshot::channel();
         let (size, sized) = watch::channel(content.size());
-        let work = SessionWork {
+        let request = InstallRequest {
             shared: Arc::clone(&self.shared),
             session_id,
             app: app.clone(),
@@ -257,7 +257,7 @@ impl PackageManager {
             cancel,
             answer: Mutex::new(Some(answered)),
         };
-        (session, work)
+        (session, request)
     }
 
     /// The installs in flight now, and each change of them from now on.
@@ -312,17 +312,17 @@ impl PackageManager {
         id: &ProgramId,
         compiling: impl FnOnce() + Send + 'static,
         open: impl Fn(&InstalledVersion) -> anyhow::Result<T> + Send + 'static,
-    ) -> anyhow::Result<Option<Loaded<T>>> {
+    ) -> anyhow::Result<Option<LoadedVersion<T>>> {
         let lock = self.lock(id).await;
         let Some(installed) = self.installed_program(id) else {
             return Ok(None);
         };
         let sequence = self.shared.sequence_of(id);
-        let opened = lock.open(compiling, open).await?;
-        Ok(Some(Loaded {
+        let value = lock.open(compiling, open).await?;
+        Ok(Some(LoadedVersion {
             installed,
             sequence,
-            opened,
+            value,
         }))
     }
 
@@ -446,7 +446,7 @@ impl Drop for RemovingEntry {
 
 /// A session's work, run by the caller that began it, which ends the session when it is answered
 /// or dropped.
-pub struct SessionWork {
+pub struct InstallRequest {
     shared: Arc<Shared>,
     session_id: u64,
     app: ProgramId,
@@ -458,7 +458,7 @@ pub struct SessionWork {
     answer: Option<oneshot::Sender<Result<InstalledProgram, InstallError>>>,
 }
 
-impl SessionWork {
+impl InstallRequest {
     /// The app the session installs.
     pub fn app(&self) -> &ProgramId {
         &self.app
@@ -485,7 +485,7 @@ impl SessionWork {
     /// folder, checked, unpacked and compiled; then, under the app's lock, the version installed
     /// and the change numbered. A component that does not compile is refused, and the app stays as
     /// it was.
-    pub async fn install(&self, content: PackageContent) -> Result<Installed, InstallError> {
+    pub async fn install(&self, content: PackageContent) -> Result<InstallResult, InstallError> {
         let staged = match content {
             PackageContent::Package { app, bytes, .. } => {
                 let received = self.receive_until_cancelled(bytes).await?;
@@ -510,7 +510,7 @@ impl SessionWork {
         .await?;
         let sequence = self.shared.next_change(&self.app);
         self.shared.installed_changed();
-        Ok(Installed { program, sequence })
+        Ok(InstallResult { program, sequence })
     }
 
     /// Compiles the component of a staged version's `files`, where it has files to compile.
@@ -597,7 +597,7 @@ impl SessionWork {
     }
 }
 
-impl Drop for SessionWork {
+impl Drop for InstallRequest {
     fn drop(&mut self) {
         self.shared.sessions.end(self.session_id);
     }

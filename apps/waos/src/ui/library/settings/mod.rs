@@ -267,7 +267,7 @@ pub(crate) fn reset_permissions() -> Vec<SettingChange> {
 /// Whether WaOS has settings of its own to show here: where apps open, where WaOS stays, the
 /// phone's files, or developer access, each only where this system offers the choice.
 pub(crate) fn waos_has_settings(library: &Library, app: &App) -> bool {
-    library.programs_inside_waos().is_some()
+    library.chosen_container().is_some()
         || library.kept_in_dock().is_some()
         || library.phone_files_reachable(app).is_some()
         || developer_access_offered(library)

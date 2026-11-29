@@ -1,8 +1,8 @@
 //! What runs in WaOS: at most one instance of each installed app, by the app's id, as Windows and
 //! Linux call an app single-instance, and only of the app's latest install, as Chromium's App
 //! Service keeps its instance registry beside the registry of installed apps. The app instances
-//! start what WaOS's open hands them ([`Start`]): a program loaded from the package manager, the
-//! number of the change that installed it, and a way to make what it runs with, made only once
+//! start what WaOS's open hands them: a program loaded from the package manager, the number of the
+//! change that installed it, the open's configuration, and a way to make what it runs with, made only once
 //! they decide to start it; they stop an instance when asked, or when an install or a removal of
 //! its app makes it outdated ([`PackageChange`]), as Android's activity manager stops a package
 //! the package manager replaces or removes. They freeze an instance that has been out of sight
@@ -157,18 +157,6 @@ impl std::error::Error for OpenError {}
 /// The instances running, by their app's id: what the watch of the instances running holds.
 pub type RunningInstances = BTreeMap<ProgramId, AppInstance>;
 
-/// What WaOS's open hands the app instances to start: the app's program, loaded from its installed
-/// version, the number of the change that installed that version, and how it starts.
-pub struct Start {
-    pub program: Program,
-    pub sequence: SequenceNumber,
-    /// Whether the instance running is stopped, ending `Replaced`, and the app started again;
-    /// otherwise the one running is left as it is.
-    pub replaces_running: bool,
-    /// Whether it is held before its first instruction.
-    pub held: bool,
-}
-
 /// Why the app instances did not start an app.
 #[derive(Debug)]
 pub enum StartError {
@@ -186,9 +174,9 @@ pub enum StartError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageChange {
     /// Another version of it, or another build, is installed in its place.
-    Install(SequenceNumber),
+    Replaced(SequenceNumber),
     /// It is being removed.
-    Removal(SequenceNumber),
+    Removed(SequenceNumber),
 }
 
 /// The instances running, at most one per installed app.
@@ -228,25 +216,28 @@ impl AppInstances {
         }
     }
 
-    /// Starts the app `id` as `start` says, once no other start or stop of it is under way, and
-    /// answers its instance; or the one running, where `start` leaves it as it is. Refuses where
-    /// WaOS is shutting down, or `start`'s install is outdated. What it runs with is made by
+    /// Starts the app `id`'s `program`, loaded from the install the change numbered `sequence`
+    /// made, as `configuration` says, once no other start or stop of it is under way, and answers
+    /// its instance; or the one running, where `configuration` leaves it as it is. Refuses where
+    /// WaOS is shutting down, or the install is outdated. What it runs with is made by
     /// `environment` once the start is decided, in the app's turn, with an output of its own; its
     /// end is waited for on a task of the app instances' runtime.
     pub async fn start(
         &self,
         id: &ProgramId,
-        start: Start,
+        program: &Program,
+        sequence: SequenceNumber,
+        configuration: &OpenConfiguration,
         environment: impl FnOnce() -> anyhow::Result<ProgramEnvironment>,
     ) -> Result<Opened, StartError> {
         let turn = self.list.turn_of(id).await;
         if self.list.is_closed() {
             return Err(StartError::ShuttingDown);
         }
-        if self.list.is_outdated(id, start.sequence) {
+        if self.list.is_outdated(id, sequence) {
             return Err(StartError::Outdated);
         }
-        if start.replaces_running {
+        if configuration.replaces_running {
             if self.list.end(id, true).await {
                 tracing::info!(%id, "a later instance of the app: the one before stopped");
             }
@@ -259,18 +250,17 @@ impl AppInstances {
             output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
             ..environment
         };
-        let (instance, held) = if start.held {
+        let (instance, held) = if configuration.held {
             let (instance, held) =
-                (self.engine.run_held(&start.program, environment)).map_err(StartError::Failed)?;
+                (self.engine.run_held(program, environment)).map_err(StartError::Failed)?;
             (instance, Some(held))
         } else {
-            let instance =
-                (self.engine.run(&start.program, environment)).map_err(StartError::Failed)?;
+            let instance = (self.engine.run(program, environment)).map_err(StartError::Failed)?;
             (instance, None)
         };
         // Started while WaOS is suspended, it is frozen as the others are.
         apply_freeze_policy([instance.clone()], &self.freeze);
-        let run = self.list.list(id, instance.clone(), start.sequence);
+        let run = self.list.list(id, instance.clone(), sequence);
         drop(turn);
         self.take_out_once_ended(run, output);
         Ok(Opened::Started { instance, held })
@@ -281,11 +271,11 @@ impl AppInstances {
     /// refuses every start of an earlier install from now on.
     pub async fn stop_for_change(&self, id: &ProgramId, change: PackageChange) {
         let (sequence, replaced) = match change {
-            PackageChange::Install(sequence) => (sequence, true),
-            PackageChange::Removal(sequence) => (sequence, false),
+            PackageChange::Replaced(sequence) => (sequence, true),
+            PackageChange::Removed(sequence) => (sequence, false),
         };
         let _turn = self.list.turn_of(id).await;
-        if self.list.change(id, sequence) && self.list.end(id, replaced).await {
+        if self.list.record_change(id, sequence) && self.list.end(id, replaced).await {
             tracing::info!(%id, ?change, "its instance is stopped for a change of its package");
         }
     }

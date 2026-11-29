@@ -25,7 +25,7 @@
 //! camera's values as the program reads them (`camera_values`); the machine's facts as Waft reports
 //! them, in the engine's terms; where a program's view request goes, and the screens' refreshes
 //! over Waft's vsync waiter, from whichever thread the engine calls them on, the refusal of every
-//! request of a program in a tab of the deck (`program_places`), the box a tab's page takes
+//! request of a program in a tab of the deck (`window_manager`), the box a tab's page takes
 //! (`tab_page`), the deck's tabs as a list, with the rules of what a tab is (`tab_list`), and where the deck draws
 //! each tab, on its strip of pages, in its overview's grid and between them (`deck_geometry`); whether
 //! a quit may go ahead; and, on macOS, the device numbers of the pointer reports a prompt's dialog in a program's
@@ -132,7 +132,6 @@ pub(crate) mod program_entries;
 pub(crate) mod program_faces;
 pub(crate) mod program_identities;
 pub(crate) mod program_name;
-pub(crate) mod program_places;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
 pub(crate) mod recording_indicator;
@@ -153,3 +152,4 @@ pub(crate) mod video_decoder_calls;
 pub(crate) mod video_decoder_thread;
 pub(crate) mod video_values;
 pub(crate) mod vsync_waiter;
+pub(crate) mod window_manager;

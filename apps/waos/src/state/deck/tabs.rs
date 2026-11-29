@@ -6,7 +6,7 @@
 //! as a tab's page in the deck's view (`TabView`, `logic::tab_page`) and waiting for the program's
 //! first view, however long that takes; it says why where WaOS could not open the program, and how
 //! it ended where it ends before its first view. A program's first view the shell puts in the deck
-//! without such a tab (`logic::program_places`), as `waos launch` runs one, gets its tab then. Once
+//! without such a tab (`logic::window_manager`), as `waos launch` runs one, gets its tab then. Once
 //! the program ends on its own the tab keeps its view, which holds its last picture, and says how
 //! it ended, until the user closes it. Each view the program asks for after its first is a tab of
 //! its own, beside its others; each tab is a window: closing one takes its view away, and closing
@@ -45,10 +45,10 @@ use waos_package::ProgramId;
 use waos_program_window::ShownView;
 
 use super::tab_view::TabView;
-use crate::logic::program_places::{AppPlaces, TabRequest};
 use crate::logic::tab_list::{TabId, TabKind, TabList};
 use crate::logic::tab_page::page_metrics;
 use crate::logic::tab_stages::TabStages;
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, TabRequest};
 
 pub(crate) struct Tabs {
     list: TabList,
@@ -64,7 +64,7 @@ pub(crate) struct Tabs {
     /// request takes.
     screens: HashMap<TabId, (TabView, PlacedView)>,
     /// Where the apps the user opens show, which says whether a program opened gets a tab.
-    places: AppPlaces,
+    policy: PlacementPolicy,
     /// The programs whose tab the user closed while WaOS opened them, stopped once it answers.
     unwanted: HashSet<ProgramId>,
     /// What runs, which a tab closed stops.
@@ -93,12 +93,12 @@ pub(crate) type TabStage = crate::logic::tab_stages::TabStage<Entity<ShownView>>
 
 impl Tabs {
     /// The home alone, closing a tab's program in `waos`, opening a tab at once for a program
-    /// opened where `places` say programs open in tabs, following what Waft reports of the
+    /// opened where `policy` says apps open in tabs, following what Waft reports of the
     /// deck's view from now on, and answering each of `requests` with a tab.
     pub(crate) fn listen(
         app: &mut App,
         waos: WaOSHandle,
-        places: AppPlaces,
+        policy: PlacementPolicy,
         requests: UnboundedReceiver<TabRequest>,
     ) -> Entity<Tabs> {
         let tabs = app.new_entity(|_| Tabs {
@@ -108,7 +108,7 @@ impl Tabs {
             focused: true,
             views: HashMap::new(),
             screens: HashMap::new(),
-            places,
+            policy,
             unwanted: HashSet::new(),
             waos,
         });
@@ -183,7 +183,7 @@ impl Tabs {
             return;
         }
         let runs = (self.waos.apps().ok()).is_some_and(|apps| apps.instance(id).is_some());
-        if runs || !self.places.open_in_tabs() {
+        if runs || self.policy.container() != LaunchContainer::Tab {
             return;
         }
         let tab = self.list.open_program(id).tab();

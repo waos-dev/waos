@@ -1,7 +1,6 @@
 //! WaOS's own preferences, kept in a small file of its own in its data folder, apart from the
-//! store's settings, which are what programs are granted: whether programs are shown inside WaOS,
-//! in the deck's tabs, rather than each as a task of its own, which Android alone offers a choice
-//! of, and whether WaOS is kept in a desktop's Dock or taskbar, or else only has an icon in the
+//! store's settings, which are what programs are granted: the container apps open in, a tab of the
+//! deck or a task of their own, which Android alone offers a choice of, and whether WaOS is kept in a desktop's Dock or taskbar, or else only has an icon in the
 //! menu bar or the tray, and whether computers on the network may reach WaOS's dev server
 //! (`logic::developer_access`); and the preferences as chosen, each kept in the file before it
 //! holds (`KeptPreferences`).
@@ -16,13 +15,15 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::logic::window_manager::LaunchContainer;
+
 /// What the user chose of WaOS's own behaviour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Preferences {
-    /// Whether programs opened from now on show inside WaOS, in the deck's tabs; off by default,
-    /// each then a task of its own.
-    pub(crate) programs_inside_waos: bool,
+    /// The container apps opened from now on open in, where the user chooses: a window, each a
+    /// task of its own, by default.
+    pub(crate) chosen_container: LaunchContainer,
     /// Whether WaOS is kept in a desktop's Dock or taskbar; on by default, and off, WaOS has only
     /// an icon in the menu bar or the tray.
     pub(crate) kept_in_dock: bool,
@@ -34,7 +35,7 @@ pub(crate) struct Preferences {
 impl Default for Preferences {
     fn default() -> Preferences {
         Preferences {
-            programs_inside_waos: false,
+            chosen_container: LaunchContainer::Window,
             kept_in_dock: true,
             developer_access: false,
         }
@@ -115,10 +116,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn programs_are_tasks_until_the_user_says_otherwise() {
+    fn apps_open_in_windows_until_the_user_says_otherwise() {
         let folder = tempfile::tempdir().unwrap();
         let file = PreferencesFile::at(folder.path().join("preferences.toml"));
-        assert!(!file.read().programs_inside_waos);
+        assert_eq!(file.read().chosen_container, LaunchContainer::Window);
     }
 
     #[test]
@@ -126,7 +127,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("preferences.toml");
         assert!(PreferencesFile::at(path.clone()).read().kept_in_dock);
-        std::fs::write(&path, "programs_inside_waos = true").unwrap();
+        std::fs::write(&path, "chosen_container = \"tab\"").unwrap();
         assert!(
             PreferencesFile::at(path).read().kept_in_dock,
             "a file from before the choice"
@@ -153,13 +154,13 @@ mod tests {
     fn what_is_written_reads_back() {
         let folder = tempfile::tempdir().unwrap();
         let file = PreferencesFile::at(folder.path().join("waos").join("preferences.toml"));
-        let inside = Preferences {
-            programs_inside_waos: true,
+        let chosen = Preferences {
+            chosen_container: LaunchContainer::Tab,
             kept_in_dock: false,
             developer_access: true,
         };
-        file.write(&inside).unwrap();
-        assert_eq!(file.read(), inside);
+        file.write(&chosen).unwrap();
+        assert_eq!(file.read(), chosen);
     }
 
     #[test]
@@ -167,9 +168,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = PreferencesFile::at(folder.path().join("preferences.toml"));
         let mut kept = KeptPreferences::of(file.clone());
-        kept.choose(|chosen| chosen.programs_inside_waos = true)
+        kept.choose(|chosen| chosen.chosen_container = LaunchContainer::Tab)
             .unwrap();
-        assert!(kept.chosen().programs_inside_waos);
+        assert_eq!(kept.chosen().chosen_container, LaunchContainer::Tab);
         assert_eq!(file.read(), kept.chosen());
     }
 
@@ -180,7 +181,7 @@ mod tests {
         std::fs::write(&blocked, "").unwrap();
         let mut kept = KeptPreferences::of(PreferencesFile::at(blocked.join("preferences.toml")));
         assert!(
-            kept.choose(|chosen| chosen.programs_inside_waos = true)
+            kept.choose(|chosen| chosen.chosen_container = LaunchContainer::Tab)
                 .is_err()
         );
         assert_eq!(kept.chosen(), Preferences::default());
@@ -190,7 +191,7 @@ mod tests {
     fn a_file_that_does_not_read_gives_the_defaults() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("preferences.toml");
-        std::fs::write(&path, "programs_inside_waos = \"perhaps\"").unwrap();
+        std::fs::write(&path, "chosen_container = \"perhaps\"").unwrap();
         assert_eq!(PreferencesFile::at(path).read(), Preferences::default());
     }
 }

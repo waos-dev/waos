@@ -1,6 +1,6 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
-//! device it asks, handed as it starts, and the shell, handed once after (`shell_side`), whose
+//! device it asks, handed as it starts, and the shell, handed once after (`shell_presentation`), whose
 //! reports of their changes it follows (`reports`); the programs running, for what WaOS's
 //! suspending and resuming and a screen's refresh do to all of them; and the public API that loads
 //! and runs programs.
@@ -36,7 +36,7 @@ use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
 use crate::screens::Screens;
 use crate::shell::{GpuId, Shell};
-use crate::shell_side::ShellSide;
+use crate::shell_presentation::ShellPresentation;
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::temporary_folders::TemporaryFolders;
@@ -88,9 +88,9 @@ pub struct Engine {
     compiler: Compiler,
     gpu: GpuInstance,
     /// What the engine has of no shell, which every program started before the shell runs with.
-    no_shell: ShellSide,
+    no_shell: ShellPresentation,
     /// What the engine has of its shell, once it is handed one.
-    shell: OnceLock<ShellSide>,
+    shell: OnceLock<ShellPresentation>,
     /// The device, kept once and reached through by every program.
     device: Arc<Device>,
     /// The screens, none until the shell says which it has.
@@ -151,7 +151,7 @@ impl Engine {
         Ok(Engine {
             engine,
             compiler,
-            no_shell: ShellSide::none(&gpu, &screens, &programs),
+            no_shell: ShellPresentation::none(&gpu, &screens, &programs),
             shell: OnceLock::new(),
             gpu,
             clipboard,
@@ -174,15 +174,16 @@ impl Engine {
     /// shell already, which it keeps.
     pub fn set_shell(&self, shell: impl Into<Arc<Shell>>) -> Result<()> {
         ensure!(self.shell.get().is_none(), "the engine has a shell already");
-        let side = ShellSide::of(shell.into(), &self.gpu, &self.screens, &self.programs)?;
+        let presentation =
+            ShellPresentation::of(shell.into(), &self.gpu, &self.screens, &self.programs)?;
         self.shell
-            .set(side)
+            .set(presentation)
             .map_err(|_| anyhow::anyhow!("the engine has a shell already"))
     }
 
     /// What every program started now runs with of the shell: its shell's, or none's before it
     /// has one.
-    fn shell_side(&self) -> &ShellSide {
+    fn shell_presentation(&self) -> &ShellPresentation {
         self.shell.get().unwrap_or(&self.no_shell)
     }
 
@@ -264,25 +265,25 @@ impl Engine {
             program.name()
         );
         let temporary = self.temporary_folders.make(program.name());
-        let side = self.shell_side();
+        let presentation = self.shell_presentation();
         let start = ProgramStart {
             engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
-            hardware_buffers: side.hardware_buffers,
-            programs_adapter: side.programs_adapter,
-            screenshots: Arc::clone(&side.screenshots),
+            hardware_buffers: presentation.hardware_buffers,
+            programs_adapter: presentation.programs_adapter,
+            screenshots: Arc::clone(&presentation.screenshots),
             component: program.component().clone(),
             name: program.name().to_owned(),
             file: program.file().clone(),
-            shell: side.shell.clone(),
+            shell: presentation.shell.clone(),
             device: Arc::clone(&self.device),
-            compositor: side.compositor.clone(),
+            compositor: presentation.compositor.clone(),
             screens: self.screens.clone(),
-            refreshes: side.refreshes.clone(),
+            refreshes: presentation.refreshes.clone(),
             settings: self.settings.clone(),
             caption_settings: self.caption_settings.clone(),
             clipboard: self.clipboard.clone(),
-            menus: side.menus(),
+            menus: presentation.menus(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),

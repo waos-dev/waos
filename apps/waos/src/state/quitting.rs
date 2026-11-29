@@ -30,34 +30,34 @@ use crate::logic::dev_server::DevServer;
 /// From now on, a quit asks every app running in `waos`, the app's own, first, and once they agree
 /// stops `server` and shuts `waos` down.
 pub(crate) fn ask_programs_before_quitting(app: &mut App, waos: Handle<WaOS>, server: DevServer) {
-    let asking = app.get(waos).handle();
-    let ending = Rc::new(Ending::new(waos, asking, server));
+    let handle = app.get(waos).handle();
+    let quit = Rc::new(Quit::new(waos, handle, server));
     AppLifecycleListener::new(app)
-        .on_exit_requested(app, Rc::new(move |app: &mut App| answer_quit(app, &ending)));
+        .on_exit_requested(app, Rc::new(move |app: &mut App| answer_quit(app, &quit)));
 }
 
 /// Asks every app running whether it may end, and answers once every one has: exit, once the
 /// server is stopped and WaOS is shut down, if every one agreed; cancel if any refused.
-fn answer_quit(app: &mut App, ending: &Rc<Ending>) -> Task<AppExitResponse> {
+fn answer_quit(app: &mut App, quit: &Rc<Quit>) -> Task<AppExitResponse> {
     tracing::info!("WaOS is asked to quit: asking every program");
-    let asking = ending.request_exit();
-    let ending = Rc::clone(ending);
+    let asking = quit.request_exit();
+    let quit = Rc::clone(quit);
     app.spawn(async move |cx| {
         if asking.await == ProgramsAnswer::Cancel {
             tracing::info!("WaOS stays");
             return AppExitResponse::Cancel;
         }
         tracing::info!("WaOS stops what runs and quits");
-        ending.end(cx).await;
+        quit.end(cx).await;
         AppExitResponse::Exit
     })
 }
 
 /// WaOS, the app's own, and the dev server, until the first quit every program agreed to stops
 /// the server and shuts WaOS down.
-struct Ending {
+struct Quit {
     /// What asks the apps running, while WaOS runs.
-    asking: WaOSHandle,
+    handle: WaOSHandle,
     waos: Handle<WaOS>,
     server: RefCell<Option<DevServer>>,
     /// Told once the server is stopped and WaOS is shut down.
@@ -65,11 +65,11 @@ struct Ending {
     ended: Shared<oneshot::Receiver<()>>,
 }
 
-impl Ending {
-    fn new(waos: Handle<WaOS>, asking: WaOSHandle, server: DevServer) -> Ending {
+impl Quit {
+    fn new(waos: Handle<WaOS>, handle: WaOSHandle, server: DevServer) -> Quit {
         let (done, ended) = oneshot::channel();
-        Ending {
-            asking,
+        Quit {
+            handle,
             waos,
             server: RefCell::new(Some(server)),
             done: RefCell::new(Some(done)),
@@ -79,7 +79,7 @@ impl Ending {
 
     /// Asks every app running whether WaOS may quit: exit once every one agreed.
     fn request_exit(&self) -> impl Future<Output = ProgramsAnswer> + use<> {
-        self.asking.request_exit()
+        self.handle.request_exit()
     }
 
     /// Stops the server off the main thread, which removes the socket file and lets go of its

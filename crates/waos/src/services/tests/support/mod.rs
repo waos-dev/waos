@@ -90,9 +90,9 @@ pub async fn install_now(
     content: PackageContent,
     caller: Caller,
 ) -> Result<InstalledProgram, InstallError> {
-    let (session, work) = packages.install(&content, caller);
-    let installed = work.install(content).await;
-    work.answer(installed.map(|installed| installed.program));
+    let (session, request) = packages.install(&content, caller);
+    let installed = request.install(content).await;
+    request.answer(installed.map(|installed| installed.program));
     session.finished().await
 }
 
@@ -103,10 +103,10 @@ pub fn begin_install(
     content: PackageContent,
     caller: Caller,
 ) -> InstallSession {
-    let (session, work) = packages.install(&content, caller);
+    let (session, request) = packages.install(&content, caller);
     tokio::spawn(async move {
-        let installed = work.install(content).await;
-        work.answer(installed.map(|installed| installed.program));
+        let installed = request.install(content).await;
+        request.answer(installed.map(|installed| installed.program));
     });
     session
 }

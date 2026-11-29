@@ -30,10 +30,10 @@ use waos_package::{Manifest, ProgramKind, SigningKey};
 use super::test_server::Server;
 use super::*;
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::program_places::{AppPlaces, ProgramsOpen};
 use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::test_turns::{Turn, turn_until};
 use waos_headless::testing::poll_until;
 
@@ -65,14 +65,14 @@ impl TestLibrary {
 
     /// The library with the apps `apps` makes in the test's folder installed.
     fn with(apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>) -> TestLibrary {
-        TestLibrary::opening(ProgramsOpen::InWindows, |_| None, apps)
+        TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps)
     }
 
-    /// The library, opening programs as `programs_open` says, with the preferences file
-    /// `preferences` names in the test's folder, if any, and the apps `apps` makes there
-    /// installed.
+    /// The library, opening programs in `fixed`, or where the user chooses where it is none, with
+    /// the preferences file `preferences` names in the test's folder, if any, and the apps `apps`
+    /// makes there installed.
     fn opening(
-        programs_open: ProgramsOpen,
+        fixed: Option<LaunchContainer>,
         preferences: impl FnOnce(&std::path::Path) -> Option<PreferencesFile>,
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
     ) -> TestLibrary {
@@ -86,14 +86,13 @@ impl TestLibrary {
         let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
-        let inside_waos =
-            (preferences.as_ref()).is_some_and(|file| file.read().programs_inside_waos);
-        let places = AppPlaces::new(programs_open, inside_waos);
+        let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
+        let policy = PlacementPolicy::new(fixed, chosen.unwrap_or_default());
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),
             copies,
-            places,
+            policy,
             preferences,
             work,
         )
@@ -958,17 +957,17 @@ fn a_program_only_among_the_recent_ones_is_offered_the_home_screen_when_installe
 }
 
 #[test]
-fn choosing_programs_inside_waos_points_the_shortcuts_at_waos() {
+fn choosing_tabs_points_the_shortcuts_at_waos() {
     let preferences =
         |folder: &std::path::Path| Some(PreferencesFile::at(folder.join("preferences.toml")));
-    let library = TestLibrary::opening(ProgramsOpen::AsChosen, preferences, |_| Vec::new());
+    let library = TestLibrary::opening(None, preferences, |_| Vec::new());
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
         waos::testing::installs::EMPTY_COMPONENT,
     ));
     let shortcuts = library.keeping_shortcuts(true, &[TRIANGLE]);
-    library.update(|library, cx| library.show_programs_inside_waos(true, cx));
+    library.update(|library, cx| library.choose_container(LaunchContainer::Tab, cx));
     library.wait_until("the shortcut pointed at WaOS", |_| {
         shortcuts
             .updates

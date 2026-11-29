@@ -32,7 +32,7 @@ fn over_files(directory: &std::path::Path) -> Permissions {
 fn asking(prompts: &Arc<TestPrompts>) -> Permissions {
     let prompts = Arc::clone(prompts) as Arc<dyn crate::services::permissions::Prompts>;
     let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
-    permissions.ask_through(prompts).unwrap();
+    permissions.set_prompts(prompts).unwrap();
     permissions
 }
 

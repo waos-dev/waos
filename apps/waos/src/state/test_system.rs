@@ -6,7 +6,7 @@
 //! on time that stands still, with no windows and nobody to ask. The test plays the host: it
 //! runs the app's tasks, and reports through Waft's client what the system does.
 
-use crate::logic::program_places::{AppPlaces, ProgramsOpen};
+use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::test_turns::{Turn, turn_until, wake_once};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -166,7 +166,7 @@ impl TestSystem {
                 app,
                 served,
                 copies,
-                AppPlaces::new(ProgramsOpen::InWindows, false),
+                PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
                 None,
                 work,
             )

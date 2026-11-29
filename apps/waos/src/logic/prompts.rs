@@ -24,7 +24,7 @@ use futures::FutureExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
-use waos::permissions::{App, Prompts};
+use waos::permissions::{AppInfo, Prompts};
 use waos_dev_protocol::Asked as AskedNow;
 use waos_engine::{
     Answer, AnswerFuture, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice,
@@ -233,7 +233,7 @@ impl PhoneFilesOffNotice {
 
 impl PromptsOnRequest {
     /// Sends `question` about `app` to the main thread, and resolves to the user's answer.
-    fn put(&self, app: &App, question: ProgramQuestion) -> AnswerFuture {
+    fn put(&self, app: &AppInfo, question: ProgramQuestion) -> AnswerFuture {
         let (answer, answered) = oneshot::channel();
         let asking = Asking::Question { question, answer };
         send_and_wait_about(&self.questions, &app.id, asking, answered)
@@ -241,19 +241,19 @@ impl PromptsOnRequest {
 }
 
 impl Prompts for PromptsOnRequest {
-    fn ask(&self, app: &App, question: Question) -> AnswerFuture {
+    fn ask(&self, app: &AppInfo, question: Question) -> AnswerFuture {
         self.put(app, ProgramQuestion::Permission(question))
     }
 
-    fn ask_to_open_links(&self, app: &App, scheme: &str) -> AnswerFuture {
+    fn ask_to_open_links(&self, app: &AppInfo, scheme: &str) -> AnswerFuture {
         self.put(app, ProgramQuestion::LinkScheme(scheme.to_owned()))
     }
 
-    fn ask_for_role(&self, app: &App, role: Role) -> AnswerFuture {
+    fn ask_for_role(&self, app: &AppInfo, role: Role) -> AnswerFuture {
         self.put(app, ProgramQuestion::Role(role))
     }
 
-    fn open_settings(&self, app: &App, switch: Switch) -> SettingsClosedFuture {
+    fn open_settings(&self, app: &AppInfo, switch: Switch) -> SettingsClosedFuture {
         let Ok(id) = app.id.parse::<ProgramId>() else {
             tracing::info!(program = %app.id, ?switch, "a program of no app: no settings");
             return Box::pin(ready(()));

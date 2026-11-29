@@ -24,7 +24,7 @@ use waos_capabilities::{AppFiles, InspectedApps};
 use waos_engine::{AppInstance, OpenRequest, ProgramEnvironment, Role};
 use waos_package::{ProgramId, ProgramKind};
 
-use crate::app_instances::{Start, StartError};
+use crate::app_instances::StartError;
 use crate::inspected_apps::AppsOnThisComputer;
 use crate::opens::{Open, OpenStage};
 use crate::services::packages::InstalledProgram;
@@ -159,7 +159,7 @@ async fn open_now(
         {
             return Ok(Opened::RunningAlready(instance));
         }
-        installs_of(waos, app).await;
+        wait_for_installs(waos, app).await;
         let (engine, name) = (Arc::clone(&waos.engine), app.clone());
         let loaded = (waos.packages)
             .load(app, open.set_later(OpenStage::Optimizing), move |version| {
@@ -175,13 +175,7 @@ async fn open_now(
         {
             return Err(OpenError::Tool(app.clone()));
         }
-        let inspects = loaded.opened.roles().contains(&Role::Inspector);
-        let start = Start {
-            program: loaded.opened,
-            sequence: loaded.sequence,
-            replaces_running: configuration.replaces_running,
-            held: configuration.held,
-        };
+        let inspects = loaded.value.roles().contains(&Role::Inspector);
         let environment = || {
             environment_of(
                 waos,
@@ -192,7 +186,16 @@ async fn open_now(
                 inspects,
             )
         };
-        match waos.app_instances.start(app, start, environment).await {
+        let started = (waos.app_instances)
+            .start(
+                app,
+                &loaded.value,
+                loaded.sequence,
+                configuration,
+                environment,
+            )
+            .await;
+        match started {
             Ok(opened) => return Ok(opened),
             Err(StartError::Outdated) => {
                 tracing::info!(%app, "installed again as it opened: loaded again");
@@ -205,7 +208,7 @@ async fn open_now(
 
 /// Resolves once no install of the app `app` is under way, so an open made while it installs
 /// opens what it installed, rather than the version it replaces, which the install would stop.
-async fn installs_of(waos: &Services, app: &ProgramId) {
+async fn wait_for_installs(waos: &Services, app: &ProgramId) {
     let mut installing = waos.packages.sessions();
     // A package manager gone has nothing under way.
     let _ = installing

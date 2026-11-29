@@ -45,11 +45,11 @@ impl ActivityRecord {
         }
     }
 
-    /// Keeps `day` of `app`, and removes its days too old to keep; nothing where `recorded`, the
+    /// Keeps `day` of `app`, and removes its days too old to keep; nothing where `is_recorded`, the
     /// rule of the apps recorded, leaves it out.
-    pub fn keep(&self, app: &ProgramId, day: &AuditDay, recorded: impl Fn(&ProgramId) -> bool) {
+    pub fn keep(&self, app: &ProgramId, day: &AuditDay, is_recorded: impl Fn(&ProgramId) -> bool) {
         let _changing = self.shared.lock_changes();
-        if !recorded(app) {
+        if !is_recorded(app) {
             return;
         }
         let kept = (self.shared.store.keep(app, day)).and_then(|()| self.shared.trim(app, day));
@@ -58,10 +58,10 @@ impl ActivityRecord {
         }
     }
 
-    /// The days kept of `app`, newest first; none where `recorded` leaves it out.
-    pub fn days(&self, app: &ProgramId, recorded: impl Fn(&ProgramId) -> bool) -> Vec<AuditDay> {
+    /// The days kept of `app`, newest first; none where `is_recorded` leaves it out.
+    pub fn days(&self, app: &ProgramId, is_recorded: impl Fn(&ProgramId) -> bool) -> Vec<AuditDay> {
         let _changing = self.shared.lock_changes();
-        if !recorded(app) {
+        if !is_recorded(app) {
             return Vec::new();
         }
         let mut days = self.shared.store.days(app).unwrap_or_else(|error| {
@@ -79,28 +79,28 @@ impl ActivityRecord {
         self.shared.forget(app);
     }
 
-    /// Forgets what is kept of every app `recorded` leaves out: as WaOS starts, and as the user
+    /// Forgets what is kept of every app `is_recorded` leaves out: as WaOS starts, and as the user
     /// turns a record off.
-    pub fn forget_unrecorded(&self, recorded: impl Fn(&ProgramId) -> bool) {
+    pub fn forget_unrecorded(&self, is_recorded: impl Fn(&ProgramId) -> bool) {
         let _changing = self.shared.lock_changes();
         let apps = self.shared.store.apps().unwrap_or_else(|error| {
             warn!(%error, "the apps' days cannot be listed");
             Vec::new()
         });
-        for app in apps.iter().filter(|app| !recorded(app)) {
+        for app in apps.iter().filter(|app| !is_recorded(app)) {
             self.shared.forget(app);
         }
     }
 
-    /// The apps a day is kept of, by id, that `recorded` holds.
+    /// The apps a day is kept of, by id, that `is_recorded` holds.
     #[cfg(test)]
-    pub fn apps(&self, recorded: impl Fn(&ProgramId) -> bool) -> Vec<ProgramId> {
+    pub fn apps(&self, is_recorded: impl Fn(&ProgramId) -> bool) -> Vec<ProgramId> {
         let _changing = self.shared.lock_changes();
         let mut apps = self.shared.store.apps().unwrap_or_else(|error| {
             warn!(%error, "the apps' days cannot be listed");
             Vec::new()
         });
-        apps.retain(|app| recorded(app));
+        apps.retain(|app| is_recorded(app));
         apps.sort();
         apps
     }

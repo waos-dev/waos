@@ -100,7 +100,7 @@ pub mod packages {
 /// the user.
 pub mod permissions {
     pub use crate::services::permissions::{
-        Answer, AnswerFuture, AnswerWith, App, AppQuestion, AppSettings, AskedQuestion, Domain,
+        Answer, AnswerFuture, AnswerWith, AppInfo, AppQuestion, AppSettings, AskedQuestion, Domain,
         DomainError, DomainRule, FileDialog, FileSystemGrant, GlobalSettings, Mount, NetworkGrant,
         NoPrompts, PerQuestion, Prompts, Question, Role, Setting, SettingsClosedFuture,
         SettingsError, SimulatedSound, Switch,
@@ -295,7 +295,7 @@ impl WaOS {
         let services = self.inner.services()?;
         let shell = Arc::new(shell);
         let prompts = shell_prompts::ShellPrompts(Arc::clone(&shell));
-        services.permissions.ask_through(Arc::new(prompts))?;
+        services.permissions.set_prompts(Arc::new(prompts))?;
         services.engine.set_shell(shell)
     }
 
@@ -312,7 +312,7 @@ impl WaOS {
             let notice = EndNotice(Arc::clone(&self.inner));
             services.runtime.clone().spawn(async move {
                 services.app_instances.shut_down().await;
-                services.permissions.stop_asking();
+                services.permissions.clear_prompts();
                 let engine = Arc::clone(&services.engine);
                 // Writes files.
                 let kept = tokio::task::spawn_blocking(move || engine.keep_every_day());
@@ -369,7 +369,7 @@ impl Inner {
 /// engine's audit log may hold through the permissions a moment after the engine is gone.
 impl Drop for Services {
     fn drop(&mut self) {
-        self.permissions.stop_asking();
+        self.permissions.clear_prompts();
     }
 }
 

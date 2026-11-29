@@ -196,7 +196,7 @@ async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open(
     compiling
         .try_recv()
         .expect("the caller is told as it compiles");
-    assert!(loaded.opened.code().join(MARKER).is_file());
+    assert!(loaded.value.code().join(MARKER).is_file());
 
     // Code there that does not open is compiled again, once.
     let compiles = *manager.compiler.compiles.lock().unwrap();

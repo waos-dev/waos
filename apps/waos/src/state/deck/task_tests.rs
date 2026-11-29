@@ -2,10 +2,10 @@
 //! (`test_phone`'s `PhoneKind::Tasks`): a program opened from the library asks for its windows,
 //! each made with the program's name and icon and naming the program and whether it is its first
 //! window, and none takes a tab; one opened again while it runs brings its window forward; a first
-//! window the system brings back starts its program again in it, and an extra one closes; Back
+//! window the system restores starts its program again in it, and an extra one closes; Back
 //! goes to a program that handles it, and otherwise asks the program to close the window, as a
 //! desktop's close button does; a window swiped away ends its view, and the program with its last; and with
-//! programs shown inside WaOS, which the user's preferences keep, a program opened after takes a
+//! tabs chosen as the container, which the user's preferences keep, a program opened after takes a
 //! tab, as in the deck's own tests.
 
 use waft::Offset;
@@ -15,6 +15,7 @@ use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::test_phone::{BACK, PhoneKind, SURVEY, TRIANGLE, TestPhone};
 use crate::logic::preferences::PreferencesFile;
+use crate::logic::window_manager::LaunchContainer;
 
 /// A phone of tasks with `programs` installed, each a test program's component under an id and a
 /// name.
@@ -185,19 +186,23 @@ fn a_programs_last_window_swiped_away_ends_it() {
 }
 
 #[test]
-fn with_programs_inside_waos_a_program_opened_takes_a_tab() {
+fn with_tabs_chosen_a_program_opened_takes_a_tab() {
     let mut phone = with_triangle_installed();
     assert_eq!(
-        phone.programs_inside_waos(),
-        Some(false),
+        phone.chosen_container(),
+        Some(LaunchContainer::Window),
         "tasks by default"
     );
     phone.library.update(&mut phone.shell.app(), |library, cx| {
-        library.show_programs_inside_waos(true, cx)
+        library.choose_container(LaunchContainer::Tab, cx)
     });
-    assert_eq!(phone.programs_inside_waos(), Some(true));
+    assert_eq!(phone.chosen_container(), Some(LaunchContainer::Tab));
     let kept = PreferencesFile::at(phone.folder.path().join("preferences.toml")).read();
-    assert!(kept.programs_inside_waos, "kept in the preferences");
+    assert_eq!(
+        kept.chosen_container,
+        LaunchContainer::Tab,
+        "kept in the preferences"
+    );
     phone.open(TRIANGLE);
     assert_eq!(phone.tab_kinds(), [TRIANGLE]);
     assert!(phone.windows_of(TRIANGLE).is_empty(), "no window asked for");
