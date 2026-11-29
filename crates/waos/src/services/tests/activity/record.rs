@@ -10,7 +10,6 @@ use std::time::{Duration, UNIX_EPOCH};
 use crate::services::activity::{ActivityInMemory, ActivityRecord, ActivityStore};
 use crate::services::packages::InstalledApps;
 use crate::services::permissions::{Permissions, SettingsInMemory};
-use tokio::sync::{mpsc, watch};
 use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Setting, Uses};
 use waos_package::ProgramId;
 
@@ -18,8 +17,6 @@ use waos_package::ProgramId;
 #[derive(Default)]
 struct Installed {
     apps: Mutex<BTreeSet<ProgramId>>,
-    removing: watch::Sender<BTreeSet<ProgramId>>,
-    listeners: Mutex<Vec<mpsc::UnboundedSender<ProgramId>>>,
 }
 
 impl Installed {
@@ -27,32 +24,15 @@ impl Installed {
         self.apps.lock().unwrap().insert(app.clone());
     }
 
-    /// `app` is out of the record, and its removal told.
+    /// `app` is out of the record.
     fn remove(&self, app: &ProgramId) {
         self.apps.lock().unwrap().remove(app);
-        for listener in self.listeners.lock().unwrap().iter() {
-            let _ = listener.send(app.clone());
-        }
     }
 }
 
 impl InstalledApps for Installed {
-    fn name(&self, id: &ProgramId) -> Option<String> {
-        self.apps
-            .lock()
-            .unwrap()
-            .contains(id)
-            .then(|| id.to_string())
-    }
-
-    fn removing(&self) -> watch::Receiver<BTreeSet<ProgramId>> {
-        self.removing.subscribe()
-    }
-
-    fn removals(&self) -> mpsc::UnboundedReceiver<ProgramId> {
-        let (sender, removals) = mpsc::unbounded_channel();
-        self.listeners.lock().unwrap().push(sender);
-        removals
+    fn is_installed(&self, id: &ProgramId) -> bool {
+        self.apps.lock().unwrap().contains(id)
     }
 }
 
@@ -61,10 +41,7 @@ fn record_over(
     store: &Arc<ActivityInMemory>,
     installed: &Arc<Installed>,
 ) -> (ActivityRecord, Permissions) {
-    let permissions = Permissions::open(
-        Arc::new(SettingsInMemory::default()),
-        Arc::clone(installed) as Arc<dyn InstalledApps>,
-    );
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
     let record = ActivityRecord::open(
         Arc::clone(store) as Arc<dyn ActivityStore>,
         permissions.clone(),
@@ -122,6 +99,8 @@ fn an_apps_last_seven_days_are_kept_newest_first_and_go_with_its_removal() {
         record.days("dev.waos.notes").is_empty(),
         "nothing of it once removed"
     );
+    // As WaOS's removal forgets it.
+    record.forget(&notes());
     assert!(record.apps().is_empty());
     record.keep("dev.waos.notes", &day(20_410));
     installed.install(&notes());

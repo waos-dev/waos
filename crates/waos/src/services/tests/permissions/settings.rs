@@ -1,19 +1,16 @@
 //! What the user lets apps use: the global settings, which start as the design's defaults, each
 //! app's own, both kept across a reopen in WaOS's files where they always were; an app's grants,
 //! read live, keeping its answers and the machines and files picked for it, and answering its
-//! pickers and dialogs as its user set them; and an app's settings refused while it is removed,
-//! and forgotten once it is.
+//! pickers and dialogs as its user set them; and an app's settings forgotten as it is removed.
 
 use std::fs;
 use std::sync::Arc;
 
-use super::support::{Removals, TestPrompts, heard, triangle};
-use crate::services::packages::NothingInstalled;
+use super::support::{TestPrompts, heard, triangle};
 use crate::services::permissions::{
     Answer, AppSettings, DomainRule, FileDialog, GlobalSettings, Mount, NetworkGrant, Permissions,
-    Question, Setting, SettingsError, SettingsFiles, SettingsInMemory,
+    Question, Setting, SettingsFiles, SettingsInMemory,
 };
-use futures::FutureExt;
 
 fn network_off() -> NetworkGrant {
     NetworkGrant {
@@ -25,14 +22,13 @@ fn network_off() -> NetworkGrant {
 /// Permissions over WaOS's files in `directory`, with nobody to ask.
 fn over_files(directory: &std::path::Path) -> Permissions {
     let files = Arc::new(SettingsFiles::new(directory));
-    Permissions::open(files, Arc::new(NothingInstalled))
+    Permissions::open(files)
 }
 
 /// Permissions in memory, asking the user `prompts`.
 fn asking(prompts: &Arc<TestPrompts>) -> Permissions {
     let prompts = Arc::clone(prompts) as Arc<dyn crate::services::permissions::Prompts>;
-    let installed = Arc::new(NothingInstalled);
-    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()), installed);
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
     permissions.ask_through(prompts).unwrap();
     permissions
 }
@@ -76,48 +72,20 @@ fn the_settings_are_kept_in_permissions_own_folder() {
 }
 
 #[test]
-fn an_apps_settings_take_no_write_while_it_is_removed_and_are_forgotten_once_it_is() {
-    let removals = Arc::new(Removals::default());
-    let prompts = Arc::new(TestPrompts::default());
-    let permissions = Permissions::open(
-        Arc::new(SettingsInMemory::default()),
-        Arc::clone(&removals) as Arc<dyn crate::services::packages::InstalledApps>,
-    );
-    (permissions
-        .ask_through(Arc::clone(&prompts) as Arc<dyn crate::services::permissions::Prompts>))
+fn an_apps_forgotten_settings_start_afresh_and_its_grants_hear_it() {
+    let permissions = in_memory();
+    (permissions.change_app_settings(&triangle(), |settings| {
+        settings.network = Setting::Own(network_off());
+    }))
     .unwrap();
-    let own_network = |permissions: &Permissions| {
-        permissions
-            .change_app_settings(&triangle(), |settings| {
-                settings.network = Setting::Own(network_off());
-            })
-            .map(drop)
-    };
-    own_network(&permissions).unwrap();
-
-    removals.begin(&triangle());
-    let refused = own_network(&permissions);
-    assert!(
-        matches!(refused, Err(SettingsError::Removing(_))),
-        "{refused:?}"
-    );
-    let grants = permissions.of(&triangle(), "Triangle");
-    let mut asked = grants.ask(Question::Camera);
-    assert_eq!(asked.as_mut().now_or_never(), None, "asked of the user");
-    prompts.answer(Some(Answer::Granted));
-    assert_eq!(
-        asked.as_mut().now_or_never(),
-        Some(Some(Answer::Granted)),
-        "the run has its answer"
-    );
-    assert_eq!(grants.answer(Question::Camera), None, "but it is not kept");
-
     let changed = permissions.changed();
-    removals.end(&triangle());
+
+    permissions.forget(&triangle()).unwrap();
+
     assert_eq!(
         permissions.app_settings(&triangle()).unwrap(),
         AppSettings::default(),
-        "forgotten: an install of it again starts afresh"
+        "an install of it again starts afresh"
     );
     assert!(heard(changed), "its grants hear it");
 }

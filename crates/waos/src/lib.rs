@@ -449,9 +449,8 @@ pub(crate) struct Domains {
 }
 
 /// The services over `stores`, opened in the order each needs the other: the package manager,
-/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions, following
-/// the package manager's record; the sources, read through
-/// `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
+/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions; the
+/// sources, read through `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
 /// recording as Permissions say, of the apps the package manager holds. The first steps of
 /// [`WaOS::start`], which a test that never runs an app takes alone.
 pub(crate) fn open_domains(
@@ -466,10 +465,7 @@ pub(crate) fn open_domains(
         compiler,
         Arc::new(stops),
     ));
-    let permissions = Permissions::open(
-        stores.settings,
-        Arc::clone(&packages) as Arc<dyn InstalledApps>,
-    );
+    let permissions = Permissions::open(stores.settings);
     let sources = Sources::open(stores.sources, proxy).context("opening the sources")?;
     let activity = ActivityRecord::open(
         stores.activity,

@@ -19,13 +19,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use tempfile::NamedTempFile;
-use tokio::sync::{OwnedMutexGuard, mpsc, oneshot, watch};
+use tokio::sync::{OwnedMutexGuard, oneshot, watch};
 use waos_package::{Manifest, Package, PackageError, ProgramId, PublisherKey};
 
 use crate::services::packages::error::{FolderError, InstallError, RemoveError};
@@ -127,8 +127,6 @@ struct Shared {
     sessions: Sessions,
     /// Counts the changes of what is installed.
     installs: watch::Sender<u64>,
-    /// Who hears each removal.
-    removals: Mutex<Vec<mpsc::UnboundedSender<ProgramId>>>,
     /// The apps being removed now.
     removing: watch::Sender<BTreeSet<ProgramId>>,
 }
@@ -148,7 +146,6 @@ impl PackageManager {
             locks: Mutex::default(),
             sessions: Sessions::default(),
             installs: watch::Sender::new(0),
-            removals: Mutex::default(),
             removing: watch::Sender::default(),
         };
         PackageManager {
@@ -183,13 +180,6 @@ impl PackageManager {
     /// Changes each time what is installed changes: an install, an update or a removal.
     pub fn installed_changes(&self) -> watch::Receiver<u64> {
         self.shared.installs.subscribe()
-    }
-
-    /// Hears the id of each app removed from now on, once it is out of the record.
-    pub fn removals(&self) -> mpsc::UnboundedReceiver<ProgramId> {
-        let (sender, removals) = mpsc::unbounded_channel();
-        self.shared.listeners().push(sender);
-        removals
     }
 
     /// Whether the development build of `manifest`, under its own id, is installed already as it
@@ -367,16 +357,12 @@ pub struct Removal {
 }
 
 impl Removal {
-    /// Takes the app out of the record, with every version of it, and tells
-    /// [`removals`](PackageManager::removals); out of those being removed once it ends, however
-    /// it ends.
+    /// Takes the app out of the record, with every version of it; out of those being removed once
+    /// it ends, however it ends.
     pub async fn commit(self) -> Result<(), RemoveError> {
         let (store, taken) = (Arc::clone(&self.shared.store), self.id.clone());
         blocking(move || store.remove(&taken)).await?;
         self.shared.installed_changed();
-        self.shared
-            .listeners()
-            .retain(|listener| listener.send(self.id.clone()).is_ok());
         tracing::info!(id = %self.id, "removed");
         Ok(())
     }
@@ -599,12 +585,6 @@ impl Shared {
     fn installed_changed(&self) {
         self.installs
             .send_modify(|changes| *changes = changes.wrapping_add(1));
-    }
-
-    /// Who hears each removal, for a moment: never held across an await.
-    fn listeners(&self) -> MutexGuard<'_, Vec<mpsc::UnboundedSender<ProgramId>>> {
-        // Every change leaves the list whole, so one that panicked leaves nothing half-changed.
-        self.removals.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

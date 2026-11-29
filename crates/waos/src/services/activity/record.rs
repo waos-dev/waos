@@ -1,20 +1,18 @@
 //! [`ActivityRecord`]: the days kept of what each app did, in the store it is handed, kept only of
 //! an app the package manager's record holds and whose user keeps a record of it, and its last
 //! [`DAYS_KEPT`] alone. What was kept of an app goes once its record is turned off, by its own
-//! setting or the global one, or once the app is removed, on a thread of the record's own that
-//! follows the settings and the removals; until then, the record answers nothing of it.
+//! setting or the global one, on a thread of the record's own that follows the settings, and once
+//! the app is removed, as WaOS's removal forgets it ([`ActivityRecord::forget`]); until then, the
+//! record answers nothing of it.
 //!
 //! The invariant: a day is kept, read or forgotten under one lock, and kept only for an app that
 //! is installed and recorded at that moment, so a run of an app that ends after its removal, or
 //! after its record is turned off, never keeps it again.
 
 use std::io;
-use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use futures::future::{self, Either};
-use tokio::sync::mpsc;
 use tracing::warn;
 use waos_capabilities::{AuditDay, AuditLog, ChangedFuture, DAYS_KEPT};
 use waos_package::ProgramId;
@@ -38,9 +36,8 @@ struct Shared {
     permissions: Permissions,
     /// The package manager's record: which apps are installed.
     installed: Arc<dyn InstalledApps>,
-    /// Each app the package manager removed, not yet forgotten; held while a day is kept, read or
-    /// forgotten, so changes happen one at a time.
-    removals: Mutex<mpsc::UnboundedReceiver<ProgramId>>,
+    /// Held while a day is kept, read or forgotten, so changes happen one at a time.
+    changes: Mutex<()>,
 }
 
 impl ActivityRecord {
@@ -51,19 +48,18 @@ impl ActivityRecord {
         permissions: Permissions,
         installed: Arc<dyn InstalledApps>,
     ) -> io::Result<ActivityRecord> {
-        let (removals, followed_removals) = (installed.removals(), installed.removals());
         let record = ActivityRecord {
             shared: Arc::new(Shared {
                 store,
                 permissions,
                 installed,
-                removals: Mutex::new(removals),
+                changes: Mutex::default(),
             }),
         };
         // Asked for before the sweep, so a change during it is heard.
         let changed = record.shared.permissions.changed();
         record.shared.forget_unrecorded();
-        follow(Arc::downgrade(&record.shared), changed, followed_removals)?;
+        follow(Arc::downgrade(&record.shared), changed)?;
         Ok(record)
     }
 
@@ -154,49 +150,22 @@ impl Shared {
         }
     }
 
-    /// The lock every change holds, once the removals the package manager told since are
-    /// forgotten, so no day kept before an app's removal outlives it to be found by a reinstall.
-    fn lock_changes(&self) -> MutexGuard<'_, mpsc::UnboundedReceiver<ProgramId>> {
-        // The receiver is whole whatever a panic interrupted, so its lock is taken back.
-        let mut removals = self.removals.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Ok(app) = removals.try_recv() {
-            if let Err(error) = self.store.forget(&app) {
-                warn!(%app, %error, "a removed app's days are left");
-            }
-        }
-        removals
+    /// The lock every change holds.
+    fn lock_changes(&self) -> MutexGuard<'_, ()> {
+        // It guards nothing a panic could leave half-changed, so its lock is taken back.
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// Removes what is kept of each app the record keeps no days of after `changed`, the next change
-/// of the settings, or the next of `removals`, and so on after each, on a thread that ends with
-/// the record, so what the record no longer keeps goes from the store without waiting for its
-/// next use.
-fn follow(
-    followed: Weak<Shared>,
-    mut changed: ChangedFuture,
-    removals: mpsc::UnboundedReceiver<ProgramId>,
-) -> io::Result<()> {
-    let mut removals = Some(removals);
+/// of the settings, and so on after each, on a thread that ends with the record, so what the
+/// record no longer keeps goes from the store without waiting for its next use.
+fn follow(followed: Weak<Shared>, mut changed: ChangedFuture) -> io::Result<()> {
     std::thread::Builder::new()
         .name("activity".to_owned())
         .spawn(move || {
             loop {
-                let removals_ended = futures::executor::block_on(async {
-                    let Some(heard) = removals.as_mut() else {
-                        (&mut changed).await;
-                        return false;
-                    };
-                    let removal = pin!(heard.recv());
-                    matches!(
-                        future::select(&mut changed, removal).await,
-                        Either::Right((None, _))
-                    )
-                });
-                if removals_ended {
-                    // The package manager is gone: only the settings change from now on.
-                    removals = None;
-                }
+                futures::executor::block_on(&mut changed);
                 let Some(shared) = followed.upgrade() else {
                     return;
                 };

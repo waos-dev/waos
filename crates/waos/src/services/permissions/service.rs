@@ -6,20 +6,17 @@
 //! settings set` answers ahead for an id before its install, so an app's own are forgotten only
 //! as it is removed ([`Permissions::forget`]).
 //!
-//! The invariants: two changes never interleave, as every change holds the one lock from its read
-//! to its write; an app being removed takes no write, and an app the package manager removed is
-//! forgotten before the next read or change, so no setting outlives its app's removal to be found
-//! by a reinstall.
+//! The invariant: two changes never interleave, and a forget never lands inside a change, as
+//! every change holds the one lock from its read to its write.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, watch};
 use waos_capabilities::{ChangedFuture, ProgramGrants};
 use waos_package::ProgramId;
 
-use crate::services::packages::InstalledApps;
 use crate::services::permissions::asking::Asking;
 use crate::services::permissions::grants::AppGrants;
 use crate::services::permissions::settings::{AppSettings, GlobalSettings, Holding};
@@ -44,10 +41,6 @@ pub(crate) struct Shared {
     pub(crate) asked: watch::Sender<Vec<AskedQuestion>>,
     /// Tells one asking from the next.
     pub(crate) serials: AtomicU64,
-    /// The apps the package manager is removing now.
-    removing: watch::Receiver<BTreeSet<ProgramId>>,
-    /// Each app the package manager removed, not yet forgotten.
-    removals: Mutex<mpsc::UnboundedReceiver<ProgramId>>,
     /// The settings read so far, held for one read or one change at a time.
     held: Mutex<Held>,
     changed: Arc<Notify>,
@@ -61,16 +54,13 @@ struct Held {
 }
 
 impl Permissions {
-    /// What the user lets each app use, kept in `store`, following what `installed` says of the
-    /// apps being removed and removed; nobody asks the user until it is handed what asks
-    /// ([`ask_through`](Self::ask_through)).
-    pub fn open(store: Arc<dyn SettingsStore>, installed: Arc<dyn InstalledApps>) -> Permissions {
+    /// What the user lets each app use, kept in `store`; nobody asks the user until it is handed
+    /// what asks ([`ask_through`](Self::ask_through)).
+    pub fn open(store: Arc<dyn SettingsStore>) -> Permissions {
         Permissions {
             shared: Arc::new(Shared {
                 store,
                 prompts: Mutex::default(),
-                removing: installed.removing(),
-                removals: Mutex::new(installed.removals()),
                 asking: Mutex::default(),
                 asked: watch::Sender::default(),
                 serials: AtomicU64::new(0),
@@ -139,8 +129,7 @@ impl Permissions {
         self.shared.app_settings(app)
     }
 
-    /// Changes the app's own settings as `change` does, installed or not yet; the app hears it. An
-    /// app being removed is refused.
+    /// Changes the app's own settings as `change` does, installed or not yet; the app hears it.
     pub fn change_app_settings(
         &self,
         app: &ProgramId,
@@ -212,9 +201,6 @@ impl Shared {
         change: impl FnOnce(&GlobalSettings, &mut AppSettings),
     ) -> Result<(), SettingsError> {
         let mut held = self.held();
-        if self.removing.borrow().contains(app) {
-            return Err(SettingsError::Removing(app.clone()));
-        }
         let global = self.global_in(&mut held)?;
         let mut settings = self.app_in(&mut held, app)?;
         change(&global, &mut settings);
@@ -244,22 +230,9 @@ impl Shared {
         Ok(())
     }
 
-    /// The settings held, once the removals the package manager told since are forgotten.
+    /// The settings held, for one read or one change.
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
-        let mut held = locked(&self.held);
-        let mut removals = locked(&self.removals);
-        let mut forgot = false;
-        while let Ok(app) = removals.try_recv() {
-            held.apps.remove(&app);
-            if let Err(error) = self.store.forget(&app) {
-                tracing::warn!(%app, "a removed app's settings are left: {error}");
-            }
-            forgot = true;
-        }
-        if forgot {
-            self.changed.notify_waiters();
-        }
-        held
+        locked(&self.held)
     }
 
     fn global_in(&self, held: &mut Held) -> Result<GlobalSettings, SettingsError> {

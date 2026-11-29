@@ -38,12 +38,15 @@ impl WaOSSettings {
     }
 
     /// Changes the app's own settings as `change` does, installed or not yet; the app hears it. An
-    /// app being removed is refused.
+    /// app being removed is refused, since its settings go with it.
     pub fn change(
         &self,
         app: &ProgramId,
         change: impl FnOnce(&mut AppSettings),
     ) -> Result<(), SettingsError> {
+        if self.waos.packages.removing().borrow().contains(app) {
+            return Err(SettingsError::Removing(app.clone()));
+        }
         self.waos.permissions.change_app_settings(app, change)
     }
 

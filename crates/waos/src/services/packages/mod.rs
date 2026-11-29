@@ -37,8 +37,6 @@ mod store;
 pub use error::{FolderError, InstallError, RemoveError};
 pub use installed::{DevelopmentBuild, InstalledProgram, InstalledVersion, Origin};
 pub use installed_apps::InstalledApps;
-#[cfg(test)]
-pub use installed_apps::NothingInstalled;
 #[cfg(any(test, feature = "test-support"))]
 pub use installed_apps_in_memory::{AppInMemory, InstalledAppsInMemory};
 #[cfg(test)]

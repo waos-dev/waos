@@ -5,20 +5,17 @@
 
 use std::sync::Arc;
 
-use super::support::{Named, TestPrompts, triangle};
-use crate::services::packages::InstalledApps;
+use super::support::{TestPrompts, triangle};
 use crate::services::permissions::{
     Answer, AppQuestion, AskedQuestion, Permissions, Prompts, Question, Role, Setting,
     SettingsInMemory, Switch,
 };
 use futures::FutureExt;
 
-/// Permissions in memory, asking the user `prompts`, the triangle installed as Triangle.
+/// Permissions in memory, asking the user `prompts`.
 fn asking(prompts: &Arc<TestPrompts>) -> Permissions {
     let prompts = Arc::clone(prompts) as Arc<dyn Prompts>;
-    let installed: Arc<dyn InstalledApps> =
-        Arc::new(Named(&[("dev.example.triangle", "Triangle")]));
-    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()), installed);
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
     permissions.ask_through(prompts).unwrap();
     permissions
 }
@@ -67,8 +64,7 @@ fn a_question_asked_while_it_is_asked_is_asked_once_and_its_answer_kept() {
 
 #[test]
 fn a_question_asked_before_there_is_a_shell_is_answered_by_nobody_and_not_kept() {
-    let installed: Arc<dyn InstalledApps> = Arc::new(Named(&[]));
-    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()), installed);
+    let permissions = Permissions::open(Arc::new(SettingsInMemory::default()));
     let answer = permissions
         .of(&triangle(), "Triangle")
         .ask(Question::Camera)

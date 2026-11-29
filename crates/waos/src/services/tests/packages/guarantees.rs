@@ -247,13 +247,12 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
 // 7. Removing takes every version of the app, and nothing else.
 
 #[tokio::test]
-async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
+async fn a_removal_takes_the_apps_folder_whole() {
     let manager = Manager::new();
     manager
         .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
-    let mut removals = manager.packages.removals();
     let removal = manager.packages.begin_removal(&triangle());
     assert!(
         manager.packages.removing().borrow().contains(&triangle()),
@@ -262,7 +261,6 @@ async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
     removal.await.unwrap().commit().await.unwrap();
     assert!(manager.packages.removing().borrow().is_empty());
     assert!(!manager.program_folder(&triangle()).exists());
-    assert_eq!(removals.recv().await, Some(triangle()));
     let again = manager.remove(&triangle()).await;
     assert!(
         matches!(again, Err(RemoveError::NotInstalled(_))),

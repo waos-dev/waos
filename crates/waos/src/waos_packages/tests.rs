@@ -1,4 +1,5 @@
-//! A removal over WaOS's files: each owner forgets its part of the app, and the record goes last.
+//! A removal over WaOS's files: each owner forgets its part of the app, the record goes last, and
+//! the app's own settings take no change meanwhile.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use waos_package::{ProgramId, SigningKey};
 
 use crate::WaOS;
 use crate::packages::RemoveError;
+use crate::permissions::SettingsError;
 use crate::testing::packages::write_package;
 use crate::testing::{self, Setup, installs};
 
@@ -118,4 +120,22 @@ async fn a_removal_cut_short_leaves_the_app_installed_to_remove_again() {
         .await
         .expect("removed again");
     assert!(waos.handle().packages().unwrap().get(&notes()).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_own_settings_take_no_change_while_it_is_removed() {
+    let folder = tempfile::tempdir().unwrap();
+    let waos = with_notes_kept_everywhere(folder.path());
+    let handle = waos.handle();
+
+    let removal = handle.packages().unwrap().remove(&notes());
+    let refused = (handle.settings().unwrap()).change(&notes(), |settings| {
+        settings.clipboard_read = Setting::Own(false)
+    });
+
+    assert!(
+        matches!(refused, Err(SettingsError::Removing(_))),
+        "{refused:?}"
+    );
+    removal.await.expect("it is removed");
 }
