@@ -36,15 +36,17 @@ mod list;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use crate::services::packages::SequenceNumber;
 use tokio::sync::watch;
 use tracing::Instrument;
+use waos_engine::bindings::wasdk::platform::lifecycle::LifecycleState;
 use waos_engine::{
-    AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Timer,
+    AppInstance, AppLifecycle, AppWork, Engine, HeldProgram, Interval, Program, ProgramEnvironment,
+    ProgramOutput,
 };
 use waos_package::ProgramId;
 
@@ -191,9 +193,9 @@ pub struct AppInstances {
     /// Whether the system suspended WaOS: an app started meanwhile starts frozen, where the
     /// policy freezes a paused app at once.
     suspended: AtomicBool,
-    /// The freeze policy applied to every instance, which the engine runs at each tick of its
-    /// time for as long as this holds it.
-    _freezes_at_each_tick: Arc<Timer>,
+    /// The task that applies the freeze policy to every instance at each tick of the engine's
+    /// clock, ended with the instances.
+    freezing: tokio::task::JoinHandle<()>,
     /// Where the instances' ends are waited for.
     runtime: tokio::runtime::Handle,
 }
@@ -207,18 +209,18 @@ impl AppInstances {
         runtime: tokio::runtime::Handle,
     ) -> AppInstances {
         let list = Arc::new(InstanceList::new(watch::Sender::default()));
-        let freezes_at_each_tick: Arc<Timer> = {
-            let list = Arc::clone(&list);
-            Arc::new(move |_| apply_freeze_policy(list.instances(), &freeze))
-        };
-        engine.at_each_tick(&freezes_at_each_tick);
+        let freezing = runtime.spawn(follow_freeze_policy(
+            engine.clock().interval(FREEZE_POLICY_PERIOD),
+            Arc::downgrade(&list),
+            freeze,
+        ));
         AppInstances {
             list,
             engine,
             outputs: Arc::default(),
             freeze,
             suspended: AtomicBool::new(false),
-            _freezes_at_each_tick: freezes_at_each_tick,
+            freezing,
             runtime,
         }
     }
@@ -344,9 +346,14 @@ impl AppInstances {
     }
 
     /// Whether an app started now starts frozen, before its first instruction: while WaOS is
-    /// suspended, where the policy freezes a paused app at once.
+    /// suspended, where the policy freezes an app paused from its first moment, with no work yet.
     fn starts_frozen(&self) -> bool {
-        self.suspended.load(Ordering::SeqCst) && self.freeze.freezes_at_start_while_suspended()
+        let paused = AppLifecycle {
+            state: LifecycleState::Paused,
+            in_state_for: Duration::ZERO,
+            out_of_sight_for: Some(Duration::ZERO),
+        };
+        self.suspended.load(Ordering::SeqCst) && self.freeze.freezes(&paused, &AppWork::default())
     }
 
     /// Stops every instance and waits until each has ended.
@@ -393,10 +400,36 @@ impl AppInstances {
     }
 }
 
+impl Drop for AppInstances {
+    /// The freeze policy is applied no more once the instances are gone.
+    fn drop(&mut self) {
+        self.freezing.abort();
+    }
+}
+
+/// How often the freeze policy is applied: at each tick of the engine's clock.
+const FREEZE_POLICY_PERIOD: Duration = Duration::from_millis(100);
+
+/// Freezes or unfreezes the instances of `list` as `policy` says, at each tick of `interval`,
+/// until they are gone.
+async fn follow_freeze_policy(
+    mut interval: Interval,
+    list: Weak<InstanceList>,
+    policy: FreezePolicy,
+) {
+    loop {
+        interval.tick().await;
+        let Some(list) = list.upgrade() else {
+            return;
+        };
+        apply_freeze_policy(list.instances(), &policy);
+    }
+}
+
 /// Freezes each of `instances` that `policy` freezes, and unfreezes every other.
 fn apply_freeze_policy(instances: impl IntoIterator<Item = AppInstance>, policy: &FreezePolicy) {
     for instance in instances {
-        if policy.freezes(&instance.sight(), &instance.freeze_inhibitors()) {
+        if policy.freezes(&instance.lifecycle(), &instance.work()) {
             instance.freeze();
         } else {
             instance.unfreeze();

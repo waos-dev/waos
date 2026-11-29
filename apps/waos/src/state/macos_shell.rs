@@ -46,7 +46,7 @@ use crate::os::LayerContext;
 use crate::state::app_nap_exemption;
 use crate::state::desktop_host::with_macos;
 use crate::state::prompt_dialogs::PromptDialogs;
-use crate::state::shells::{AppPrompts, BuiltShell, SharedParts};
+use crate::state::shells::{AppPrompts, SharedParts, SystemShell};
 use crate::ui::every_window::ViewContent;
 
 /// Whether WaOS's simulated camera is there: yes.
@@ -66,7 +66,7 @@ pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 /// processes. Where there can be no window processes, every window an app asks for fails with
 /// why, none of their parts is there, and the prompts are in WaOS's own windows. The rest of the
 /// engine's shell is `shared`'s.
-pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
+pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     let (canvases, canvas_calls) = CanvasesOnRequest::new();
     keep_canvases(app, canvas_calls);
     let (window_presences, presences) = mpsc::unbounded();
@@ -127,7 +127,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         notifications: Some(Box::new(notifications)),
         ..shared.shell
     };
-    BuiltShell {
+    SystemShell {
         shell,
         prompts,
         shortcuts: None,
@@ -136,7 +136,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
 
 /// The shell where there can be no window processes, for `why`: every window an app asks for
 /// fails with it, none of their parts is there, and the apps' prompts are in WaOS's own windows.
-fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell {
+fn without_window_processes(why: String, shared: SharedParts<'_>) -> SystemShell {
     let views = WindowManager {
         policy: shared.policy,
         tabs: Box::new(shared.tabs),
@@ -151,7 +151,7 @@ fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell 
         notifications: None,
         ..shared.shell
     };
-    BuiltShell::in_own_windows(shell, shared.prompt_windows)
+    SystemShell::in_own_windows(shell, shared.prompt_windows)
 }
 
 /// None: an app's windows are its window process's, which has its bundle's identity.

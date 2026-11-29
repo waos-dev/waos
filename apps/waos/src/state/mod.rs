@@ -114,7 +114,7 @@ use crate::logic::notification_permissions::{
 };
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::phone_files::{PhoneFilesAccess, ThisComputerHome};
-use crate::logic::placement::{WaosWindows, WindowsOnMainThread};
+use crate::logic::placement::WaosWindows;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
@@ -164,7 +164,7 @@ pub(crate) type ViewWindows = waos_program_window::ViewWindows<AppInstance>;
 /// `requests` (`logic::placement`).
 pub(crate) fn listen_for_windows(
     app: &mut App,
-    requests: ThreadBoundCalls<WindowsOnMainThread>,
+    requests: ThreadBoundCalls<AppEntity<ViewWindows>>,
 ) -> Entity<ViewWindows> {
     let windows = ViewWindows::listen(app);
     serve_on_main_thread(app, requests, AppEntity::new(app, windows.clone()));
@@ -230,7 +230,7 @@ pub(crate) fn start(
     later_launches: Option<LaterLaunches>,
     phone_files: Option<Rc<dyn PhoneFilesAccess>>,
 ) -> Result<()> {
-    let fixed = fixed_container(place);
+    let system_container = system_container(place);
     let preferences = own_preferences(place, &folders);
     let package_copies =
         PackageCopies::clear(folders.package_copies.clone()).with_context(|| {
@@ -245,7 +245,7 @@ pub(crate) fn start(
     let (prompts, prompted) = WaosPrompts::new();
     let prompts = Arc::new(prompts);
     let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
-    let policy = PlacementPolicy::new(fixed, chosen.unwrap_or_default());
+    let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
     let config = desktop_config(&folders, work.handle().clone(), &capabilities)?;
@@ -285,7 +285,7 @@ pub(crate) fn start(
         asking,
         ..
     } = made;
-    let PhoneFilesReached {
+    let PhoneFilesParts {
         followed: phone_files,
         storage: phone_storage,
         ..
@@ -440,13 +440,13 @@ fn desktop_config(
 
 /// The phone's files, where WaOS reaches them only as the user allows: what a pick of This
 /// computer asks for them through, where they are, and what follows the user's leave.
-struct PhoneFilesReached {
+struct PhoneFilesParts {
     on_request: Option<PhoneFilesPermission>,
     storage: Option<PathBuf>,
     followed: Option<Entity<PhoneFiles>>,
 }
 
-impl PhoneFilesReached {
+impl PhoneFilesParts {
     /// This computer's home, as the phone's files say it, where WaOS gives the apps one.
     fn home(&self, app: &App) -> Option<ThisComputerHome> {
         (self.followed.as_ref()).map(|phone_files| phone_files.read(app).home())
@@ -459,7 +459,7 @@ fn reach_phone_files(
     app: &mut App,
     access: Option<Rc<dyn PhoneFilesAccess>>,
     prompts: &WaosPrompts,
-) -> PhoneFilesReached {
+) -> PhoneFilesParts {
     let (on_request, followed) = (access.as_ref())
         .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))
         .unzip();
@@ -467,7 +467,7 @@ fn reach_phone_files(
     let followed = access
         .zip(followed)
         .map(|(access, followed)| follow_phone_files(app, access, followed));
-    PhoneFilesReached {
+    PhoneFilesParts {
         on_request,
         storage,
         followed,
@@ -681,7 +681,7 @@ fn listen_for_the_command(
 
 /// The container every app the user opens shows in, in WaOS shown in `place`: a window on a
 /// desktop, a tab of the deck in a phone's place there; none on Android, where the user chooses.
-fn fixed_container(place: LibraryPlace) -> Option<LaunchContainer> {
+fn system_container(place: LibraryPlace) -> Option<LaunchContainer> {
     if this_system::APPS_OPEN_AS_CHOSEN {
         return None;
     }

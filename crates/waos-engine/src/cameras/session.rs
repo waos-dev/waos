@@ -17,7 +17,7 @@ use wasmtime::bail;
 
 use crate::access::ActiveUse;
 use crate::bindings::wasdk::media::cameras::{CameraFormat, CaptureState, VideoRotationAngles};
-use crate::lifecycle::FreezeInhibitor;
+use crate::lifecycle::WorkGuard;
 use crate::newest::changes_of;
 use crate::shell::{DeviceCaptureSession, PhotoFuture, StartedSession};
 
@@ -28,7 +28,7 @@ pub struct CaptureSession {
     state: SessionState,
     /// The camera's use, held while the session runs, which the shell's indicator shows.
     _recording: ActiveUse,
-    _freeze_inhibitor: FreezeInhibitor,
+    _work: WorkGuard,
 }
 
 /// A session's state from before the shell starts it, where the shell reports it from its start
@@ -76,14 +76,14 @@ impl CaptureSession {
         started: StartedSession,
         state: SessionState,
         recording: ActiveUse,
-        freeze_inhibitor: FreezeInhibitor,
+        work: WorkGuard,
     ) -> CaptureSession {
         CaptureSession {
             shell: started.session,
             format: started.format,
             state,
             _recording: recording,
-            _freeze_inhibitor: freeze_inhibitor,
+            _work: work,
         }
     }
 

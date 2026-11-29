@@ -21,7 +21,7 @@ use waos_engine::ProgramView;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_package::ProgramId;
 
-use super::asking_now::WhatIsAsked;
+use super::asking_now::OpenPrompts;
 use super::dev_refusal;
 use crate::logic::driven::DrivenProgram;
 
@@ -30,7 +30,7 @@ use crate::logic::driven::DrivenProgram;
 pub(crate) async fn answer(
     mut connection: ServerConnection,
     waos: &WaOSHandle,
-    asking: &WhatIsAsked,
+    asking: &OpenPrompts,
     id: &ProgramId,
     window: Option<WindowId>,
 ) {

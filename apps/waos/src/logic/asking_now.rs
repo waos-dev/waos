@@ -1,6 +1,6 @@
 //! What WaOS asks each program's user now, by the program's name: what the shell's pickers and
 //! file dialogs ask, noted here ([`AskingNow`]) from the moment it is asked until it is answered or
-//! dropped, and, as the dev tools read it ([`WhatIsAsked`]), what Permissions asks too, its one
+//! dropped, and, as the dev tools read it ([`OpenPrompts`]), what Permissions asks too, its one
 //! list of the questions being asked (a question, a link scheme, a role, a switch's page). An attach hears each as it is asked, and what is asked as it attaches,
 //! and `waos attach` and `waos run` say it on their terminal; a screenshot and an input read what
 //! is asked over the program's windows, which no tool acts through (the dev server's
@@ -40,7 +40,7 @@ pub(crate) struct AskingNow {
 /// What is asked now as the dev tools read it: Permissions' questions, and the pickers and dialogs
 /// the shell noted.
 #[cfg(desktop)]
-pub(crate) struct WhatIsAsked {
+pub(crate) struct OpenPrompts {
     questions: watch::Receiver<Vec<AskedQuestion>>,
     noted: Arc<AskingNow>,
 }
@@ -123,14 +123,14 @@ impl AskingNow {
 }
 
 #[cfg(desktop)]
-impl WhatIsAsked {
+impl OpenPrompts {
     /// What is asked now: `questions`, Permissions' list, and what the shell's pickers and dialogs
     /// note in `noted`.
     pub(crate) fn new(
         questions: watch::Receiver<Vec<AskedQuestion>>,
         noted: Arc<AskingNow>,
-    ) -> WhatIsAsked {
-        WhatIsAsked { questions, noted }
+    ) -> OpenPrompts {
+        OpenPrompts { questions, noted }
     }
 
     /// What the program `name` names is asked first of what is asked now, Permissions' questions
@@ -235,13 +235,13 @@ mod tests {
 
     use super::*;
 
-    fn noted(asking: &WhatIsAsked, name: &str, asked: Asked) -> Noted {
+    fn noted(asking: &OpenPrompts, name: &str, asked: Asked) -> Noted {
         asking.noted.note(name, asked)
     }
 
     /// What is asked now, with no question of Permissions'.
-    fn nothing_asked() -> WhatIsAsked {
-        WhatIsAsked::new(watch::channel(Vec::new()).1, AskingNow::new())
+    fn nothing_asked() -> OpenPrompts {
+        OpenPrompts::new(watch::channel(Vec::new()).1, AskingNow::new())
     }
 
     #[test]

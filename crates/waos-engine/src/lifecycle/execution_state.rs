@@ -3,14 +3,14 @@
 //! `ApplicationExecutionState`, Apple's execution states.
 //!
 //! An app runs unless it was frozen (`AppInstance::freeze`). A freeze holds until the app is
-//! unfrozen or comes in sight, since an app on screen draws; while something the app does keeps
-//! it running (`freeze_inhibitor`) it runs, since one with a request to answer answers, and is
+//! unfrozen or comes in sight, since an app on screen draws; while the app does work that keeps
+//! it running (`work`) it runs, since one with a request to answer answers, and is
 //! frozen again once that is over. While WaOS is suspended an app that runs draws nothing:
 //! nothing is on screen, and iOS refuses GPU work from a suspended app. Why freezing is worth it,
 //! and what was measured: a frozen app uses no CPU, and gives back the driver's GPU memory about
 //! a second later. When an app is frozen is decided outside the engine, by the app instances'
-//! policy, which reads how the app stands in sight ([`Sight`]) and what keeps it running
-//! (`FreezeInhibitors`).
+//! policy, which reads the app's lifecycle ([`AppLifecycle`]) and the work that keeps it running
+//! (`AppWork`).
 //!
 //! The lifecycle publishes the state, and every part of the engine that behaves differently for
 //! an app that is not running reads it there, at its own door: the app's thread, which does not
@@ -35,10 +35,10 @@ pub(crate) enum ExecutionState {
     Frozen,
 }
 
-/// How an app stands in sight now, as whoever decides its freeze reads it: its lifecycle state,
-/// how long it has held it, and how long it has been out of sight, by the engine's clock.
+/// An app's lifecycle now, as whoever decides its freeze reads it: its lifecycle state, how long
+/// it has held it, and how long it has been out of sight, by the engine's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sight {
+pub struct AppLifecycle {
     /// Its state, as its views and WaOS's suspension give it.
     pub state: LifecycleState,
     /// How long it has been in `state`.
@@ -48,14 +48,14 @@ pub struct Sight {
     pub out_of_sight_for: Option<Duration>,
 }
 
-/// The execution state of an app in `state`, frozen where `frozen` says, kept running where
-/// `inhibited` says. An app in sight is never frozen (`Lifecycle`).
+/// The execution state of an app in `state`, frozen where `frozen` says, doing work that keeps it
+/// running where `working` says. An app in sight is never frozen (`Lifecycle`).
 pub(super) fn execution_state(
     state: LifecycleState,
     frozen: bool,
-    inhibited: bool,
+    working: bool,
 ) -> ExecutionState {
-    if frozen && !inhibited {
+    if frozen && !working {
         ExecutionState::Frozen
     } else if state == LifecycleState::Paused {
         ExecutionState::Background

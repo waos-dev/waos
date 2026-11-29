@@ -158,7 +158,7 @@ impl<P: ProgramLink> ViewWindows<P> {
 
     /// Whether the program running as `name`, an app's instance by its app's id, has a screen of
     /// its own: a window shown for it, or its first window open before it asked for it.
-    pub fn has_a_screen_named(&self, name: &str) -> bool {
+    pub fn has_screen(&self, name: &str) -> bool {
         let shown = self
             .shown
             .iter()

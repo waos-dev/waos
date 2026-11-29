@@ -21,7 +21,7 @@ impl Library {
     /// The container the user chose for apps opened from now on; none where WaOS offers no
     /// choice.
     pub(crate) fn chosen_container(&self) -> Option<LaunchContainer> {
-        if !self.policy.user_chooses() {
+        if self.policy.system_container().is_some() {
             return None;
         }
         let preferences = self.preferences.as_ref()?;
@@ -36,7 +36,7 @@ impl Library {
         container: LaunchContainer,
         cx: &mut Context<Library>,
     ) {
-        if self.policy.user_chooses() {
+        if self.policy.system_container().is_none() {
             self.choose_preferences(|chosen| chosen.chosen_container = container, cx);
             if let Some(container) = self.chosen_container() {
                 self.policy.choose_container(container);

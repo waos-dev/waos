@@ -12,7 +12,7 @@ use waos_engine::{DeviceCameras, DeviceImageCodecs};
 
 use crate::logic::folders::AppFolders;
 use crate::logic::program_identities::Identities;
-use crate::state::shells::{BuiltShell, SharedParts};
+use crate::state::shells::{SharedParts, SystemShell};
 
 /// Whether WaOS's simulated camera is there: not built on iOS.
 pub(crate) const SIMULATED_CAMERA: bool = false;
@@ -22,8 +22,8 @@ pub(crate) const SIMULATED_CAMERA: bool = false;
 pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 
 /// WaOS's shell on iOS: `shared`'s, with the apps' prompts in WaOS's own windows.
-pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
-    BuiltShell::in_own_windows(shared.shell, shared.prompt_windows)
+pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> SystemShell {
+    SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
 }
 
 /// None: an app's windows are tabs of WaOS's.

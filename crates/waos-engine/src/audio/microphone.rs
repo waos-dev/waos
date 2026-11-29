@@ -10,7 +10,7 @@ use waos_capabilities::web_audio_api::node::MediaStreamAudioSourceNode;
 
 use super::nodes::{AnyNode, Node};
 use crate::access::ActiveUse;
-use crate::lifecycle::FreezeInhibitor;
+use crate::lifecycle::WorkGuard;
 
 /// A microphone open: the value behind a program's `microphone-node`.
 pub struct Microphone {
@@ -18,7 +18,7 @@ pub struct Microphone {
     stream: MediaStream,
     /// The microphone's use, held while it records.
     _recording: ActiveUse,
-    _freeze_inhibitor: FreezeInhibitor,
+    _work: WorkGuard,
 }
 
 impl Microphone {
@@ -28,13 +28,13 @@ impl Microphone {
         source: MediaStreamAudioSourceNode,
         stream: MediaStream,
         recording: ActiveUse,
-        freeze_inhibitor: FreezeInhibitor,
+        work: WorkGuard,
     ) -> Microphone {
         Microphone {
             node: Node::new(source),
             stream,
             _recording: recording,
-            _freeze_inhibitor: freeze_inhibitor,
+            _work: work,
         }
     }
 

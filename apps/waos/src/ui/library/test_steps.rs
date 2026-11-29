@@ -12,7 +12,7 @@ use super::LaidOutLibrary;
 use crate::state::library::Listing;
 use crate::state::library::test_desktop::LibraryDesktop;
 use crate::state::phone_window::in_phone_window;
-use crate::state::test_shell::{Environment, LibraryShown};
+use crate::state::test_shell::{Environment, LibraryPlacement};
 use crate::ui::launcher::tests::{launcher_desktop, launcher_view};
 
 /// The desktop with the library in its launcher, shown.
@@ -31,7 +31,7 @@ pub(crate) fn in_launcher_of(system: TargetPlatform) -> (LibraryDesktop, ViewId)
 /// `waos phone`.
 pub(crate) fn library_in_a_phones_window() -> LibraryDesktop {
     LibraryDesktop::start(Environment {
-        library: LibraryShown::InWindow(Box::new(|app, library, recordings| {
+        library: LibraryPlacement::InWindow(Box::new(|app, library, recordings| {
             let page = LaidOutLibrary {
                 library: library.clone(),
                 recordings: recordings.clone(),

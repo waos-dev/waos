@@ -86,12 +86,12 @@ async fn a_handle_used_once_waos_is_shut_down_is_told_so() {
 
 /// A placement that keeps a handle of its WaOS, as every system's shell does, and makes no
 /// windows; and what tells whether the shell is gone.
-struct KeepsAHandle {
+struct PlacementWithHandle {
     _waos: WaOSHandle,
     _alive: Arc<()>,
 }
 
-impl ViewPlacement for KeepsAHandle {
+impl ViewPlacement for PlacementWithHandle {
     fn view_requested(&self, _app: &AppInstance, _request: ViewRequest) -> Result<(), ViewError> {
         Err(ViewError::Failed(REFUSAL.to_owned()))
     }
@@ -106,7 +106,7 @@ fn with_a_shell_keeping_a_handle(folder: &Path) -> (WaOS, Weak<Engine>, Weak<()>
         Device::default(),
     );
     let alive = Arc::new(());
-    let placement = KeepsAHandle {
+    let placement = PlacementWithHandle {
         _waos: waos.handle(),
         _alive: Arc::clone(&alive),
     };

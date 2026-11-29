@@ -15,8 +15,8 @@
 //! far, steps 4a to 4c of the design: [`Engine`] loads a program from its code folder and runs it
 //! on a thread of its own, with the views the shell gives it, until it ends or is stopped, when
 //! every GPU object it held goes back with its store, freezing it when told
-//! ([`AppInstance::freeze`]) and reporting what its freeze is decided by ([`Sight`],
-//! [`FreezeInhibitors`]); the bindings for views, windows, screens, the system and the
+//! ([`AppInstance::freeze`]) and reporting what its freeze is decided by ([`AppLifecycle`],
+//! [`AppWork`]); the bindings for views, windows, screens, the system and the
 //! lifecycle, the fonts its environment gives it, the permissions its grants give it and ask its
 //! user for, the files its mounts give it, the network its grants allow
 //! and the system's check of a server's certificate, the platform's clipboard, the menus the shell
@@ -116,11 +116,11 @@ pub use compiler::Compiler;
 pub use device::Device;
 pub(crate) use engine::BufferKind;
 pub use engine::{Engine, EngineConfig};
-pub use engine_time::{EngineTime, ManualTime, Timer};
+pub use engine_time::{EngineClock, EngineTime, Interval, ManualTime};
 pub use file_dialogs::set_answers::refusal as file_dialog_answer_refusal;
 pub use file_dialogs::{FileType, FolderOptions, OpenOptions, SaveOptions};
 pub use files::machine_paths;
-pub use lifecycle::{FreezeInhibitorKind, FreezeInhibitors, OpenRequest, Presence, Sight};
+pub use lifecycle::{AppLifecycle, AppWork, OpenRequest, Presence, Work};
 pub use media_players::MediaPlayerReports;
 pub use menus::TrayIconReports;
 pub use network::HttpProxy;

@@ -1,6 +1,6 @@
 //! When the app instances freeze an app, and the one rule that decides it ([`FreezePolicy`]),
-//! of what the engine reports of the app: how it stands in sight ([`Sight`]) and what keeps it
-//! running ([`FreezeInhibitors`]), as Android's activity manager freezes
+//! of what the engine reports of the app: its lifecycle ([`AppLifecycle`]) and the work that keeps
+//! it running ([`AppWork`]), as Android's activity manager freezes
 //! a cached app and iOS's RunningBoard suspends one, and the kernel carries it out.
 //!
 //! An app in sight runs. One out of sight is frozen after a time to save what it must not lose,
@@ -17,7 +17,7 @@
 use std::time::Duration;
 
 use waos_engine::bindings::wasdk::platform::lifecycle::LifecycleState;
-use waos_engine::{FreezeInhibitors, Sight};
+use waos_engine::{AppLifecycle, AppWork};
 
 /// When the app instances freeze an app out of sight.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,45 +33,35 @@ pub struct FreezePolicy {
 }
 
 impl FreezePolicy {
-    /// Whether an app that stands in `sight` as it does, kept running by `inhibitors`, is frozen
-    /// under this policy.
-    pub fn freezes(&self, sight: &Sight, inhibitors: &FreezeInhibitors) -> bool {
-        if !inhibitors.is_empty() {
+    /// Whether an app whose lifecycle is `lifecycle`, doing `work`, is frozen under this policy.
+    pub fn freezes(&self, lifecycle: &AppLifecycle, work: &AppWork) -> bool {
+        if !work.is_empty() {
             return false;
         }
         // A hidden app's delay runs through a suspension of WaOS; a paused one's from the
         // suspension.
-        let (delay, waited) = match (sight.state, sight.out_of_sight_for) {
+        let (delay, waited) = match (lifecycle.state, lifecycle.out_of_sight_for) {
             (LifecycleState::Resumed | LifecycleState::Inactive, _) | (_, None) => return false,
             (LifecycleState::Hidden, Some(out_of_sight_for)) => match self.freeze_hidden_after {
                 Some(delay) => (delay, out_of_sight_for),
                 None => return false,
             },
-            (LifecycleState::Paused, Some(_)) => (self.suspend_grace_period, sight.in_state_for),
+            (LifecycleState::Paused, Some(_)) => {
+                (self.suspend_grace_period, lifecycle.in_state_for)
+            }
         };
-        // The delay runs from the later moment: that one, or when its last inhibitor went.
-        let out_of_use_for = match inhibitors.since_last_dropped {
-            Some(since_last_dropped) => waited.min(since_last_dropped),
+        // The delay runs from the later moment: that one, or when its last work ended.
+        let out_of_use_for = match work.since_last_ended {
+            Some(since_last_ended) => waited.min(since_last_ended),
             None => waited,
         };
         out_of_use_for >= delay
-    }
-
-    /// Whether an app started now while WaOS is suspended is frozen from its start: paused from
-    /// its first moment, with nothing keeping it running yet.
-    pub fn freezes_at_start_while_suspended(&self) -> bool {
-        let paused_now = Sight {
-            state: LifecycleState::Paused,
-            in_state_for: Duration::ZERO,
-            out_of_sight_for: Some(Duration::ZERO),
-        };
-        self.freezes(&paused_now, &FreezeInhibitors::default())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use waos_engine::FreezeInhibitorKind;
+    use waos_engine::Work;
 
     use super::*;
     use LifecycleState::{Hidden, Inactive, Paused, Resumed};
@@ -92,9 +82,9 @@ mod tests {
     };
 
     /// An app in `state` for `in_state_for`, in sight before.
-    fn app(state: LifecycleState, in_state_for: Duration) -> Sight {
+    fn app(state: LifecycleState, in_state_for: Duration) -> AppLifecycle {
         let in_sight = matches!(state, Resumed | Inactive);
-        Sight {
+        AppLifecycle {
             state,
             in_state_for,
             out_of_sight_for: (!in_sight).then_some(in_state_for),
@@ -102,15 +92,15 @@ mod tests {
     }
 
     /// Nothing keeps it running, nor ever did.
-    const NOTHING: FreezeInhibitors = FreezeInhibitors {
-        taken: Vec::new(),
-        since_last_dropped: None,
+    const NOTHING: AppWork = AppWork {
+        doing: Vec::new(),
+        since_last_ended: None,
     };
 
     /// Nothing keeps it running, the last of what did gone `since` ago.
-    fn silent_for(since: Duration) -> FreezeInhibitors {
-        FreezeInhibitors {
-            since_last_dropped: Some(since),
+    fn silent_for(since: Duration) -> AppWork {
+        AppWork {
+            since_last_ended: Some(since),
             ..NOTHING
         }
     }
@@ -142,17 +132,17 @@ mod tests {
     }
 
     #[test]
-    fn an_inhibitor_keeps_an_app_running_hidden_or_paused() {
-        let playing = FreezeInhibitors {
-            taken: vec![FreezeInhibitorKind::AudioPlayback],
-            since_last_dropped: None,
+    fn work_keeps_an_app_running_hidden_or_paused() {
+        let playing = AppWork {
+            doing: vec![Work::AudioPlayback],
+            since_last_ended: None,
         };
         assert!(!AFTER_DELAY.freezes(&app(Hidden, DELAY * 2), &playing));
         assert!(!AFTER_DELAY.freezes(&app(Paused, DELAY * 2), &playing));
     }
 
     #[test]
-    fn a_paused_app_whose_last_inhibitor_went_gets_the_grace_period_again() {
+    fn a_paused_app_whose_last_work_ended_gets_the_grace_period_again() {
         let paused = app(Paused, DELAY * 10);
         assert!(!WITH_GRACE_PERIOD.freezes(&paused, &silent_for(A_MOMENT)));
         assert!(WITH_GRACE_PERIOD.freezes(&paused, &silent_for(GRACE_PERIOD)));
@@ -160,7 +150,7 @@ mod tests {
 
     /// An app hidden long ago that fell silent a moment ago: the gap between two sounds.
     #[test]
-    fn the_delay_runs_again_from_the_moment_the_last_inhibitor_went() {
+    fn the_delay_runs_again_from_the_moment_the_last_work_ended() {
         let hidden = app(Hidden, DELAY * 10);
         assert!(!AFTER_DELAY.freezes(&hidden, &silent_for(A_MOMENT)));
         assert!(AFTER_DELAY.freezes(&hidden, &silent_for(DELAY)));
@@ -170,7 +160,7 @@ mod tests {
     /// and out of sight all along.
     #[test]
     fn a_hidden_apps_delay_runs_through_a_suspension() {
-        let hidden_again = |out_of_sight_for| Sight {
+        let hidden_again = |out_of_sight_for| AppLifecycle {
             out_of_sight_for: Some(out_of_sight_for),
             ..app(Hidden, A_MOMENT)
         };
@@ -189,12 +179,5 @@ mod tests {
     fn a_paused_app_that_answered_what_it_owed_is_frozen_again_at_once() {
         let paused = app(Paused, DELAY);
         assert!(AFTER_DELAY.freezes(&paused, &silent_for(Duration::ZERO)));
-    }
-
-    #[test]
-    fn an_app_started_while_waos_is_suspended_is_frozen_from_its_start_unless_given_a_grace_period()
-    {
-        assert!(AFTER_DELAY.freezes_at_start_while_suspended());
-        assert!(!WITH_GRACE_PERIOD.freezes_at_start_while_suspended());
     }
 }

@@ -7,12 +7,12 @@
 //! program's store, which stops at an epoch tick while it is frozen. The program reads its state
 //! and the requests from its side. When the program was hidden or shown is read from the engine's
 //! clock (`engine_time`), never the system's, so a test that moves the engine's time moves what
-//! the lifecycle reports of it ([`Sight`]) with it.
+//! the lifecycle reports of it ([`AppLifecycle`]) with it.
 //!
 //! What the engine lets the program do, its execution state, follows from that state, whether it
-//! was frozen, and whatever inhibits its freeze, by the one rule in `execution_state`. A part of
-//! the engine that knows the program must keep running takes a freeze inhibitor for as long as
-//! that is true (`freeze_inhibitor`): whoever plays or records its sound, its capture session,
+//! was frozen, and the work that keeps it running, by the one rule in `execution_state`. A part of
+//! the engine that knows the program must keep running starts work for as long as that is true
+//! (`work`): whoever plays or records its sound, its capture session,
 //! and whatever carries a request it has yet to answer, a request to close one of its views or a
 //! view's going among them (`views`).
 //!
@@ -25,16 +25,16 @@
 //! work or keeps its hardware buffers read it at their own doors. What a request to end is, and
 //! when it is decided, are in `exit`. What the user opened with the program is news kept until
 //! heard (`open_requests`): a request told while the program has no stream of them open waits for
-//! its next, and inhibits its freeze while it is carried. The interface is served to a program by
+//! its next, and keeps the program running while it is carried. The interface is served to a program by
 //! `host`.
 
 mod execution_state;
 mod exit;
-mod freeze_inhibitor;
 pub(crate) mod host;
 mod open_requests;
 mod state;
 mod state_of_views;
+mod work;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -45,21 +45,21 @@ use tokio::sync::watch;
 
 use crate::bindings::wasdk::platform::lifecycle::{AppExitResponse, LifecycleState};
 use crate::engine_time::EngineClock;
-use crate::news::{Inhibiting, KeptNews};
+use crate::news::{KeptNews, Pending};
 use crate::sync::locked;
+pub use execution_state::AppLifecycle;
 pub(crate) use execution_state::ExecutionState;
-pub use execution_state::Sight;
 use execution_state::{execution_state, in_sight};
 use exit::ExitListeners;
 pub use exit::ExitRequest;
 pub(crate) use exit::ExitRequests;
-pub(crate) use freeze_inhibitor::FreezeInhibitor;
-use freeze_inhibitor::Inhibitors;
-pub use freeze_inhibitor::{FreezeInhibitorKind, FreezeInhibitors};
 pub use open_requests::OpenRequest;
 use state::CurrentState;
 pub use state_of_views::Presence;
 use state_of_views::state_of_views;
+use work::OngoingWork;
+pub(crate) use work::WorkGuard;
+pub use work::{AppWork, Work};
 
 /// One program's lifecycle, as its views derive it, the engine keeps it and the program reads
 /// it. Every clone reaches the same one.
@@ -79,13 +79,13 @@ struct Parts {
     clock: EngineClock,
 }
 
-/// What the lifecycle keeps of the program's freeze: whether it was frozen, its freeze inhibitors,
+/// What the lifecycle keeps of the program's freeze: whether it was frozen, the work it is doing,
 /// and since when it has been in its state.
 struct FreezeTracking {
     /// Whether it was frozen, until it is unfrozen or comes in sight: a freeze that takes while
-    /// nothing inhibits it.
+    /// it does no work.
     frozen: bool,
-    inhibitors: Inhibitors,
+    work: OngoingWork,
     state: LifecycleState,
     state_since: Instant,
     /// Since when it has been hidden or paused, one after the other counted as one stretch.
@@ -109,7 +109,7 @@ impl Lifecycle {
             open_requests: KeptNews::default(),
             freeze_tracking: Mutex::new(FreezeTracking {
                 frozen: false,
-                inhibitors: Inhibitors::default(),
+                work: OngoingWork::default(),
                 state: LifecycleState::Resumed,
                 state_since: clock.now(),
                 out_of_sight_since: clock.now(),
@@ -158,12 +158,12 @@ impl Lifecycle {
 
     /// Asks the program whether it may end: every stream open receives a request, even while an
     /// earlier one is undecided. Answers once every stream has answered, and at once when none is
-    /// open: cancel if any cancelled, exit otherwise. The request inhibits the program's freeze
+    /// open: cancel if any cancelled, exit otherwise. The request keeps the program running
     /// until it has answered, or the question is let go.
     pub(crate) fn request_exit(
         &self,
     ) -> impl Future<Output = AppExitResponse> + Send + 'static + use<> {
-        let pending = self.inhibit_freeze(FreezeInhibitorKind::PendingRequest);
+        let pending = self.start_work(Work::PendingRequest);
         let answer = locked(&self.0.exit_listeners).ask();
         async move {
             let answer = answer.await;
@@ -174,19 +174,19 @@ impl Lifecycle {
 
     /// The user opened `request`'s files and links with the program: every stream of its open
     /// requests hears it, or, while none is open, the next one the program opens; its freeze
-    /// inhibited until it has read it on each.
+    /// kept running until it has read it on each.
     pub(crate) fn open_requested(&self, request: OpenRequest) {
         self.0.open_requests.tell(request, self);
     }
 
     /// What the user opens with the program from now on, on a stream of its own, after what
     /// waited for one.
-    pub(crate) fn open_requests(&self) -> mpsc::UnboundedReceiver<Inhibiting<OpenRequest>> {
+    pub(crate) fn open_requests(&self) -> mpsc::UnboundedReceiver<Pending<OpenRequest>> {
         self.0.open_requests.subscribe(self)
     }
 
     /// Freezes the program until [`unfreeze`](Self::unfreeze), or until it comes in sight: it is
-    /// frozen whenever nothing inhibits its freeze meanwhile. Nothing for a program in sight.
+    /// frozen whenever it does no work meanwhile. Nothing for a program in sight.
     pub(crate) fn freeze(&self) {
         self.publish_execution_state_with(|tracking, _| tracking.frozen = true);
     }
@@ -196,14 +196,14 @@ impl Lifecycle {
         self.publish_execution_state_with(|tracking, _| tracking.frozen = false);
     }
 
-    /// How the program stands in sight now, by the engine's clock: what its freeze is decided by
-    /// beside what keeps it running.
-    pub(crate) fn sight(&self) -> Sight {
+    /// The program's lifecycle now, by the engine's clock: its state, how long it has held it and
+    /// how long it has been out of sight, what its freeze is decided by beside its work.
+    pub(crate) fn read(&self) -> AppLifecycle {
         let now = self.0.clock.now();
         let mut tracking = locked(&self.0.freeze_tracking);
         tracking.follow(self.0.state.now(), now);
         let since = |moment: Instant| now.saturating_duration_since(moment);
-        Sight {
+        AppLifecycle {
             state: tracking.state,
             in_state_for: since(tracking.state_since),
             out_of_sight_for: (!in_sight(tracking.state))
@@ -211,23 +211,23 @@ impl Lifecycle {
         }
     }
 
-    /// What keeps the program running now, by the engine's clock: what its freeze is decided by
-    /// beside its sight.
-    pub(crate) fn freeze_inhibitors(&self) -> FreezeInhibitors {
+    /// The work that keeps the program running now, by the engine's clock: what its freeze is
+    /// decided by beside its lifecycle.
+    pub(crate) fn work(&self) -> AppWork {
         let now = self.0.clock.now();
-        locked(&self.0.freeze_tracking).inhibitors.at(now)
+        locked(&self.0.freeze_tracking).work.at(now)
     }
 
     /// Prevents the program's freeze until what is answered is dropped: a frozen program runs at
-    /// once, and is frozen again once nothing inhibits it.
-    pub(crate) fn inhibit_freeze(&self, kind: FreezeInhibitorKind) -> FreezeInhibitor {
-        self.publish_execution_state_with(|tracking, _| tracking.inhibitors.add(kind));
-        FreezeInhibitor::counted(kind, self.clone())
+    /// once, and is frozen again once it does no work.
+    pub(crate) fn start_work(&self, work: Work) -> WorkGuard {
+        self.publish_execution_state_with(|tracking, _| tracking.work.start(work));
+        WorkGuard::counted(work, self.clone())
     }
 
-    /// An inhibitor of `kind` was dropped: a frozen program is frozen again once it was the last.
-    fn freeze_inhibitor_dropped(&self, kind: FreezeInhibitorKind) {
-        self.publish_execution_state_with(|tracking, now| tracking.inhibitors.remove(kind, now));
+    /// A piece of `work` ended: a frozen program is frozen again once it was the last.
+    fn work_ended(&self, work: Work) {
+        self.publish_execution_state_with(|tracking, now| tracking.work.end(work, now));
     }
 
     /// The program's execution state now, and each change of it: what every part of the engine
@@ -259,8 +259,8 @@ impl Lifecycle {
         if in_sight(tracking.state) {
             tracking.frozen = false;
         }
-        let inhibited = !tracking.inhibitors.is_empty();
-        let decided = execution_state(tracking.state, tracking.frozen, inhibited);
+        let working = !tracking.work.is_empty();
+        let decided = execution_state(tracking.state, tracking.frozen, working);
         self.0.execution_state.send_if_modified(|published| {
             let changed = *published != decided;
             *published = decided;
@@ -397,10 +397,10 @@ mod tests {
         time.elapse(Duration::from_secs(1));
         lifecycle.waos_resumed();
 
-        let sight = lifecycle.sight();
-        assert_eq!(sight.state, LifecycleState::Hidden);
-        assert_eq!(sight.in_state_for, Duration::ZERO);
-        assert_eq!(sight.out_of_sight_for, Some(Duration::from_secs(3)));
+        let read = lifecycle.read();
+        assert_eq!(read.state, LifecycleState::Hidden);
+        assert_eq!(read.in_state_for, Duration::ZERO);
+        assert_eq!(read.out_of_sight_for, Some(Duration::from_secs(3)));
     }
 
     #[test]
@@ -409,10 +409,7 @@ mod tests {
         let mut requests = lifecycle.exit_requests();
         let mut answer = lifecycle.request_exit().boxed();
         assert!(!lifecycle.is_frozen(), "unfrozen to answer");
-        assert_eq!(
-            lifecycle.freeze_inhibitors().taken,
-            [FreezeInhibitorKind::PendingRequest]
-        );
+        assert_eq!(lifecycle.work().doing, [Work::PendingRequest]);
         assert_eq!((&mut answer).now_or_never(), None);
         requests
             .try_recv()
@@ -420,10 +417,7 @@ mod tests {
             .respond(AppExitResponse::Cancel);
         assert_eq!(answer.now_or_never(), Some(AppExitResponse::Cancel));
         assert!(lifecycle.is_frozen(), "answered, and never unfrozen");
-        assert_eq!(
-            lifecycle.freeze_inhibitors().since_last_dropped,
-            Some(Duration::ZERO)
-        );
+        assert_eq!(lifecycle.work().since_last_ended, Some(Duration::ZERO));
     }
 
     #[test]
@@ -454,9 +448,9 @@ mod tests {
     }
 
     #[test]
-    fn an_inhibitor_unfreezes_a_frozen_program_until_it_is_dropped() {
+    fn work_unfreezes_a_frozen_program_until_it_ends() {
         let lifecycle = frozen();
-        let audible = lifecycle.inhibit_freeze(FreezeInhibitorKind::AudioPlayback);
+        let audible = lifecycle.start_work(Work::AudioPlayback);
         assert!(!lifecycle.is_frozen(), "unfrozen at once");
         drop(audible);
         assert!(lifecycle.is_frozen(), "silent, and never unfrozen");

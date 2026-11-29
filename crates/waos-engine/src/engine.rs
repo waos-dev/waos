@@ -29,7 +29,7 @@ use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
-use crate::engine_time::{EngineClock, EngineTime, Timer};
+use crate::engine_time::{EngineClock, EngineTime};
 use crate::gpu::{self, GpuInstance};
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
@@ -355,11 +355,10 @@ impl Engine {
         self.programs.resume();
     }
 
-    /// Runs `timer` at every tick of the engine's time from now on, every 100 ms of it, with the
-    /// clock's time then, for as long as its owner holds it: what decides a freeze by how long a
-    /// program has been out of sight runs so, on the time a test moves too.
-    pub fn at_each_tick(&self, timer: &Arc<Timer>) {
-        self.clock.at_each_tick(timer);
+    /// The engine's clock: real time, or the time a test moves (`EngineTime`), which what is
+    /// decided by how long a program has been out of sight waits on.
+    pub fn clock(&self) -> EngineClock {
+        self.clock.clone()
     }
 }
 

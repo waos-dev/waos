@@ -177,12 +177,12 @@ pub(crate) mod tests {
 
     /// The refreshes asked of `shell`, for no screen the system says a rate of.
     pub(crate) fn refreshes_of(shell: &Arc<Headless>) -> ScreenRefreshes {
-        refreshes_told_by(shell, Screens::new(Vec::new()), Programs::default())
+        refreshes_of_screens(shell, Screens::new(Vec::new()), Programs::default())
     }
 
     /// The refreshes asked of `shell`, for the screen 1, which refreshes once a second.
     pub(crate) fn refreshes_a_second_apart(shell: &Arc<Headless>) -> ScreenRefreshes {
-        refreshes_told_by(
+        refreshes_of_screens(
             shell,
             Screens::new(vec![screen_refreshing_at(1, 1_000)]),
             Programs::default(),
@@ -190,7 +190,7 @@ pub(crate) mod tests {
     }
 
     /// The refreshes of `screens`, serving `programs`, asked of `shell`.
-    fn refreshes_told_by(
+    fn refreshes_of_screens(
         shell: &Arc<Headless>,
         screens: Screens,
         programs: Programs,
@@ -276,7 +276,7 @@ pub(crate) mod tests {
             None,
             "the system has no screen 2 to say a rate of"
         );
-        let unsaid = refreshes_told_by(
+        let unsaid = refreshes_of_screens(
             &shell,
             Screens::new(vec![screen_refreshing_at(1, 0)]),
             Programs::default(),

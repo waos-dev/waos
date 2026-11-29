@@ -91,7 +91,7 @@ struct OpenDialogs {
 }
 
 /// The paths a dialog's user chose; none when the user cancelled.
-type Chosen = Result<Vec<PathBuf>, DialogError>;
+type DialogAnswer = Result<Vec<PathBuf>, DialogError>;
 
 impl OpenDialogs {
     /// Shows `program`'s `dialog`, a sheet on the window of its view `parent` names or over its
@@ -102,7 +102,7 @@ impl OpenDialogs {
         program: AppInstance,
         parent: Option<views::ViewId>,
         dialog: Dialog,
-        chosen: oneshot::Sender<Chosen>,
+        chosen: oneshot::Sender<DialogAnswer>,
     ) {
         if chosen.is_canceled() {
             return;
@@ -117,7 +117,7 @@ impl OpenDialogs {
         program: AppInstance,
         parent: Option<views::ViewId>,
         dialog: Dialog,
-        mut chosen: oneshot::Sender<Chosen>,
+        mut chosen: oneshot::Sender<DialogAnswer>,
     ) {
         let over = parent_view(app, &self.view_windows, &program, parent);
         let screen = match (over, &self.screens_of_their_own) {
@@ -155,7 +155,7 @@ fn ask(
     program: &AppInstance,
     parent: Option<views::ViewId>,
     dialog: Dialog,
-) -> impl Future<Output = Chosen> + Send + use<> {
+) -> impl Future<Output = DialogAnswer> + Send + use<> {
     let (chosen, answered) = oneshot::channel();
     let program = program.clone();
     let posted = dialogs.post(move |dialogs| dialogs.show(program, parent, dialog, chosen));

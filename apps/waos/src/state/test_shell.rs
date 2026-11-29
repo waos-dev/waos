@@ -125,7 +125,7 @@ pub(crate) struct Environment {
     /// for each request as well, its apps opening where the user chooses, as the app does there.
     pub(crate) system: TargetPlatform,
     /// Where WaOS shows its library.
-    pub(crate) library: LibraryShown,
+    pub(crate) library: LibraryPlacement,
     /// The apps installed, each a test app's component under an id and a name, from the test's
     /// build (`waos::testing::installs`), with a package's icon.
     pub(crate) installed: Vec<(&'static str, &'static str, &'static str)>,
@@ -151,7 +151,7 @@ pub(crate) enum Store {
 }
 
 /// Where WaOS shows its library.
-pub(crate) enum LibraryShown {
+pub(crate) enum LibraryPlacement {
     /// Nowhere: the apps' windows and their questions alone.
     Nowhere,
     /// Where the app shows it in `place`: the launcher, summoned at launch or closed, or a
@@ -162,7 +162,7 @@ pub(crate) enum LibraryShown {
     InWindow(Box<ShowLibrary>),
 }
 
-/// What a test shows the library in, for [`LibraryShown::InWindow`].
+/// What a test shows the library in, for [`LibraryPlacement::InWindow`].
 pub(crate) type ShowLibrary =
     dyn FnOnce(&mut App, &Entity<Library>, &Entity<Recordings>) -> LibraryWindow;
 
@@ -171,7 +171,7 @@ impl Environment {
     pub(crate) fn desktop() -> Environment {
         Environment {
             system: TargetPlatform::MacOS,
-            library: LibraryShown::Nowhere,
+            library: LibraryPlacement::Nowhere,
             installed: Vec::new(),
             store: Store::InMemory,
             refreshes: false,
@@ -186,7 +186,7 @@ impl Environment {
     ) -> Environment {
         Environment {
             system,
-            library: LibraryShown::At(LibraryPlace::Phone),
+            library: LibraryPlacement::At(LibraryPlace::Phone),
             installed: installed.to_vec(),
             ..Environment::desktop()
         }
@@ -196,7 +196,7 @@ impl Environment {
     /// says.
     pub(crate) fn launcher(place: LibraryPlace) -> Environment {
         Environment {
-            library: LibraryShown::At(place),
+            library: LibraryPlacement::At(place),
             ..Environment::desktop()
         }
     }
@@ -210,13 +210,13 @@ impl Environment {
         self.system == TargetPlatform::Android
     }
 
-    /// The container every app opens in, as the app's `fixed_container` says it.
-    fn fixed_container(&self) -> Option<LaunchContainer> {
+    /// The container every app opens in, as the app's `system_container` says it.
+    fn system_container(&self) -> Option<LaunchContainer> {
         if self.apps_open_as_chosen() {
             return None;
         }
         match self.library {
-            LibraryShown::At(LibraryPlace::Phone) => Some(LaunchContainer::Tab),
+            LibraryPlacement::At(LibraryPlace::Phone) => Some(LaunchContainer::Tab),
             _ => Some(LaunchContainer::Window),
         }
     }
@@ -226,7 +226,7 @@ impl Environment {
     fn own_preferences(&self) -> bool {
         let in_launcher = matches!(
             self.library,
-            LibraryShown::At(LibraryPlace::Launcher | LibraryPlace::ClosedLauncher)
+            LibraryPlacement::At(LibraryPlace::Launcher | LibraryPlace::ClosedLauncher)
         );
         self.apps_open_as_chosen() || in_launcher
     }
@@ -319,7 +319,7 @@ impl TestShell {
         let asking = crate::logic::asking_now::AskingNow::new();
         let output_picker = Arc::new(prompts.output_picker(Arc::clone(&asking)));
         let machine_picker = Arc::new(prompts.machine_picker(asking, None));
-        let policy = PlacementPolicy::new(environment.fixed_container(), LaunchContainer::Window);
+        let policy = PlacementPolicy::new(environment.system_container(), LaunchContainer::Window);
         let (own_windows, window_requests) =
             WaosWindows::new(ProgramFaces::new(waos.clone(), None));
         let (tabs_on_request, tab_requests) = DeckTabs::new();
@@ -390,8 +390,8 @@ impl TestShell {
             let mut launcher = None;
             let mut tabs = None;
             let library_window = match library_shown {
-                LibraryShown::Nowhere => None,
-                LibraryShown::At(LibraryPlace::Phone) => {
+                LibraryPlacement::Nowhere => None,
+                LibraryPlacement::At(LibraryPlace::Phone) => {
                     let deck_tabs = Tabs::listen(app, opened_over, policy, tab_requests);
                     tabs = Some(deck_tabs.clone());
                     Some(phone_deck(
@@ -402,7 +402,7 @@ impl TestShell {
                         &view_windows,
                     ))
                 }
-                LibraryShown::At(place) => {
+                LibraryPlacement::At(place) => {
                     let shown = Launcher::new(app, &library, view_windows.clone());
                     WaosTray::follow(app, &library, &shown);
                     shown.update(app, |shown, cx| {
@@ -415,7 +415,7 @@ impl TestShell {
                     launcher = Some(shown.clone());
                     Some(launcher_window(&shown, &library, &recordings))
                 }
-                LibraryShown::InWindow(show) => Some(show(app, &library, &recordings)),
+                LibraryPlacement::InWindow(show) => Some(show(app, &library, &recordings)),
             };
             let program_windows = program_windows(&view_windows, &prompt_windows);
             run_widget(
@@ -611,8 +611,9 @@ impl TestShell {
     }
 
     /// Draws the frames the views ask for, a screen's refresh apart on the test's clock, until
-    /// none asks for another: the widgets are built for what the app has now.
-    pub(crate) fn draw_until_still(&mut self) {
+    /// none asks for another, as Flutter's `pumpAndSettle`: the widgets are built for what the
+    /// app has now.
+    pub(crate) fn settle(&mut self) {
         self.run_drawing_until("the views ask for no frame", |shell| {
             shell.platform.inner.frame_requests().is_empty()
         });

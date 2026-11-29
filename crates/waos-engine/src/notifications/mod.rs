@@ -28,7 +28,7 @@ use crate::access::{Asked, ProgramAccess, Refusal};
 use crate::bindings::wasdk::platform::menus::Image;
 use crate::bindings::wasdk::platform::notifications::Activation;
 use crate::lifecycle::Lifecycle;
-use crate::news::{Inhibiting, KeptNews};
+use crate::news::{KeptNews, Pending};
 use crate::part::ShellPart;
 use crate::shell::ShellNotifications;
 
@@ -119,7 +119,7 @@ impl ProgramNotifications {
     }
 
     /// The activations from now on, on a stream of their own, after those that waited for one.
-    fn activations(&self) -> mpsc::UnboundedReceiver<Inhibiting<Activation>> {
+    fn activations(&self) -> mpsc::UnboundedReceiver<Pending<Activation>> {
         self.activations.subscribe(&self.lifecycle)
     }
 }

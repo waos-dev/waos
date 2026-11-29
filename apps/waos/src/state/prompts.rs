@@ -38,9 +38,6 @@ use crate::logic::phone_files::asks_for_phone_files;
 use crate::logic::prompts::{Asked, Asking, ProgramQuestion, SettingsOpened};
 use waos_program_window::AppEntity;
 
-/// The questions on the main thread, as any thread reaches them.
-type QuestionsToAsk = ThreadBound<AppEntity<Questions>>;
-
 /// Where the prompts arrive on the main thread, to serve once the questions and the library are
 /// there.
 pub(crate) struct PromptRequests {
@@ -51,7 +48,7 @@ pub(crate) struct PromptRequests {
 /// WaOS's own prompts, as Permissions reaches them: every one posted to the main thread, about its
 /// app.
 pub(crate) struct WaosPrompts {
-    questions: QuestionsToAsk,
+    questions: ThreadBound<AppEntity<Questions>>,
     settings: ThreadBound<AppEntity<Library>>,
 }
 
@@ -153,7 +150,7 @@ impl Prompts for WaosPrompts {
 /// What tells an app's user that WaOS still may not reach the phone's files, from any thread.
 #[derive(Clone)]
 pub(crate) struct PhoneFilesOffNotice {
-    questions: QuestionsToAsk,
+    questions: ThreadBound<AppEntity<Questions>>,
 }
 
 impl PhoneFilesOffNotice {
@@ -173,7 +170,7 @@ impl PhoneFilesOffNotice {
 /// WaOS's own picker of outputs, as the engine reaches it: each picker is a question, shown as
 /// the prompts' questions are.
 pub(crate) struct WaosOutputPicker {
-    questions: QuestionsToAsk,
+    questions: ThreadBound<AppEntity<Questions>>,
     asking: Arc<AskingNow>,
 }
 
@@ -194,7 +191,7 @@ impl ShellAudioOutputPicker for WaosOutputPicker {
 /// the system for them before the pick is answered, and is answered whatever the user did there:
 /// without them, This computer's home is WaOS's own folder.
 pub(crate) struct WaosMachinePicker {
-    questions: QuestionsToAsk,
+    questions: ThreadBound<AppEntity<Questions>>,
     asking: Arc<AskingNow>,
     /// What asks for the phone's files, where WaOS reaches them only as the user allows.
     phone_files: Option<PhoneFilesPermission>,
@@ -221,7 +218,7 @@ impl ShellMachinePicker for WaosMachinePicker {
 
 /// [`ask`], about the app `program` is an instance of, which the engine names.
 fn ask_for<T: Send + 'static>(
-    questions: &QuestionsToAsk,
+    questions: &ThreadBound<AppEntity<Questions>>,
     program: &AppInstance,
     asking: Asking,
     received: oneshot::Receiver<Option<T>>,
@@ -232,7 +229,7 @@ fn ask_for<T: Send + 'static>(
 /// [`ask`], about the app of the id `app`: answered none at once for a program the engine runs
 /// under no app's id, which no app's place shows.
 fn ask_about<T: Send + 'static>(
-    questions: &QuestionsToAsk,
+    questions: &ThreadBound<AppEntity<Questions>>,
     app: &str,
     asking: Asking,
     received: oneshot::Receiver<Option<T>>,
@@ -249,7 +246,7 @@ fn ask_about<T: Send + 'static>(
 /// Posts `asking` about `app` to the questions on the main thread, unless WaOS is quitting, and
 /// waits on `received`; dropping the returned future before it resolves closes the question.
 fn ask<T: Send>(
-    questions: &QuestionsToAsk,
+    questions: &ThreadBound<AppEntity<Questions>>,
     app: &ProgramId,
     asking: Asking,
     received: oneshot::Receiver<Option<T>>,

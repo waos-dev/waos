@@ -18,7 +18,7 @@ use crate::bindings::wasdk::media::cameras::{
     HostCaptureSessionWithStore, Photo, VideoRotationAngles,
 };
 use crate::bindings::wasdk::platform::windows::Size;
-use crate::lifecycle::FreezeInhibitorKind;
+use crate::lifecycle::Work;
 use crate::permissions::ProgramPermissions;
 use crate::running::AppInstance;
 use crate::stream::stream_of;
@@ -149,7 +149,7 @@ impl<T: CamerasCtxView + 'static> HostCameraWithStore<T> for HasCameras {
                     started,
                     state,
                     recording,
-                    lifecycle.inhibit_freeze(FreezeInhibitorKind::CameraCapture),
+                    lifecycle.start_work(Work::CameraCapture),
                 );
                 accessor.with(|mut access| Ok(Ok(access.get().table.push(session)?)))
             }

@@ -28,7 +28,7 @@ use super::library::Library;
 /// The app a window restored as `window` starts again with it as its first: its first window's,
 /// naming an app WaOS could install; none for an extra window, which has no state behind it, or
 /// one naming no app.
-fn app_to_restore(window: &WindowRestoration) -> Option<ProgramId> {
+fn restored_app(window: &WindowRestoration) -> Option<ProgramId> {
     match window.role {
         WindowRole::First => window.program.parse().ok(),
         WindowRole::Extra => None,
@@ -70,7 +70,7 @@ fn remove_restored_windows_with_no_app(app: &App) {
     };
     for window in android.restorable_windows() {
         let restored = window.initial_data().and_then(WindowRestoration::of);
-        if restored.is_some_and(|restored| app_to_restore(&restored).is_none()) {
+        if restored.is_some_and(|restored| restored_app(&restored).is_none()) {
             tracing::info!(
                 initial_data = window.initial_data(),
                 "a restored window with no app behind it, which an earlier run left, is removed"
@@ -110,7 +110,7 @@ impl AddedViews {
             ?restored,
             "the platform restored an app's window"
         );
-        match app_to_restore(&restored) {
+        match restored_app(&restored) {
             Some(id) => {
                 let (view, windows) = (Rc::clone(view), self.windows.clone());
                 self.library.update(app, |library, cx| {
@@ -143,16 +143,16 @@ mod tests {
             role,
         };
         assert_eq!(
-            app_to_restore(&window(WindowRole::First, "dev.example.notes")),
+            restored_app(&window(WindowRole::First, "dev.example.notes")),
             Some("dev.example.notes".parse().unwrap())
         );
         assert_eq!(
-            app_to_restore(&window(WindowRole::Extra, "dev.example.notes")),
+            restored_app(&window(WindowRole::Extra, "dev.example.notes")),
             None,
             "an extra window, which an earlier run left with no app behind it"
         );
         assert_eq!(
-            app_to_restore(&window(WindowRole::First, "not an id")),
+            restored_app(&window(WindowRole::First, "not an id")),
             None,
             "a window naming no app WaOS could install"
         );

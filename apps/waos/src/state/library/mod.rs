@@ -1301,7 +1301,7 @@ impl Library {
     /// Whether WaOS is kept in the Dock or the taskbar; none where WaOS is no desktop's launcher,
     /// as where programs do not open in windows of their own, or keeps no preferences.
     pub(crate) fn kept_in_dock(&self) -> Option<bool> {
-        if self.policy.fixed() != Some(LaunchContainer::Window) {
+        if self.policy.system_container() != Some(LaunchContainer::Window) {
             return None;
         }
         let preferences = self.preferences.as_ref()?;

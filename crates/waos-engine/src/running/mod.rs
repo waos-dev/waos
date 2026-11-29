@@ -50,7 +50,7 @@ use crate::files::HandedFiles;
 use crate::gpu::{GpuInstance, InFlight, OpenedDevices, ProgramsAdapter};
 use crate::hardware_buffers::UnaskedRead;
 use crate::inspection::ProgramStorage;
-use crate::lifecycle::{ExecutionState, FreezeInhibitors, Lifecycle, OpenRequest, Sight};
+use crate::lifecycle::{AppLifecycle, AppWork, ExecutionState, Lifecycle, OpenRequest};
 use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
@@ -350,15 +350,15 @@ impl AppInstance {
     /// How the program stands in sight now, by the engine's clock: its lifecycle state, how long
     /// it has held it, and how long it has been out of sight. What whoever decides its freeze
     /// reads, with what keeps it running.
-    pub fn sight(&self) -> Sight {
-        self.0.lifecycle.sight()
+    pub fn lifecycle(&self) -> AppLifecycle {
+        self.0.lifecycle.read()
     }
 
     /// What keeps the program running now (sound it plays that is audible, a recording, a
     /// camera, a request it has yet to answer), and how long ago the last of it went, by the
     /// engine's clock.
-    pub fn freeze_inhibitors(&self) -> FreezeInhibitors {
-        self.0.lifecycle.freeze_inhibitors()
+    pub fn work(&self) -> AppWork {
+        self.0.lifecycle.work()
     }
 
     /// Ends the program, from any thread, its store with it: first it is asked for every form its
@@ -502,7 +502,9 @@ impl AppInstance {
         &self.0.views
     }
 
-    pub(crate) fn lifecycle(&self) -> &Lifecycle {
+    /// The program's lifecycle itself, which the engine's parts start work on and read the
+    /// execution state of.
+    pub(crate) fn lifecycle_handle(&self) -> &Lifecycle {
         &self.0.lifecycle
     }
 
@@ -628,7 +630,7 @@ async fn run_until_stopped(
 ) -> ExitStatus {
     let activity = Arc::clone(&program.0.activity);
     let sources = program.0.sources.clone();
-    let lifecycle = program.lifecycle().clone();
+    let lifecycle = program.lifecycle_handle().clone();
     let mut run = pin!(activity.watch(store::run(start, program, access, clock), &lifecycle));
     tokio::select! {
         end = &mut run => return end,

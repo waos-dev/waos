@@ -30,7 +30,7 @@ use tokio::sync::watch;
 
 use super::answers::{self, Answer, Answering};
 use super::{Listing, PlatformClipboard};
-use crate::lifecycle::{FreezeInhibitorKind, Lifecycle};
+use crate::lifecycle::{Lifecycle, Work};
 use crate::shell::{ContentFuture, FileSink, FileWriteFuture};
 use crate::sync::locked;
 
@@ -134,10 +134,7 @@ impl Source {
         if let Some(kept) = locked(&self.0.kept).get(&form) {
             return Some(kept.clone());
         }
-        let _pending = self
-            .0
-            .lifecycle
-            .inhibit_freeze(FreezeInhibitorKind::PendingRequest);
+        let _pending = self.0.lifecycle.start_work(Work::PendingRequest);
         let answer = self.ask(form)?;
         within(PROMISE_DEADLINE, answer.whole()).await.flatten()
     }
@@ -145,10 +142,7 @@ impl Source {
     /// The promised file `form`, written into `sink` as the program streams it, once it begins
     /// to answer in time; the program is unfrozen until the file is whole.
     async fn produce_file(self, form: PromisedForm, mut sink: Box<dyn FileSink>) -> io::Result<()> {
-        let _pending = self
-            .0
-            .lifecycle
-            .inhibit_freeze(FreezeInhibitorKind::PendingRequest);
+        let _pending = self.0.lifecycle.start_work(Work::PendingRequest);
         let Some(mut answer) = self.ask(form) else {
             return Err(io::Error::other("the program has ended"));
         };

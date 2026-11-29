@@ -3,7 +3,7 @@
 //! no display (`waos_headless`) with no `winit`, Wayland, X11, or `waft-single-instance`. Used on headless Linux
 //! servers/CI and whenever `waos --headless` is invoked.
 //!
-//! The invariant: every question Permissions asks stays open through `HeldPrompts` until
+//! The invariant: every question Permissions asks stays open through `HeadlessPrompts` until
 //! answered via `waos settings set` (or the program ends), listed among what Permissions asks,
 //! identically to desktop WaOS.
 //! When `idle_timeout` is non-zero, the daemon exits cleanly once no programs are running and no
@@ -169,10 +169,10 @@ fn headless_device(local: &LocalCapabilities) -> Device {
 }
 
 /// A headless WaOS's shell: `headless`'s, with no window system, and its prompts and pickers
-/// held open (`HeldPrompts`); with what its users are asked now kept.
+/// held open (`HeadlessPrompts`); with what its users are asked now kept.
 fn headless_shell(headless: &HeadlessShell) -> (Shell, Arc<AskingNow>) {
     let asking = AskingNow::new();
-    let held = HeldPrompts {
+    let held = HeadlessPrompts {
         asking: Arc::clone(&asking),
     };
     let mut shell = headless.shell();
@@ -188,11 +188,11 @@ fn headless_shell(headless: &HeadlessShell) -> (Shell, Arc<AskingNow>) {
 /// the app's user meanwhile, for an attach to say; and a settings page, there being none, is left
 /// at once.
 #[derive(Clone)]
-struct HeldPrompts {
+struct HeadlessPrompts {
     asking: Arc<AskingNow>,
 }
 
-impl Prompts for HeldPrompts {
+impl Prompts for HeadlessPrompts {
     fn ask(&self, _app: &AppInfo, _question: Question) -> AnswerFuture {
         Box::pin(pending())
     }
@@ -210,7 +210,7 @@ impl Prompts for HeldPrompts {
     }
 }
 
-impl ShellAudioOutputPicker for HeldPrompts {
+impl ShellAudioOutputPicker for HeadlessPrompts {
     fn pick(&self, program: &AppInstance, _outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
         Box::pin(
             self.asking
@@ -219,7 +219,7 @@ impl ShellAudioOutputPicker for HeldPrompts {
     }
 }
 
-impl ShellMachinePicker for HeldPrompts {
+impl ShellMachinePicker for HeadlessPrompts {
     fn pick(&self, program: &AppInstance, _machines: Vec<MachineChoice>) -> MachinePickedFuture {
         Box::pin(
             self.asking

@@ -51,7 +51,7 @@ pub(crate) struct PlacementPolicy {
 
 struct Shared {
     /// The container every app opens in on this system; none where the user chooses.
-    fixed: Option<LaunchContainer>,
+    system_container: Option<LaunchContainer>,
     /// The container the user chose, which apps opened from now on open in where the user
     /// chooses: set as the library's preferences keep it.
     chosen: Mutex<LaunchContainer>,
@@ -69,12 +69,15 @@ struct Placements {
 }
 
 impl PlacementPolicy {
-    /// Apps open in `fixed` on this system, or, where it is none, in the container the user
-    /// chose, `chosen` until they choose again.
-    pub(crate) fn new(fixed: Option<LaunchContainer>, chosen: LaunchContainer) -> PlacementPolicy {
+    /// Apps open in `system_container` on this system, or, where it is none, in the container the
+    /// user chose, `chosen` until they choose again.
+    pub(crate) fn new(
+        system_container: Option<LaunchContainer>,
+        chosen: LaunchContainer,
+    ) -> PlacementPolicy {
         PlacementPolicy {
             shared: Arc::new(Shared {
-                fixed,
+                system_container,
                 chosen: Mutex::new(chosen),
                 placements: Mutex::default(),
             }),
@@ -82,18 +85,13 @@ impl PlacementPolicy {
     }
 
     /// The container every app opens in on this system; none where the user chooses.
-    pub(crate) fn fixed(&self) -> Option<LaunchContainer> {
-        self.shared.fixed
-    }
-
-    /// Whether the user chooses the container apps open in.
-    pub(crate) fn user_chooses(&self) -> bool {
-        self.shared.fixed.is_none()
+    pub(crate) fn system_container(&self) -> Option<LaunchContainer> {
+        self.shared.system_container
     }
 
     /// The container an app's first view goes to now: this system's, or the user's choice.
     pub(crate) fn container(&self) -> LaunchContainer {
-        self.shared.fixed.unwrap_or(*locked(&self.shared.chosen))
+        (self.shared.system_container).unwrap_or(*locked(&self.shared.chosen))
     }
 
     /// Apps opened from now on open in `container`, as the user chose and WaOS's preferences

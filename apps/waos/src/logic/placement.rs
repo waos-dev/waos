@@ -16,13 +16,11 @@ use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
 use super::program_faces::ProgramFaces;
 
-/// WaOS's own windows on the main thread, as any thread reaches them.
-pub(crate) type WindowsOnMainThread = AppEntity<ViewWindows<AppInstance>>;
-
 /// The placement in WaOS's own windows, as the engine reaches it: every request is posted to the
 /// windows on the main thread.
 pub(crate) struct WaosWindows {
-    windows: ThreadBound<WindowsOnMainThread>,
+    /// WaOS's own windows on the main thread, as any thread reaches them.
+    windows: ThreadBound<AppEntity<ViewWindows<AppInstance>>>,
     /// The programs' names, icons and identities.
     faces: ProgramFaces,
 }
@@ -30,7 +28,12 @@ pub(crate) struct WaosWindows {
 impl WaosWindows {
     /// The placement, showing the programs as `faces` says, and its requests, which the windows
     /// take on the main thread (`ViewWindows::listen`).
-    pub(crate) fn new(faces: ProgramFaces) -> (WaosWindows, ThreadBoundCalls<WindowsOnMainThread>) {
+    pub(crate) fn new(
+        faces: ProgramFaces,
+    ) -> (
+        WaosWindows,
+        ThreadBoundCalls<AppEntity<ViewWindows<AppInstance>>>,
+    ) {
         let (windows, requests) = ThreadBound::new();
         (WaosWindows { windows, faces }, requests)
     }

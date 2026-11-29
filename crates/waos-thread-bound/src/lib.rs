@@ -12,7 +12,7 @@
 //!
 //! The invariant: the calls posted through a value's handles run on its thread, one at a time,
 //! in the order posted; and a call that can no longer run, once the task serving it is gone,
-//! answers [`ThreadEnded`] at once, and one whose answer can no longer come answers it as that is
+//! answers [`PostError`] at once, and one whose answer can no longer come answers it as that is
 //! known, so a caller is never left waiting. The value is dropped on its thread, once every
 //! handle is gone and the work its calls started is done.
 
@@ -38,9 +38,10 @@ pub struct ThreadBoundCalls<T> {
     arriving: UnboundedReceiver<Call<T>>,
 }
 
-/// The thread serves no more calls: the task serving the value is gone, as WaOS quits.
+/// A post or a call that found the thread serving no more calls: the task serving the value is
+/// gone, as WaOS quits. As `std`'s `SendError`, it says nothing more.
 #[derive(Debug)]
-pub struct ThreadEnded;
+pub struct PostError;
 
 impl<T: 'static> ThreadBound<T> {
     /// A handle, and the calls it posts, to serve once the value is made on its thread.
@@ -50,7 +51,7 @@ impl<T: 'static> ThreadBound<T> {
     }
 
     /// Calls the value on its thread, in the order posted, answering nothing.
-    pub fn post(&self, call: impl FnOnce(&mut T) + Send + 'static) -> Result<(), ThreadEnded> {
+    pub fn post(&self, call: impl FnOnce(&mut T) + Send + 'static) -> Result<(), PostError> {
         self.send(Box::new(|value| {
             call(value);
             None
@@ -62,7 +63,7 @@ impl<T: 'static> ThreadBound<T> {
     pub fn post_then<F: Future<Output = ()> + 'static>(
         &self,
         call: impl FnOnce(&mut T) -> F + Send + 'static,
-    ) -> Result<(), ThreadEnded> {
+    ) -> Result<(), PostError> {
         self.send(Box::new(|value| Some(call(value).boxed_local())))
     }
 
@@ -70,14 +71,14 @@ impl<T: 'static> ThreadBound<T> {
     pub fn call<R: Send + 'static>(
         &self,
         call: impl FnOnce(&mut T) -> R + Send + 'static,
-    ) -> impl Future<Output = Result<R, ThreadEnded>> + Send + 'static {
+    ) -> impl Future<Output = Result<R, PostError>> + Send + 'static {
         let (answer, answered) = oneshot::channel();
         let _ = self.send(Box::new(|value| {
             // A caller that went meanwhile hears nothing.
             let _ = answer.send(call(value));
             None
         }));
-        answered.map(|answer| answer.map_err(|_| ThreadEnded))
+        answered.map(|answer| answer.map_err(|_| PostError))
     }
 
     /// Calls the value on its thread, in the order posted, and answers what the work the call
@@ -86,7 +87,7 @@ impl<T: 'static> ThreadBound<T> {
     pub fn call_then<R: Send + 'static, F: Future<Output = R> + 'static>(
         &self,
         call: impl FnOnce(&mut T) -> F + Send + 'static,
-    ) -> impl Future<Output = Result<R, ThreadEnded>> + Send + 'static {
+    ) -> impl Future<Output = Result<R, PostError>> + Send + 'static {
         let (answer, answered) = oneshot::channel();
         let _ = self.send(Box::new(|value| {
             let working = call(value);
@@ -98,13 +99,13 @@ impl<T: 'static> ThreadBound<T> {
                 .boxed_local(),
             )
         }));
-        answered.map(|answer| answer.map_err(|_| ThreadEnded))
+        answered.map(|answer| answer.map_err(|_| PostError))
     }
 
-    fn send(&self, call: Call<T>) -> Result<(), ThreadEnded> {
+    fn send(&self, call: Call<T>) -> Result<(), PostError> {
         self.calls.unbounded_send(call).map_err(|_| {
             tracing::info!("WaOS is quitting: a call to a value's thread goes nowhere");
-            ThreadEnded
+            PostError
         })
     }
 }

@@ -156,7 +156,7 @@ impl ViewsCtx<'_> {
                 view.clone(),
                 Arc::clone(self.gpu),
                 self.program.shared_stats(),
-                self.program.lifecycle().clone(),
+                self.program.lifecycle_handle().clone(),
                 self.program.engine_clock().clone(),
                 Arc::clone(self.program.in_flight()),
                 self.program.hardware_buffers(),
@@ -604,7 +604,7 @@ impl<T: ViewsCtxView + 'static> HostCompositionLayerWithStore<T> for HasViews {
     ) -> wasmtime::Result<FutureReader<()>> {
         let context = host.get();
         let buffer = context.table.get(&buffer)?.clone();
-        let lifecycle = context.program.lifecycle().clone();
+        let lifecycle = context.program.lifecycle_handle().clone();
         let gpu = Arc::clone(context.gpu);
         let work = buffer.hand_out(&gpu, &lifecycle).await;
         let context = host.get();

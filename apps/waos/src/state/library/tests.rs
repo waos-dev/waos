@@ -68,11 +68,11 @@ impl TestLibrary {
         TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps)
     }
 
-    /// The library, opening programs in `fixed`, or where the user chooses where it is none, with
-    /// the preferences file `preferences` names in the test's folder, if any, and the apps `apps`
-    /// makes there installed.
+    /// The library, opening apps in `system_container`, or where the user chooses where it is
+    /// none, with the preferences file `preferences` names in the test's folder, if any, and the
+    /// apps `apps` makes there installed.
     fn opening(
-        fixed: Option<LaunchContainer>,
+        system_container: Option<LaunchContainer>,
         preferences: impl FnOnce(&std::path::Path) -> Option<PreferencesFile>,
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
     ) -> TestLibrary {
@@ -87,7 +87,7 @@ impl TestLibrary {
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
-        let policy = PlacementPolicy::new(fixed, chosen.unwrap_or_default());
+        let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),

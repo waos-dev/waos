@@ -25,7 +25,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::asking_now::{AskingNow, WhatIsAsked};
+use super::asking_now::{AskingNow, OpenPrompts};
 use super::dev_attach::{self, AttachContext};
 use super::dev_extensions;
 use super::dev_inspect;
@@ -84,7 +84,7 @@ impl DevServer {
         let (bound, binding) = mpsc::channel();
         let (connections_tx, active_connections) = watch::channel(0usize);
         let settings = waos.settings().map_err(io::Error::other)?;
-        let asking = Arc::new(WhatIsAsked::new(settings.asking(), asking));
+        let asking = Arc::new(OpenPrompts::new(settings.asking(), asking));
         let context = ServerContext {
             waos,
             asking,
@@ -137,7 +137,7 @@ struct ServerContext {
     /// The WaOS served.
     waos: WaOSHandle,
     /// What each program's user is asked now.
-    asking: Arc<WhatIsAsked>,
+    asking: Arc<OpenPrompts>,
     socket: PathBuf,
     /// Whether computers on the network may connect, and which.
     access: DeveloperAccess,
@@ -238,7 +238,7 @@ impl Drop for ActiveConnection {
 /// What one connection is served with.
 struct ConnectionContext {
     waos: WaOSHandle,
-    asking: Arc<WhatIsAsked>,
+    asking: Arc<OpenPrompts>,
     access: DeveloperAccess,
 }
 

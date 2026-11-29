@@ -22,7 +22,7 @@ use futures::channel::mpsc;
 
 use crate::bindings::wasdk::platform::menus::MenuEntry;
 use crate::lifecycle::Lifecycle;
-use crate::news::{Inhibiting, News};
+use crate::news::{News, Pending};
 use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{Shell, ShellContextMenus, ShellMenuBar, ShellTrayIcons};
@@ -95,7 +95,7 @@ impl ProgramMenus {
     }
 
     /// The choices made in the program's menu bar from now on, on a stream of their own.
-    fn choices(&self) -> mpsc::UnboundedReceiver<Inhibiting<u32>> {
+    fn choices(&self) -> mpsc::UnboundedReceiver<Pending<u32>> {
         self.chosen.subscribe()
     }
 }

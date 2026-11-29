@@ -89,13 +89,13 @@ Engine::load(&self, component, code) -> Result<Program>
 Engine::run(&self, program, environment) -> Result<AppInstance>
 Engine::run_frozen(&self, program, environment) -> Result<AppInstance> // frozen before its first instruction, as while WaOS is suspended
 Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
-Engine::at_each_tick(&self, timer)               // runs it every 100 ms of the engine's time, which a test moves
+Engine::clock(&self) -> EngineClock             // real time or a test's; clock.interval(period).tick() waits in it
 
 // one running app
 AppInstance::freeze(&self)                       // until unfreeze or in sight; it runs while something keeps it running
 AppInstance::unfreeze(&self)
-AppInstance::sight(&self) -> Sight               // its lifecycle state, how long it has held it and been out of sight
-AppInstance::freeze_inhibitors(&self) -> FreezeInhibitors // what keeps it running: its sound, a recording, a request to answer
+AppInstance::lifecycle(&self) -> AppLifecycle   // its lifecycle state, how long it has held it and been out of sight
+AppInstance::work(&self) -> AppWork             // what keeps it running: its sound, a recording, a camera, a request to answer
 AppInstance::stop(&self)
 AppInstance::request_exit(&self) -> AppExitResponse
 AppInstance::wait(&self) -> ExitStatus

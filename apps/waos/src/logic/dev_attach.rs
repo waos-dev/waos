@@ -19,13 +19,13 @@ use waos_dev_protocol::{
 use waos_engine::Watching;
 use waos_package::ProgramId;
 
-use super::asking_now::{Told, WhatIsAsked};
+use super::asking_now::{OpenPrompts, Told};
 use super::dev_refusal;
 
 /// What an attach needs of the app.
 pub(crate) struct AttachContext<'a> {
     pub(crate) waos: &'a WaOSHandle,
-    pub(crate) asking: &'a WhatIsAsked,
+    pub(crate) asking: &'a OpenPrompts,
 }
 
 /// Serves a connection's `Attach` to its end: the program `id`'s output until it ends or the

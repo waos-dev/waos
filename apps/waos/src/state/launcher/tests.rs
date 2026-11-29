@@ -99,7 +99,7 @@ fn the_systems_close_command_hides_the_launcher_and_keeps_its_window() {
     let mut desktop = desktop(LibraryPlace::Launcher);
     let view = launcher_window(&desktop).test_view().id();
     // The close request reaches the launcher through its window's widget, which a frame builds.
-    desktop.draw_until_still();
+    desktop.settle();
     desktop.request_close(view);
     assert!(!is_on_screen(&desktop));
     assert_eq!(launcher_window(&desktop).closes(), 0);

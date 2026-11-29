@@ -32,7 +32,7 @@ impl Programs {
         let mut roster = locked(&self.0);
         roster.programs.push(Arc::downgrade(&program.0));
         if roster.waos_is_suspended {
-            program.lifecycle().waos_suspended();
+            program.lifecycle_handle().waos_suspended();
         }
     }
 
@@ -55,7 +55,7 @@ impl Programs {
             .live()
             .iter()
             .map(|program| {
-                program.lifecycle().waos_suspended();
+                program.lifecycle_handle().waos_suspended();
                 program.gpu_work_done()
             })
             .collect()
@@ -66,7 +66,7 @@ impl Programs {
         let mut roster = locked(&self.0);
         roster.waos_is_suspended = false;
         for program in roster.live() {
-            program.lifecycle().waos_resumed();
+            program.lifecycle_handle().waos_resumed();
         }
     }
 

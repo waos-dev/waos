@@ -68,16 +68,16 @@ pub(crate) struct SharedParts<'a> {
 /// A system's shell, as its module builds it: the engine's `Shell`, where the apps' prompts are
 /// shown, and the system's shortcuts of the installed apps, where it has them, which the library
 /// keeps matching what is installed and whose taps it opens.
-pub(crate) struct BuiltShell {
+pub(crate) struct SystemShell {
     pub(crate) shell: Shell,
     pub(crate) prompts: AppPrompts,
     pub(crate) shortcuts: Option<Rc<dyn SystemShortcuts>>,
 }
 
-impl BuiltShell {
+impl SystemShell {
     /// `shell`, the apps' prompts in `prompt_windows`, and no shortcuts.
-    pub(crate) fn in_own_windows(shell: Shell, prompt_windows: Rc<PromptWindows>) -> BuiltShell {
-        BuiltShell {
+    pub(crate) fn in_own_windows(shell: Shell, prompt_windows: Rc<PromptWindows>) -> SystemShell {
+        SystemShell {
             shell,
             prompts: AppPrompts::in_own_windows(prompt_windows),
             shortcuts: None,

@@ -327,7 +327,7 @@ fn store_data(
         },
         access.clone(),
         recordings_shown,
-        program.lifecycle().clone(),
+        program.lifecycle_handle().clone(),
     );
     StoreData {
         handed: mounted,
@@ -384,7 +384,7 @@ fn store_data(
 /// counted into the program's stats and a frozen program stops until its unfreeze.
 pub(super) fn arm(store: &mut Store<StoreData>) -> wasmtime::Result<()> {
     let stats = store.data().program.shared_stats();
-    let lifecycle = store.data().program.lifecycle().clone();
+    let lifecycle = store.data().program.lifecycle_handle().clone();
     store.set_fuel(u64::MAX)?;
     store.fuel_async_yield_interval(Some(YIELD_INTERVAL))?;
     // A tick is where the fuel is read and where a freeze stops the program, not a deadline it
@@ -509,7 +509,7 @@ impl GpuCtxView for StoreData {
             table: &mut self.table,
             adapters: Some(self.program.programs_adapter()),
             device_opener: gpu::device_opener(self.program.hardware_buffers()),
-            submissions: Some(self.program.lifecycle()),
+            submissions: Some(self.program.lifecycle_handle()),
             devices: Some(self.devices.as_ref()),
         }
     }
@@ -624,7 +624,7 @@ impl ClipboardCtxView for StoreData {
             table: &mut self.table,
             clipboard: &self.clipboard,
             files: &mut self.files,
-            lifecycle: self.program.lifecycle(),
+            lifecycle: self.program.lifecycle_handle(),
         }
     }
 }
@@ -830,7 +830,7 @@ impl LifecycleCtxView for StoreData {
     fn lifecycle_ctx(&mut self) -> LifecycleCtx<'_> {
         LifecycleCtx {
             table: &mut self.table,
-            lifecycle: self.program.lifecycle(),
+            lifecycle: self.program.lifecycle_handle(),
             picks: &self.picks,
             hears_requests: self.role == InstanceRole::Main,
         }

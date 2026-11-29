@@ -23,7 +23,7 @@ use super::finisher::{FrameFinisher, Wait};
 use super::view_hardware_buffers::{Allocation, DrawnFrame, FrameTexture, ViewHardwareBuffers};
 use crate::BufferKind;
 use crate::bindings::wasdk::platform::views::ViewId;
-use crate::engine_time::{EngineClock, Timer};
+use crate::engine_time::{EngineClock, TickListener};
 use crate::gpu::{
     GpuInstance, InFlight, submit_once_running, submit_while_running, wgpu_core, wgpu_types,
 };
@@ -71,7 +71,7 @@ pub(crate) struct ViewCanvas {
     clock: EngineClock,
     /// What lets the spares go at a tick of the engine's time once the view has drawn nothing
     /// for a while; the clock holds it only while the canvas does.
-    _spares_timer: Arc<Timer>,
+    _spares_listener: Arc<TickListener>,
     /// What makes an opaque frame opaque, made on the device of the first one and again for
     /// another device.
     alpha_clearer: Mutex<Option<AlphaClearer>>,
@@ -94,19 +94,19 @@ impl ViewCanvas {
         let buffers =
             ViewHardwareBuffers::new(view, stats, lifecycle, hardware_buffers, clock.now());
         let quiet = Arc::downgrade(&buffers);
-        let spares_timer: Arc<Timer> = Arc::new(move |now| {
+        let spares_listener: Arc<TickListener> = Arc::new(move |now| {
             if let Some(buffers) = quiet.upgrade() {
                 buffers.let_unused_go(now);
             }
         });
-        clock.at_each_tick(&spares_timer);
+        clock.add_tick_listener(&spares_listener);
         Arc::new(ViewCanvas {
             gpu: Arc::clone(&gpu),
             buffers,
             finisher: FrameFinisher::start(gpu, id),
             in_flight,
             clock,
-            _spares_timer: spares_timer,
+            _spares_listener: spares_listener,
             alpha_clearer: Mutex::new(None),
         })
     }
