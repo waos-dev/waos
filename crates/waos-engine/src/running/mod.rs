@@ -1,7 +1,7 @@
 //! One program as it runs: its main instance on a thread of its own, with a single-threaded
 //! tokio runtime and one store, and each of its workers likewise (`worker`), from the moment `run`
 //! starts it to the moment it ends. [`AppInstance`] is the handle the shell and the engine hold
-//! on it; [`ProgramEnd`] is how it ended.
+//! on it; [`ExitStatus`] is how it ended.
 //!
 //! The invariant: each store lives on its instance's thread alone, and nothing of the program is
 //! touched from another thread but through its state (its views, its lifecycle, its stats, its
@@ -80,7 +80,7 @@ pub(crate) use worker::start_worker;
 
 /// How a program ended.
 #[derive(Clone, Debug)]
-pub enum ProgramEnd {
+pub enum ExitStatus {
     /// Its `main` returned: `Err` for a run that reported failure, by its result or by exiting
     /// with a code other than 0.
     Returned(Result<(), ()>),
@@ -154,7 +154,7 @@ struct Running {
 
 /// The program's end, as every `ended` resolves with it.
 type Ended =
-    Shared<Map<oneshot::Receiver<ProgramEnd>, fn(Result<ProgramEnd, Canceled>) -> ProgramEnd>>;
+    Shared<Map<oneshot::Receiver<ExitStatus>, fn(Result<ExitStatus, Canceled>) -> ExitStatus>>;
 
 /// What a program is started with, besides its views.
 pub(crate) struct ProgramStart {
@@ -336,7 +336,7 @@ impl AppInstance {
 
     /// How the program ended, once it has. Any number of times; each resolves with the same end.
     /// Dropping it stops nothing.
-    pub fn ended(&self) -> impl Future<Output = ProgramEnd> + Send + 'static + use<> {
+    pub fn wait(&self) -> impl Future<Output = ExitStatus> + Send + 'static + use<> {
         self.0.ended.clone()
     }
 
@@ -539,9 +539,9 @@ impl AppInstance {
 }
 
 /// The program's thread ended without saying how: it panicked.
-fn end_of_thread(end: Result<ProgramEnd, Canceled>) -> ProgramEnd {
+fn end_of_thread(end: Result<ExitStatus, Canceled>) -> ExitStatus {
     end.unwrap_or_else(|Canceled| {
-        ProgramEnd::Failed(Arc::new(anyhow::anyhow!(
+        ExitStatus::Failed(Arc::new(anyhow::anyhow!(
             "the program's thread ended without saying how"
         )))
     })
@@ -558,14 +558,14 @@ fn run_on_this_thread(
     access: ProgramAccess,
     clock: Clock,
     stopped: oneshot::Receiver<()>,
-) -> ProgramEnd {
+) -> ExitStatus {
     let _entered = program.0.span.enter();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
-        Err(error) => return ProgramEnd::Failed(Arc::new(error.into())),
+        Err(error) => return ExitStatus::Failed(Arc::new(error.into())),
     };
     let workers = program.0.workers.clone();
     runtime.block_on(async {
@@ -582,7 +582,7 @@ async fn run_until_stopped(
     access: ProgramAccess,
     clock: Clock,
     stopped: oneshot::Receiver<()>,
-) -> ProgramEnd {
+) -> ExitStatus {
     let activity = Arc::clone(&program.0.activity);
     let sources = program.0.sources.clone();
     let lifecycle = program.lifecycle().clone();
@@ -594,7 +594,7 @@ async fn run_until_stopped(
     // The program runs on while it gives what it promised.
     tokio::select! {
         end = run => end,
-        () = sources.keep_promised() => ProgramEnd::Stopped,
+        () = sources.keep_promised() => ExitStatus::Stopped,
     }
 }
 

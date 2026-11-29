@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use waos_capabilities::{FileDialog, ProgramFolders};
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -50,9 +50,9 @@ fn picks_are_mounted_as_asked_and_a_save_is_replaced_safely_from_the_programs_ca
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{:#?}",
         output.lines()
     );
@@ -100,7 +100,7 @@ fn dialogs_whose_answers_are_set_are_answered_with_them_and_show_nothing() {
     );
     let (output, end) = run_file_dialogs(&engine, scratch.path(), grants);
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{:#?}",
         output.lines()
     );
@@ -203,7 +203,7 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
         });
     output.wait_for("read: a line to read");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// Runs `examples/file-dialogs` to its end with `grants`, its own folders beneath `scratch`.
@@ -211,7 +211,7 @@ fn run_file_dialogs(
     engine: &Engine,
     scratch: &Path,
     grants: Arc<TestGrants>,
-) -> (Arc<RecordedOutput>, ProgramEnd) {
+) -> (Arc<RecordedOutput>, ExitStatus) {
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         folders: Some(own_folders(scratch)),
@@ -225,7 +225,7 @@ fn run_file_dialogs(
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     (output, end)
 }
 

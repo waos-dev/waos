@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::ProgramEnd;
+use waos_engine::ExitStatus;
 use waos_engine::bindings::wasdk::media::video_streams::{NalFormat, VideoStreamSetup};
 
 use crate::test_shell::engine_with_shell;
@@ -64,9 +64,9 @@ fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why
     );
     decoder.lose();
 
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );
@@ -118,8 +118,8 @@ fn a_shell_without_video_decoders_gives_the_program_none() {
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(output.lines(), ["video decoders: none"]);
 }

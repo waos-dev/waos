@@ -413,7 +413,7 @@ mod tests {
         Cursor, Insets, Metrics, Placement, ViewError, ViewFocusDirection, ViewFocusState,
     };
     use crate::lifecycle::Presence;
-    use crate::running::ProgramEnd;
+    use crate::running::ExitStatus;
     use crate::shell::OnRefresh;
     use crate::shell::{
         HardwareBuffer, PlacedView, ShellCompositionLayer, ShellView, ViewPlacement, ViewRequest,
@@ -652,7 +652,7 @@ mod tests {
             shell.wait_for_presents(presented + 10);
             let drawing = GpuHoldings::read(&engine, &metal);
             running.stop();
-            assert!(matches!(block_on(running.ended()), ProgramEnd::Stopped));
+            assert!(matches!(block_on(running.wait()), ExitStatus::Stopped));
             let stopped = GpuHoldings::once_back_to(&before, checked, &engine, &metal);
             eprintln!(
                 "triangle, {run} run: Metal allocated {:.1} MiB before it started, {:.1} MiB while it drew, {:.1} MiB once it was stopped",

@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use waos_engine::ProgramEnd;
+use waos_engine::ExitStatus;
 
 use crate::logic::tab_list::TabId;
 
@@ -26,7 +26,7 @@ pub(crate) enum TabStage<V> {
     Running(V),
     /// The program ended on its own, `end` saying how; the tab keeps its view, which holds its
     /// last picture, until the user closes it, or none where it ended before its first view.
-    Ended { shown: Option<V>, end: ProgramEnd },
+    Ended { shown: Option<V>, end: ExitStatus },
     /// WaOS could not open the program, the error saying why.
     NotOpened(Arc<anyhow::Error>),
 }
@@ -72,7 +72,7 @@ impl<V: PartialEq> TabStages<V> {
     /// The program of `tab` ended on its own, `end` saying how, while the tab showed `shown`, or
     /// before its first view where `shown` is none; nothing where the tab shows something else
     /// now.
-    pub(crate) fn ended(&mut self, tab: TabId, shown: Option<&V>, end: ProgramEnd) {
+    pub(crate) fn ended(&mut self, tab: TabId, shown: Option<&V>, end: ExitStatus) {
         let ended = match (self.stages.remove(&tab), shown) {
             (Some(TabStage::Running(view)), Some(shown)) if view == *shown => TabStage::Ended {
                 shown: Some(view),
@@ -135,14 +135,14 @@ mod tests {
         stages.opening(tab);
         stages.open_answered(tab, Ok(()));
 
-        stages.ended(tab, None, ProgramEnd::Returned(Err(())));
+        stages.ended(tab, None, ExitStatus::Returned(Err(())));
 
         assert!(
             matches!(
                 stages.get(tab),
                 Some(TabStage::Ended {
                     shown: None,
-                    end: ProgramEnd::Returned(Err(()))
+                    end: ExitStatus::Returned(Err(()))
                 })
             ),
             "{:?}",
@@ -157,18 +157,18 @@ mod tests {
         stages.open_answered(tab, Ok(()));
         stages.shown(tab, "its view");
 
-        stages.ended(tab, Some(&"another view"), ProgramEnd::Stopped);
+        stages.ended(tab, Some(&"another view"), ExitStatus::Stopped);
         assert!(
             matches!(stages.get(tab), Some(TabStage::Running("its view"))),
             "the end of a view it no longer shows changes nothing"
         );
-        stages.ended(tab, Some(&"its view"), ProgramEnd::Stopped);
+        stages.ended(tab, Some(&"its view"), ExitStatus::Stopped);
 
         assert!(matches!(
             stages.get(tab),
             Some(TabStage::Ended {
                 shown: Some("its view"),
-                end: ProgramEnd::Stopped
+                end: ExitStatus::Stopped
             })
         ));
     }

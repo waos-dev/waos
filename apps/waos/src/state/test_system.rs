@@ -308,7 +308,7 @@ pub(crate) fn run_heard(
             }
         }
     });
-    wake_once(running.ended(), host);
+    wake_once(running.wait(), host);
     running
 }
 

@@ -41,7 +41,7 @@ use waos::{
     testing::installs,
     testing::packages::icon,
 };
-use waos_engine::{ProgramEnd, ProgramView, ViewPlacement};
+use waos_engine::{ExitStatus, ProgramView, ViewPlacement};
 use waos_package::{ProgramId, SigningKey};
 use waos_program_window::WindowRestoration;
 
@@ -411,7 +411,7 @@ impl TestPhone {
     }
 
     /// How the program of `id`'s tab ended; none while it runs, or without a tab.
-    pub(crate) fn end(&self, id: &str) -> Option<ProgramEnd> {
+    pub(crate) fn end(&self, id: &str) -> Option<ExitStatus> {
         self.read_stage(id, |stage| match stage {
             TabStage::Ended { end, .. } => Some(end.clone()),
             _ => None,

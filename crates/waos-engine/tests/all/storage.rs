@@ -12,7 +12,7 @@ use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps, ProgramFolders};
-use waos_engine::{Answer, ProgramEnd, ProgramEnvironment, ProgramGrants, Role};
+use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Role};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -90,8 +90,8 @@ fn an_inspector_reads_a_programs_mounts_and_a_folders_entries_and_no_path_out_of
         ..printing_to(&output)
     };
     let running = engine.run(&inspect, environment).unwrap();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 
     let said = output.lines().join("\n");
     assert!(

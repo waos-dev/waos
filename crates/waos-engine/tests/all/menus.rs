@@ -27,7 +27,7 @@ use waos_engine::bindings::wasdk::platform::menus::{
 use waos_engine::bindings::wasdk::platform::views::{EditCommand, KeyDevice, KeyEvent, KeyKind};
 use waos_engine::bindings::wasdk::platform::windows::Point;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, ProgramEnd,
+    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime,
     ProgramView,
 };
 
@@ -58,8 +58,8 @@ fn a_key_answers_whether_the_program_handled_it() {
 
     window.close_requested();
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 }
 
@@ -98,7 +98,7 @@ fn the_users_copy_cut_and_paste_are_free_of_the_switches() {
     );
 
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_file_the_user_pasted_is_read_and_not_written() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "a pasted line");
 
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn edits_other_commands_reach_the_view() {
         output.wait_for(&format!("edit: {command:?}"));
     }
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn the_menu_bar_a_program_sets_is_kept_and_told_to_the_shell_and_a_choice_in_it_
     running.menu_chosen(11);
     output.wait_for("menu bar chose: 11");
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_context_menu_opens_at_the_view_and_answers_the_item_chosen_or_none() {
     output.wait_for("context menu chose: None");
 
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn a_tray_icon_reports_what_the_user_does_answers_its_menus_and_goes_when_the_pr
     assert!(!icon.is_removed());
 
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
     assert!(icon.is_removed(), "the icon goes with the program");
 }
 
@@ -254,7 +254,7 @@ fn a_tray_icon_says_the_menus_the_platform_made_it_with_and_a_refused_one_why() 
     let (running, window) = run(&engine, &shell, &output);
     output.wait_for("tray icon menus: attached no, at icon yes");
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
@@ -264,7 +264,7 @@ fn a_tray_icon_says_the_menus_the_platform_made_it_with_and_a_refused_one_why() 
     output.wait_for("tray icon: failed (no tray here)");
     assert_eq!(shell.menus.icons_added(), 0);
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn every_stream_of_a_tray_icons_events_hears_each_event() {
     output.wait_for("tray: activated at 3,4");
     output.wait_for("tray, heard again: activated at 3,4");
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn an_event_on_a_frozen_programs_tray_icon_unfreezes_it_until_it_has_handled_the
     engine.resume();
     output.wait_for("edit: EditCommand::Redo");
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn a_shell_without_menus_gives_the_program_none() {
     }
     assert_eq!(running.menu_bar().map(|bar| bar.len()), None);
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// Once the program is frozen, moves its time a tick past the moment it last ran, then sends its

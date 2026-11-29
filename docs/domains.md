@@ -100,7 +100,7 @@ AppInstance::notification_activated(&self, activation)
 AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
 ```
 
-- *Today:* the engine decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has `ended`, which answers a `ProgramEnd`, and no `freeze` or `unfreeze`.
+- *Today:* the engine decides when an app out of sight is frozen (`EngineConfig::freeze`), suspends and resumes every app, and answers an app's days. An instance has no `freeze` or `unfreeze`.
 
 ## The shell
 

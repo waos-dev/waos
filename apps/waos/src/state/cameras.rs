@@ -449,7 +449,7 @@ mod tests {
 
     use waft_test::{MockCameras, MockCompositor, MockVideoFrameReaders, TestPlatform};
     use waos::permissions::Setting;
-    use waos_engine::{Answer, ProgramEnd, Question, RecordingDevice};
+    use waos_engine::{Answer, ExitStatus, Question, RecordingDevice};
     use waos_package::ProgramId;
 
     use super::*;
@@ -553,8 +553,8 @@ mod tests {
         system.run_tasks_until("the program hears it ended", || {
             lines.has("state: ended (unplugged)")
         });
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
         system.run_tasks_until("Waft's session is let go", || session.is_dropped());
         assert_eq!(
             system.recording_told(),
@@ -625,7 +625,7 @@ mod tests {
             [(CAMERAS.to_owned(), RecordingDevice::SimulatedCamera, true)]
         );
         running.stop();
-        futures::executor::block_on(running.ended());
+        futures::executor::block_on(running.wait());
     }
 
     #[test]

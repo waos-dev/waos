@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{ProgramEnd, ProgramEnvironment};
+use waos_engine::{ExitStatus, ProgramEnvironment};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
@@ -30,8 +30,8 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
     };
     let running = engine.run(&program, environment).unwrap();
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(
         output.lines(),
@@ -58,8 +58,8 @@ fn a_runs_arguments_start_with_the_programs_name() {
     };
     let running = engine.run(&program, environment).unwrap();
     assert!(matches!(
-        within(running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(
         output.lines(),

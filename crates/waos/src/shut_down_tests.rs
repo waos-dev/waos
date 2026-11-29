@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use crate::services::packages::AppInMemory;
 use futures::FutureExt as _;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, Device, Engine, ProgramEnd, ViewPlacement, ViewRequest};
+use waos_engine::{AppInstance, Device, Engine, ExitStatus, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
 
 use crate::testing::engine::{self, REFUSAL};
@@ -45,7 +45,7 @@ async fn a_shut_down_stops_every_app_and_waits_for_it() {
 
     waos.shut_down().await;
 
-    assert!(matches!(instance.ended().await, ProgramEnd::Stopped));
+    assert!(matches!(instance.wait().await, ExitStatus::Stopped));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -65,7 +65,7 @@ async fn a_shut_down_asked_for_again_ends_nothing_more_and_waits_for_the_first()
     waos.shut_down().await;
 
     assert!(
-        matches!(instance.ended().now_or_never(), Some(ProgramEnd::Stopped)),
+        matches!(instance.wait().now_or_never(), Some(ExitStatus::Stopped)),
         "the second resolves once the first's end is done"
     );
     first.await;

@@ -11,7 +11,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use tokio::sync::mpsc;
 use waos_capabilities::{Answer, AnswerFuture, Question, Role, SettingsClosedFuture, Switch};
-use waos_engine::{ProgramEnd, RoleNotGranted};
+use waos_engine::{ExitStatus, RoleNotGranted};
 use waos_headless::testing::WITHIN;
 use waos_package::ProgramId;
 
@@ -64,7 +64,7 @@ fn with_the_inspector(folder: &Path, prompts: RolePrompts) -> WaOS {
 }
 
 /// Opens the inspector for the user, a start of its own, and answers its end.
-async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
+async fn open(waos: Arc<WaOS>) -> impl Future<Output = ExitStatus> {
     let configuration = OpenConfiguration::new(OpenedFor::User);
     let opened = waos
         .handle()
@@ -75,7 +75,7 @@ async fn open(waos: Arc<WaOS>) -> impl Future<Output = ProgramEnd> {
     let Ok(Opened::Started { instance, .. }) = opened else {
         panic!("it starts anew");
     };
-    async move { instance.ended().await }
+    async move { instance.wait().await }
 }
 
 /// Resolves once the inspector no longer runs.
@@ -90,9 +90,9 @@ async fn gone(waos: &WaOS) {
 }
 
 /// The role the app's end says it was not granted, where it was refused for one.
-fn not_granted(end: ProgramEnd) -> Option<Role> {
+fn not_granted(end: ExitStatus) -> Option<Role> {
     match end {
-        ProgramEnd::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
+        ExitStatus::Failed(error) => error.downcast_ref::<RoleNotGranted>().map(|not| not.role()),
         _ => None,
     }
 }

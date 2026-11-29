@@ -300,7 +300,7 @@ impl AppInstances {
         let ends: Vec<_> = (self.list.instances().into_iter())
             .map(|instance| {
                 instance.stop();
-                instance.ended()
+                instance.wait()
             })
             .collect();
         futures::future::join_all(ends).await;
@@ -322,7 +322,7 @@ impl AppInstances {
         let span = tracing::info_span!("run", name = %run.app);
         self.runtime.spawn(
             async move {
-                let end = run.instance.ended().await;
+                let end = run.instance.wait().await;
                 tracing::info!(
                     ?end,
                     seconds = started_at.elapsed().as_secs_f64(),

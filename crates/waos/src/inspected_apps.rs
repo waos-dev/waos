@@ -352,7 +352,7 @@ mod tests {
 
         let again = programs.start_held(id.as_str()).await.unwrap();
         assert!(
-            matches!(program.ended().await, waos_engine::ProgramEnd::Stopped),
+            matches!(program.wait().await, waos_engine::ExitStatus::Stopped),
             "the run before is stopped first"
         );
         let started_again = runs.instance(&id).expect("the new run");
@@ -366,10 +366,7 @@ mod tests {
         );
         programs.end(id.as_str()).await;
         assert!(
-            matches!(
-                started_again.ended().await,
-                waos_engine::ProgramEnd::Stopped
-            ),
+            matches!(started_again.wait().await, waos_engine::ExitStatus::Stopped),
             "ended by an inspector"
         );
         assert!(runs.instance(&id).is_none(), "and out of the runs");

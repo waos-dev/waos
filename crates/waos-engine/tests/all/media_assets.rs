@@ -20,7 +20,7 @@ use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, MediaTrackKind, PlayerError, PlayerErrorKind,
 };
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
 use crate::test_shell::engine_with_shell;
@@ -42,8 +42,8 @@ fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
         "/data/clip.mp4: picture {FRAME_WIDTH}x{FRAME_HEIGHT}"
     ));
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 
     let opened = shell.media_assets.opened();
@@ -102,7 +102,7 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
     run.output.wait_for("http://localhost/a.mp4: length none");
     run.output
         .wait_for("http://localhost/a.mp4: picture failed (decode: a damaged frame)");
-    within(run.running.ended());
+    within(run.running.wait());
     let opened = shell.media_assets.opened();
     assert_eq!(opened.len(), 1, "nothing refused reaches the shell");
     assert_eq!(opened[0].url, "http://localhost/a.mp4");
@@ -121,8 +121,8 @@ fn a_shell_without_a_reading_of_media_gives_the_program_none() {
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["media assets: none"]);
 }

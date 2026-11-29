@@ -8,7 +8,7 @@ use waos::{
     OpenConfiguration, OpenedFor, WaOS, testing::Setup, testing::engine, testing::engine::WITHIN,
     testing::installs,
 };
-use waos_engine::{OpenRequest, ProgramEnd, ProgramEnvironment};
+use waos_engine::{ExitStatus, OpenRequest, ProgramEnvironment};
 use waos_headless::testing::Changes;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};
 use waos_window_messages::{
@@ -287,10 +287,10 @@ async fn an_app_that_never_comes_is_launched_once_more_then_fails_everything_tha
         failed,
         "the app's window process did not start: Launch Services: no app"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its window fails");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
     assert_eq!(launches.asked().len(), 2, "no third launch");
 }
 

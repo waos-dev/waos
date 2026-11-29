@@ -19,7 +19,7 @@ use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use super::instances::{ProgramInstances, UserSide};
 use super::limits::Limits;
 use super::worker::WorkerRun;
-use super::{AppInstance, ProgramEnd, ProgramStart};
+use super::{AppInstance, ExitStatus, ProgramStart};
 use crate::access::ProgramAccess;
 use crate::audio::ProgramAudio;
 use crate::audio::host::{AudioCtx, AudioCtxView};
@@ -101,10 +101,10 @@ pub(super) async fn run(
     program: AppInstance,
     access: ProgramAccess,
     clock: Clock,
-) -> ProgramEnd {
+) -> ExitStatus {
     let file = start.file.clone();
     match run_in_store(start, program, access, clock).await {
-        Ok(Ok(returned)) => ProgramEnd::Returned(returned),
+        Ok(Ok(returned)) => ExitStatus::Returned(returned),
         Ok(Err(trap)) | Err(trap) => end_of_error(trap, &file),
     }
 }
@@ -200,11 +200,11 @@ fn worker_end_of_error(entry: &str, error: wasmtime::Error, file: &ComponentFile
 
 /// A program that exited with a code returned, with 0 for success; anything else failed, its
 /// backtrace located in the program's source (`file`).
-fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ProgramEnd {
+fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ExitStatus {
     match error.downcast_ref::<I32Exit>() {
-        Some(I32Exit(0)) => ProgramEnd::Returned(Ok(())),
-        Some(I32Exit(_)) => ProgramEnd::Returned(Err(())),
-        None => ProgramEnd::Failed(Arc::new(source_lines::located(error.into(), file))),
+        Some(I32Exit(0)) => ExitStatus::Returned(Ok(())),
+        Some(I32Exit(_)) => ExitStatus::Returned(Err(())),
+        None => ExitStatus::Failed(Arc::new(source_lines::located(error.into(), file))),
     }
 }
 

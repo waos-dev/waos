@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use waos_capabilities::{Mount, ProgramFolders};
 use waos_engine::{
-    Answer, AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, OpenRequest,
-    ProgramEnd, ProgramEnvironment, ProgramGrants,
+    Answer, AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime,
+    OpenRequest, ProgramEnvironment, ProgramGrants,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -70,7 +70,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     );
     output.wait_for("listening for open requests");
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 
     let note =
         waos_engine::machine_paths::plain(fs::canonicalize(&own.data).unwrap()).join("note.txt");
@@ -113,7 +113,7 @@ fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking(
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("listening for open requests");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     for line in [
         "open https://example.com/: ok",
         "open zoommtg://zoom.us/join: denied",
@@ -140,7 +140,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("listening for open requests");
     running.stop();
-    within(running.ended());
+    within(running.wait());
     assert_eq!(
         output.lines(),
         ["opener: none", "listening for open requests"]
@@ -185,7 +185,7 @@ fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mou
         "handed back to be kept as a pick is, where the program names it"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
 
     engine.resume();
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// Runs `examples/opener` with its own folders beneath `scratch`, `grants` and its output into

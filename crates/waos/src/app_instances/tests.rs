@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use futures::FutureExt as _;
-use waos_engine::{ProgramEnd, ProgramEnvironment};
+use waos_engine::{ExitStatus, ProgramEnvironment};
 
 use super::*;
 use crate::testing::engine::{self, NoWindows};
@@ -80,8 +80,8 @@ async fn an_install_stops_the_instance_of_an_earlier_install_and_leaves_a_later_
         .await;
 
     assert!(matches!(
-        opened.instance().ended().now_or_never(),
-        Some(ProgramEnd::Stopped)
+        opened.instance().wait().now_or_never(),
+        Some(ExitStatus::Stopped)
     ));
     assert!(instances.instance(&forever()).is_none(), "out of the list");
     let outdated = instances.start(&forever(), start(2), nothing).await.err();

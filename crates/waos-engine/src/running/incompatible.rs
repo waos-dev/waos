@@ -13,7 +13,7 @@ use std::fmt;
 /// function or a type it imports is missing from what the engine serves, or differs from it, as a
 /// variant with a case more or less, or a record with another field. It was built for another
 /// version of the interface, older or newer, and nothing of it ran. What a failed
-/// [`ProgramEnd`](super::ProgramEnd) carries in its error's chain, where `downcast_ref` finds it.
+/// [`ExitStatus`](super::ExitStatus) carries in its error's chain, where `downcast_ref` finds it.
 #[derive(Debug)]
 pub struct IncompatibleProgram {
     detail: String,

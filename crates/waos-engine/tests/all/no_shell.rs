@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{Engine, ProgramEnd};
+use waos_engine::{Engine, ExitStatus};
 
 use crate::test_shell::{
     RecordedOutput, TestShell, config, engine_with_shell, printing_to, within,
@@ -39,8 +39,8 @@ fn a_part_of_the_shell_asked_for_with_no_shell_is_none() {
         )
         .unwrap();
     let running = engine.run(&file_dialogs, printing_to(&output)).unwrap();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(output.has("file dialogs: none"), "{:#?}", output.lines());
 }
 

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, Presence, ProgramEnd,
+    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime, Presence,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -114,8 +114,8 @@ fn a_program_that_ends_with_a_worker_running_is_told_ended_once_the_worker_has()
         AppExitResponse::Exit,
         "the program answers exit"
     );
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     output.wait_for("exit: with a worker counting");
     assert_eq!(running.stats().workers(), 0);
 }
@@ -125,7 +125,7 @@ fn a_program_stopped_with_a_worker_running_is_told_stopped_once_the_worker_has_e
     let (_engine, running, output) = run_workers();
     output.wait_for(COUNTING);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
     assert_eq!(running.stats().workers(), 0);
 }
 
@@ -208,7 +208,7 @@ fn run_workers() -> (Engine, AppInstance, Arc<RecordedOutput>) {
 /// Stops the program, and waits until it and its workers have ended.
 fn end(running: &AppInstance) {
     running.stop();
-    within(running.ended());
+    within(running.wait());
     assert_eq!(
         running.stats().workers(),
         0,

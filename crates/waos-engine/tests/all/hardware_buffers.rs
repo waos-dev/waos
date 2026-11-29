@@ -128,7 +128,7 @@ fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_the
     assert_eq!(pixel_of(&canvas, LAYER_AT + WIDTH, LAYER_AT + HEIGHT), GREY);
 
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn a_screenshot_is_the_canvas_over_what_its_layer_shows() {
     );
     assert_eq!(pixel_of(&screenshot, 0, 0), GREY);
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn without_a_compositor_the_program_draws_its_canvas_with_no_layer() {
     assert!(shown.layers().is_empty());
     assert!(shell.compositor.layers_made().is_empty());
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// What the shell's codecs answer: PNG among the formats they encode, and every encoding a

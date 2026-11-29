@@ -690,7 +690,7 @@ impl ProcessTable {
         process: Arc<WindowProcess>,
         instance: AppInstance,
     ) {
-        let (table, ended) = (Arc::clone(self), instance.ended());
+        let (table, ended) = (Arc::clone(self), instance.wait());
         self.runtime.spawn(async move {
             ended.await;
             process.end();

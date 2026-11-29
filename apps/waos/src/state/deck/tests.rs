@@ -13,7 +13,7 @@ use waft::ui::{SystemBarsBehavior as WaftSystemBarsBehavior, View};
 use waft_cupertino::CupertinoAlertDialog;
 use waft_test::BarsShown;
 use waos::testing::packages::write_package;
-use waos_engine::ProgramEnd;
+use waos_engine::ExitStatus;
 use waos_engine::bindings::wasdk::platform::views::SystemBarsBehavior;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramCanvas, ProgramPicture};
@@ -86,7 +86,7 @@ fn a_tab_says_how_its_program_ended_until_it_is_closed() {
     phone.start_opening(TRAP);
     phone.settle_until("trap ends", |phone| phone.end(TRAP).is_some());
     assert!(
-        matches!(phone.end(TRAP), Some(ProgramEnd::Failed(_))),
+        matches!(phone.end(TRAP), Some(ExitStatus::Failed(_))),
         "{:?}",
         phone.end(TRAP)
     );

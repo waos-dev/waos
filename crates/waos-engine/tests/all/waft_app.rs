@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
-use waos_engine::{ExtensionError, ProgramEnd, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ExitStatus, ExtensionError, ProgramEnvironment, ProgramOutput};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
@@ -84,9 +84,9 @@ fn a_waft_app_draws_its_window_serves_its_extensions_follows_its_resize_and_quit
     assert!(is_not_blank(&resized), "the resized window is not blank");
 
     view.close_requested();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "closing its one window quits the app, not {end:?}; it printed {:#?}",
         output.lines()
     );

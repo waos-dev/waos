@@ -783,7 +783,7 @@ fn window_and_canvas(
 }
 
 fn has_ended(program: &impl ProgramLink) -> bool {
-    program.ended().now_or_never().is_some()
+    program.wait().now_or_never().is_some()
 }
 
 /// Of `windows`, the one that has the focus, or else the one that arrived last.
@@ -846,7 +846,7 @@ fn close_window_of(view: &ViewRef) {
 
 /// Closes the window showing `view` once `program` has ended, if it is still shown.
 fn close_when_ended<P: ProgramLink>(cx: &mut Context<ViewWindows<P>>, program: &P, view: ViewId) {
-    let ended = program.ended();
+    let ended = program.wait();
     let windows = cx.weak_entity();
     cx.spawn(async move |cx| {
         ended.await;
@@ -866,7 +866,7 @@ fn close_when_ended<P: ProgramLink>(cx: &mut Context<ViewWindows<P>>, program: &
 /// Closes the first window opened for `program` before it asked for it, where it ends without
 /// having asked.
 fn close_unused_when_ended<P: ProgramLink>(cx: &mut Context<ViewWindows<P>>, program: &P) {
-    let ended = program.ended();
+    let ended = program.wait();
     let name = program.name().to_owned();
     let windows = cx.weak_entity();
     cx.spawn(async move |cx| {

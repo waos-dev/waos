@@ -5,7 +5,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waos::testing::engine::{self, NoWindows, WITHIN};
 use waos_engine::bindings::wasdk::platform::views::RequestId;
-use waos_engine::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput};
+use waos_engine::{EngineTime, ExitStatus, ProgramEnvironment, ProgramOutput};
 use waos_package::ProgramId;
 use waos_window_messages::{FileDialogId, FromWindow, ToWindow};
 
@@ -117,10 +117,10 @@ async fn a_file_dialog_of_a_program_with_no_app_launches_the_app_and_the_paths_p
     let picked = Ok(vec![picks.join("pictures")]);
     process.received(FromWindow::FileDialogClosed { dialog, picked }, Vec::new());
 
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("file-dialogs ends once its dialogs are answered");
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     for line in [
         "read: a line to read",
         "read file written to: no",

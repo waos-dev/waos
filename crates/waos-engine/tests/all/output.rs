@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use waos_engine::{ProgramEnd, ProgramEnvironment, TraceKind, TraceStream};
+use waos_engine::{ExitStatus, ProgramEnvironment, TraceKind, TraceStream};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, engine_log, printing_to, within};
@@ -37,7 +37,7 @@ fn a_chosen_output_gets_what_the_program_writes_in_order_and_the_log_nothing() {
     let running = engine.run(&forever, printing_to(&output)).unwrap();
     output.wait_for(FIRST_REPORTS[1]);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
     assert_eq!(output.lines()[..2], FIRST_REPORTS);
     let logged = log.lines_of(name);
     assert!(
@@ -62,7 +62,7 @@ fn with_no_output_chosen_the_program_writes_to_the_log() {
     let running = engine.run(&forever, ProgramEnvironment::default()).unwrap();
     log.wait_for(name, FIRST_REPORTS[1]);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
     assert_eq!(log.lines_of(name)[..2], FIRST_REPORTS);
 }
 
@@ -89,7 +89,7 @@ fn a_listener_of_the_programs_output_hears_what_it_writes_from_then_on() {
         "{bytes:?}"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// A tool reaches a program the moment it starts, before its thread has run anything: as
@@ -117,7 +117,7 @@ fn a_program_is_inspected_from_the_moment_it_starts() {
     );
     drop(held);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn a_program_started_held_writes_nothing_until_let_go_and_a_listener_hears_its_f
     );
     assert_eq!(output.lines()[0], FIRST_REPORTS[0]);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// The bytes of the first write `listened` hears, on the program's standard output, from its

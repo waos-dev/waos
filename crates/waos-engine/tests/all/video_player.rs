@@ -27,7 +27,7 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::menus::{MenuEntry, MenuEntryKind, Submenu};
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, Engine, Keyboard, ProgramEnd, ProgramEnvironment, ProgramOutput, ProgramView,
+    AppInstance, Engine, ExitStatus, Keyboard, ProgramEnvironment, ProgramOutput, ProgramView,
 };
 use waos_headless::HeadlessView;
 
@@ -391,9 +391,9 @@ impl Run {
     /// Asks the window to close, which quits the app, and waits for its end.
     fn close(&self) {
         self.window.close_requested();
-        let end = within(self.running.ended());
+        let end = within(self.running.wait());
         assert!(
-            matches!(end, ProgramEnd::Returned(Ok(()))),
+            matches!(end, ExitStatus::Returned(Ok(()))),
             "closing its window quits it, not {end:?}; it printed {:#?}",
             self.output.lines()
         );

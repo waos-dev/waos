@@ -63,7 +63,7 @@ pub(crate) mod tests {
 
     use futures::StreamExt;
     use waos::testing::engine::{self, WITHIN};
-    use waos_engine::{Engine, ProgramEnd, ProgramEnvironment};
+    use waos_engine::{Engine, ExitStatus, ProgramEnvironment};
 
     use super::*;
 
@@ -113,8 +113,8 @@ pub(crate) mod tests {
         );
         assert!(arrived.face.icon.is_none());
         running.view_request_failed(arrived.request.id, ViewError::Unsupported);
-        let end = tokio::time::timeout(WITHIN, running.ended()).await.unwrap();
-        assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+        let end = tokio::time::timeout(WITHIN, running.wait()).await.unwrap();
+        assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
     }
 
     #[tokio::test]
@@ -125,7 +125,7 @@ pub(crate) mod tests {
         drop(arriving);
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
-        let end = tokio::time::timeout(WITHIN, running.ended()).await.unwrap();
-        assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+        let end = tokio::time::timeout(WITHIN, running.wait()).await.unwrap();
+        assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
     }
 }

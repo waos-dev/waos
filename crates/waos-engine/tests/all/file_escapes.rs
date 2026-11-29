@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, ProgramFolders};
-use waos_engine::{ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::files::{mount, mounting};
 use crate::test_shell::engine_with_shell;
@@ -120,8 +120,8 @@ fn a_program_leaves_its_mounts_by_no_name_ending_in_a_slash_and_by_no_mount_besi
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     // The way a system refuses to remove a folder is its own, so the two lines that say it are.
     let expected: Vec<String> = PRINTED
         .iter()

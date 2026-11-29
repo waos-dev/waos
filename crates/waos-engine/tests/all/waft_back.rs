@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{ProgramEnd, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ExitStatus, ProgramEnvironment, ProgramOutput};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
@@ -55,6 +55,6 @@ fn its_navigator_handles_back_while_it_can_pop() {
     assert!(!view.handles_back());
 
     view.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }

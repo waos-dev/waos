@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment};
 
 use crate::test_shell::engine_with_shell;
 #[cfg(target_vendor = "apple")]
@@ -74,8 +74,8 @@ fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device(
         );
     }
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
 }
 
@@ -87,8 +87,8 @@ fn a_shell_whose_system_hands_out_no_frames_gives_the_program_no_readers() {
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine);
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["video frame readers: none"]);
 }

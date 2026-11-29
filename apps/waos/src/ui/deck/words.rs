@@ -1,6 +1,6 @@
 //! What the deck says.
 
-use waos_engine::{IncompatibleProgram, ProgramEnd, Role, RoleNotGranted};
+use waos_engine::{ExitStatus, IncompatibleProgram, Role, RoleNotGranted};
 
 /// What names the home, under its card.
 pub(crate) const HOME: &str = "Home";
@@ -28,12 +28,12 @@ pub(crate) struct Ending {
 }
 
 /// What a tab says once `name` ended, as `end` says.
-pub(crate) fn ended(name: &str, end: &ProgramEnd) -> Ending {
+pub(crate) fn ended(name: &str, end: &ExitStatus) -> Ending {
     let plain = |said: String| Ending { said, detail: None };
     match end {
-        ProgramEnd::Returned(Ok(())) => plain(format!("{name} ended.")),
-        ProgramEnd::Returned(Err(())) => plain(format!("{name} ended with a failure.")),
-        ProgramEnd::Failed(error) => {
+        ExitStatus::Returned(Ok(())) => plain(format!("{name} ended.")),
+        ExitStatus::Returned(Err(())) => plain(format!("{name} ended with a failure.")),
+        ExitStatus::Failed(error) => {
             if let Some(incompatible) = error.downcast_ref::<IncompatibleProgram>() {
                 Ending {
                     said: format!(
@@ -50,7 +50,7 @@ pub(crate) fn ended(name: &str, end: &ProgramEnd) -> Ending {
                 }
             }
         }
-        ProgramEnd::Stopped => plain(format!("{name} was stopped.")),
+        ExitStatus::Stopped => plain(format!("{name} was stopped.")),
     }
 }
 
@@ -92,15 +92,15 @@ mod tests {
     #[test]
     fn a_tab_says_how_its_program_ended() {
         assert_eq!(
-            ended("Triangle", &ProgramEnd::Returned(Ok(()))),
+            ended("Triangle", &ExitStatus::Returned(Ok(()))),
             said_alone("Triangle ended.")
         );
         assert_eq!(
-            ended("Triangle", &ProgramEnd::Returned(Err(()))),
+            ended("Triangle", &ExitStatus::Returned(Err(()))),
             said_alone("Triangle ended with a failure.")
         );
         assert_eq!(
-            ended("Triangle", &ProgramEnd::Stopped),
+            ended("Triangle", &ExitStatus::Stopped),
             said_alone("Triangle was stopped.")
         );
     }
@@ -109,7 +109,7 @@ mod tests {
     fn a_failure_is_said_plainly_over_the_engines_words() {
         let error = anyhow::anyhow!("wasm trap: unreachable").context("running the program");
         assert_eq!(
-            ended("Trap", &ProgramEnd::Failed(Arc::new(error))),
+            ended("Trap", &ExitStatus::Failed(Arc::new(error))),
             Ending {
                 said: "Trap stopped because of a problem.".to_owned(),
                 detail: Some("running the program: wasm trap: unreachable".to_owned()),
@@ -143,12 +143,12 @@ mod tests {
     }
 
     /// How the engine ends the component built for another version of the interface.
-    fn incompatible_end() -> ProgramEnd {
+    fn incompatible_end() -> ExitStatus {
         end_of(waos_test_programs::INCOMPATIBLE)
     }
 
     /// How the engine ends the component at `path`, run with nothing granted.
-    fn end_of(path: &str) -> ProgramEnd {
+    fn end_of(path: &str) -> ExitStatus {
         let engine = engine::engine(Arc::new(NoWindows));
         let program = engine
             .load(Path::new(path), &waos_test_programs::code_of(path))
@@ -156,6 +156,6 @@ mod tests {
         let running = engine
             .run(&program, ProgramEnvironment::default())
             .expect("it starts");
-        futures::executor::block_on(running.ended())
+        futures::executor::block_on(running.wait())
     }
 }

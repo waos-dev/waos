@@ -195,7 +195,7 @@ mod tests {
     use std::time::Duration;
 
     use waft_test::{AssetAnswers, FrameAsked, MockMediaAssets, TestPlatform};
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use super::*;
@@ -257,8 +257,8 @@ mod tests {
                 max_size: Some(ui::Size::new(160.0, 160.0)),
             }]
         );
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
         system.run_tasks_until("Waft's asset is let go", || opened.is_dropped());
     }
 

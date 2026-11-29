@@ -68,7 +68,7 @@ fn a_present_hands_the_shell_the_layers_the_view_holds_in_order_with_their_place
         "the engine holds each layer while the program does"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
     // One for the compositor's list, one for `made`.
     poll_until("the engine holds no layer of the ended program", || {
         made.iter().all(|layer| Arc::strong_count(layer) <= 2)
@@ -109,7 +109,7 @@ fn a_program_hears_the_formats_the_shells_compositor_takes_that_the_engine_makes
         .expect("the program runs");
     output.wait_for(&format!("layers made, shown in {}", taken.join(", ")));
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// A video's frame, as its bytes lie: orange.
@@ -178,7 +178,7 @@ fn a_screenshot_shows_a_frame_on_a_layer_whole_where_the_last_picture_places_the
         "beside it, at its turned shape"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn under_a_shell_without_a_compositor_a_program_gets_none_and_presents_no_layers
     assert!(shell.compositor.layers_made().is_empty());
     assert!(shown.layers().is_empty());
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// `layers` as text: the generated records have no `PartialEq` (the bindings' docs), so they

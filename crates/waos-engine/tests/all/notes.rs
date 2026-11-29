@@ -33,7 +33,7 @@ use waos_engine::bindings::wasdk::platform::menus::{
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::bindings::wasdk::platform::views::TextInputType;
 use waos_engine::{
-    Answer, AppInstance, Engine, Keyboard, OpenRequest, ProgramEnd, ProgramEnvironment,
+    Answer, AppInstance, Engine, ExitStatus, Keyboard, OpenRequest, ProgramEnvironment,
     ProgramGrants, ProgramOutput, ProgramView, Question,
 };
 use waos_headless::HeadlessView;
@@ -113,9 +113,9 @@ fn an_empty_library_opens_one_window_kept_at_its_minimum_size_under_its_menus_an
     );
 
     window.close_requested();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "closing its window quits it, not {end:?}; it printed {:#?}",
         output.lines()
     );
@@ -211,7 +211,7 @@ fn the_notes_kept_are_there_at_the_next_launch() {
         "every note is kept, so nothing keeps it"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
 
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device_with_fonts()).unwrap();
@@ -382,7 +382,7 @@ fn a_quit_while_a_note_cannot_be_saved_waits_for_the_users_answer() {
         "a quit waits while the window asks whether to lose the note"
     );
     assert!(
-        running.ended().now_or_never().is_none(),
+        running.wait().now_or_never().is_none(),
         "it runs, asking: {:#?}",
         output.lines()
     );
@@ -392,7 +392,7 @@ fn a_quit_while_a_note_cannot_be_saved_waits_for_the_users_answer() {
 
     fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).unwrap();
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -469,7 +469,7 @@ fn a_text_file_open_is_open_again_at_the_next_launch() {
         "the file is saved, so nothing keeps it"
     );
     running.stop();
-    within(running.ended());
+    within(running.wait());
     let picked = grants.picked();
     assert!(
         picked
@@ -522,7 +522,7 @@ fn launch(
 /// Closes the window, which quits the program, and waits for it to end.
 fn close(running: &AppInstance, window: &ProgramView) {
     window.close_requested();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// Makes a note with New Note, once the window has drawn, and pastes `text` into it, waiting until

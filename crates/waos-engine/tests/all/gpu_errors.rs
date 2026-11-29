@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::ProgramEnd;
+use waos_engine::ExitStatus;
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
@@ -25,9 +25,9 @@ fn a_programs_gpu_errors_reach_it_as_wgpu_routes_them() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    let end = within(running.ended());
+    let end = within(running.wait());
     assert!(
-        matches!(end, ProgramEnd::Returned(Ok(()))),
+        matches!(end, ExitStatus::Returned(Ok(()))),
         "{end:?}: {:?}",
         output.lines()
     );

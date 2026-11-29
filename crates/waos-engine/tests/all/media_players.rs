@@ -22,7 +22,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     MediaTrackKind, PauseReason, PlayerActivity, PlayerState, PlayerStatus,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
 use crate::test_shell::engine_with_shell;
@@ -85,7 +85,7 @@ fn a_player_of_a_file_shows_on_the_programs_layer_and_its_state_reaches_the_prog
     run.output.wait_for("/data/clip.mp4: ready 640x360");
 
     run.running.stop();
-    assert!(matches!(within(run.running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Stopped));
     assert!(player.is_dropped(), "stopped as the program ends");
 }
 
@@ -137,7 +137,7 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
         "what the program asked while the host was looked up, in order"
     );
     run.running.stop();
-    within(run.running.ended());
+    within(run.running.wait());
 }
 
 #[test]
@@ -148,8 +148,8 @@ fn a_shell_without_players_gives_the_program_none() {
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
-        within(run.running.ended()),
-        ProgramEnd::Returned(Ok(()))
+        within(run.running.wait()),
+        ExitStatus::Returned(Ok(()))
     ));
     assert_eq!(run.output.lines(), ["media players: none"]);
 }

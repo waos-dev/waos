@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::services::packages::SequenceNumber;
 use tokio::sync::{OwnedMutexGuard, watch};
 use waos_dev_protocol::RunEnd;
-use waos_engine::{AppInstance, ProgramEnd};
+use waos_engine::{AppInstance, ExitStatus};
 use waos_package::ProgramId;
 
 use super::RunningInstances;
@@ -60,13 +60,13 @@ pub(super) struct Run {
 impl Run {
     /// How the instance ended, as an attach hears it: a stop for a later instance of its app, or a
     /// new build of it, is `Replaced`.
-    pub(super) fn end(&self, end: &ProgramEnd) -> RunEnd {
+    pub(super) fn end(&self, end: &ExitStatus) -> RunEnd {
         match end {
-            ProgramEnd::Returned(Ok(())) => RunEnd::Returned { success: true },
-            ProgramEnd::Returned(Err(())) => RunEnd::Returned { success: false },
-            ProgramEnd::Failed(error) => RunEnd::Failed(format!("{error:#}")),
-            ProgramEnd::Stopped if self.replaced.load(Ordering::SeqCst) => RunEnd::Replaced,
-            ProgramEnd::Stopped => RunEnd::Stopped,
+            ExitStatus::Returned(Ok(())) => RunEnd::Returned { success: true },
+            ExitStatus::Returned(Err(())) => RunEnd::Returned { success: false },
+            ExitStatus::Failed(error) => RunEnd::Failed(format!("{error:#}")),
+            ExitStatus::Stopped if self.replaced.load(Ordering::SeqCst) => RunEnd::Replaced,
+            ExitStatus::Stopped => RunEnd::Stopped,
         }
     }
 }
@@ -133,7 +133,7 @@ impl InstanceList {
         };
         before.replaced.store(replaced, Ordering::SeqCst);
         before.instance.stop();
-        before.instance.ended().await;
+        before.instance.wait().await;
         true
     }
 

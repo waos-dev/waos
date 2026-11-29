@@ -333,7 +333,7 @@ mod tests {
         MockCompositor, MockPlayers, MockVideoFrameReaders, PlayerCall, TestPlatform,
         VideoOutputKind,
     };
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use super::*;
@@ -418,8 +418,8 @@ mod tests {
         });
 
         running.stop();
-        let end = futures::executor::block_on(running.ended());
-        assert!(matches!(end, ProgramEnd::Stopped), "{end:?}");
+        let end = futures::executor::block_on(running.wait());
+        assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
         system.run_tasks_until("Waft's player is let go", || opened.is_dropped());
     }
 
@@ -460,7 +460,7 @@ mod tests {
             .expect("the player's frames go to a reader");
         assert!(Arc::ptr_eq(&reader, &made[0]));
         running.stop();
-        futures::executor::block_on(running.ended());
+        futures::executor::block_on(running.wait());
     }
 
     #[test]

@@ -340,7 +340,7 @@ fn a_shell_without_notifications_gives_the_program_none() {
     let engine = engine_with_shell(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, "notifications", &granted(), &output);
-    within(running.ended());
+    within(running.wait());
     assert_eq!(output.lines(), ["notifications: none"]);
 }
 
@@ -395,7 +395,7 @@ fn action(id: &str, label: &str, reply_placeholder: Option<&str>) -> Notificatio
 
 fn stop(running: &AppInstance) {
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// The tests' grants of notifications, and nothing else.

@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_capabilities::{DomainRule, NetworkGrant};
-use waos_engine::{Answer, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, Switch};
+use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Question, Switch};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
@@ -86,8 +86,8 @@ fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
 
     grants.set_clipboard_write(false);
     output.wait_for("clipboard-write changed: denied");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_program_given_no_grants_is_granted_nothing_and_waits_for_nothing() {
     output.wait_for("notifications asked: denied");
     output.wait_for("network after its settings: denied");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// How many of `lines` are `line`.

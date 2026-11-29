@@ -77,7 +77,7 @@ fn a_machine_picked_is_kept_and_acted_on_with_pipes_a_terminal_signals_and_its_r
         [THIS_COMPUTER],
         "handed back to be kept"
     );
-    within(running.ended());
+    within(running.wait());
     for left_running in ["sleep 6011", "sleep 6012"] {
         until_gone(left_running);
     }
@@ -109,7 +109,7 @@ fn a_machine_granted_before_needs_no_pick() {
     output.wait_for("granted: [This computer]");
     output.wait_for("done");
     assert!(shell.machine_picker.asked().is_empty(), "nobody asked");
-    within(running.ended());
+    within(running.wait());
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn a_pick_cancelled_or_of_a_machine_not_offered_gives_nothing_and_keeps_nothing(
         let grants = TestGrants::new();
         let output = Arc::new(RecordedOutput::default());
         let running = run(&engine, Some(&grants), vec![this_computer()], &output);
-        within(running.ended());
+        within(running.wait());
         assert_eq!(
             output.lines(),
             ["granted: []", "picked: none"],
@@ -150,7 +150,7 @@ fn a_machine_set_as_the_pickers_answer_is_picked_and_kept_unasked_and_one_not_of
         };
         output.wait_for(picked);
         running.stop();
-        within(running.ended());
+        within(running.wait());
         assert!(
             shell.machine_picker.asked().is_empty(),
             "nothing shown for {set}"
@@ -196,7 +196,7 @@ fn a_program_given_no_grants_and_a_shell_with_no_picker_holds_no_machine() {
     let engine = engine_with_shell(config(), parts, shell.device()).unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, None, vec![this_computer()], &output);
-    within(running.ended());
+    within(running.wait());
     assert_eq!(output.lines(), ["granted: []", "picked: none"]);
 }
 
@@ -208,7 +208,7 @@ fn a_program_given_no_machines_has_none() {
     let output = Arc::new(RecordedOutput::default());
     let grants = TestGrants::new();
     let running = run(&engine, Some(&grants), Vec::new(), &output);
-    within(running.ended());
+    within(running.wait());
     assert_eq!(output.lines(), ["machines: none"]);
     assert!(shell.machine_picker.asked().is_empty());
 }
@@ -235,7 +235,7 @@ fn a_waiting_machine_picker_is_answered_by_setting_its_row_and_drops_its_prompt(
         });
     output.wait_for("picked: This computer");
     running.stop();
-    within(running.ended());
+    within(running.wait());
 }
 
 /// This computer's machines, its commands run with `PATH` and `HOME` alone.

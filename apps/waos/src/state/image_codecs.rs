@@ -340,7 +340,7 @@ mod tests {
 
     use waft::ui;
     use waft_test::{CodecCall as Asked, ImageAnswers, ImageFacts, MockImageCodecs, TestPlatform};
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use super::*;
@@ -395,12 +395,12 @@ mod tests {
         fn ends(&self) {
             use futures::FutureExt;
 
-            let ended = || self.running.ended().now_or_never();
+            let ended = || self.running.wait().now_or_never();
             self.system
                 .run_tasks_until("the program ends", || ended().is_some());
             let end = ended().expect("ended");
             assert!(
-                matches!(end, ProgramEnd::Returned(Ok(()))),
+                matches!(end, ExitStatus::Returned(Ok(()))),
                 "{end:?}, having said {:#?}",
                 self.lines.all()
             );

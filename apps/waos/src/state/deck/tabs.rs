@@ -40,7 +40,7 @@ use waft::{
 };
 use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
+use waos_engine::{AppInstance, ExitStatus, PlacedView, Presence, ProgramView, ViewRequest};
 use waos_package::ProgramId;
 use waos_program_window::ShownView;
 
@@ -455,7 +455,7 @@ impl Tabs {
 
     /// The program of `tab`, showing `shown`, or before its first view where it is none, ended
     /// on its own, `end` saying how.
-    fn ended(&mut self, tab: TabId, shown: Option<&Entity<ShownView>>, end: ProgramEnd, app: &App) {
+    fn ended(&mut self, tab: TabId, shown: Option<&Entity<ShownView>>, end: ExitStatus, app: &App) {
         if let (Some(TabStage::Running(running)), Some(shown)) = (self.stages.get(tab), shown)
             && running == shown
         {
@@ -553,7 +553,7 @@ fn end_when_ended(
     program: &AppInstance,
     shown: WeakEntity<ShownView>,
 ) {
-    let ended = program.ended();
+    let ended = program.wait();
     let tabs = cx.weak_entity();
     cx.spawn(async move |cx| {
         let end = ended.await;
@@ -572,7 +572,7 @@ fn end_when_ended(
 /// Marks `tab` ended, with no picture, once `program` ends on its own while the tab waits for its
 /// first view.
 fn end_while_waiting(cx: &mut Context<Tabs>, tab: TabId, program: &AppInstance) {
-    let ended = program.ended();
+    let ended = program.wait();
     let tabs = cx.weak_entity();
     cx.spawn(async move |cx| {
         let end = ended.await;

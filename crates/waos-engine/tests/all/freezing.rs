@@ -23,7 +23,7 @@ use std::time::Duration;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::views::Metrics;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, Presence, ProgramEnd,
+    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime, Presence,
     ProgramView,
 };
 use waos_headless::{Display, HeadlessShell, Refreshes};
@@ -89,7 +89,7 @@ fn a_program_hidden_past_the_delay_stops_counting_and_goes_on_from_the_same_coun
         "unfrozen, it goes on from where it stopped"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_program_shown_again_before_the_delay_is_over_is_not_frozen() {
     time.elapse(AFTER_HIDDEN * 2);
     first_report(&output, output.lines().len());
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_watched_program_covered_past_the_delay_counts_on_and_freezes_once_minimized
     within(running.frozen());
     drop(watching);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn a_covered_program_freezes_once_its_watch_ends() {
     time.elapse(AFTER_HIDDEN);
     within(running.frozen());
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -189,8 +189,8 @@ fn the_app_suspending_resolves_once_every_program_has_stopped_and_resuming_lets_
     );
     forever.stop();
     survey.stop();
-    assert!(matches!(within(forever.ended()), ProgramEnd::Stopped));
-    assert!(matches!(within(survey.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(forever.wait()), ExitStatus::Stopped));
+    assert!(matches!(within(survey.wait()), ExitStatus::Stopped));
 }
 
 /// With a grace period, a program is told it is paused first, runs on to save what it must not
@@ -246,8 +246,8 @@ fn suspended_with_a_grace_period_a_program_hears_it_is_paused_runs_on_and_is_fro
     });
     forever.stop();
     survey.stop();
-    assert!(matches!(within(forever.ended()), ProgramEnd::Stopped));
-    assert!(matches!(within(survey.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(forever.wait()), ExitStatus::Stopped));
+    assert!(matches!(within(survey.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn a_program_started_while_the_app_is_suspended_runs_nothing_until_it_resumes() 
     engine.resume();
     first_report(&output, 0);
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn a_program_asked_to_exit_while_frozen_answers_and_is_frozen_again_once_it_has(
     view.presence_changed(FOCUSED);
     output.wait_for("view 1: now 640x480");
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn a_frozen_program_whose_last_view_is_taken_away_hears_it_and_ends() {
     let mark = output.lines().len();
     running.remove_view(view.id());
     assert!(
-        matches!(within(running.ended()), ProgramEnd::Returned(Ok(()))),
+        matches!(within(running.wait()), ExitStatus::Returned(Ok(()))),
         "unfrozen to hear its view go, it ends"
     );
     assert!(output.lines()[mark..].contains(&"view 1 removed".to_owned()));
@@ -382,7 +382,7 @@ fn a_frozen_program_asked_to_close_its_view_hears_it_and_is_frozen_again_once_it
     // Back in a host call for its next event, it is frozen again, and stops once it runs.
     within(running.frozen());
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn stop_ends_a_frozen_program() {
 
     running.stop();
     assert!(
-        matches!(within(running.ended()), ProgramEnd::Stopped),
+        matches!(within(running.wait()), ExitStatus::Stopped),
         "a frozen program ends when stopped, without a unfreeze"
     );
 }

@@ -21,7 +21,7 @@ use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::bindings::wasdk::platform::views::{EditCommand, KeyDevice, KeyEvent, KeyKind};
 use waos_engine::bindings::wasdk::platform::windows::Point;
 use waos_engine::{
-    Answer, AppInstance, Engine, OpenRequest, ProgramEnd, ProgramEnvironment, ProgramGrants,
+    Answer, AppInstance, Engine, ExitStatus, OpenRequest, ProgramEnvironment, ProgramGrants,
     ProgramOutput, ProgramView, Question,
 };
 
@@ -315,8 +315,8 @@ fn run_with(
 /// Asks the window to close, which quits the app, and waits for its end.
 fn close(running: &AppInstance, window: &ProgramView) {
     window.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 /// Waits until the menu bar the program set last holds the entry titled or labelled `title`, and

@@ -14,7 +14,7 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
 use waos_engine::{
-    EngineTime, OutputStream, Presence, ProgramEnd, ProgramEnvironment, ProgramOutput,
+    EngineTime, ExitStatus, OutputStream, Presence, ProgramEnvironment, ProgramOutput,
     ShellContextMenus, ShellMenuBar,
 };
 use waos_program_window::Canvas;
@@ -554,10 +554,10 @@ async fn a_programs_window_opens_in_its_app_and_its_view_lives_there_until_it_cl
         matches!(canvas_calls.next().await, Some(CanvasCall::Remove(_))),
         "the canvas goes with its window"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its last view is gone");
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
 
 /// A window whose canvas is made once the app is gone is never asked of it: its canvas is let go
@@ -578,10 +578,10 @@ async fn a_window_made_once_the_app_is_gone_fails_its_request() {
         matches!(canvas_calls.next().await, Some(CanvasCall::Remove(_))),
         "the canvas is let go"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
     assert!(
         sent.try_recv().is_err(),
         "nothing is asked of an app that is gone"
@@ -604,10 +604,10 @@ async fn a_window_not_yet_open_as_the_app_goes_fails_its_request() {
         panic!("the window is asked of the program's app");
     };
     process.gone();
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ProgramEnd::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
 }
 
 /// The window's new size, with the fence it waits with, as its app reports it.
@@ -1099,9 +1099,9 @@ async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_a
         matches!(answered, ToWindow::QuitAnswered(AppExitResponse::Exit)),
         "a program that hears no exit request agrees at once: {answered:?}"
     );
-    let end = tokio::time::timeout(WITHIN, program.ended())
+    let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("a program that agreed to end is stopped");
-    assert!(matches!(end, ProgramEnd::Stopped), "{end:?}");
+    assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
     drop(kept);
 }

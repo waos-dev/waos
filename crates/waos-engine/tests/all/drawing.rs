@@ -25,8 +25,8 @@ use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Placement, ViewFocusDirection, ViewFocusState,
 };
 use waos_engine::{
-    Engine, EngineConfig, EngineTime, FreezePolicy, HardwareBuffer, ManualTime, Presence,
-    ProgramEnd, ProgramEnvironment, ShellCompositionLayer, ShellView,
+    Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, HardwareBuffer, ManualTime,
+    Presence, ProgramEnvironment, ShellCompositionLayer, ShellView,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -124,7 +124,7 @@ fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
         "a drawing view holds three hardware buffers, a fourth while the shell holds all three, not {buffers}"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
         "the spares go at the tick a second after the view's last frame"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -277,8 +277,8 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
 
     witness.stop();
     running.stop();
-    assert!(matches!(within(witness.ended()), ProgramEnd::Stopped));
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(witness.wait()), ExitStatus::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// `examples/occluded` takes its surface's texture at each change of its state: a frame in sight,
@@ -316,7 +316,7 @@ fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
             == 2
     });
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// An engine freezing a program [`AFTER_HIDDEN`] out of sight, on time the test moves.
@@ -385,7 +385,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
         "unfrozen, the view has a hardware buffer to draw into beside the one on screen, not {unfrozen}"
     );
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
             running.stats().frames_presented() > presented
         });
     running.stop();
-    assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
 /// A view that keeps every hardware buffer presented to it until the test releases them: used only

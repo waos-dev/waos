@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::services::packages::{AppInMemory, CodeCompiler};
 use futures::FutureExt as _;
 use waos_dev_protocol::{RunEnd, RunEvent};
-use waos_engine::ProgramEnd;
+use waos_engine::ExitStatus;
 use waos_package::{Manifest, ProgramId, ProgramKind};
 
 use crate::launch_outputs::Frames;
@@ -128,7 +128,7 @@ async fn an_update_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
     update.await.expect("the update is installed");
 
     assert!(
-        matches!(before.ended().now_or_never(), Some(ProgramEnd::Stopped)),
+        matches!(before.wait().now_or_never(), Some(ExitStatus::Stopped)),
         "the instance had ended by the time the update was in place"
     );
     assert!(instances.instance(&id).is_none(), "and is out of the list");
@@ -153,7 +153,7 @@ async fn a_removal_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
     packages.remove(&id).await.expect("it is removed");
 
     assert!(
-        matches!(before.ended().now_or_never(), Some(ProgramEnd::Stopped)),
+        matches!(before.wait().now_or_never(), Some(ExitStatus::Stopped)),
         "the instance had ended by the time it was removed"
     );
     assert!(instances.instance(&id).is_none(), "and is out of the list");
@@ -243,7 +243,7 @@ async fn an_app_opened_while_it_installs_opens_once_it_is_installed() {
     let instance = open.await.unwrap().expect("it opens");
     assert_eq!(installed.manifest.version().to_string(), "0.2.0");
     assert!(
-        instance.ended().now_or_never().is_none(),
+        instance.wait().now_or_never().is_none(),
         "the instance opened is the update's, which the install did not stop"
     );
 }

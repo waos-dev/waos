@@ -29,13 +29,13 @@ use waft::ui::{
 };
 use waft_test::{AskedDialog, MockTrayIcons};
 use waos::permissions::Setting;
-use waos_engine::{AppInstance, ProgramEnd};
+use waos_engine::{AppInstance, ExitStatus};
 
 use crate::state::test_system::Lines;
 use crate::state::test_windows::Desktop;
 
-fn has_ended(program: &AppInstance) -> Option<ProgramEnd> {
-    program.ended().now_or_never()
+fn has_ended(program: &AppInstance) -> Option<ExitStatus> {
+    program.wait().now_or_never()
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_windo
     desktop.pump_until("survey closing its window", |_| window.closes() == 1);
     desktop.pump_until("survey's end heard", |_| output.ended().is_some());
     let end = has_ended(&survey).unwrap();
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
     assert!(output.has("view 1: asked to close"), "{:#?}", output.all());
     assert!(output.has("view 1 removed"), "{:#?}", output.all());
     assert_eq!(desktop.windows_made(), 1);
@@ -172,7 +172,7 @@ fn a_program_draws_on_its_surface_and_its_window_closes_when_it_ends() {
     triangle.stop();
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
     desktop.pump_until("triangle's window closing", |_| window.closes() == 1);
-    assert!(matches!(has_ended(&triangle), Some(ProgramEnd::Stopped)));
+    assert!(matches!(has_ended(&triangle), Some(ExitStatus::Stopped)));
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn a_program_reads_another_apps_copy_and_its_own_copy_is_pasted_from_waft_until_
     assert!(output.has("flushed"));
     assert!(matches!(
         has_ended(&program),
-        Some(ProgramEnd::Returned(Ok(())))
+        Some(ExitStatus::Returned(Ok(())))
     ));
 }
 

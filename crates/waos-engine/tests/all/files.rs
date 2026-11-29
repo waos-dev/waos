@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, Mount, ProgramFolders};
-use waos_engine::{ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -73,8 +73,8 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
     grants.set_file_system(machine.mounts());
     output.wait_for("later gone: NotFound");
     output.wait_for("later read through the kept file: hi");
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 
     machine.assert_changed_only_where_the_program_may();
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{DomainRule, NetworkGrant, ProgramFolders};
-use waos_engine::{AppInstance, ProgramEnd, ProgramEnvironment, ProgramGrants};
+use waos_engine::{AppInstance, ExitStatus, ProgramEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -94,9 +94,9 @@ impl Run {
 
     /// Waits until the program returned, failing when it ended otherwise.
     pub fn returned(&self) {
-        let end = within(self.running.ended());
+        let end = within(self.running.wait());
         assert!(
-            matches!(end, ProgramEnd::Returned(Ok(()))),
+            matches!(end, ExitStatus::Returned(Ok(()))),
             "{end:?}: {:#?}",
             self.output.lines()
         );

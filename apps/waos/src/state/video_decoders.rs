@@ -70,7 +70,7 @@ mod tests {
 
     use futures::FutureExt;
     use waft_test::TestPlatform;
-    use waos_engine::ProgramEnd;
+    use waos_engine::ExitStatus;
     use waos_package::ProgramId;
 
     use crate::state::test_system::{Lines, TestSystem};
@@ -100,11 +100,11 @@ mod tests {
         let lines = Arc::new(Lines::default());
         let running = system.run_as(waos_test_programs::VIDEO_DECODING, VIDEO_DECODING, &lines);
 
-        let ended = || running.ended().now_or_never();
+        let ended = || running.wait().now_or_never();
         system.run_tasks_until("the program ends", || ended().is_some());
         let end = ended().expect("ended");
         assert!(
-            matches!(end, ProgramEnd::Returned(Ok(()))),
+            matches!(end, ExitStatus::Returned(Ok(()))),
             "{end:?}, having said {:#?}",
             lines.all()
         );

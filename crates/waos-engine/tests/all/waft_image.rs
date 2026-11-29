@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_engine::{
-    AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramOutput, ProgramView,
+    AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramOutput, ProgramView,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -123,6 +123,6 @@ fn middle_of(view: &ProgramView) -> Option<[u8; 4]> {
 /// Closes the window, which ends the program.
 fn end(running: &AppInstance, view: &ProgramView) {
     view.close_requested();
-    let end = within(running.ended());
-    assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
+    let end = within(running.wait());
+    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
 }
