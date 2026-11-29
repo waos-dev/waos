@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waft::App;
 use waft::ui::Platform;
-use waos_engine::ShellGpus;
+use waos_engine::DeviceGpus;
 
 use crate::logic::open_video_decoders::OpenVideoDecoders;
 use crate::logic::video_decoder_calls::{DecoderCall, GpusOnRequest};
@@ -36,7 +36,7 @@ impl VideoDecoders {
 
     /// The GPUs as the engine's shell has them: each of their decoders' calls goes to the main
     /// thread, where [`serve`](Self::serve) carries it out.
-    pub(crate) fn shell(&self) -> Box<dyn ShellGpus> {
+    pub(crate) fn shell(&self) -> Box<dyn DeviceGpus> {
         Box::new(Arc::clone(&self.shell))
     }
 

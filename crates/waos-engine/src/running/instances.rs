@@ -35,9 +35,9 @@ use crate::part::{DevicePart, ShellPart};
 use crate::permissions::NothingGranted;
 use crate::screens::Screens;
 use crate::shell::{
-    ShellAudioOutputPicker, ShellCameras, ShellFileDialogs, ShellGpus, ShellImageCodecs,
-    ShellMachinePicker, ShellMediaAssets, ShellMediaPlayers, ShellNotifications, ShellOpener,
-    ShellSystemPermissions, ShellVideoFrameReaders, ViewPlacement,
+    DeviceCameras, DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers,
+    DeviceOpener, DeviceVideoFrameReaders, ShellAudioOutputPicker, ShellFileDialogs,
+    ShellMachinePicker, ShellNotifications, ShellSystemPermissions, ViewPlacement,
 };
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
@@ -63,8 +63,8 @@ pub(crate) struct ProgramInstances {
     pub(super) screens: Screens,
     pub(super) settings: SystemSettings,
     pub(super) caption_settings: Option<CaptionSettings>,
-    pub(super) media_assets: Option<DevicePart<dyn ShellMediaAssets>>,
-    pub(super) image_codecs: Option<DevicePart<dyn ShellImageCodecs>>,
+    pub(super) media_assets: Option<DevicePart<dyn DeviceMediaAssets>>,
+    pub(super) image_codecs: Option<DevicePart<dyn DeviceImageCodecs>>,
     pub(super) environment: ProgramEnvironment,
     /// Every guarded use of the program, whichever instance makes it: its grants, or nothing
     /// granted where its environment gives none.
@@ -222,13 +222,13 @@ pub(crate) struct UserSide {
     /// Whether the shell can show that the program records, without which it records nothing.
     pub(super) recordings_shown: bool,
     pub(super) file_dialogs: Option<ShellPart<dyn ShellFileDialogs>>,
-    pub(super) opener: Option<DevicePart<dyn ShellOpener>>,
+    pub(super) opener: Option<DevicePart<dyn DeviceOpener>>,
     pub(super) notifications: Option<ShellPart<dyn ShellNotifications>>,
-    pub(super) media_players: Option<DevicePart<dyn ShellMediaPlayers>>,
-    pub(super) video_frame_readers: Option<DevicePart<dyn ShellVideoFrameReaders>>,
-    pub(super) gpus: Option<DevicePart<dyn ShellGpus>>,
-    pub(super) cameras: Option<DevicePart<dyn ShellCameras>>,
-    pub(super) simulated_cameras: Option<DevicePart<dyn ShellCameras>>,
+    pub(super) media_players: Option<DevicePart<dyn DeviceMediaPlayers>>,
+    pub(super) video_frame_readers: Option<DevicePart<dyn DeviceVideoFrameReaders>>,
+    pub(super) gpus: Option<DevicePart<dyn DeviceGpus>>,
+    pub(super) cameras: Option<DevicePart<dyn DeviceCameras>>,
+    pub(super) simulated_cameras: Option<DevicePart<dyn DeviceCameras>>,
     pub(super) machine_picker: Option<ShellPart<dyn ShellMachinePicker>>,
     /// The layers its views will hold, which its store keeps and its views let go of as they go.
     pub(super) view_layers: Arc<ViewLayers>,

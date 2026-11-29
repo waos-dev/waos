@@ -14,7 +14,7 @@ use futures::FutureExt;
 use waft::App;
 use waft::ui::{self, Platform, PlatformRef};
 use waos_engine::bindings::wasdk::platform::opener::OpenError;
-use waos_engine::{AppInstance, OpenFuture, ShellOpener};
+use waos_engine::{AppInstance, DeviceOpener, OpenFuture};
 
 use super::app_thread_bound::{AppThreadBound, AppThreadCalls};
 
@@ -35,7 +35,7 @@ impl Opener {
 
     /// The opener as the engine's shell has it: each opening is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Box<dyn ShellOpener> {
+    pub(crate) fn shell(&self) -> Box<dyn DeviceOpener> {
         Box::new(self.shell.clone())
     }
 
@@ -73,7 +73,7 @@ impl OpenerOnRequest {
     }
 }
 
-impl ShellOpener for OpenerOnRequest {
+impl DeviceOpener for OpenerOnRequest {
     fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
         tracing::info!(program = program.name(), link, "a program opens a link");
         let link = link.to_owned();

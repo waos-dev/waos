@@ -19,11 +19,11 @@ use crate::access::ActiveUse;
 use crate::bindings::wasdk::media::cameras::{CameraFormat, CaptureState, VideoRotationAngles};
 use crate::lifecycle::FreezeInhibitor;
 use crate::newest::changes_of;
-use crate::shell::{PhotoFuture, ShellCaptureSession, StartedSession};
+use crate::shell::{DeviceCaptureSession, PhotoFuture, StartedSession};
 
 /// `cameras.capture-session`: a camera running for the program, with the format it runs in.
 pub struct CaptureSession {
-    shell: Box<dyn ShellCaptureSession>,
+    shell: Box<dyn DeviceCaptureSession>,
     format: CameraFormat,
     state: SessionState,
     /// The camera's use, held while the session runs, which the shell's indicator shows.

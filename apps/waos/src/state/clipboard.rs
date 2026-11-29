@@ -30,7 +30,7 @@ use waft::ui::{ClipboardError as WaftError, ClipboardReadFuture, DataTransferIte
 use waft::{App, AsyncApp, ListenableObject, Listener};
 use waft_services::ServicesBinding;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
-use waos_engine::{CopiedItem, CopyOptions, ShellClipboard};
+use waos_engine::{CopiedItem, CopyOptions, DeviceClipboard};
 
 use crate::logic::clipboard::{program_error, waft_items, waft_options};
 use crate::logic::clipboard_calls::{
@@ -53,7 +53,7 @@ impl Clipboard {
 
     /// The clipboard as the engine's shell has it: its calls go to the main thread, where
     /// [`serve`](Self::serve) carries them out.
-    pub(crate) fn shell(&self) -> Box<dyn ShellClipboard> {
+    pub(crate) fn shell(&self) -> Box<dyn DeviceClipboard> {
         Box::new(self.calls.clone())
     }
 

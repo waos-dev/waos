@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use waos_engine::bindings::wasdk::platform::opener::OpenError;
-use waos_engine::{AppInstance, OpenFuture, ShellOpener};
+use waos_engine::{AppInstance, DeviceOpener, OpenFuture};
 use waos_headless::testing::Changes;
 
 /// What was opened, and what no app opens.
@@ -66,7 +66,7 @@ impl TestOpener {
     }
 }
 
-impl ShellOpener for TestOpener {
+impl DeviceOpener for TestOpener {
     fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
         let call = Opened::Link {
             program: program.name().to_owned(),

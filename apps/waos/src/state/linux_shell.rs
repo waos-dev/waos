@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use waft::App;
-use waos_engine::{ShellCameras, ShellImageCodecs};
+use waos_engine::{DeviceCameras, DeviceImageCodecs};
 
 use crate::logic::folders::AppFolders;
 use crate::logic::program_entries::ProgramEntries;
@@ -49,7 +49,7 @@ pub(crate) fn app_identities(folders: &AppFolders) -> Option<Identities> {
 
 /// None: the simulated camera is not built on Linux.
 pub(crate) fn simulated_cameras(
-    _codecs: Option<Arc<dyn ShellImageCodecs>>,
-) -> Option<Box<dyn ShellCameras>> {
+    _codecs: Option<Arc<dyn DeviceImageCodecs>>,
+) -> Option<Box<dyn DeviceCameras>> {
     None
 }

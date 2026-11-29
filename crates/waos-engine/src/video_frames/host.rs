@@ -13,13 +13,13 @@ use crate::bindings::wasdk::platform::hardware_buffers::ImageError;
 use crate::clock::Clock;
 use crate::hardware_buffers::ProgramHardwareBuffer;
 use crate::part::DevicePart;
-use crate::shell::ShellVideoFrameReaders;
+use crate::shell::DeviceVideoFrameReaders;
 
 /// What the video frames interface reads and writes in a program's store.
 pub(crate) struct VideoFramesCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     /// The shell's readers; none where the system hands out no frames.
-    pub(crate) readers: Option<&'a DevicePart<dyn ShellVideoFrameReaders>>,
+    pub(crate) readers: Option<&'a DevicePart<dyn DeviceVideoFrameReaders>>,
     /// The program's clock, which the display times it names are on.
     pub(crate) clock: Clock,
 }

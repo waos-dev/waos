@@ -24,7 +24,7 @@ use waft::ui::{self, MediaPlayer, Platform};
 use waft::{App, AsyncApp};
 use waos_engine::bindings::wasdk::media::media_players::SeekTolerance;
 use waos_engine::{
-    AppInstance, MediaPlayerReports, ShellMediaPlayer, ShellMediaPlayers, VideoOutput,
+    AppInstance, DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, VideoOutput,
 };
 use waos_program_window::waft_layer;
 
@@ -59,7 +59,7 @@ impl MediaPlayers {
 
     /// The players as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Box<dyn ShellMediaPlayers> {
+    pub(crate) fn shell(&self) -> Box<dyn DeviceMediaPlayers> {
         Box::new(Arc::clone(&self.shell))
     }
 
@@ -79,13 +79,13 @@ struct PlayersOnRequest {
     last_player: AtomicU64,
 }
 
-impl ShellMediaPlayers for PlayersOnRequest {
+impl DeviceMediaPlayers for PlayersOnRequest {
     fn open(
         &self,
         program: &AppInstance,
         url: &str,
         reports: MediaPlayerReports,
-    ) -> Box<dyn ShellMediaPlayer> {
+    ) -> Box<dyn DeviceMediaPlayer> {
         tracing::info!(program = program.name(), url, "a program opens a player");
         let key = self.last_player.fetch_add(1, Ordering::Relaxed) + 1;
         let opening = self.players.post({
@@ -122,7 +122,7 @@ impl PlayerOnRequest {
     }
 }
 
-impl ShellMediaPlayer for PlayerOnRequest {
+impl DeviceMediaPlayer for PlayerOnRequest {
     fn play(&self) {
         self.on_player(|waft| waft.play());
     }

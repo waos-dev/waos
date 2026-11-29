@@ -17,7 +17,7 @@ use crate::bindings::wasdk::media::video_decoders::{
 use crate::bindings::wasdk::media::video_streams::{CodecKind, EncodedChunk, VideoStreamSetup};
 use crate::gpu::GpuInstance;
 use crate::part::DevicePart;
-use crate::shell::ShellGpus;
+use crate::shell::DeviceGpus;
 use crate::stream::stream_of;
 use crate::video_frames::ProgramVideoFrame;
 
@@ -28,7 +28,7 @@ pub(crate) struct VideoDecodersCtx<'a> {
     pub(crate) gpu: &'a GpuInstance,
     /// The system's GPUs, whose decoders a device asks for; none where the system decodes no
     /// video for programs.
-    pub(crate) gpus: Option<&'a DevicePart<dyn ShellGpus>>,
+    pub(crate) gpus: Option<&'a DevicePart<dyn DeviceGpus>>,
 }
 
 pub(crate) trait VideoDecodersCtxView: Send {

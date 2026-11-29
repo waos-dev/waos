@@ -1,7 +1,7 @@
 //! `wasdk:platform/opener`: opening what a program names in the app the system picks, a link, a
 //! file, and a file shown in the system's file manager.
 //!
-//! The shell opens ([`ShellOpener`]); the engine keeps the rules: which links a program may open
+//! The shell opens ([`DeviceOpener`]); the engine keeps the rules: which links a program may open
 //! ([`LinkSchemes`]: `http`, `https` and `mailto` freely, any other scheme as its user answered,
 //! which its grants ask once per scheme and keep, each link decided and told through the program's
 //! access, `access`), and where on the machine a file the program
@@ -20,14 +20,14 @@ use waos_capabilities::{Answer, ProgramGrants};
 
 use crate::access::{Asked, ProgramAccess, Prompt, Refusal};
 use crate::part::DevicePart;
-use crate::shell::ShellOpener;
+use crate::shell::DeviceOpener;
 
 /// The schemes whose links open without asking: the web's and mail's, which every system opens in
 /// an app its user chose for them.
 const FREE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 /// `opener.opener`: the shell's opener, as the program reaches it.
-pub struct Opener(DevicePart<dyn ShellOpener>);
+pub struct Opener(DevicePart<dyn DeviceOpener>);
 
 /// Which schemes of links a program may open: the free ones, and any other its user allowed,
 /// asked once per scheme.

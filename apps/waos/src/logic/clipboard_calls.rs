@@ -19,11 +19,11 @@ use futures::channel::oneshot;
 use waos_engine::bindings::wasdk::platform::clipboard::ClipboardError;
 use waos_engine::{
     ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
-    CopiedItem, CopyOptions, ShellClipboard, ShellClipboardItem,
+    CopiedItem, CopyOptions, DeviceClipboard, DeviceClipboardItem,
 };
 
 /// What is on the clipboard, as the engine reaches it.
-pub(crate) type Listed = Vec<Arc<dyn ShellClipboardItem>>;
+pub(crate) type Listed = Vec<Arc<dyn DeviceClipboardItem>>;
 
 /// What is on the clipboard after a write, or why it was not written.
 pub(crate) type Written = Result<Listed, ClipboardError>;
@@ -84,13 +84,13 @@ impl ClipboardOnRequest {
                 index,
                 types,
                 listing: Arc::clone(&kept),
-            }) as Arc<dyn ShellClipboardItem>
+            }) as Arc<dyn DeviceClipboardItem>
         });
         items.collect()
     }
 }
 
-impl ShellClipboard for ClipboardOnRequest {
+impl DeviceClipboard for ClipboardOnRequest {
     /// Asked of the main thread as this is called; nothing once WaOS is quitting.
     fn items(&self) -> ClipboardItemsFuture {
         let (listed, answered) = oneshot::channel();
@@ -151,7 +151,7 @@ struct ListedOnRequest {
     listing: Arc<KeptListing>,
 }
 
-impl ShellClipboardItem for ListedOnRequest {
+impl DeviceClipboardItem for ListedOnRequest {
     fn types(&self) -> &[String] {
         &self.types
     }

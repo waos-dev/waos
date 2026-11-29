@@ -64,8 +64,8 @@ use crate::screens::Screens;
 use crate::screens::host::{ScreensCtx, ScreensCtxView};
 use crate::service_extensions::host::{ServiceExtensionsCtx, ServiceExtensionsCtxView};
 use crate::shell::{
-    ShellFileDialogs, ShellGpus, ShellImageCodecs, ShellMediaAssets, ShellMediaPlayers,
-    ShellNotifications, ShellOpener, ShellVideoFrameReaders, ViewPlacement,
+    DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers, DeviceOpener,
+    DeviceVideoFrameReaders, ShellFileDialogs, ShellNotifications, ViewPlacement,
 };
 use crate::source_lines::{self, ComponentFile};
 use crate::stream::{Forwarded, stream_of};
@@ -459,21 +459,21 @@ pub(crate) struct StoreData {
     /// picks a file or folder for it.
     system_permissions: ProgramSystemPermissions,
     /// The system's opener, where the shell has one, and which links the program may open.
-    opener: Option<DevicePart<dyn ShellOpener>>,
+    opener: Option<DevicePart<dyn DeviceOpener>>,
     links: LinkSchemes,
     /// The system's notifications, where the shell has them.
     notifications: Option<ShellPart<dyn ShellNotifications>>,
     /// The system's players, where the shell has them.
-    media_players: Option<DevicePart<dyn ShellMediaPlayers>>,
+    media_players: Option<DevicePart<dyn DeviceMediaPlayers>>,
     /// The system's reading of media without playing it, where the shell has one.
-    media_assets: Option<DevicePart<dyn ShellMediaAssets>>,
+    media_assets: Option<DevicePart<dyn DeviceMediaAssets>>,
     /// The system's image codecs, where the shell has them.
-    image_codecs: Option<DevicePart<dyn ShellImageCodecs>>,
+    image_codecs: Option<DevicePart<dyn DeviceImageCodecs>>,
     /// The system's frame readers, where the shell has them.
-    video_frame_readers: Option<DevicePart<dyn ShellVideoFrameReaders>>,
+    video_frame_readers: Option<DevicePart<dyn DeviceVideoFrameReaders>>,
     /// The system's GPUs, where the shell has them, whose video decoders a program's device asks
     /// for.
-    gpus: Option<DevicePart<dyn ShellGpus>>,
+    gpus: Option<DevicePart<dyn DeviceGpus>>,
     /// The system's cameras, where the shell has them and can show them used, and the sessions it
     /// holds.
     cameras: ProgramCameras,

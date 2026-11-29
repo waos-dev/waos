@@ -43,7 +43,7 @@ use crate::access::{Asked, ProgramAccess, Refusal};
 use crate::bindings::wasdk::platform::clipboard::ClipboardError;
 use crate::files::{HandedFiles, machine_paths};
 use crate::part::DevicePart;
-use crate::shell::{ClipboardItemsFuture, CopiedItem, ShellClipboard, ShellClipboardItem};
+use crate::shell::{ClipboardItemsFuture, CopiedItem, DeviceClipboard, DeviceClipboardItem};
 use crate::views::ProgramViews;
 
 pub(crate) use sources::ProgramSources;
@@ -65,13 +65,13 @@ pub struct CopyOptions {
 /// has told of a change since the engine started.
 #[derive(Clone)]
 pub(crate) struct Listing {
-    items: Arc<[Arc<dyn ShellClipboardItem>]>,
+    items: Arc<[Arc<dyn DeviceClipboardItem>]>,
     change: u64,
 }
 
 /// One item of the clipboard as a program listed it: the value behind its `clipboard-item`.
 pub struct ListedItem {
-    item: Arc<dyn ShellClipboardItem>,
+    item: Arc<dyn DeviceClipboardItem>,
     /// Whether the user pasted it: read whatever the read switch says, its files handed over.
     pasted: bool,
 }
@@ -116,14 +116,14 @@ impl ListedItem {
 pub struct PlatformClipboard(Arc<Platform>);
 
 struct Platform {
-    shell: Option<DevicePart<dyn ShellClipboard>>,
+    shell: Option<DevicePart<dyn DeviceClipboard>>,
     listing: watch::Sender<Listing>,
 }
 
 impl PlatformClipboard {
     /// The clipboard `shell` lists and writes, no change told yet; with none, no program has a
     /// clipboard.
-    pub(crate) fn new(shell: Option<DevicePart<dyn ShellClipboard>>) -> PlatformClipboard {
+    pub(crate) fn new(shell: Option<DevicePart<dyn DeviceClipboard>>) -> PlatformClipboard {
         let empty = Listing {
             items: Arc::from([]),
             change: 0,
@@ -158,7 +158,7 @@ impl PlatformClipboard {
 
     /// What the shell says is on the clipboard now: a change, which replaces the copy before
     /// it, and which programs are told. Answers the change's number.
-    pub(crate) fn set(&self, items: Vec<Arc<dyn ShellClipboardItem>>) -> u64 {
+    pub(crate) fn set(&self, items: Vec<Arc<dyn DeviceClipboardItem>>) -> u64 {
         let mut change = 0;
         self.0.listing.send_modify(|listing| {
             listing.items = Arc::from(items);
@@ -311,7 +311,7 @@ impl ProgramClipboard {
 }
 
 /// Each of `items`, as a program lists it, or the user pasted it where `pasted`.
-fn listed(items: &[Arc<dyn ShellClipboardItem>], pasted: bool) -> Vec<ListedItem> {
+fn listed(items: &[Arc<dyn DeviceClipboardItem>], pasted: bool) -> Vec<ListedItem> {
     let listed = items.iter().map(|item| ListedItem {
         item: Arc::clone(item),
         pasted,

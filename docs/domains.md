@@ -113,22 +113,22 @@ Shell {
     views: Box<dyn ViewPlacement>,               // an app asks for a view: a window is made, and shows it
     vsync: Box<dyn VsyncWaiter>,
     screens,                                     // the screens, and each change
-    compositor: Option<Box<dyn Compositor>>,
+    compositor: Option<Box<dyn ShellCompositor>>,
     // the system's UI
     prompts: Box<dyn Prompts>,                   // the questions put to the user
-    notifications: Option<Box<dyn Notifications>>,
-    menu_bar: Option<Box<dyn MenuBar>>,
-    context_menus: Option<Box<dyn ContextMenus>>,
-    tray_icons: Option<Box<dyn TrayIcons>>,
-    file_dialogs: Option<Box<dyn FileDialogs>>,
-    audio_output_picker: Option<Box<dyn AudioOutputPicker>>,
-    machine_picker: Option<Box<dyn MachinePicker>>,
-    recording_indicator: Option<Box<dyn RecordingIndicator>>,
-    system_permissions: Option<Box<dyn SystemPermissions>>,
+    notifications: Option<Box<dyn ShellNotifications>>,
+    menu_bar: Option<Box<dyn ShellMenuBar>>,
+    context_menus: Option<Box<dyn ShellContextMenus>>,
+    tray_icons: Option<Box<dyn ShellTrayIcons>>,
+    file_dialogs: Option<Box<dyn ShellFileDialogs>>,
+    audio_output_picker: Option<Box<dyn ShellAudioOutputPicker>>,
+    machine_picker: Option<Box<dyn ShellMachinePicker>>,
+    recording_indicator: Option<Box<dyn ShellRecordingIndicator>>,
+    system_permissions: Option<Box<dyn ShellSystemPermissions>>,
 }
 ```
 
-- *Today:* each part is named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
+- *Today:* the questions are handed apart from it. The library decides where an app shows before it opens it.
 
 ## The device
 
@@ -139,16 +139,16 @@ The machine's hardware services and its settings, handed to WaOS as it starts, a
 
 ```rust
 Device {
-    cameras: Option<Box<dyn Cameras>>,
-    simulated_cameras: Option<Box<dyn Cameras>>,
+    cameras: Option<Box<dyn DeviceCameras>>,
+    simulated_cameras: Option<Box<dyn DeviceCameras>>,
     audio: Option<Box<dyn AudioDevices>>,
-    image_codecs: Option<Box<dyn ImageCodecs>>,
-    gpus: Option<Box<dyn Gpus>>,                 // each GPU's video decoders
-    video_frame_readers: Option<Box<dyn VideoFrameReaders>>,
-    media_players: Option<Box<dyn MediaPlayers>>,
-    media_assets: Option<Box<dyn MediaAssets>>,
-    clipboard: Option<Box<dyn Clipboard>>,
-    opener: Option<Box<dyn Opener>>,
+    image_codecs: Option<Box<dyn DeviceImageCodecs>>,
+    gpus: Option<Box<dyn DeviceGpus>>,           // each GPU's video decoders
+    video_frame_readers: Option<Box<dyn DeviceVideoFrameReaders>>,
+    media_players: Option<Box<dyn DeviceMediaPlayers>>,
+    media_assets: Option<Box<dyn DeviceMediaAssets>>,
+    clipboard: Option<Box<dyn DeviceClipboard>>,
+    opener: Option<Box<dyn DeviceOpener>>,
     fonts,                                       // the machine's installed fonts
     // settings, each with its changes
     locales,
@@ -158,7 +158,7 @@ Device {
 }
 ```
 
-- *Today:* each part is named with `Shell` before it, and the fonts are shared behind a lock (`Arc<Mutex<dyn FontManager>>`). The sound devices do not say when their list changes.
+- *Today:* the fonts are shared behind a lock (`Arc<Mutex<dyn FontManager>>`). The sound devices do not say when their list changes.
 
 ## Inside WaOS
 

@@ -25,7 +25,7 @@ use waos_engine::bindings::wasdk::media::video_decoders::{
 };
 use waos_engine::bindings::wasdk::media::video_streams::{EncodedChunk, VideoStreamSetup};
 use waos_engine::{
-    DecodedFrame, GpuId, OpenedVideoDecoder, ShellGpus, ShellVideoDecoder, ShellVideoDecoders,
+    DecodedFrame, DeviceGpus, DeviceVideoDecoder, DeviceVideoDecoders, GpuId, OpenedVideoDecoder,
     VideoDecodeSupportFuture, VideoDecoderFuture, VideoDecoderOpenFuture,
 };
 
@@ -119,10 +119,10 @@ impl GpusOnRequest {
     }
 }
 
-impl ShellGpus for GpusOnRequest {
+impl DeviceGpus for GpusOnRequest {
     /// Decoders whose every call carries `gpu`; a GPU without decoders answers that it decodes
     /// nothing, and opens no decoder.
-    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn ShellVideoDecoders>> {
+    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn DeviceVideoDecoders>> {
         Some(Arc::new(DecodersOnRequest {
             gpu: gpu.map(waft_gpu),
             calls: self.calls.clone(),
@@ -139,7 +139,7 @@ struct DecodersOnRequest {
     last_decoder: Arc<AtomicU64>,
 }
 
-impl ShellVideoDecoders for DecodersOnRequest {
+impl DeviceVideoDecoders for DecodersOnRequest {
     fn support(&self, description: VideoStreamDescription) -> VideoDecodeSupportFuture {
         let description = waft_description(description);
         let (answer, answered) = oneshot::channel();
@@ -218,7 +218,7 @@ struct DecoderOnRequest {
     calls: Calls,
 }
 
-impl ShellVideoDecoder for DecoderOnRequest {
+impl DeviceVideoDecoder for DecoderOnRequest {
     fn decode(&self, chunk: EncodedChunk) -> VideoDecoderFuture {
         let (decoder, chunk) = (self.decoder, waft_chunk(chunk));
         self.calls.ask(move |answer| DecoderCall::Decode {

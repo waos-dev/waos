@@ -29,8 +29,8 @@ use waft::{App, AsyncApp};
 use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
 use waos_engine::{
     AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, OpenedCamera, PhotoFuture, ShellCamera,
-    ShellCameras, ShellCaptureSession, StartedSession,
+    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
+    OpenedCamera, PhotoFuture, StartedSession,
 };
 use waos_program_window::waft_layer;
 
@@ -68,7 +68,7 @@ impl Cameras {
 
     /// The cameras as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Box<dyn ShellCameras> {
+    pub(crate) fn shell(&self) -> Box<dyn DeviceCameras> {
         Box::new(Arc::clone(&self.shell))
     }
 
@@ -97,7 +97,7 @@ impl CamerasOnRequest {
     }
 }
 
-impl ShellCameras for CamerasOnRequest {
+impl DeviceCameras for CamerasOnRequest {
     /// None once WaOS quits.
     fn list(&self) -> CameraListFuture {
         let listed = self.cameras.ask(|cameras| cameras.list());
@@ -133,7 +133,7 @@ struct CameraOnRequest {
     cameras: CamerasOnRequest,
 }
 
-impl ShellCamera for CameraOnRequest {
+impl DeviceCamera for CameraOnRequest {
     fn start(
         &self,
         format: CameraFormat,
@@ -172,7 +172,7 @@ struct SessionOnRequest {
     cameras: AppThreadBound<OpenCameras>,
 }
 
-impl ShellCaptureSession for SessionOnRequest {
+impl DeviceCaptureSession for SessionOnRequest {
     fn take_photo(&self) -> PhotoFuture {
         let session = self.session;
         let taken = self.cameras.ask(move |cameras| cameras.take_photo(session));

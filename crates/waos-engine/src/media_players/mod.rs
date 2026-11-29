@@ -1,7 +1,7 @@
 //! `wasdk:platform/media-players`: a program's media, played by the system's player, its picture
 //! drawn on a composition layer the program made.
 //!
-//! The shell plays ([`ShellMediaPlayers`], each player a `ShellMediaPlayer`); the engine keeps the
+//! The shell plays ([`DeviceMediaPlayers`], each player a `DeviceMediaPlayer`); the engine keeps the
 //! rules and the copies. Where a source is (`media_sources`): a link passes the program's network
 //! rules before the shell is handed it, its host looked up first by the program's own lookup, off
 //! the program's thread, so a link reaches only what the program may; a path is where its mount puts
@@ -24,11 +24,11 @@ use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
 use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::ShellMediaPlayers;
+use crate::shell::DeviceMediaPlayers;
 pub use player::{MediaPlayer, MediaPlayerReports};
 
 /// `media-players.media-players`: the shell's players, as the program reaches them.
-pub struct MediaPlayers(DevicePart<dyn ShellMediaPlayers>);
+pub struct MediaPlayers(DevicePart<dyn DeviceMediaPlayers>);
 
 impl MediaPlayers {
     /// A player of `source` for `program`: of a path inside `files`, open on the shell at once;

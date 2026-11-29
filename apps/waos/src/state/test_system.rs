@@ -28,9 +28,9 @@ use waos::{
 };
 use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_engine::{
-    AppInstance, Device, EngineTime, ManualTime, OutputStream, ProgramOutput, RecordingDevice,
-    ShellCompositor, ShellImageCodecs, ShellNotifications, ShellRecordingIndicator,
-    ShellVideoFrameReaders,
+    AppInstance, Device, DeviceImageCodecs, DeviceVideoFrameReaders, EngineTime, ManualTime,
+    OutputStream, ProgramOutput, RecordingDevice, ShellCompositor, ShellNotifications,
+    ShellRecordingIndicator,
 };
 use waos_package::ProgramId;
 use waos_program_window::WaftCompositor;
@@ -109,8 +109,8 @@ impl TestSystem {
             .map(|notifications| Box::new(notifications) as Box<dyn ShellNotifications>);
         shell.recording_indicator =
             Some(Box::new(recording_indicator) as Box<dyn ShellRecordingIndicator>);
-        let photo_codecs =
-            (image_codecs.as_ref()).map(|codecs| Arc::<dyn ShellImageCodecs>::from(codecs.shell()));
+        let photo_codecs = (image_codecs.as_ref())
+            .map(|codecs| Arc::<dyn DeviceImageCodecs>::from(codecs.shell()));
         let device = Device {
             opener: opener.as_ref().map(Opener::shell),
             media_players: media_players.as_ref().map(MediaPlayers::shell),
@@ -121,7 +121,7 @@ impl TestSystem {
             cameras: cameras.as_ref().map(Cameras::shell),
             video_frame_readers: platform
                 .video_frame_readers()
-                .map(|_| Box::new(ReadersOnRequest) as Box<dyn ShellVideoFrameReaders>),
+                .map(|_| Box::new(ReadersOnRequest) as Box<dyn DeviceVideoFrameReaders>),
             ..Device::default()
         };
         shell.compositor = platform.compositor().map(|compositor| {

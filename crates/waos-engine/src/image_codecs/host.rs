@@ -23,14 +23,14 @@ use crate::gpu::GpuInstance;
 use crate::hardware_buffers::ProgramHardwareBuffer;
 use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::ShellImageCodecs;
+use crate::shell::DeviceImageCodecs;
 
 /// What the image codecs interface reads and writes in a program's store.
 pub(crate) struct ImageCodecsCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's image codecs; none where the shell has none.
-    pub(crate) image_codecs: Option<&'a DevicePart<dyn ShellImageCodecs>>,
+    pub(crate) image_codecs: Option<&'a DevicePart<dyn DeviceImageCodecs>>,
     /// The program's mounts, where a path it names is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     /// The instance the program's devices are on, whose work on a buffer an encoding waits for.

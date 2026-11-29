@@ -14,32 +14,32 @@ use waos_capabilities::valo_fontmgr::FontManager;
 use crate::bindings::wasdk::media::caption_settings::CaptionStyle;
 use crate::bindings::wasdk::platform::system::{Brightness, Locale};
 use crate::shell::{
-    ShellCameras, ShellClipboard, ShellGpus, ShellImageCodecs, ShellMediaAssets, ShellMediaPlayers,
-    ShellOpener, ShellVideoFrameReaders,
+    DeviceCameras, DeviceClipboard, DeviceGpus, DeviceImageCodecs, DeviceMediaAssets,
+    DeviceMediaPlayers, DeviceOpener, DeviceVideoFrameReaders,
 };
 
 /// The user's machine, one part per kind of hardware service, and its settings: a part is none
 /// where the machine has none, and then a program's `get-…` for it answers none.
 pub struct Device {
     /// The machine's cameras.
-    pub cameras: Option<Box<dyn ShellCameras>>,
+    pub cameras: Option<Box<dyn DeviceCameras>>,
     /// Cameras of WaOS's own, a test pattern, which a program whose camera answer is simulated
     /// lists and opens in place of the machine's; none, and then such a program lists no camera.
-    pub simulated_cameras: Option<Box<dyn ShellCameras>>,
+    pub simulated_cameras: Option<Box<dyn DeviceCameras>>,
     /// The machine's image codecs.
-    pub image_codecs: Option<Box<dyn ShellImageCodecs>>,
+    pub image_codecs: Option<Box<dyn DeviceImageCodecs>>,
     /// The machine's GPUs, each with its video decoders.
-    pub gpus: Option<Box<dyn ShellGpus>>,
+    pub gpus: Option<Box<dyn DeviceGpus>>,
     /// The machine's frame readers; none where it hands out no frames.
-    pub video_frame_readers: Option<Box<dyn ShellVideoFrameReaders>>,
+    pub video_frame_readers: Option<Box<dyn DeviceVideoFrameReaders>>,
     /// The machine's players.
-    pub media_players: Option<Box<dyn ShellMediaPlayers>>,
+    pub media_players: Option<Box<dyn DeviceMediaPlayers>>,
     /// The machine's reading of media without playing it.
-    pub media_assets: Option<Box<dyn ShellMediaAssets>>,
+    pub media_assets: Option<Box<dyn DeviceMediaAssets>>,
     /// The machine's clipboard.
-    pub clipboard: Option<Box<dyn ShellClipboard>>,
+    pub clipboard: Option<Box<dyn DeviceClipboard>>,
     /// The machine's opener, which hands a link or a file to another app.
-    pub opener: Option<Box<dyn ShellOpener>>,
+    pub opener: Option<Box<dyn DeviceOpener>>,
     /// The machine's sound devices, which a program's graph plays on and records from; none, and
     /// then a program's `get-audio` answers none.
     pub audio: Option<Box<dyn AudioDevices>>,
@@ -87,9 +87,9 @@ pub(crate) mod tests {
     use crate::part::DevicePart;
 
     /// `clipboard`, as an app's state reaches it: the clipboard of a device with no other part.
-    pub(crate) fn clipboard_of<T: ShellClipboard + 'static>(
+    pub(crate) fn clipboard_of<T: DeviceClipboard + 'static>(
         clipboard: &Arc<T>,
-    ) -> DevicePart<dyn ShellClipboard> {
+    ) -> DevicePart<dyn DeviceClipboard> {
         let device = Arc::new(Device {
             clipboard: Some(Box::new(Arc::clone(clipboard))),
             ..Device::default()

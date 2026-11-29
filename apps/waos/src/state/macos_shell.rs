@@ -28,7 +28,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::CompositionLayer;
 use waft::{App, AppLifecycleListener};
-use waos_engine::{Shell, ShellCameras, ShellFileDialogs, ShellImageCodecs, ViewRequest};
+use waos_engine::{DeviceCameras, DeviceImageCodecs, Shell, ShellFileDialogs, ViewRequest};
 use waos_program_window::{CanvasLayer, PromptWindows};
 use waos_window_messages::HostedLayers;
 use waos_window_messages::os::macos::SendRight;
@@ -163,8 +163,8 @@ pub(crate) fn app_identities(_folders: &AppFolders) -> Option<Identities> {
 
 /// WaOS's simulated cameras, which encode their photos with `codecs`.
 pub(crate) fn simulated_cameras(
-    codecs: Option<Arc<dyn ShellImageCodecs>>,
-) -> Option<Box<dyn ShellCameras>> {
+    codecs: Option<Arc<dyn DeviceImageCodecs>>,
+) -> Option<Box<dyn DeviceCameras>> {
     Some(Box::new(SimulatedCameras::new(codecs)))
 }
 

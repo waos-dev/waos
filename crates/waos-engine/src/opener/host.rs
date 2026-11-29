@@ -11,14 +11,14 @@ use crate::bindings::wasdk::platform::opener::{self, HostOpener, HostOpenerWithS
 use crate::files::ProgramFiles;
 use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::{OpenFuture, ShellOpener};
+use crate::shell::{DeviceOpener, OpenFuture};
 
 /// What the opener interface reads and writes in a program's store.
 pub(crate) struct OpenerCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's opener; none where the shell has none.
-    pub(crate) opener: Option<&'a DevicePart<dyn ShellOpener>>,
+    pub(crate) opener: Option<&'a DevicePart<dyn DeviceOpener>>,
     /// The program's mounts, where a file it names is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     pub(crate) links: &'a LinkSchemes,
@@ -109,7 +109,7 @@ fn with_machine_path(
     context: OpenerCtx<'_>,
     opener: &Resource<Opener>,
     path: &str,
-    call: impl FnOnce(&dyn ShellOpener, &AppInstance, &Path) -> OpenFuture,
+    call: impl FnOnce(&dyn DeviceOpener, &AppInstance, &Path) -> OpenFuture,
 ) -> wasmtime::Result<OpenFuture> {
     let Some(machine_path) = context.files.machine_path(Path::new(path), Cause::Opener) else {
         let failed = OpenError::Failed(format!("no file at {path} among the program's"));

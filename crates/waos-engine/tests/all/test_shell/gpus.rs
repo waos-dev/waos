@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use waos_engine::{GpuId, ShellGpus, ShellVideoDecoders};
+use waos_engine::{DeviceGpus, DeviceVideoDecoders, GpuId};
 use waos_headless::testing::Changes;
 
 use super::video_decoders::TestVideoDecoders;
@@ -33,10 +33,10 @@ impl TestGpus {
     }
 }
 
-impl ShellGpus for TestGpus {
-    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn ShellVideoDecoders>> {
+impl DeviceGpus for TestGpus {
+    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn DeviceVideoDecoders>> {
         self.asked.lock().unwrap().push(gpu);
         self.changes.announce();
-        Some(Arc::clone(&self.video_decoders) as Arc<dyn ShellVideoDecoders>)
+        Some(Arc::clone(&self.video_decoders) as Arc<dyn DeviceVideoDecoders>)
     }
 }

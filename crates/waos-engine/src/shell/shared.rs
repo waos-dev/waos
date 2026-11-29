@@ -152,7 +152,7 @@ impl<T: ShellSystemPermissions + ?Sized> ShellSystemPermissions for Arc<T> {
     }
 }
 
-impl<T: ShellClipboard + ?Sized> ShellClipboard for Arc<T> {
+impl<T: DeviceClipboard + ?Sized> DeviceClipboard for Arc<T> {
     fn items(&self) -> ClipboardItemsFuture {
         (**self).items()
     }
@@ -166,7 +166,7 @@ impl<T: ShellClipboard + ?Sized> ShellClipboard for Arc<T> {
     }
 }
 
-impl<T: ShellOpener + ?Sized> ShellOpener for Arc<T> {
+impl<T: DeviceOpener + ?Sized> DeviceOpener for Arc<T> {
     fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
         (**self).open_link(program, link)
     }
@@ -180,24 +180,24 @@ impl<T: ShellOpener + ?Sized> ShellOpener for Arc<T> {
     }
 }
 
-impl<T: ShellMediaPlayers + ?Sized> ShellMediaPlayers for Arc<T> {
+impl<T: DeviceMediaPlayers + ?Sized> DeviceMediaPlayers for Arc<T> {
     fn open(
         &self,
         program: &AppInstance,
         url: &str,
         reports: MediaPlayerReports,
-    ) -> Box<dyn ShellMediaPlayer> {
+    ) -> Box<dyn DeviceMediaPlayer> {
         (**self).open(program, url, reports)
     }
 }
 
-impl<T: ShellMediaAssets + ?Sized> ShellMediaAssets for Arc<T> {
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn ShellMediaAsset> {
+impl<T: DeviceMediaAssets + ?Sized> DeviceMediaAssets for Arc<T> {
+    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
         (**self).open(program, url)
     }
 }
 
-impl<T: ShellImageCodecs + ?Sized> ShellImageCodecs for Arc<T> {
+impl<T: DeviceImageCodecs + ?Sized> DeviceImageCodecs for Arc<T> {
     fn decoded_formats(&self) -> Vec<String> {
         (**self).decoded_formats()
     }
@@ -223,24 +223,24 @@ impl<T: ShellImageCodecs + ?Sized> ShellImageCodecs for Arc<T> {
         (**self).encode_pixels(pixels, format, quality)
     }
 
-    fn hardware_image_codecs(&self) -> Option<Arc<dyn ShellHardwareImageCodecs>> {
+    fn hardware_image_codecs(&self) -> Option<Arc<dyn DeviceHardwareImageCodecs>> {
         (**self).hardware_image_codecs()
     }
 }
 
-impl<T: ShellVideoFrameReaders + ?Sized> ShellVideoFrameReaders for Arc<T> {
-    fn make_reader(&self) -> Arc<dyn ShellVideoFrameReader> {
+impl<T: DeviceVideoFrameReaders + ?Sized> DeviceVideoFrameReaders for Arc<T> {
+    fn make_reader(&self) -> Arc<dyn DeviceVideoFrameReader> {
         (**self).make_reader()
     }
 }
 
-impl<T: ShellGpus + ?Sized> ShellGpus for Arc<T> {
-    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn ShellVideoDecoders>> {
+impl<T: DeviceGpus + ?Sized> DeviceGpus for Arc<T> {
+    fn video_decoders(&self, gpu: Option<GpuId>) -> Option<Arc<dyn DeviceVideoDecoders>> {
         (**self).video_decoders(gpu)
     }
 }
 
-impl<T: ShellCameras + ?Sized> ShellCameras for Arc<T> {
+impl<T: DeviceCameras + ?Sized> DeviceCameras for Arc<T> {
     fn list(&self) -> CameraListFuture {
         (**self).list()
     }

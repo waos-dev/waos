@@ -1,7 +1,7 @@
 //! `wasdk:media/media-assets`: a program's media read by the system without playing it, its length,
 //! its tracks, its tags and a picture at a time, for a library before anything plays.
 //!
-//! The shell reads ([`ShellMediaAssets`], each asset a `ShellMediaAsset`); the engine keeps the
+//! The shell reads ([`DeviceMediaAssets`], each asset a `DeviceMediaAsset`); the engine keeps the
 //! rules, a source checked as a player's is (`media_sources`): a link passes the program's network
 //! rules before the shell is handed it, its host looked up first by the program's own lookup, off
 //! the program's thread; a path is where its mount puts it on the machine. An asset's picture is
@@ -32,17 +32,17 @@ use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
 use crate::part::DevicePart;
 use crate::running::AppInstance;
-use crate::shell::{MediaAssetFuture, ShellMediaAsset, ShellMediaAssets, VideoFrame};
+use crate::shell::{DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
 
 /// `media-assets.media-assets`: the shell's reading of media, as the program reaches it.
-pub struct MediaAssets(DevicePart<dyn ShellMediaAssets>);
+pub struct MediaAssets(DevicePart<dyn DeviceMediaAssets>);
 
 /// `media-assets.media-asset`: one of the program's assets, the shell's once its source passed.
 pub struct MediaAsset(Opening);
 
 /// The shell's asset once its source passed, or why it did not: shared by the asset and each of
 /// its reads under way, which the shell's asset outlives.
-type Opening = Shared<BoxFuture<'static, Result<Arc<dyn ShellMediaAsset>, PlayerError>>>;
+type Opening = Shared<BoxFuture<'static, Result<Arc<dyn DeviceMediaAsset>, PlayerError>>>;
 
 impl MediaAssets {
     /// An asset of `source` for `program`: of a path inside `files`, open on the shell at once; of
@@ -104,7 +104,7 @@ impl MediaAssets {
 }
 
 impl MediaAsset {
-    fn of(opened: Result<Arc<dyn ShellMediaAsset>, PlayerError>) -> MediaAsset {
+    fn of(opened: Result<Arc<dyn DeviceMediaAsset>, PlayerError>) -> MediaAsset {
         MediaAsset(ready(opened).boxed().shared())
     }
 
@@ -153,7 +153,7 @@ fn read<T, Ask>(
     ask: Ask,
 ) -> impl Future<Output = Result<T, PlayerError>> + Send + use<T, Ask>
 where
-    Ask: FnOnce(&dyn ShellMediaAsset) -> MediaAssetFuture<T> + Send + 'static,
+    Ask: FnOnce(&dyn DeviceMediaAsset) -> MediaAssetFuture<T> + Send + 'static,
 {
     let opening = opening.clone();
     async move {

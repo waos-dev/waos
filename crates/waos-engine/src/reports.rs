@@ -21,7 +21,7 @@ use crate::clipboard::PlatformClipboard;
 use crate::device::Device;
 use crate::part::DevicePart;
 use crate::screens::Screens;
-use crate::shell::{ClipboardChangeFuture, Shell, ShellClipboard};
+use crate::shell::{ClipboardChangeFuture, DeviceClipboard, Shell};
 use crate::system::SystemSettings;
 
 /// What programs read of the shell's and the device's reports, each kept by its own type.
@@ -92,7 +92,7 @@ fn each_change<T: Clone + Send + Sync + 'static>(
 /// Sets on `platform` what is on the clipboard each time `shell` says another writer changed it,
 /// from `next` on, each next change asked for before the listing, so none falls between.
 async fn each_copy(
-    shell: DevicePart<dyn ShellClipboard>,
+    shell: DevicePart<dyn DeviceClipboard>,
     mut next: ClipboardChangeFuture,
     platform: PlatformClipboard,
 ) {

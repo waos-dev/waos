@@ -24,7 +24,7 @@ use waos_engine::bindings::wasdk::media::video_streams::{
     CodecKind, EncodedChunk, VideoStreamSetup,
 };
 use waos_engine::{
-    DecodedFrame, OpenedVideoDecoder, ShellVideoDecoder, ShellVideoDecoders,
+    DecodedFrame, DeviceVideoDecoder, DeviceVideoDecoders, OpenedVideoDecoder,
     VideoDecodeSupportFuture, VideoDecoderFuture, VideoDecoderOpenFuture,
 };
 use waos_headless::testing::Changes;
@@ -67,7 +67,7 @@ impl TestVideoDecoders {
     }
 }
 
-impl ShellVideoDecoders for TestVideoDecoders {
+impl DeviceVideoDecoders for TestVideoDecoders {
     /// As a system that lists its software decoders and says nothing of its hardware until
     /// tried.
     fn support(&self, _description: VideoStreamDescription) -> VideoDecodeSupportFuture {
@@ -176,7 +176,7 @@ impl TestDecoder {
     fn put_out(&self, _chunk: &EncodedChunk) {}
 }
 
-impl ShellVideoDecoder for TestDecoder {
+impl DeviceVideoDecoder for TestDecoder {
     fn decode(&self, chunk: EncodedChunk) -> VideoDecoderFuture {
         self.record(DecoderCall::Decode(chunk.timestamp));
         if chunk.data.first() == Some(&DAMAGED) {
