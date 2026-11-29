@@ -146,12 +146,11 @@ impl WaOS {
             temporary_folders: config.temporary_folders,
             audit: Some(Arc::new(domains.activity.clone())),
         };
-        let audio = device.audio.clone();
         let engine = Engine::new(engine_config, shell, device).context("starting the engine")?;
         let engine = Arc::new(engine);
         let environments = AppEnvironments::new(
             config.machines,
-            audio,
+            Arc::clone(&engine),
             domains.permissions.clone(),
             domains.storage.clone(),
         );

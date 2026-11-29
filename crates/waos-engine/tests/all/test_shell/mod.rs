@@ -49,11 +49,8 @@ use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
     AppInstance, Compiler, Device, EngineConfig, EngineTime, FreezePolicy, HttpProxy, PlacedView,
-    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellAudioOutputPicker,
-    ShellCameras, ShellClipboard, ShellCompositor, ShellContextMenus, ShellFileDialogs, ShellGpus,
-    ShellImageCodecs, ShellMachinePicker, ShellMediaAssets, ShellMediaPlayers, ShellMenuBar,
-    ShellNotifications, ShellOpener, ShellRecordingIndicator, ShellSystemPermissions,
-    ShellTrayIcons, ShellVideoFrameReaders, ShellView, ViewPlacement, ViewRequest,
+    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
+    ViewRequest,
 };
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
@@ -151,18 +148,16 @@ impl TestShell {
     /// The engine's shell of these parts, every one of them there.
     pub fn shell(&self) -> Shell {
         Shell {
-            compositor: Some(Arc::clone(&self.compositor) as Arc<dyn ShellCompositor>),
-            menu_bar: Some(Arc::clone(&self.menus) as Arc<dyn ShellMenuBar>),
-            context_menus: Some(Arc::clone(&self.menus) as Arc<dyn ShellContextMenus>),
-            tray_icons: Some(Arc::clone(&self.menus) as Arc<dyn ShellTrayIcons>),
-            audio_output_picker: Some(Arc::clone(&self.sound) as Arc<dyn ShellAudioOutputPicker>),
-            recording_indicator: Some(Arc::clone(&self.sound) as Arc<dyn ShellRecordingIndicator>),
-            file_dialogs: Some(Arc::clone(&self.file_dialogs) as Arc<dyn ShellFileDialogs>),
-            notifications: Some(Arc::clone(&self.notifications) as Arc<dyn ShellNotifications>),
-            system_permissions: Some(
-                Arc::clone(&self.system_permissions) as Arc<dyn ShellSystemPermissions>
-            ),
-            machine_picker: Some(Arc::clone(&self.machine_picker) as Arc<dyn ShellMachinePicker>),
+            compositor: Some(Box::new(Arc::clone(&self.compositor))),
+            menu_bar: Some(Box::new(Arc::clone(&self.menus))),
+            context_menus: Some(Box::new(Arc::clone(&self.menus))),
+            tray_icons: Some(Box::new(Arc::clone(&self.menus))),
+            audio_output_picker: Some(Box::new(Arc::clone(&self.sound))),
+            recording_indicator: Some(Box::new(Arc::clone(&self.sound))),
+            file_dialogs: Some(Box::new(Arc::clone(&self.file_dialogs))),
+            notifications: Some(Box::new(Arc::clone(&self.notifications))),
+            system_permissions: Some(Box::new(Arc::clone(&self.system_permissions))),
+            machine_picker: Some(Box::new(Arc::clone(&self.machine_picker))),
             ..self.headless.shell()
         }
     }
@@ -171,17 +166,15 @@ impl TestShell {
     /// English, in Tokyo's time zone.
     pub fn device(&self) -> Device {
         Device {
-            clipboard: Some(Arc::clone(&self.clipboard) as Arc<dyn ShellClipboard>),
-            opener: Some(Arc::clone(&self.opener) as Arc<dyn ShellOpener>),
-            media_players: Some(Arc::clone(&self.media_players) as Arc<dyn ShellMediaPlayers>),
-            media_assets: Some(Arc::clone(&self.media_assets) as Arc<dyn ShellMediaAssets>),
-            image_codecs: Some(Arc::clone(&self.image_codecs) as Arc<dyn ShellImageCodecs>),
-            video_frame_readers: Some(
-                Arc::clone(&self.video_frame_readers) as Arc<dyn ShellVideoFrameReaders>
-            ),
-            gpus: Some(Arc::clone(&self.gpus) as Arc<dyn ShellGpus>),
-            cameras: Some(Arc::clone(&self.cameras) as Arc<dyn ShellCameras>),
-            simulated_cameras: Some(Arc::clone(&self.simulated_cameras) as Arc<dyn ShellCameras>),
+            clipboard: Some(Box::new(Arc::clone(&self.clipboard))),
+            opener: Some(Box::new(Arc::clone(&self.opener))),
+            media_players: Some(Box::new(Arc::clone(&self.media_players))),
+            media_assets: Some(Box::new(Arc::clone(&self.media_assets))),
+            image_codecs: Some(Box::new(Arc::clone(&self.image_codecs))),
+            video_frame_readers: Some(Box::new(Arc::clone(&self.video_frame_readers))),
+            gpus: Some(Box::new(Arc::clone(&self.gpus))),
+            cameras: Some(Box::new(Arc::clone(&self.cameras))),
+            simulated_cameras: Some(Box::new(Arc::clone(&self.simulated_cameras))),
             locales: watch::channel(vec![Locale {
                 language: "en".into(),
                 script: None,

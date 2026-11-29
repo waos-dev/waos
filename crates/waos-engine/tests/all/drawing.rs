@@ -134,7 +134,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
     let held_view = Arc::new(HoldingBuffersView::default());
     let (placement, arrived) = place_view(Arc::clone(&held_view) as Arc<dyn ShellView>);
     let mut parts = shell.shell();
-    parts.views = placement;
+    parts.views = Box::new(placement);
     let engine = Engine::new(
         EngineConfig {
             time: EngineTime::Manual(time.clone()),

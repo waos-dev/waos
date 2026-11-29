@@ -2,7 +2,6 @@
 //! has one, an asset opened on what the program's source names, and its length, tracks, tags and
 //! pictures, each answered once the shell has read it, a picture as the program's video frame.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceTable};
@@ -17,6 +16,7 @@ use crate::bindings::wasdk::media::media_players::{
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
 use crate::network::ProgramNetwork;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::ShellMediaAssets;
 use crate::video_frames::ProgramVideoFrame;
@@ -26,7 +26,7 @@ pub(crate) struct MediaAssetsCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's reading of media; none where the shell has none.
-    pub(crate) media_assets: Option<&'a Arc<dyn ShellMediaAssets>>,
+    pub(crate) media_assets: Option<&'a DevicePart<dyn ShellMediaAssets>>,
     /// The program's mounts, where a path it names is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     /// What the program may reach of the network, which a link's host is looked up by.

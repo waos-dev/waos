@@ -58,8 +58,8 @@ impl Notifications {
 
     /// The notifications as the engine's shell has them: each call goes to the main thread, where
     /// [`serve`](Self::serve) carries it out.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellNotifications> {
-        Arc::new(self.calls.clone())
+    pub(crate) fn shell(&self) -> Box<dyn ShellNotifications> {
+        Box::new(self.calls.clone())
     }
 
     /// From now on, each call of a program's is carried out through Waft's notifications, the

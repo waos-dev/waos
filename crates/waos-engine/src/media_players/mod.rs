@@ -16,19 +16,19 @@ pub(crate) mod host;
 mod player;
 
 use std::path::Path;
-use std::sync::Arc;
 
 use url::Url;
 
 use crate::files::ProgramFiles;
 use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::ShellMediaPlayers;
 pub use player::{MediaPlayer, MediaPlayerReports};
 
 /// `media-players.media-players`: the shell's players, as the program reaches them.
-pub struct MediaPlayers(Arc<dyn ShellMediaPlayers>);
+pub struct MediaPlayers(DevicePart<dyn ShellMediaPlayers>);
 
 impl MediaPlayers {
     /// A player of `source` for `program`: of a path inside `files`, open on the shell at once;
@@ -77,7 +77,7 @@ impl MediaPlayers {
     ) -> MediaPlayer {
         let player = MediaPlayer::loading();
         let reports = player.reports();
-        let (shell, program, network) = (Arc::clone(&self.0), program.clone(), network.clone());
+        let (shell, program, network) = (self.0.clone(), program.clone(), network.clone());
         // Detached: a player let go of meanwhile is not opened once the lookup answers.
         drop(tokio::task::spawn_blocking(
             move || match media_sources::check_link(&network, &link) {

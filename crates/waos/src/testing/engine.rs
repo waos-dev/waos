@@ -50,8 +50,8 @@ pub fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
 /// refresh, and it has nothing else.
 pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
-        views,
-        vsync: Arc::new(NoRefreshes) as Arc<dyn VsyncWaiter>,
+        views: Box::new(views),
+        vsync: Box::new(NoRefreshes),
         screens: tokio::sync::watch::channel(Vec::new()).1,
         compositor: None,
         system_permissions: None,

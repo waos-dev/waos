@@ -2,7 +2,6 @@
 //! link opened once its scheme is allowed, and a file opened or shown where it is on the machine.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceTable};
 
@@ -10,6 +9,7 @@ use super::{LinkSchemes, Opener, scheme_of};
 use crate::access::Cause;
 use crate::bindings::wasdk::platform::opener::{self, HostOpener, HostOpenerWithStore, OpenError};
 use crate::files::ProgramFiles;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::{OpenFuture, ShellOpener};
 
@@ -18,7 +18,7 @@ pub(crate) struct OpenerCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's opener; none where the shell has none.
-    pub(crate) opener: Option<&'a Arc<dyn ShellOpener>>,
+    pub(crate) opener: Option<&'a DevicePart<dyn ShellOpener>>,
     /// The program's mounts, where a file it names is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     pub(crate) links: &'a LinkSchemes,
@@ -116,5 +116,5 @@ fn with_machine_path(
         return Ok(Box::pin(std::future::ready(Err(failed))));
     };
     let shell = &context.table.get(opener)?.0;
-    Ok(call(shell.as_ref(), context.program, &machine_path))
+    Ok(call(&**shell, context.program, &machine_path))
 }

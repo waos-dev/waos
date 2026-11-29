@@ -46,6 +46,6 @@ pub(crate) fn app_identities(folders: &AppFolders) -> Option<Identities> {
 /// None: the simulated camera is not built on Windows.
 pub(crate) fn simulated_cameras(
     _codecs: Option<Arc<dyn ShellImageCodecs>>,
-) -> Option<Arc<dyn ShellCameras>> {
+) -> Option<Box<dyn ShellCameras>> {
     None
 }

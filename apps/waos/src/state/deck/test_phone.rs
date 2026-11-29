@@ -239,9 +239,9 @@ impl TestPhone {
             |app_management| {
                 let (own_windows, requests) =
                     WindowsOnRequest::new(ProgramFaces::new(Arc::clone(app_management), None));
-                let windows: Arc<dyn ViewPlacement> = match kind {
-                    PhoneKind::Tabs => Arc::new(NoWindows),
-                    PhoneKind::Tasks => Arc::new(own_windows),
+                let windows: Box<dyn ViewPlacement> = match kind {
+                    PhoneKind::Tabs => Box::new(NoWindows),
+                    PhoneKind::Tasks => Box::new(own_windows),
                 };
                 let placement = PlacedWhereOpened {
                     places,

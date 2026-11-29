@@ -28,10 +28,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::CompositionLayer;
 use waft::{App, AppLifecycleListener};
-use waos_engine::{
-    Shell, ShellCameras, ShellContextMenus, ShellFileDialogs, ShellImageCodecs, ShellMenuBar,
-    ShellNotifications, ShellSystemPermissions, ViewPlacement, ViewRequest,
-};
+use waos_engine::{Shell, ShellCameras, ShellFileDialogs, ShellImageCodecs, ViewRequest};
 use waos_program_window::{CanvasLayer, PromptWindows};
 use waos_window_messages::HostedLayers;
 use waos_window_messages::os::macos::SendRight;
@@ -115,21 +112,21 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> BuiltShell {
         shared.prompt_windows,
     );
     let file_dialogs = NotedFileDialogs {
-        dialogs: Arc::clone(&window_processes) as Arc<dyn ShellFileDialogs>,
+        dialogs: Box::new(Arc::clone(&window_processes)),
         asking: Arc::clone(&shared.asking),
     };
     let views = PlacedWhereOpened {
         places: shared.places,
         tabs: shared.tabs,
-        windows: Arc::clone(&window_processes) as Arc<dyn ViewPlacement>,
+        windows: Box::new(Arc::clone(&window_processes)),
     };
     let shell = Shell {
-        views: Arc::new(views),
-        system_permissions: Some(Arc::clone(&notifications) as Arc<dyn ShellSystemPermissions>),
-        menu_bar: Some(Arc::clone(&window_processes) as Arc<dyn ShellMenuBar>),
-        context_menus: Some(Arc::clone(&window_processes) as Arc<dyn ShellContextMenus>),
-        file_dialogs: Some(Arc::new(file_dialogs) as Arc<dyn ShellFileDialogs>),
-        notifications: Some(notifications as Arc<dyn ShellNotifications>),
+        views: Box::new(views),
+        system_permissions: Some(Box::new(Arc::clone(&notifications))),
+        menu_bar: Some(Box::new(Arc::clone(&window_processes))),
+        context_menus: Some(Box::new(Arc::clone(&window_processes))),
+        file_dialogs: Some(Box::new(file_dialogs) as Box<dyn ShellFileDialogs>),
+        notifications: Some(Box::new(notifications)),
         ..shared.shell
     };
     BuiltShell {
@@ -145,10 +142,10 @@ fn without_window_processes(why: String, shared: SharedParts<'_>) -> BuiltShell 
     let views = PlacedWhereOpened {
         places: shared.places,
         tabs: shared.tabs,
-        windows: Arc::new(NoWindowProcesses::new(why)),
+        windows: Box::new(NoWindowProcesses::new(why)),
     };
     let shell = Shell {
-        views: Arc::new(views),
+        views: Box::new(views),
         system_permissions: None,
         menu_bar: None,
         context_menus: None,
@@ -167,8 +164,8 @@ pub(crate) fn app_identities(_folders: &AppFolders) -> Option<Identities> {
 /// WaOS's simulated cameras, which encode their photos with `codecs`.
 pub(crate) fn simulated_cameras(
     codecs: Option<Arc<dyn ShellImageCodecs>>,
-) -> Option<Arc<dyn ShellCameras>> {
-    Some(Arc::new(SimulatedCameras::new(codecs)))
+) -> Option<Box<dyn ShellCameras>> {
+    Some(Box::new(SimulatedCameras::new(codecs)))
 }
 
 /// From now on, each time WaOS comes to the front, every app's window process that runs reads

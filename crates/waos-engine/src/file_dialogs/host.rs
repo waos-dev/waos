@@ -6,7 +6,6 @@
 //! nothing is mounted that WaOS cannot read.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use waos_capabilities::FileDialog;
 
@@ -19,6 +18,7 @@ use crate::bindings::wasdk::platform::file_dialogs::{
     HostOpenOptions, HostSaveOptions,
 };
 use crate::files::{Picks, ProgramFiles};
+use crate::part::ShellPart;
 use crate::permissions::ProgramSystemPermissions;
 use crate::running::AppInstance;
 use crate::set_or_shown::{self, Outcome};
@@ -30,7 +30,7 @@ pub(crate) struct FileDialogsCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's dialogs; none where the shell has none.
-    pub(crate) dialogs: Option<&'a std::sync::Arc<dyn ShellFileDialogs>>,
+    pub(crate) dialogs: Option<&'a ShellPart<dyn ShellFileDialogs>>,
     /// The program's mounts, where an initial folder is looked up.
     pub(crate) files: &'a mut ProgramFiles,
     pub(crate) picks: &'a Picks,
@@ -233,7 +233,7 @@ impl<T: FileDialogsCtxView + 'static> HostFileDialogsWithStore<T> for HasFileDia
             let mut context = access.get();
             let (parent, options) = open_options(&mut context, parent.as_ref(), options)?;
             let writable = options.writable;
-            let shell = Arc::clone(&context.table.get(&dialogs)?.0);
+            let shell = context.table.get(&dialogs)?.0.clone();
             let program = context.program.clone();
             let shown = one(context.picks, FileDialog::OpenFile, move || {
                 shell.open_file(&program, parent, options)
@@ -253,7 +253,7 @@ impl<T: FileDialogsCtxView + 'static> HostFileDialogsWithStore<T> for HasFileDia
             let mut context = access.get();
             let (parent, options) = open_options(&mut context, parent.as_ref(), options)?;
             let writable = options.writable;
-            let shell = Arc::clone(&context.table.get(&dialogs)?.0);
+            let shell = context.table.get(&dialogs)?.0.clone();
             let program = context.program.clone();
             let shown = dialog_answer(
                 context.picks,
@@ -278,7 +278,7 @@ impl<T: FileDialogsCtxView + 'static> HostFileDialogsWithStore<T> for HasFileDia
             let mut options = context.table.delete(options)?;
             options.initial_folder = context.machine_folder(options.initial_folder.take());
             let writable = options.writable;
-            let shell = Arc::clone(&context.table.get(&dialogs)?.0);
+            let shell = context.table.get(&dialogs)?.0.clone();
             let program = context.program.clone();
             let shown = one(context.picks, FileDialog::OpenFolder, move || {
                 shell.open_folder(&program, parent, options)
@@ -300,7 +300,7 @@ impl<T: FileDialogsCtxView + 'static> HostFileDialogsWithStore<T> for HasFileDia
             let parent = context.parent_id(parent.as_ref())?;
             let mut options = context.table.delete(options)?;
             options.initial_folder = context.machine_folder(options.initial_folder.take());
-            let shell = Arc::clone(&context.table.get(&dialogs)?.0);
+            let shell = context.table.get(&dialogs)?.0.clone();
             let program = context.program.clone();
             let shown = one(context.picks, FileDialog::SaveFile, move || {
                 shell.save_file(&program, parent, options)

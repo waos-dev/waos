@@ -166,7 +166,7 @@ impl HeadlessDaemon {
 /// `local`'s sound devices and fonts, light, in the system's locales and time zone as it starts.
 fn headless_device(local: &LocalCapabilities) -> Device {
     Device {
-        clipboard: Some(Arc::new(HeadlessClipboard::default())),
+        clipboard: Some(Box::new(HeadlessClipboard::default())),
         audio: Some(local.audio()),
         fonts: Some(local.fonts()),
         gpus: video_decoder_thread::start(),
@@ -181,8 +181,8 @@ fn headless_device(local: &LocalCapabilities) -> Device {
 fn headless_shell(headless: &HeadlessShell, prompts: &PromptsOnRequest) -> (Shell, Arc<AskingNow>) {
     let asking = AskingNow::new();
     let mut shell = headless.shell();
-    shell.audio_output_picker = Some(Arc::new(prompts.output_picker(Arc::clone(&asking))));
-    shell.machine_picker = Some(Arc::new(prompts.machine_picker(Arc::clone(&asking), None)));
+    shell.audio_output_picker = Some(Box::new(prompts.output_picker(Arc::clone(&asking))));
+    shell.machine_picker = Some(Box::new(prompts.machine_picker(Arc::clone(&asking), None)));
     (shell, asking)
 }
 

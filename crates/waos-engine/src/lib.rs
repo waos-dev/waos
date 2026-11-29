@@ -78,6 +78,7 @@ mod news;
 mod notifications;
 mod opener;
 mod os;
+mod part;
 mod permissions;
 mod program;
 mod reports;

@@ -7,7 +7,6 @@
 //! until the program reads again or drops it (`stream_holding`).
 
 use std::future::ready;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use wasmtime::component::{
@@ -26,6 +25,7 @@ use crate::bindings::wasdk::platform::notifications::{
     HostNotificationSchedulingWithStore, HostNotifications, HostNotificationsWithStore,
     NotificationError,
 };
+use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{NotificationFuture, ShellNotifications};
 use crate::stream::stream_holding;
@@ -35,7 +35,7 @@ pub(crate) struct NotificationsCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     pub(crate) program: &'a AppInstance,
     /// The shell's notifications; none where the shell has none.
-    pub(crate) notifications: Option<&'a Arc<dyn ShellNotifications>>,
+    pub(crate) notifications: Option<&'a ShellPart<dyn ShellNotifications>>,
     /// Where each post is decided, by the program's notifications question.
     pub(crate) access: &'a ProgramAccess,
 }
@@ -168,9 +168,9 @@ impl<T: NotificationsCtxView + 'static> HostNotificationSchedulingWithStore<T>
     ) -> wasmtime::Result<Result<(), NotificationError>> {
         let scheduled = accessor.with(|mut access| {
             let mut context = access.get();
-            let shell = Arc::clone(&context.table.get(&scheduling)?.0);
+            let shell = context.table.get(&scheduling)?.0.clone();
             context.send_unless_denied(notification, |program, notification| {
-                schedule(shell.as_ref(), program, notification, at)
+                schedule(&*shell, program, notification, at)
             })
         })?;
         Ok(scheduled.await)
@@ -239,7 +239,7 @@ impl HostNotifications for NotificationsCtx<'_> {
         let scheduling = shell
             .scheduling()
             .is_some()
-            .then(|| NotificationScheduling(Arc::clone(shell)));
+            .then(|| NotificationScheduling(shell.clone()));
         Ok(scheduling
             .map(|scheduling| self.table.push(scheduling))
             .transpose()?)
@@ -260,7 +260,7 @@ impl<T: NotificationsCtxView + 'static> HostNotificationsWithStore<T> for HasNot
     ) -> wasmtime::Result<Result<(), NotificationError>> {
         let posted = accessor.with(|mut access| {
             let mut context = access.get();
-            let shell = Arc::clone(&context.table.get(&notifications)?.0);
+            let shell = context.table.get(&notifications)?.0.clone();
             context.send_unless_denied(notification, |program, notification| {
                 shell.post(program, notification)
             })

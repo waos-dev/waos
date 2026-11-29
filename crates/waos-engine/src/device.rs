@@ -20,30 +20,29 @@ use crate::shell::{
 
 /// The user's machine, one part per kind of hardware service, and its settings: a part is none
 /// where the machine has none, and then a program's `get-…` for it answers none.
-#[derive(Clone)]
 pub struct Device {
     /// The machine's cameras.
-    pub cameras: Option<Arc<dyn ShellCameras>>,
+    pub cameras: Option<Box<dyn ShellCameras>>,
     /// Cameras of WaOS's own, a test pattern, which a program whose camera answer is simulated
     /// lists and opens in place of the machine's; none, and then such a program lists no camera.
-    pub simulated_cameras: Option<Arc<dyn ShellCameras>>,
+    pub simulated_cameras: Option<Box<dyn ShellCameras>>,
     /// The machine's image codecs.
-    pub image_codecs: Option<Arc<dyn ShellImageCodecs>>,
+    pub image_codecs: Option<Box<dyn ShellImageCodecs>>,
     /// The machine's GPUs, each with its video decoders.
-    pub gpus: Option<Arc<dyn ShellGpus>>,
+    pub gpus: Option<Box<dyn ShellGpus>>,
     /// The machine's frame readers; none where it hands out no frames.
-    pub video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
+    pub video_frame_readers: Option<Box<dyn ShellVideoFrameReaders>>,
     /// The machine's players.
-    pub media_players: Option<Arc<dyn ShellMediaPlayers>>,
+    pub media_players: Option<Box<dyn ShellMediaPlayers>>,
     /// The machine's reading of media without playing it.
-    pub media_assets: Option<Arc<dyn ShellMediaAssets>>,
+    pub media_assets: Option<Box<dyn ShellMediaAssets>>,
     /// The machine's clipboard.
-    pub clipboard: Option<Arc<dyn ShellClipboard>>,
+    pub clipboard: Option<Box<dyn ShellClipboard>>,
     /// The machine's opener, which hands a link or a file to another app.
-    pub opener: Option<Arc<dyn ShellOpener>>,
+    pub opener: Option<Box<dyn ShellOpener>>,
     /// The machine's sound devices, which a program's graph plays on and records from; none, and
     /// then a program's `get-audio` answers none.
-    pub audio: Option<Arc<dyn AudioDevices>>,
+    pub audio: Option<Box<dyn AudioDevices>>,
     /// The machine's installed fonts: the manager every program's `wasdk:platform/fonts` answers
     /// from, behind a lock since it caches its lookups. With none, every answer is empty.
     pub fonts: Option<Arc<Mutex<dyn FontManager>>>,
@@ -79,5 +78,22 @@ impl Default for Device {
             brightness: watch::channel(Brightness::Light).1,
             caption_style: None,
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::part::DevicePart;
+
+    /// `clipboard`, as an app's state reaches it: the clipboard of a device with no other part.
+    pub(crate) fn clipboard_of<T: ShellClipboard + 'static>(
+        clipboard: &Arc<T>,
+    ) -> DevicePart<dyn ShellClipboard> {
+        let device = Arc::new(Device {
+            clipboard: Some(Box::new(Arc::clone(clipboard))),
+            ..Device::default()
+        });
+        DevicePart::of(&device, |device| device.clipboard.as_deref()).expect("its clipboard")
     }
 }

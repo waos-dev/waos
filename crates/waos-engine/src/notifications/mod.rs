@@ -21,8 +21,6 @@
 
 pub(crate) mod host;
 
-use std::sync::Arc;
-
 use futures::channel::mpsc;
 use waos_capabilities::{Answer, ProgramGrants, Question};
 
@@ -31,6 +29,7 @@ use crate::bindings::wasdk::platform::menus::Image;
 use crate::bindings::wasdk::platform::notifications::Activation;
 use crate::lifecycle::Lifecycle;
 use crate::news::{Inhibiting, KeptNews};
+use crate::part::ShellPart;
 use crate::shell::ShellNotifications;
 
 /// Whether the program `access` is of may post a notification now: whether its user allowed it
@@ -87,14 +86,14 @@ pub struct NotificationAction {
 }
 
 /// `notifications.notifications`: the shell's notifications, as the program reaches them.
-pub struct Notifications(Arc<dyn ShellNotifications>);
+pub struct Notifications(ShellPart<dyn ShellNotifications>);
 
 /// `notifications.notification-replies`: the system's actions answered by typing, which add to a
 /// notification the engine keeps, and need nothing of the shell.
 pub struct NotificationReplies;
 
 /// `notifications.notification-scheduling`: the shell's delivery at a later time.
-pub struct NotificationScheduling(Arc<dyn ShellNotifications>);
+pub struct NotificationScheduling(ShellPart<dyn ShellNotifications>);
 
 /// What the user does to a program's notifications, as the shell reports it.
 pub(crate) struct ProgramNotifications {
@@ -127,6 +126,8 @@ impl ProgramNotifications {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::permissions::NothingGranted;
 

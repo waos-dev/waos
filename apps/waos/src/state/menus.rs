@@ -13,7 +13,6 @@
 //! whose program no longer waits for it is let go.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -54,15 +53,15 @@ impl Menus {
 
     /// The context menus at the programs' views in WaOS's own windows, as the engine's shell has
     /// them; none where Waft's platform has none.
-    pub(crate) fn context_menus(&self) -> Option<Arc<dyn ShellContextMenus>> {
+    pub(crate) fn context_menus(&self) -> Option<Box<dyn ShellContextMenus>> {
         self.has_context_menus
-            .then(|| Arc::new(self.calls.clone()) as Arc<dyn ShellContextMenus>)
+            .then(|| Box::new(self.calls.clone()) as Box<dyn ShellContextMenus>)
     }
 
     /// The tray, as the engine's shell has it; none where Waft's platform has none.
-    pub(crate) fn tray_icons(&self) -> Option<Arc<dyn ShellTrayIcons>> {
+    pub(crate) fn tray_icons(&self) -> Option<Box<dyn ShellTrayIcons>> {
         self.has_tray
-            .then(|| Arc::new(self.calls.clone()) as Arc<dyn ShellTrayIcons>)
+            .then(|| Box::new(self.calls.clone()) as Box<dyn ShellTrayIcons>)
     }
 
     /// From now on, WaOS's own bar is shown, where Waft's platform has a menu bar, and the

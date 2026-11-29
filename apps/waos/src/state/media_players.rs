@@ -59,8 +59,8 @@ impl MediaPlayers {
 
     /// The players as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellMediaPlayers> {
-        Arc::clone(&self.shell) as Arc<dyn ShellMediaPlayers>
+    pub(crate) fn shell(&self) -> Box<dyn ShellMediaPlayers> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each player a program opens is one of Waft's, and does as the program asks.

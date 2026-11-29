@@ -26,6 +26,7 @@ use crate::bindings::wasdk::media::image_codecs::{ImageMetadata, ImageOrientatio
 use crate::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind, PixelBuffer};
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::{
     HardwareBuffer, ImageFuture, OpenedImage, ShellHardwareImageCodecs, ShellImageCodecs,
@@ -33,7 +34,7 @@ use crate::shell::{
 };
 
 /// `image-codecs.image-codecs`: the shell's codecs, as the program reaches them.
-pub struct ImageCodecs(Arc<dyn ShellImageCodecs>);
+pub struct ImageCodecs(DevicePart<dyn ShellImageCodecs>);
 
 /// `image-codecs.image-source`: an image the shell's codecs opened, with what it said of itself
 /// as it opened.
@@ -50,7 +51,7 @@ pub struct ImageSource {
 pub struct HardwareImageCodecs(Arc<dyn ShellHardwareImageCodecs>);
 
 impl ImageCodecs {
-    pub(crate) fn of(shell: Arc<dyn ShellImageCodecs>) -> ImageCodecs {
+    pub(crate) fn of(shell: DevicePart<dyn ShellImageCodecs>) -> ImageCodecs {
         ImageCodecs(shell)
     }
 

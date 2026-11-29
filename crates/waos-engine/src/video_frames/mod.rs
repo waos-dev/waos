@@ -23,10 +23,11 @@ use crate::bindings::wasdk::media::video_frames::{
 };
 use crate::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorKind};
 use crate::os::{self, FrameMemory};
+use crate::part::DevicePart;
 use crate::shell::{DecodedFrame, ShellVideoFrameReader, ShellVideoFrameReaders, VideoFrame};
 
 /// `video-frames.video-frame-readers`: the shell's readers, as the program reaches them.
-pub struct VideoFrameReaders(Arc<dyn ShellVideoFrameReaders>);
+pub struct VideoFrameReaders(DevicePart<dyn ShellVideoFrameReaders>);
 
 /// `video-frames.video-frame-reader`: a reader the shell's readers made for the program, which a
 /// player it is given to hands back to the shell.

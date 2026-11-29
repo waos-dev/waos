@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use waos_capabilities::Machines;
-use waos_engine::{AudioDevices, AudioOutput, MachineChoice, ProgramEnvironment};
+use waos_engine::{AudioOutput, Engine, MachineChoice, ProgramEnvironment};
 use waos_package::ProgramId;
 use waos_services::app_storage::AppStorage;
 use waos_services::permissions::Permissions;
@@ -16,24 +16,24 @@ use waos_services::permissions::Permissions;
 pub struct AppEnvironments {
     /// The providers of the machines every program's user may pick from.
     machines: Vec<Arc<dyn Machines>>,
-    /// The device's sound devices, whose outputs the user picks from; none for no sound.
-    audio: Option<Arc<dyn AudioDevices>>,
+    /// The engine, whose device's sound outputs the user picks from.
+    engine: Arc<Engine>,
     permissions: Permissions,
     storage: AppStorage,
 }
 
 impl AppEnvironments {
-    /// Environments with `machines` to pick from, `audio` as the device's sound devices,
+    /// Environments with `machines` to pick from, the sound outputs of `engine`'s device,
     /// `permissions`, and the apps' own folders in `storage`.
     pub fn new(
         machines: Vec<Arc<dyn Machines>>,
-        audio: Option<Arc<dyn AudioDevices>>,
+        engine: Arc<Engine>,
         permissions: Permissions,
         storage: AppStorage,
     ) -> Arc<AppEnvironments> {
         Arc::new(AppEnvironments {
             machines,
-            audio,
+            engine,
             permissions,
             storage,
         })
@@ -50,13 +50,10 @@ impl AppEnvironments {
         })
     }
 
-    /// The sound outputs this computer offers the programs, as the user knows them; none without
+    /// The sound outputs the device offers the programs, as the user knows them; none without
     /// sound devices.
     pub fn outputs_offered(&self) -> Vec<AudioOutput> {
-        self.audio
-            .as_ref()
-            .map(|devices| devices.outputs())
-            .unwrap_or_default()
+        self.engine.audio_outputs()
     }
 
     /// The machines the providers offer the programs, as the user knows them.

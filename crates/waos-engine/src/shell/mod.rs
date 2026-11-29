@@ -30,6 +30,8 @@
 //! a hardware buffer. A composition layer and a frame
 //! reader are the shell's own values, which the engine holds and hands back and never looks into.
 
+mod shared;
+
 use std::any::Any;
 use std::future::Future;
 use std::io;
@@ -80,50 +82,51 @@ use crate::running::AppInstance;
 use crate::screens::Screen;
 use crate::windows::WindowConfig;
 
-/// The embedding app's window manager and system UI, borrowed from the host, one part per job;
-/// what the user's machine has is the [`Device`](crate::Device)'s.
-#[derive(Clone)]
+/// The embedding app's window manager and system UI, borrowed from the host, one part per job,
+/// each owned here and kept once by the engine; what the user's machine has is the
+/// [`Device`](crate::Device)'s. One object that fills several parts is handed to each as
+/// `Box::new(Arc::clone(&object))`: every part trait is implemented for `Arc<T>`.
 pub struct Shell {
     /// Where a program's views go.
-    pub views: Arc<dyn ViewPlacement>,
+    pub views: Box<dyn ViewPlacement>,
     /// The screens' refreshes, which serve the views' frames.
-    pub vsync: Arc<dyn VsyncWaiter>,
+    pub vsync: Box<dyn VsyncWaiter>,
     /// The screens, the window manager's outputs, and each change of them: the whole list each
     /// time.
     pub screens: watch::Receiver<Vec<Screen>>,
     /// The system's compositor, which makes the layers a program places beneath its drawing;
     /// none for a shell without one, and then a program's `get-compositor` answers none.
-    pub compositor: Option<Arc<dyn ShellCompositor>>,
+    pub compositor: Option<Box<dyn ShellCompositor>>,
     /// What the system itself allows of what a program's user allowed it; none for a shell whose
     /// system guards nothing beyond what the user allowed in WaOS.
-    pub system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
+    pub system_permissions: Option<Box<dyn ShellSystemPermissions>>,
     /// The platform's menu bar; none for a shell without one, and then a program's
     /// `get-menu-bar` answers none.
-    pub menu_bar: Option<Arc<dyn ShellMenuBar>>,
+    pub menu_bar: Option<Box<dyn ShellMenuBar>>,
     /// The platform's context menus; none for a shell without them, and then a program's
     /// `get-context-menus` answers none.
-    pub context_menus: Option<Arc<dyn ShellContextMenus>>,
+    pub context_menus: Option<Box<dyn ShellContextMenus>>,
     /// The platform's tray; none for a shell without one, and then a program's `get-tray-icons`
     /// answers none.
-    pub tray_icons: Option<Arc<dyn ShellTrayIcons>>,
+    pub tray_icons: Option<Box<dyn ShellTrayIcons>>,
     /// The picker of a sound's output; none for a shell without one, and then a program's
     /// `select-audio-output` answers `not-supported`, and its sound plays on the default output.
-    pub audio_output_picker: Option<Arc<dyn ShellAudioOutputPicker>>,
+    pub audio_output_picker: Option<Box<dyn ShellAudioOutputPicker>>,
     /// What shows the user which programs record, and with what; none for a shell that cannot,
     /// and then a program's `open-microphone` answers `not-supported`, and its `get-cameras` none: a
     /// program records only where the user can see it does (`2026-10-29-sound.md`: "Recording
     /// waits for what shows it"; `2026-10-29-media.md`, as settled before it: WaOS shows which
     /// program uses the camera).
-    pub recording_indicator: Option<Arc<dyn ShellRecordingIndicator>>,
+    pub recording_indicator: Option<Box<dyn ShellRecordingIndicator>>,
     /// The platform's file dialogs; none for a shell without them, and then a program's
     /// `get-file-dialogs` answers none.
-    pub file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
+    pub file_dialogs: Option<Box<dyn ShellFileDialogs>>,
     /// The system's notifications; none for a shell without them, and then a program's
     /// `get-notifications` answers none.
-    pub notifications: Option<Arc<dyn ShellNotifications>>,
+    pub notifications: Option<Box<dyn ShellNotifications>>,
     /// The picker of a machine for a program; none for a shell without one, and then a
     /// program's `pick` answers none, as when the user cancels.
-    pub machine_picker: Option<Arc<dyn ShellMachinePicker>>,
+    pub machine_picker: Option<Box<dyn ShellMachinePicker>>,
 }
 
 /// The screens' refreshes: Flutter's `VsyncWaiter`, for any screen. The engine decides which
@@ -1223,6 +1226,7 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::part::ShellPart;
 
     /// A shell that shows nothing: every request is carried out by doing nothing, and the
     /// screens' refreshes asked for, what it was told of Back and the frames its windows were
@@ -1255,6 +1259,42 @@ pub(crate) mod tests {
         fn next_vsync(&self, screen: ScreenId, _on_refresh: OnRefresh) {
             self.refreshes_asked.lock().unwrap().push(screen);
         }
+    }
+
+    /// A placement that refuses every view.
+    struct NoViews;
+
+    impl ViewPlacement for NoViews {
+        fn view_requested(
+            &self,
+            _program: &AppInstance,
+            _request: ViewRequest,
+        ) -> Result<(), ViewError> {
+            Err(ViewError::Failed(
+                "the tests' shell places no views".to_owned(),
+            ))
+        }
+    }
+
+    /// `headless`'s refreshes, as an app's state reaches them: the vsync of a shell that places
+    /// no views and has no other part.
+    pub(crate) fn vsync_of(headless: &Arc<Headless>) -> ShellPart<dyn VsyncWaiter> {
+        let shell = Arc::new(Shell {
+            views: Box::new(NoViews),
+            vsync: Box::new(Arc::clone(headless)),
+            screens: watch::channel(Vec::new()).1,
+            compositor: None,
+            system_permissions: None,
+            menu_bar: None,
+            context_menus: None,
+            tray_icons: None,
+            audio_output_picker: None,
+            recording_indicator: None,
+            file_dialogs: None,
+            notifications: None,
+            machine_picker: None,
+        });
+        ShellPart::of(&shell, |shell| Some(&*shell.vsync)).expect("a shell's vsync")
     }
 
     impl ShellView for Headless {

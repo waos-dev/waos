@@ -63,8 +63,8 @@ impl LocalCapabilities {
     }
 
     /// This computer's sound devices.
-    pub fn audio(&self) -> Arc<dyn AudioDevices> {
-        Arc::clone(&self.audio)
+    pub fn audio(&self) -> Box<dyn AudioDevices> {
+        Box::new(Arc::clone(&self.audio))
     }
 
     /// This computer, as a machine a program's user may pick for it.

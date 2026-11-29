@@ -9,7 +9,6 @@
 //! thread, so no program waits for an answer that cannot come.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use futures::FutureExt;
 use waft::App;
@@ -36,8 +35,8 @@ impl Opener {
 
     /// The opener as the engine's shell has it: each opening is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellOpener> {
-        Arc::new(self.shell.clone())
+    pub(crate) fn shell(&self) -> Box<dyn ShellOpener> {
+        Box::new(self.shell.clone())
     }
 
     /// From now on, each opening a program asks for is carried out through Waft's opener.

@@ -72,8 +72,8 @@ impl ImageCodecs {
 
     /// The codecs as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellImageCodecs> {
-        Arc::clone(&self.shell) as Arc<dyn ShellImageCodecs>
+    pub(crate) fn shell(&self) -> Box<dyn ShellImageCodecs> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each image a program opens is one of Waft's, decoded and encoded as the

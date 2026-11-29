@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use waos_engine::{
-    Answer, AppInstance, AudioDevices, Device, Engine, EngineConfig, EngineTime, FreezePolicy,
-    ManualTime, Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
+    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime,
+    Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
 use waos_capabilities::Setting;
@@ -207,7 +207,7 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
     parts.audio_output_picker = None;
     parts.recording_indicator = None;
     let device = Device {
-        audio: Some(Arc::new(TestDevices::default())),
+        audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
     let engine = Engine::new(config(), parts, device).unwrap();
@@ -283,7 +283,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
         ..config()
     };
     let device = Device {
-        audio: Some(Arc::new(TestDevices::default())),
+        audio: Some(Box::new(TestDevices::default())),
         ..shell.device()
     };
     let engine = Engine::new(config, shell.shell(), device).unwrap();
@@ -330,7 +330,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
 /// An engine over `shell`, on a machine whose sound devices are `devices`.
 fn engine_on(shell: &TestShell, devices: &Arc<TestDevices>) -> Engine {
     let device = Device {
-        audio: Some(Arc::clone(devices) as Arc<dyn AudioDevices>),
+        audio: Some(Box::new(Arc::clone(devices))),
         ..shell.device()
     };
     Engine::new(config(), shell.shell(), device).unwrap()

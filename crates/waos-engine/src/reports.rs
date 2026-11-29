@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::device::Device;
+use crate::part::DevicePart;
 use crate::screens::Screens;
 use crate::shell::{ClipboardChangeFuture, Shell, ShellClipboard};
 use crate::system::SystemSettings;
@@ -37,7 +38,7 @@ pub(crate) struct Reports {
 }
 
 /// From now on, each change `shell` and `device` report reaches `followers`.
-pub(crate) fn follow(shell: &Shell, device: &Device, followers: Followers) -> Result<Reports> {
+pub(crate) fn follow(shell: &Shell, device: &Arc<Device>, followers: Followers) -> Result<Reports> {
     let Followers {
         screens,
         settings,
@@ -63,7 +64,7 @@ pub(crate) fn follow(shell: &Shell, device: &Device, followers: Followers) -> Re
             caption_settings.style_changed(style)
         }));
     }
-    if let Some(shell_clipboard) = device.clipboard.clone() {
+    if let Some(shell_clipboard) = DevicePart::of(device, |device| device.clipboard.as_deref()) {
         let first = shell_clipboard.changed();
         followed.push(each_copy(shell_clipboard, first, clipboard).boxed());
     }
@@ -91,7 +92,7 @@ fn each_change<T: Clone + Send + Sync + 'static>(
 /// Sets on `platform` what is on the clipboard each time `shell` says another writer changed it,
 /// from `next` on, each next change asked for before the listing, so none falls between.
 async fn each_copy(
-    shell: Arc<dyn ShellClipboard>,
+    shell: DevicePart<dyn ShellClipboard>,
     mut next: ClipboardChangeFuture,
     platform: PlatformClipboard,
 ) {

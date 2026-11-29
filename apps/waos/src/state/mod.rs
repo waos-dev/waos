@@ -95,7 +95,7 @@ use waos::{
 };
 use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
-    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement, VsyncWaiter,
+    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
 };
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
@@ -575,10 +575,10 @@ fn shell(
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
     let (tabs, tab_requests) = TabsOnRequest::new();
-    let views = Arc::new(PlacedWhereOpened {
+    let views = Box::new(PlacedWhereOpened {
         places: places.clone(),
         tabs: tabs.clone(),
-        windows: Arc::new(own_windows),
+        windows: Box::new(own_windows),
     });
     let asking = AskingNow::new();
     let pickers = Pickers {
@@ -587,7 +587,7 @@ fn shell(
     };
     let mut shell = shared_shell(app, waft, views, screens, indicator, pickers, &asking)?;
     shell.system_permissions =
-        phone_files.map(|phone_files| Arc::new(phone_files) as Arc<dyn ShellSystemPermissions>);
+        phone_files.map(|phone_files| Box::new(phone_files) as Box<dyn ShellSystemPermissions>);
     let (notification_permissions, permission_readings) = NotificationPermissions::new();
     let shared = SharedParts {
         shell,
@@ -626,7 +626,7 @@ struct Pickers {
 fn shared_shell(
     app: &App,
     waft: &WaftParts,
-    views: Arc<dyn ViewPlacement>,
+    views: Box<dyn ViewPlacement>,
     screens: watch::Receiver<Vec<Screen>>,
     indicator: RecordingIndicatorOnRequest,
     pickers: Pickers,
@@ -636,30 +636,30 @@ fn shared_shell(
         .platform()
         .vsync_waiter()
         .context("Waft's platform has no screen refreshes to pace programs by")?;
-    let vsync = Arc::new(WaftVsync::new(waiter));
+
     let compositor = app
         .platform()
         .compositor()
-        .map(|compositor| Arc::new(WaftCompositor::new(compositor)) as Arc<dyn ShellCompositor>);
+        .map(|compositor| Box::new(WaftCompositor::new(compositor)) as Box<dyn ShellCompositor>);
     Ok(Shell {
         views,
-        vsync: Arc::clone(&vsync) as Arc<dyn VsyncWaiter>,
+        vsync: Box::new(WaftVsync::new(waiter)),
         screens,
         compositor,
         system_permissions: None,
         menu_bar: None,
         context_menus: waft.menus.context_menus(),
         tray_icons: waft.menus.tray_icons(),
-        audio_output_picker: Some(Arc::new(pickers.output)),
+        audio_output_picker: Some(Box::new(pickers.output)),
         // Wherever an app may record, with either device, which each declaration decides.
         recording_indicator: (MICROPHONE_USAGE_DECLARED || CAMERA_USAGE_DECLARED)
-            .then(|| Arc::new(indicator) as Arc<dyn ShellRecordingIndicator>),
+            .then(|| Box::new(indicator) as Box<dyn ShellRecordingIndicator>),
         file_dialogs: waft.file_dialogs.as_ref().map(|dialogs| {
             let (dialogs, asking) = (dialogs.shell(), Arc::clone(asking));
-            Arc::new(NotedFileDialogs { dialogs, asking }) as Arc<dyn ShellFileDialogs>
+            Box::new(NotedFileDialogs { dialogs, asking }) as Box<dyn ShellFileDialogs>
         }),
         notifications: waft.notifications.as_ref().map(Notifications::shell),
-        machine_picker: Some(Arc::new(pickers.machine)),
+        machine_picker: Some(Box::new(pickers.machine)),
     })
 }
 

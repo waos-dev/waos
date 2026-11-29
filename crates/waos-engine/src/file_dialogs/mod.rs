@@ -15,8 +15,8 @@ pub(crate) mod host;
 pub(crate) mod set_answers;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
+use crate::part::ShellPart;
 use crate::shell::ShellFileDialogs;
 
 /// A kind of file a dialog offers, as Flutter's `XTypeGroup`: its label, its extensions and its
@@ -60,4 +60,4 @@ pub struct SaveOptions {
 }
 
 /// `file-dialogs.file-dialogs`: the shell's dialogs, as the program reaches them.
-pub struct FileDialogs(Arc<dyn ShellFileDialogs>);
+pub struct FileDialogs(ShellPart<dyn ShellFileDialogs>);

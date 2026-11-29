@@ -179,7 +179,7 @@ impl LibraryDesktop {
                 Ok((engine::shell(Arc::new(placement)), requests))
             },
             waos_engine::Device {
-                audio: Some(Arc::new(StatedOutputs)),
+                audio: Some(Box::new(StatedOutputs)),
                 fonts: Some(waos_local::LocalCapabilities::new().fonts()),
                 ..waos_engine::Device::default()
             },

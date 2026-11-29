@@ -56,8 +56,8 @@ impl MediaAssets {
 
     /// The assets as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellMediaAssets> {
-        Arc::clone(&self.shell) as Arc<dyn ShellMediaAssets>
+    pub(crate) fn shell(&self) -> Box<dyn ShellMediaAssets> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each asset a program opens is one of Waft's, and is read as the program asks.

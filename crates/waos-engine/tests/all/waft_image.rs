@@ -47,7 +47,7 @@ fn a_memory_image_decodes_into_the_programs_memory_without_hardware_codecs_and_d
     codecs.answer_with(answers());
     let shell = TestShell::new();
     let mut device = shell.device_with_fonts();
-    device.image_codecs = Some(Arc::clone(&codecs) as _);
+    device.image_codecs = Some(Box::new(Arc::clone(&codecs)));
     let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let (running, view) = run(&engine, &shell);
     shell

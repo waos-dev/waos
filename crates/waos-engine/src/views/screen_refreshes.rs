@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::bindings::wasdk::platform::screens::ScreenId;
+use crate::part::ShellPart;
 use crate::running::Programs;
 use crate::screens::Screens;
 use crate::shell::VsyncWaiter;
@@ -57,7 +58,7 @@ impl Refresh {
 pub(crate) struct ScreenRefreshes(Arc<Refreshes>);
 
 struct Refreshes {
-    waiter: Arc<dyn VsyncWaiter>,
+    waiter: ShellPart<dyn VsyncWaiter>,
     /// The screens as the system has them, whose refresh rates give their intervals.
     screens: Screens,
     /// The programs running, whose views a refresh serves.
@@ -78,7 +79,7 @@ impl ScreenRefreshes {
     /// None asked yet, of the shell's `waiter`, for the screens `screens`, a refresh serving the
     /// views of `programs`.
     pub(crate) fn new(
-        waiter: Arc<dyn VsyncWaiter>,
+        waiter: ShellPart<dyn VsyncWaiter>,
         screens: Screens,
         programs: Programs,
     ) -> ScreenRefreshes {
@@ -160,7 +161,7 @@ pub(crate) mod tests {
     use std::sync::LazyLock;
 
     use crate::screens::tests::screen_refreshing_at;
-    use crate::shell::tests::Headless;
+    use crate::shell::tests::{Headless, vsync_of};
 
     use super::*;
 
@@ -170,7 +171,7 @@ pub(crate) mod tests {
     /// The refreshes asked of `shell`, for no screen the system says a rate of.
     pub(crate) fn refreshes_of(shell: &Arc<Headless>) -> ScreenRefreshes {
         ScreenRefreshes::new(
-            Arc::clone(shell) as Arc<dyn VsyncWaiter>,
+            vsync_of(shell),
             Screens::new(Vec::new()),
             Programs::default(),
         )
@@ -179,7 +180,7 @@ pub(crate) mod tests {
     /// The refreshes asked of `shell`, for the screen 1, which refreshes once a second.
     pub(crate) fn refreshes_a_second_apart(shell: &Arc<Headless>) -> ScreenRefreshes {
         ScreenRefreshes::new(
-            Arc::clone(shell) as Arc<dyn VsyncWaiter>,
+            vsync_of(shell),
             Screens::new(vec![screen_refreshing_at(1, 1_000)]),
             Programs::default(),
         )
@@ -262,7 +263,7 @@ pub(crate) mod tests {
             "the system has no screen 2 to say a rate of"
         );
         let unsaid = ScreenRefreshes::new(
-            Arc::clone(&shell) as Arc<dyn VsyncWaiter>,
+            vsync_of(&shell),
             Screens::new(vec![screen_refreshing_at(1, 0)]),
             Programs::default(),
         );

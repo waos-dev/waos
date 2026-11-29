@@ -13,13 +13,13 @@
 pub(crate) mod host;
 
 use std::future::{Future, ready};
-use std::sync::Arc;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use waos_capabilities::{Answer, ProgramGrants};
 
 use crate::access::{Asked, ProgramAccess, Prompt, Refusal};
+use crate::part::DevicePart;
 use crate::shell::ShellOpener;
 
 /// The schemes whose links open without asking: the web's and mail's, which every system opens in
@@ -27,7 +27,7 @@ use crate::shell::ShellOpener;
 const FREE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 /// `opener.opener`: the shell's opener, as the program reaches it.
-pub struct Opener(Arc<dyn ShellOpener>);
+pub struct Opener(DevicePart<dyn ShellOpener>);
 
 /// Which schemes of links a program may open: the free ones, and any other its user allowed,
 /// asked once per scheme.
@@ -97,6 +97,7 @@ fn scheme_of(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn a_links_scheme_is_what_comes_before_its_first_colon_in_lower_case() {

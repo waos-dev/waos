@@ -15,12 +15,13 @@ use futures::channel::mpsc;
 use crate::bindings::wasdk::platform::menus::{Image, MenuEntry, TrayIconError, TrayIconEvent};
 use crate::lifecycle::Lifecycle;
 use crate::news::{Inhibiting, News};
+use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{MenuChosenFuture, ShellTrayIcon, ShellTrayIcons};
 use crate::sync::locked;
 
 /// `menus.tray-icons`: the shell's tray, where the program adds its icons.
-pub struct TrayIcons(pub(super) Arc<dyn ShellTrayIcons>);
+pub struct TrayIcons(pub(super) ShellPart<dyn ShellTrayIcons>);
 
 impl TrayIcons {
     /// Adds an icon of `program`'s showing `image`, with `tooltip` over it, answered once the

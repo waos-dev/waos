@@ -4,7 +4,7 @@
 //! settings with their changes.
 
 use waft::App;
-use waos_engine::{Device, ShellVideoFrameReaders};
+use waos_engine::{Device, ShellImageCodecs, ShellVideoFrameReaders};
 use waos_local::LocalCapabilities;
 
 use std::sync::Arc;
@@ -24,18 +24,19 @@ pub(super) fn device(
 ) -> Device {
     let platform = app.platform();
     let platform = platform.as_ref();
-    let image_codecs = waft.image_codecs.as_ref().map(super::ImageCodecs::shell);
+    let codecs = waft.image_codecs.as_ref();
+    let photo_codecs = codecs.map(|codecs| Arc::<dyn ShellImageCodecs>::from(codecs.shell()));
     Device {
         cameras: waft.cameras.as_ref().map(super::Cameras::shell),
-        simulated_cameras: this_system::simulated_cameras(image_codecs.clone()),
-        image_codecs,
+        simulated_cameras: this_system::simulated_cameras(photo_codecs),
+        image_codecs: codecs.map(super::ImageCodecs::shell),
         gpus: waft
             .video_decoders
             .as_ref()
             .map(super::VideoDecoders::shell),
         video_frame_readers: platform
             .video_frame_readers()
-            .map(|_| Arc::new(ReadersOnRequest) as Arc<dyn ShellVideoFrameReaders>),
+            .map(|_| Box::new(ReadersOnRequest) as Box<dyn ShellVideoFrameReaders>),
         media_players: waft.media_players.as_ref().map(super::MediaPlayers::shell),
         media_assets: waft.media_assets.as_ref().map(super::MediaAssets::shell),
         clipboard: waft.clipboard.as_ref().map(super::Clipboard::shell),

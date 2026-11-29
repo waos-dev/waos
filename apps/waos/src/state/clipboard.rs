@@ -22,7 +22,6 @@
 
 use std::collections::HashMap;
 use std::future::ready;
-use std::sync::Arc;
 
 use futures::channel::mpsc::{self, UnboundedReceiver};
 use futures::channel::oneshot;
@@ -54,8 +53,8 @@ impl Clipboard {
 
     /// The clipboard as the engine's shell has it: its calls go to the main thread, where
     /// [`serve`](Self::serve) carries them out.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellClipboard> {
-        Arc::new(self.calls.clone())
+    pub(crate) fn shell(&self) -> Box<dyn ShellClipboard> {
+        Box::new(self.calls.clone())
     }
 
     /// From now on, the engine's calls are carried out through Waft's clipboard, its waits for

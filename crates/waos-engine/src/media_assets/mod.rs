@@ -30,11 +30,12 @@ use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
 use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
+use crate::part::DevicePart;
 use crate::running::AppInstance;
 use crate::shell::{MediaAssetFuture, ShellMediaAsset, ShellMediaAssets, VideoFrame};
 
 /// `media-assets.media-assets`: the shell's reading of media, as the program reaches it.
-pub struct MediaAssets(Arc<dyn ShellMediaAssets>);
+pub struct MediaAssets(DevicePart<dyn ShellMediaAssets>);
 
 /// `media-assets.media-asset`: one of the program's assets, the shell's once its source passed.
 pub struct MediaAsset(Opening);
@@ -83,7 +84,7 @@ impl MediaAssets {
         network: &ProgramNetwork,
         link: Url,
     ) -> MediaAsset {
-        let (shell, program, network) = (Arc::clone(&self.0), program.clone(), network.clone());
+        let (shell, program, network) = (self.0.clone(), program.clone(), network.clone());
         // Detached: an asset let go of meanwhile, with no read under way, is never opened.
         let checked = tokio::task::spawn_blocking(move || {
             media_sources::check_link(&network, &link).map(|()| link)

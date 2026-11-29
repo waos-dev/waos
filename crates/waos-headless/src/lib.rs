@@ -96,8 +96,8 @@ impl HeadlessShell {
     /// none, for its maker to plug in.
     pub fn shell(&self) -> Shell {
         Shell {
-            views: Arc::clone(&self.views) as Arc<dyn ViewPlacement>,
-            vsync: Arc::clone(&self.refresher) as Arc<dyn VsyncWaiter>,
+            views: Box::new(Arc::clone(&self.views)),
+            vsync: Box::new(Arc::clone(&self.refresher)),
             screens: watch::channel(vec![self.screen()]).1,
             compositor: None,
             system_permissions: None,

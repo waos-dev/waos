@@ -42,6 +42,7 @@ use waos_capabilities::ProgramGrants;
 use crate::access::{Asked, ProgramAccess, Refusal};
 use crate::bindings::wasdk::platform::clipboard::ClipboardError;
 use crate::files::{HandedFiles, machine_paths};
+use crate::part::DevicePart;
 use crate::shell::{ClipboardItemsFuture, CopiedItem, ShellClipboard, ShellClipboardItem};
 use crate::views::ProgramViews;
 
@@ -115,14 +116,14 @@ impl ListedItem {
 pub struct PlatformClipboard(Arc<Platform>);
 
 struct Platform {
-    shell: Option<Arc<dyn ShellClipboard>>,
+    shell: Option<DevicePart<dyn ShellClipboard>>,
     listing: watch::Sender<Listing>,
 }
 
 impl PlatformClipboard {
     /// The clipboard `shell` lists and writes, no change told yet; with none, no program has a
     /// clipboard.
-    pub(crate) fn new(shell: Option<Arc<dyn ShellClipboard>>) -> PlatformClipboard {
+    pub(crate) fn new(shell: Option<DevicePart<dyn ShellClipboard>>) -> PlatformClipboard {
         let empty = Listing {
             items: Arc::from([]),
             change: 0,

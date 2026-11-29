@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 
+use crate::part::ShellPart;
 use crate::running::AppInstance;
 use crate::shell::{ShellSystemPermissions, SystemPermission, SystemPermissionState};
 
@@ -22,7 +23,7 @@ use crate::shell::{ShellSystemPermissions, SystemPermission, SystemPermissionSta
 #[derive(Clone)]
 pub(crate) struct ProgramSystemPermissions {
     /// None where the system guards nothing beyond what the user allowed in WaOS.
-    shell: Option<Arc<dyn ShellSystemPermissions>>,
+    shell: Option<ShellPart<dyn ShellSystemPermissions>>,
     program: AppInstance,
     /// Told each time the system answered a request made here.
     answered: Arc<watch::Sender<()>>,
@@ -30,7 +31,7 @@ pub(crate) struct ProgramSystemPermissions {
 
 impl ProgramSystemPermissions {
     pub(crate) fn new(
-        shell: Option<Arc<dyn ShellSystemPermissions>>,
+        shell: Option<ShellPart<dyn ShellSystemPermissions>>,
         program: AppInstance,
     ) -> ProgramSystemPermissions {
         ProgramSystemPermissions {

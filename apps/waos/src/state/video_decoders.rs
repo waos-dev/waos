@@ -36,8 +36,8 @@ impl VideoDecoders {
 
     /// The GPUs as the engine's shell has them: each of their decoders' calls goes to the main
     /// thread, where [`serve`](Self::serve) carries it out.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellGpus> {
-        Arc::clone(&self.shell) as Arc<dyn ShellGpus>
+    pub(crate) fn shell(&self) -> Box<dyn ShellGpus> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each decoder a program opens is one of Waft's, of the GPU its device is on,

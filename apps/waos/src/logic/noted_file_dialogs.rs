@@ -18,7 +18,7 @@ use super::asking_now::AskingNow;
 
 /// `dialogs`, each noted in `asking` while it is open.
 pub(crate) struct NotedFileDialogs {
-    pub(crate) dialogs: Arc<dyn ShellFileDialogs>,
+    pub(crate) dialogs: Box<dyn ShellFileDialogs>,
     pub(crate) asking: Arc<AskingNow>,
 }
 

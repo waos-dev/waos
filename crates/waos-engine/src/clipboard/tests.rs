@@ -12,9 +12,10 @@ use super::*;
 use crate::access::Told;
 use crate::bindings::wasdk::platform::views::{Insets, Metrics};
 use crate::clock::Clock;
+use crate::device::tests::clipboard_of;
 use crate::lifecycle::{Lifecycle, Presence};
 use crate::screens::Screens;
-use crate::shell::tests::Headless;
+use crate::shell::tests::{Headless, vsync_of};
 use crate::shell::{
     ClipboardChangeFuture, ClipboardItemsFuture, ClipboardReadFuture, ClipboardWriteFuture,
     Content, PlacedView, ShellView,
@@ -117,7 +118,7 @@ impl ShellClipboard for TestClipboard {
 /// The engine's clipboard over a test's, which the test copies onto as another writer would.
 fn platform() -> (PlatformClipboard, Arc<TestClipboard>) {
     let shell = Arc::new(TestClipboard::default());
-    let platform = PlatformClipboard::new(Some(Arc::clone(&shell) as Arc<dyn ShellClipboard>));
+    let platform = PlatformClipboard::new(Some(clipboard_of(&shell)));
     (platform, shell)
 }
 
@@ -171,7 +172,7 @@ fn program(
         Clock::start(),
         Lifecycle::default(),
         ScreenRefreshes::new(
-            Arc::new(Headless::default()),
+            vsync_of(&Arc::new(Headless::default())),
             Screens::new(Vec::new()),
             crate::running::Programs::default(),
         ),

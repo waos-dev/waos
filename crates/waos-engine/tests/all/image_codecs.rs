@@ -229,7 +229,7 @@ fn a_shell_without_hardware_codecs_gives_the_program_none() {
     codecs.answer_with(answers());
     let shell = TestShell::new();
     let mut device = shell.device();
-    device.image_codecs = Some(Arc::clone(&codecs) as _);
+    device.image_codecs = Some(Box::new(Arc::clone(&codecs)));
     let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, "/data/photo.jpg\n");
     run.output.wait_for("hardware codecs: none");

@@ -31,6 +31,7 @@ use crate::inspection::host::InspectorReach;
 use crate::machines::StartedCommands;
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
+use crate::part::{DevicePart, ShellPart};
 use crate::permissions::NothingGranted;
 use crate::screens::Screens;
 use crate::shell::{
@@ -56,14 +57,14 @@ pub(crate) struct ProgramInstances {
     pub(super) name: String,
     /// The file its component was loaded from, which a worker's failure is located in.
     pub(super) file: ComponentFile,
-    pub(super) system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
+    pub(super) system_permissions: Option<ShellPart<dyn ShellSystemPermissions>>,
     /// The machine's installed fonts, which every instance reads.
     pub(super) fonts: Option<Arc<Mutex<dyn FontManager>>>,
     pub(super) screens: Screens,
     pub(super) settings: SystemSettings,
     pub(super) caption_settings: Option<CaptionSettings>,
-    pub(super) media_assets: Option<Arc<dyn ShellMediaAssets>>,
-    pub(super) image_codecs: Option<Arc<dyn ShellImageCodecs>>,
+    pub(super) media_assets: Option<DevicePart<dyn ShellMediaAssets>>,
+    pub(super) image_codecs: Option<DevicePart<dyn ShellImageCodecs>>,
     pub(super) environment: ProgramEnvironment,
     /// Every guarded use of the program, whichever instance makes it: its grants, or nothing
     /// granted where its environment gives none.
@@ -104,23 +105,26 @@ impl ProgramInstances {
             days: start.days.clone(),
             access: access.clone(),
         };
+        let (shell, device) = (&start.shell, &start.device);
         let user_side = UserSide {
-            placement: Some(start.placement),
+            placement: ShellPart::of(shell, |shell| Some(&*shell.views)),
             compositor: start.compositor,
             clipboard: start.clipboard,
             menus: start.menus,
-            audio: start.audio,
-            audio_output_picker: start.audio_output_picker,
-            recordings_shown: start.recording_indicator.is_some(),
-            file_dialogs: start.file_dialogs,
-            opener: start.opener,
-            notifications: start.notifications,
-            media_players: start.media_players,
-            video_frame_readers: start.video_frame_readers,
-            gpus: start.gpus,
-            cameras: start.cameras,
-            simulated_cameras: start.simulated_cameras,
-            machine_picker: start.machine_picker,
+            audio: DevicePart::of(device, |device| device.audio.as_deref()),
+            audio_output_picker: ShellPart::of(shell, |shell| shell.audio_output_picker.as_deref()),
+            recordings_shown: shell.recording_indicator.is_some(),
+            file_dialogs: ShellPart::of(shell, |shell| shell.file_dialogs.as_deref()),
+            opener: DevicePart::of(device, |device| device.opener.as_deref()),
+            notifications: ShellPart::of(shell, |shell| shell.notifications.as_deref()),
+            media_players: DevicePart::of(device, |device| device.media_players.as_deref()),
+            video_frame_readers: DevicePart::of(device, |device| {
+                device.video_frame_readers.as_deref()
+            }),
+            gpus: DevicePart::of(device, |device| device.gpus.as_deref()),
+            cameras: DevicePart::of(device, |device| device.cameras.as_deref()),
+            simulated_cameras: DevicePart::of(device, |device| device.simulated_cameras.as_deref()),
+            machine_picker: ShellPart::of(shell, |shell| shell.machine_picker.as_deref()),
             view_layers: start.view_layers,
         };
         let instances = ProgramInstances {
@@ -131,13 +135,13 @@ impl ProgramInstances {
             gpu: start.gpu,
             name: start.name,
             file: start.file,
-            system_permissions: start.system_permissions,
-            fonts: start.fonts,
+            system_permissions: ShellPart::of(shell, |shell| shell.system_permissions.as_deref()),
+            fonts: start.device.fonts.clone(),
             screens: start.screens,
             settings: start.settings,
             caption_settings: start.caption_settings,
-            media_assets: start.media_assets,
-            image_codecs: start.image_codecs,
+            media_assets: DevicePart::of(device, |device| device.media_assets.as_deref()),
+            image_codecs: DevicePart::of(device, |device| device.image_codecs.as_deref()),
             environment: start.environment,
             access,
             inspector_reach,
@@ -180,13 +184,12 @@ pub(super) fn access_of(start: &ProgramStart, program: &AppInstance) -> ProgramA
         .grants
         .clone()
         .unwrap_or_else(|| Arc::new(NothingGranted));
-    let shown = start
-        .recording_indicator
-        .as_ref()
-        .map(|indicator| ShownRecordings {
-            indicator: Arc::clone(indicator),
+    let shown = ShellPart::of(&start.shell, |shell| shell.recording_indicator.as_deref()).map(
+        |indicator| ShownRecordings {
+            indicator,
             program: program.clone(),
-        });
+        },
+    );
     let kept = start.days.as_ref().map(|days| KeptIn {
         days: days.clone(),
         program: program.name().to_owned(),
@@ -209,24 +212,24 @@ fn link(
 /// its user or ask its user. Each is none where the shell has none, and all are none in a worker.
 pub(crate) struct UserSide {
     /// What places the program's views, and so whether the instance has them.
-    pub(super) placement: Option<Arc<dyn ViewPlacement>>,
+    pub(super) placement: Option<ShellPart<dyn ViewPlacement>>,
     pub(super) compositor: Option<Compositor>,
     pub(super) clipboard: PlatformClipboard,
     pub(super) menus: MenuPlaces,
     /// The sound devices its graph plays on and records from.
-    pub(super) audio: Option<Arc<dyn AudioDevices>>,
-    pub(super) audio_output_picker: Option<Arc<dyn ShellAudioOutputPicker>>,
+    pub(super) audio: Option<DevicePart<dyn AudioDevices>>,
+    pub(super) audio_output_picker: Option<ShellPart<dyn ShellAudioOutputPicker>>,
     /// Whether the shell can show that the program records, without which it records nothing.
     pub(super) recordings_shown: bool,
-    pub(super) file_dialogs: Option<Arc<dyn ShellFileDialogs>>,
-    pub(super) opener: Option<Arc<dyn ShellOpener>>,
-    pub(super) notifications: Option<Arc<dyn ShellNotifications>>,
-    pub(super) media_players: Option<Arc<dyn ShellMediaPlayers>>,
-    pub(super) video_frame_readers: Option<Arc<dyn ShellVideoFrameReaders>>,
-    pub(super) gpus: Option<Arc<dyn ShellGpus>>,
-    pub(super) cameras: Option<Arc<dyn ShellCameras>>,
-    pub(super) simulated_cameras: Option<Arc<dyn ShellCameras>>,
-    pub(super) machine_picker: Option<Arc<dyn ShellMachinePicker>>,
+    pub(super) file_dialogs: Option<ShellPart<dyn ShellFileDialogs>>,
+    pub(super) opener: Option<DevicePart<dyn ShellOpener>>,
+    pub(super) notifications: Option<ShellPart<dyn ShellNotifications>>,
+    pub(super) media_players: Option<DevicePart<dyn ShellMediaPlayers>>,
+    pub(super) video_frame_readers: Option<DevicePart<dyn ShellVideoFrameReaders>>,
+    pub(super) gpus: Option<DevicePart<dyn ShellGpus>>,
+    pub(super) cameras: Option<DevicePart<dyn ShellCameras>>,
+    pub(super) simulated_cameras: Option<DevicePart<dyn ShellCameras>>,
+    pub(super) machine_picker: Option<ShellPart<dyn ShellMachinePicker>>,
     /// The layers its views will hold, which its store keeps and its views let go of as they go.
     pub(super) view_layers: Arc<ViewLayers>,
 }

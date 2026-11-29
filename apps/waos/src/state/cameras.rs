@@ -68,8 +68,8 @@ impl Cameras {
 
     /// The cameras as the engine's shell has them: each call is posted to the App's thread, where
     /// [`serve`](Self::serve) runs it.
-    pub(crate) fn shell(&self) -> Arc<dyn ShellCameras> {
-        Arc::clone(&self.shell) as Arc<dyn ShellCameras>
+    pub(crate) fn shell(&self) -> Box<dyn ShellCameras> {
+        Box::new(Arc::clone(&self.shell))
     }
 
     /// From now on, each camera a program opens is one of Waft's, and does as the program asks.

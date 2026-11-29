@@ -33,6 +33,7 @@ use crate::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraIn
 use crate::bindings::wasdk::platform::permissions::State;
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::lifecycle::Lifecycle;
+use crate::part::DevicePart;
 use crate::permissions::{Permission, state_of};
 use crate::running::AppInstance;
 use crate::shell::{
@@ -56,8 +57,8 @@ pub(crate) struct ProgramCameras {
 /// The shell's two kinds of camera: the system's, and WaOS's own, simulated.
 #[derive(Clone)]
 pub(crate) struct CameraShells {
-    pub(crate) system: Option<Arc<dyn ShellCameras>>,
-    pub(crate) simulated: Option<Arc<dyn ShellCameras>>,
+    pub(crate) system: Option<DevicePart<dyn ShellCameras>>,
+    pub(crate) simulated: Option<DevicePart<dyn ShellCameras>>,
 }
 
 impl ProgramCameras {
@@ -90,7 +91,7 @@ pub struct Cameras {
 /// has them.
 struct InUse {
     simulated: bool,
-    shell: Option<Arc<dyn ShellCameras>>,
+    shell: Option<DevicePart<dyn ShellCameras>>,
 }
 
 impl Cameras {

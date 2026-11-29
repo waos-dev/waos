@@ -18,7 +18,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, ensure};
 use futures::FutureExt;
 use futures::future::join_all;
-use waos_capabilities::{AuditDay, AuditLog, ProgramEnvironment};
+use waos_capabilities::{AudioOutput, AuditDay, AuditLog, ProgramEnvironment};
 use wasmtime::{Config, WasmBacktraceDetails};
 
 use crate::access::Days;
@@ -32,6 +32,7 @@ use crate::gpu::{self, GpuInstance, ProgramsAdapter};
 use crate::lifecycle::FreezePolicy;
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
+use crate::part::{DevicePart, ShellPart};
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
@@ -99,8 +100,9 @@ pub struct Engine {
     compositor: Option<Compositor>,
     /// What draws the screenshots of every program's views, on the same instance.
     screenshots: Arc<Screenshots>,
-    shell: Shell,
-    device: Device,
+    /// The shell and the device, each kept once and reached through by every program.
+    shell: Arc<Shell>,
+    device: Arc<Device>,
     screens: Screens,
     /// The screens' refreshes asked of the shell and not come yet, and the last each had.
     refreshes: ScreenRefreshes,
@@ -126,6 +128,7 @@ impl Engine {
     /// An engine over `shell` and `device`. Its time ticks for as long as it lives, as
     /// `config.time` moves it.
     pub fn new(config: EngineConfig, shell: Shell, device: Device) -> Result<Engine> {
+        let (shell, device) = (Arc::new(shell), Arc::new(device));
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
@@ -141,9 +144,7 @@ impl Engine {
             ProgramsAdapter::new(accepted.as_ref().and_then(AcceptedBuffers::gpu));
         let hardware_buffers = crate::os::buffer_kind(&gpu, accepted.as_ref(), &programs_adapter);
         tracing::info!(?hardware_buffers, "what programs' pictures are kept in");
-        let compositor = shell
-            .compositor
-            .clone()
+        let compositor = ShellPart::of(&shell, |shell| shell.compositor.as_deref())
             .zip(accepted)
             .map(|(shell, accepted)| {
                 let formats = crate::hardware_buffers::shown_formats(&accepted, hardware_buffers);
@@ -157,7 +158,9 @@ impl Engine {
         );
         let caption_settings = (device.caption_style.as_ref())
             .map(|style| CaptionSettings::new(style.borrow().clone()));
-        let clipboard = PlatformClipboard::new(device.clipboard.clone());
+        let clipboard = PlatformClipboard::new(DevicePart::of(&device, |device| {
+            device.clipboard.as_deref()
+        }));
         let followers = Followers {
             screens: screens.clone(),
             settings: settings.clone(),
@@ -179,7 +182,7 @@ impl Engine {
             compositor,
             programs_adapter,
             refreshes: ScreenRefreshes::new(
-                Arc::clone(&shell.vsync),
+                ShellPart::of(&shell, |shell| Some(&*shell.vsync)).expect("a shell's vsync"),
                 screens.clone(),
                 programs.clone(),
             ),
@@ -197,6 +200,14 @@ impl Engine {
             clock,
             programs,
         })
+    }
+
+    /// The outputs the device's sound devices offer, as a picker shows them; none without sound
+    /// devices.
+    pub fn audio_outputs(&self) -> Vec<AudioOutput> {
+        (self.device.audio.as_ref())
+            .map(|devices| devices.outputs())
+            .unwrap_or_default()
     }
 
     /// The compiler it was made with, whose code it maps.
@@ -278,30 +289,15 @@ impl Engine {
             component: program.component().clone(),
             name: program.name().to_owned(),
             file: program.file().clone(),
-            placement: Arc::clone(&self.shell.views),
+            shell: Arc::clone(&self.shell),
+            device: Arc::clone(&self.device),
             compositor: self.compositor.clone(),
-            system_permissions: self.shell.system_permissions.clone(),
             screens: self.screens.clone(),
             refreshes: self.refreshes.clone(),
             settings: self.settings.clone(),
             caption_settings: self.caption_settings.clone(),
             clipboard: self.clipboard.clone(),
             menus: MenuPlaces::of(&self.shell),
-            audio_output_picker: self.shell.audio_output_picker.clone(),
-            recording_indicator: self.shell.recording_indicator.clone(),
-            file_dialogs: self.shell.file_dialogs.clone(),
-            opener: self.device.opener.clone(),
-            notifications: self.shell.notifications.clone(),
-            media_players: self.device.media_players.clone(),
-            media_assets: self.device.media_assets.clone(),
-            image_codecs: self.device.image_codecs.clone(),
-            video_frame_readers: self.device.video_frame_readers.clone(),
-            gpus: self.device.gpus.clone(),
-            cameras: self.device.cameras.clone(),
-            simulated_cameras: self.device.simulated_cameras.clone(),
-            audio: self.device.audio.clone(),
-            fonts: self.device.fonts.clone(),
-            machine_picker: self.shell.machine_picker.clone(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),
@@ -529,8 +525,8 @@ mod tests {
             audit: None,
         };
         let shell_parts = Shell {
-            views: Arc::new(PlacedOn(Arc::clone(shell))) as Arc<dyn ViewPlacement>,
-            vsync: Arc::clone(shell) as Arc<dyn VsyncWaiter>,
+            views: Box::new(PlacedOn(Arc::clone(shell))),
+            vsync: Box::new(Arc::clone(shell)),
             screens: tokio::sync::watch::channel(Vec::new()).1,
             compositor: None,
             system_permissions: None,

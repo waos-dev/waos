@@ -117,10 +117,10 @@ impl Desktop {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
                 let shell = waos_engine::Shell {
-                    views: Arc::new(placement),
-                    vsync: Arc::clone(&vsync) as Arc<dyn waos_engine::VsyncWaiter>,
+                    views: Box::new(placement),
+                    vsync: Box::new(Arc::clone(&vsync)),
                     screens: watch::channel(screens(platform.as_ref())).1,
-                    compositor: Some(Arc::new(WaftCompositor::new(
+                    compositor: Some(Box::new(WaftCompositor::new(
                         Arc::clone(&platform.compositor) as Arc<dyn Compositor>,
                     ))),
                     // A program's menu bar is its app's, never WaOS's own windows'.

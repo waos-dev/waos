@@ -5,7 +5,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waos::testing::engine::{self, NoWindows, WITHIN};
 use waos_engine::bindings::wasdk::platform::views::RequestId;
-use waos_engine::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput, ShellFileDialogs};
+use waos_engine::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput};
 use waos_package::ProgramId;
 use waos_window_messages::{FileDialogId, FromWindow, ToWindow};
 
@@ -31,7 +31,7 @@ fn file_dialogs_through(
     printed: &Arc<Printed>,
 ) -> AppInstance {
     let mut shell = engine::shell(Arc::new(NoWindows));
-    shell.file_dialogs = Some(Arc::clone(window_processes) as Arc<dyn ShellFileDialogs>);
+    shell.file_dialogs = Some(Box::new(Arc::clone(window_processes)));
     let engine = engine::engine_over(shell, EngineTime::Real);
     let file_dialogs = engine
         .load(

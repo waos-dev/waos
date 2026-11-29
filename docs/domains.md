@@ -128,7 +128,7 @@ Shell {
 }
 ```
 
-- *Today:* each part is shared (`Arc`) and named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
+- *Today:* each part is named with `Shell` before it; the questions are handed apart from it. The library decides where an app shows before it opens it.
 
 ## The device
 
@@ -158,7 +158,7 @@ Device {
 }
 ```
 
-- *Today:* each part is shared (`Arc`) and named with `Shell` before it. The sound devices do not say when their list changes.
+- *Today:* each part is named with `Shell` before it, and the fonts are shared behind a lock (`Arc<Mutex<dyn FontManager>>`). The sound devices do not say when their list changes.
 
 ## Inside WaOS
 

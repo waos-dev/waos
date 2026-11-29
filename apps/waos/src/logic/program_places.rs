@@ -8,8 +8,6 @@
 //! The invariant: a request taken for a tab is on its way
 //! to the main thread, which answers it once, so every `Ok` is followed by one answer.
 
-use std::sync::Arc;
-
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use waos::{AppPlace, AppPlaces};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
@@ -54,7 +52,7 @@ impl ViewPlacement for TabsOnRequest {
 pub(crate) struct PlacedWhereOpened {
     pub(crate) places: AppPlaces,
     pub(crate) tabs: TabsOnRequest,
-    pub(crate) windows: Arc<dyn ViewPlacement>,
+    pub(crate) windows: Box<dyn ViewPlacement>,
 }
 
 impl ViewPlacement for PlacedWhereOpened {
@@ -69,6 +67,7 @@ impl ViewPlacement for PlacedWhereOpened {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+    use std::sync::Arc;
 
     use futures::StreamExt;
     use waos::testing::engine::{self, WITHIN};
@@ -109,7 +108,7 @@ mod tests {
         let placement = PlacedWhereOpened {
             places,
             tabs,
-            windows: Arc::new(windows),
+            windows: Box::new(windows),
         };
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
@@ -135,7 +134,7 @@ mod tests {
         let placement = PlacedWhereOpened {
             places,
             tabs,
-            windows: Arc::new(windows),
+            windows: Box::new(windows),
         };
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
@@ -151,7 +150,7 @@ mod tests {
         let placement = PlacedWhereOpened {
             places: AppPlaces::new(AppPlace::Windows),
             tabs: TabsOnRequest::new().0,
-            windows: Arc::new(windows),
+            windows: Box::new(windows),
         };
         let engine = engine::engine(Arc::new(placement));
         let running = run_survey(&engine);
