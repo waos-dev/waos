@@ -91,6 +91,7 @@ impl TestLibrary {
             preferences,
             work,
         );
+        cell.borrow_mut().set_singleton(started);
         let asked_to_be_seen = Rc::new(Mutex::new(0));
         let counted = Rc::clone(&asked_to_be_seen);
         let seen = cell

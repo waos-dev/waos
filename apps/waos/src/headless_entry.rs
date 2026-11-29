@@ -92,12 +92,11 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
         }
     }
 
-    daemon.stop();
+    daemon.stop().await;
     Ok(())
 }
 
-/// A running headless WaOS daemon: WaOS, its prompt waiter, and the dev server. Dropping it stops
-/// the dev server (removing the socket file) and closes prompt tasks.
+/// A running headless WaOS daemon: WaOS, its prompt waiter, and the dev server.
 struct HeadlessDaemon {
     waos: WaOS,
     server: DevServer,
@@ -155,7 +154,10 @@ impl HeadlessDaemon {
         })
     }
 
-    fn stop(mut self) {
+    /// Shuts WaOS down, which stops every run, each attach hearing its end, and keeps every app's
+    /// day; then stops the server, which removes the socket file, and the prompts' task.
+    async fn stop(mut self) {
+        self.waos.shut_down().await;
         if let Some(stop) = self.stop_prompts.take() {
             let _ = stop.send(());
         }
@@ -594,7 +596,7 @@ mod tests {
         .await;
         assert!(idle.is_ok(), "idle timeout should fire once quiet");
 
-        daemon.stop();
+        daemon.stop().await;
         assert!(!socket.exists(), "socket file should be cleaned up on stop");
     }
 
@@ -654,6 +656,6 @@ mod tests {
         said.extend((1..12).map(|shown| format!("picture {shown}: 320x240 in 2 planes")));
         assert_eq!(written.lines().collect::<Vec<_>>(), said);
 
-        daemon.stop();
+        daemon.stop().await;
     }
 }

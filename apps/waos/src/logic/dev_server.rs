@@ -9,8 +9,9 @@
 //! inspection of a program (`dev_inspect`). While developer access is on, it takes connections
 //! from the network too (`dev_network`), each answered only once its hello carries a paired
 //! computer's token, but for a pairing, which makes one (`dev_pairing`). A connection of another protocol's major, or with a hello this build cannot
-//! read, ends before it asks anything. Stopping the server stops every run, waits for each
-//! connection to say so, and removes the socket file.
+//! read, ends before it asks anything. Stopping the server waits for each connection to end, and
+//! removes the socket file; WaOS stops every run first, as it shuts down
+//! (`waos::WaOS::shut_down`), so an attach hears its run end.
 //!
 //! The invariants: the server's thread owns the listener, so the socket file goes with the
 //! thread, and dropping the server returns only once the thread has: a WaOS that quit leaves no
@@ -239,7 +240,6 @@ async fn serve(mut listener: Listener, context: ServerContext, mut stopped: ones
             _ = &mut stopped => break,
         }
     }
-    context.served.instances.stop_all().await;
     let closing = async { while connections.join_next().await.is_some() {} };
     if tokio::time::timeout(CLOSING_WAIT, closing).await.is_err() {
         tracing::warn!("some connections did not close in time");
@@ -1036,6 +1036,8 @@ pub(crate) mod tests {
 
     impl Drop for TestServer {
         fn drop(&mut self) {
+            // As a quit does: WaOS's shut-down runs on the server's runtime, not the test's.
+            futures::executor::block_on(self.waos.shut_down());
             drop(self.server.take());
             if let Some(runtime) = self.runtime.take() {
                 // A test drops its server inside its own runtime, which may not wait for another.
@@ -1919,19 +1921,25 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn stopping_the_server_stops_every_run_and_removes_the_socket() {
-        let mut server = TestServer::start("stopping");
+    async fn a_shut_down_ends_each_run_as_its_attach_hears() {
+        let server = TestServer::start("shut-down");
         let mut client = server
             .run(FOREVER, Path::new(waos_test_programs::FOREVER))
             .await;
         started(&mut client).await;
+        server.waos.shut_down().await;
+        let frames = frames_until(&mut client, |frame| matches!(frame, RunEvent::Ended(_))).await;
+        assert_eq!(frames.last(), Some(&RunEvent::Ended(RunEnd::Stopped)));
+    }
+
+    #[tokio::test]
+    async fn stopping_the_server_removes_the_socket() {
+        let mut server = TestServer::start("stopping");
         let socket = server.socket.clone();
         let stopping = server.server.take().expect("the server runs");
         tokio::task::spawn_blocking(move || drop(stopping))
             .await
             .unwrap();
-        let frames = frames_until(&mut client, |frame| matches!(frame, RunEvent::Ended(_))).await;
-        assert_eq!(frames.last(), Some(&RunEvent::Ended(RunEnd::Stopped)));
         assert!(!socket.exists(), "the socket file is gone");
     }
 

@@ -13,6 +13,12 @@
 //! management alone. Tests pass the tests' compiler, their prompts and their shells
 //! (`testing`).
 //!
+//! WaOS ends in order ([`WaOS::shut_down`]): app management takes no more calls and those under
+//! way finish, every app is stopped and waited for, the package manager's stops are answered at
+//! once from then on, and every app's day is kept. The tasks answering the two mailboxes hold the
+//! app instances, which hold the engine, whose shell holds the mailboxes' other ends, so `WaOS`
+//! owns those tasks and ends them, at its shut-down or when it is dropped.
+//!
 //! The invariant: each service is made once, here, from the others it needs, so none is handed
 //! another after it is made; the package manager is made before the engine, since the shell reads
 //! what it installs, and so the compiler it is handed is made before the engine; and the app
@@ -25,10 +31,13 @@ mod held_starts;
 mod inspected_apps;
 mod launch_outputs;
 mod places;
+#[cfg(test)]
+mod shut_down_tests;
 mod stores;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -54,7 +63,7 @@ pub use launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
 pub use places::{AppPlace, AppPlaces};
 pub use stores::Stores;
 
-use app_instances::{StopMailbox, stop_mailbox};
+use app_instances::{MailboxTasks, StopMailbox, stop_mailbox};
 
 /// Where a WaOS keeps the apps' folders, where their views usually go, and how it compiles,
 /// reaches the network and keeps time.
@@ -87,6 +96,8 @@ pub struct Config {
 /// WaOS, started: its services, the engine, and what runs. The one value whoever started it
 /// keeps for as long as WaOS runs, handing each part to what uses it.
 pub struct WaOS {
+    /// The tasks answering app management's calls and the package manager's stops.
+    mailbox_tasks: MailboxTasks,
     app_instances: Arc<AppInstances>,
     app_management: Arc<dyn AppManagement>,
     packages: Arc<PackageManager>,
@@ -97,6 +108,8 @@ pub struct WaOS {
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
     places: AppPlaces,
+    /// Where WaOS's own tasks run, its shut-down among them.
+    runtime: tokio::runtime::Handle,
 }
 
 impl WaOS {
@@ -142,14 +155,14 @@ impl WaOS {
             domains.permissions.clone(),
             domains.storage.clone(),
         );
-        let app_instances = AppInstances::new(
+        let (app_instances, mailbox_tasks) = AppInstances::new(
             &domains,
             Arc::clone(&engine),
             Arc::clone(&environments),
             config.places.clone(),
             stop_requests,
             app_management_calls,
-            config.runtime,
+            config.runtime.clone(),
         );
         let Domains {
             packages,
@@ -159,6 +172,7 @@ impl WaOS {
             activity,
         } = domains;
         let waos = WaOS {
+            mailbox_tasks,
             app_instances,
             app_management,
             packages,
@@ -169,6 +183,7 @@ impl WaOS {
             engine,
             environments,
             places: config.places,
+            runtime: config.runtime,
         };
         Ok((waos, kept))
     }
@@ -221,6 +236,38 @@ impl WaOS {
     /// Where each app's views go.
     pub fn places(&self) -> &AppPlaces {
         &self.places
+    }
+
+    /// Ends WaOS in order, once awaited: app management takes no more calls and those under way
+    /// finish, every app is stopped and waited for, the package manager's stops are answered at
+    /// once from then on, and every app's day is kept. Resolves once all that is done, on WaOS's
+    /// own runtime whoever awaits it; dropped unawaited, it does nothing. As a quit agreed to, or
+    /// a daemon ending, does before its process ends.
+    pub fn shut_down(&self) -> impl Future<Output = ()> + Send + 'static {
+        let tasks = self.mailbox_tasks.clone();
+        let (instances, engine) = (Arc::clone(&self.app_instances), Arc::clone(&self.engine));
+        let runtime = self.runtime.clone();
+        async move {
+            let ending = runtime.spawn(async move {
+                tasks.app_management.end().await;
+                instances.stop_all().await;
+                tasks.stops.end().await;
+                // Writes files.
+                let kept = tokio::task::spawn_blocking(move || engine.keep_every_day());
+                // A runtime shutting down has nobody left to keep days for.
+                let _ = kept.await;
+            });
+            // A runtime shutting down has ended the shut-down with everything else.
+            let _ = ending.await;
+        }
+    }
+}
+
+/// A WaOS dropped without its shut-down ends the tasks answering its mailboxes, which would
+/// otherwise keep the app instances, the engine and its shell for as long as the runtime runs.
+impl Drop for WaOS {
+    fn drop(&mut self) {
+        self.mailbox_tasks.cancel();
     }
 }
 

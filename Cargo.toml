@@ -146,6 +146,9 @@ unicode-segmentation = "1"
 # time driver WASI's sleeps need, `watch` for whether its thread is in its code, and the sockets
 # its TCP and UDP are.
 tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"] }
+# What WaOS ends its own tasks with as it shuts down, as tokio's guide to a graceful shutdown does:
+# a cancellation token each loop selects on, and a tracker that waits for them and their tasks.
+tokio-util = { version = "0.7.20", features = ["rt"] }
 # This computer's terminals: a pseudo-terminal on every system, ConPTY on Windows, with the started
 # command made the leader of a session whose controlling terminal it is, as the experiment proved.
 portable-pty = "0.9"

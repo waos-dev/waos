@@ -51,6 +51,8 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 use waos_capabilities::InspectedApps;
 use waos_engine::{
@@ -248,7 +250,7 @@ impl AppInstances {
     /// apps it sees, what `domains`' permissions let each and its own folders among them; the
     /// package manager's stops read from `stops`, the shells' calls from `calls`, which the
     /// instances running and the opens under way are told to, and every task of theirs run on
-    /// `runtime`.
+    /// `runtime`; with the tasks answering the two mailboxes, which whoever made them ends.
     pub fn new(
         domains: &Domains,
         engine: Arc<Engine>,
@@ -257,14 +259,15 @@ impl AppInstances {
         stops: StopRequests,
         calls: AppManagementCalls,
         runtime: tokio::runtime::Handle,
-    ) -> Arc<AppInstances> {
+    ) -> (Arc<AppInstances>, MailboxTasks) {
         let AppManagementCalls {
             calls,
             running,
             opening,
         } = calls;
+        let tasks = MailboxTasks::default();
         let list = Arc::new(InstanceList::new(running));
-        answer_stops(&runtime, Arc::clone(&list), stops);
+        answer_stops(&runtime, Arc::clone(&list), stops, &tasks.stops);
         let instances = Arc::new(AppInstances {
             list,
             opens: Arc::new(Opens::new(opening)),
@@ -277,8 +280,8 @@ impl AppInstances {
             outputs: Arc::default(),
             runtime,
         });
-        answer_calls(Arc::clone(&instances), calls);
-        instances
+        answer_calls(Arc::clone(&instances), calls, &tasks.app_management);
+        (instances, tasks)
     }
 
     /// Opens the installed app `id` as `configuration` asks; answers its instance once it has
@@ -509,54 +512,125 @@ impl AppInstances {
     }
 }
 
-/// Answers each stop the package manager puts in the mailbox, read from `stops` on `runtime`,
-/// once the app's instance in `list` has stopped; each on a task of its own, so an instance slow
-/// to end holds back no other app's change.
-fn answer_stops(runtime: &tokio::runtime::Handle, list: Arc<InstanceList>, stops: StopRequests) {
-    let StopRequests(mut requests) = stops;
-    let each = runtime.clone();
-    runtime.spawn(async move {
-        while let Some(StopRequest {
-            app,
-            change,
-            stopped,
-        }) = requests.next().await
-        {
-            let list = Arc::clone(&list);
-            let replaced = matches!(change, PackageChange::Install);
-            each.spawn(async move {
-                list.stop(&app, replaced).await;
-                // A package manager that stopped waiting has nobody to tell.
-                let _ = stopped.send(());
-            });
+/// The tasks answering the app instances' two mailboxes, app management's calls and the package
+/// manager's stops: each mailbox's loop and the answers under way, ended as tokio's guide to a
+/// graceful shutdown ends a server's tasks. Each task holds the app instances, which hold the
+/// engine, whose shell holds the mailbox's other end, so the tasks end only when their maker ends
+/// them.
+#[derive(Clone, Default)]
+pub struct MailboxTasks {
+    pub app_management: MailboxTask,
+    pub stops: MailboxTask,
+}
+
+impl MailboxTasks {
+    /// Ends both loops, leaving the answers under way to finish.
+    pub fn cancel(&self) {
+        self.app_management.cancel.cancel();
+        self.stops.cancel.cancel();
+    }
+}
+
+/// The tasks answering one mailbox: its loop, which ends once `cancel` is, and the answers it
+/// started, which `tracker` waits for.
+#[derive(Clone, Default)]
+pub struct MailboxTask {
+    cancel: CancellationToken,
+    tracker: TaskTracker,
+}
+
+impl MailboxTask {
+    /// Ends the mailbox's loop, so it takes no more calls, and waits until it and every answer
+    /// under way have ended; a call put in the mailbox from then on is refused at once.
+    pub async fn end(&self) {
+        self.cancel.cancel();
+        self.tracker.close();
+        self.tracker.wait().await;
+    }
+
+    /// The next of `received`, or none once the mailbox is ended or nothing more can arrive.
+    async fn next<T>(&self, received: &mut UnboundedReceiver<T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => None,
+            next = received.next() => next,
         }
-    });
+    }
+}
+
+/// Answers each stop the package manager puts in the mailbox, read from `stops` on `runtime`
+/// until `task` is ended, once the app's instance in `list` has stopped; each on a task of its
+/// own, so an instance slow to end holds back no other app's change.
+fn answer_stops(
+    runtime: &tokio::runtime::Handle,
+    list: Arc<InstanceList>,
+    stops: StopRequests,
+    task: &MailboxTask,
+) {
+    let StopRequests(mut requests) = stops;
+    let (each, answering) = (runtime.clone(), task.clone());
+    task.tracker.spawn_on(
+        async move {
+            while let Some(StopRequest {
+                app,
+                change,
+                stopped,
+            }) = answering.next(&mut requests).await
+            {
+                let list = Arc::clone(&list);
+                let replaced = matches!(change, PackageChange::Install);
+                answering.tracker.spawn_on(
+                    async move {
+                        list.stop(&app, replaced).await;
+                        // A package manager that stopped waiting has nobody to tell.
+                        let _ = stopped.send(());
+                    },
+                    &each,
+                );
+            }
+        },
+        runtime,
+    );
 }
 
 /// Answers each call the shells put in the mailbox to app management, read from `calls` on
-/// `instances`' runtime, each on a task of its own, so an app slow to open holds back no other.
-fn answer_calls(instances: Arc<AppInstances>, mut calls: UnboundedReceiver<AppManagementCall>) {
-    let runtime = instances.runtime.clone();
-    runtime.clone().spawn(async move {
-        while let Some(call) = calls.next().await {
-            let instances = Arc::clone(&instances);
-            runtime.spawn(async move {
-                match call {
-                    AppManagementCall::Open {
-                        app,
-                        configuration,
-                        answer,
-                    } => {
-                        // A shell that stopped waiting has nobody to tell.
-                        let _ = answer.send(instances.open(&app, configuration).await);
-                    }
-                    AppManagementCall::Stop { app, answer } => {
-                        let _ = answer.send(instances.stop(&app).await);
-                    }
-                }
-            });
+/// `instances`' runtime until `task` is ended, each on a task of its own, so an app slow to open
+/// holds back no other.
+fn answer_calls(
+    instances: Arc<AppInstances>,
+    mut calls: UnboundedReceiver<AppManagementCall>,
+    task: &MailboxTask,
+) {
+    let (runtime, answering) = (instances.runtime.clone(), task.clone());
+    let each = runtime.clone();
+    task.tracker.spawn_on(
+        async move {
+            while let Some(call) = answering.next(&mut calls).await {
+                let instances = Arc::clone(&instances);
+                answering
+                    .tracker
+                    .spawn_on(answer_call(instances, call), &each);
+            }
+        },
+        &runtime,
+    );
+}
+
+/// Answers `call` with what `instances` make of it.
+async fn answer_call(instances: Arc<AppInstances>, call: AppManagementCall) {
+    match call {
+        AppManagementCall::Open {
+            app,
+            configuration,
+            answer,
+        } => {
+            // A shell that stopped waiting has nobody to tell.
+            let _ = answer.send(instances.open(&app, configuration).await);
         }
-    });
+        AppManagementCall::Stop { app, answer } => {
+            let _ = answer.send(instances.stop(&app).await);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ waos-dev-protocol.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-util.workspace = true
 tracing.workspace = true
 # For `test-support` alone.
 waos-headless = { workspace = true, optional = true }

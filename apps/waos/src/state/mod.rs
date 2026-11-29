@@ -84,7 +84,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::UnboundedReceiver;
-use waft::{App, Entity, IntoWidget, run_widget};
+use waft::{App, Entity, Handle, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
@@ -264,8 +264,6 @@ pub(crate) fn start(
     )?;
     let waos = app.set_singleton(waos);
     let domains = LibraryDomains::of(app.get(waos));
-    #[cfg(desktop)]
-    let served = ServedDomains::of(app.get(waos));
     let (instances, app_management, engine) = {
         let waos = app.get(waos);
         (
@@ -318,7 +316,7 @@ pub(crate) fn start(
     #[cfg(desktop)]
     let developer_access = DeveloperAccess::at(folders.developer_access.clone());
     #[cfg(desktop)]
-    listen_for_the_command(app, served, asking, developer_access.clone())?;
+    listen_for_the_command(app, waos, asking, developer_access.clone())?;
     let recordings = Recordings::listen(app, recording_changes, Arc::clone(&app_management));
     let library = open_library(
         app,
@@ -669,25 +667,25 @@ fn shared_shell(
     })
 }
 
-/// Listens for `waos` on the socket `waos-dev-protocol` names, serving it with `served`: installing
-/// what it sends, launching an installed app and opening files with one, telling each attach what
-/// `asking` says its app's user is asked, and taking computers on the network too while `access`
-/// is on; and makes a quit ask every app running first, stopping the server and keeping the
-/// engine's days once they agree. Not on a phone: `waos` reaches none yet, and the system ends an
-/// app there without asking it.
+/// Listens for `waos` on the socket `waos-dev-protocol` names, serving it with `waos`' parts:
+/// installing what it sends, launching an installed app and opening files with one, telling each
+/// attach what `asking` says its app's user is asked, and taking computers on the network too
+/// while `access` is on; and makes a quit ask every app running first, shutting WaOS down and
+/// stopping the server once they agree. Not on a phone: `waos` reaches none yet, and the system
+/// ends an app there without asking it.
 #[cfg(desktop)]
 fn listen_for_the_command(
     app: &mut App,
-    served: ServedDomains,
+    waos: Handle<WaOS>,
     asking: Arc<AskingNow>,
     access: DeveloperAccess,
 ) -> Result<()> {
     let socket = waos_dev_protocol::listener_path();
-    let (instances, engine) = (Arc::clone(&served.instances), Arc::clone(&served.engine));
+    let served = ServedDomains::of(app.get(waos));
     let server = DevServer::start(served, asking, &socket, access)
         .with_context(|| format!("listening for waos at {}", socket.display()))?;
     tracing::info!(socket = %socket.display(), "WaOS listens for waos");
-    quitting::ask_programs_before_quitting(app, instances, server, engine);
+    quitting::ask_programs_before_quitting(app, waos, server);
     Ok(())
 }
 
