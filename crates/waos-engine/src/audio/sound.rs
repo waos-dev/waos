@@ -141,10 +141,8 @@ pub(super) mod tests {
     use crate::engine::engine_config;
     use crate::engine_time::{EngineTime, ManualTime};
     use crate::epoch::TICK;
-    use crate::lifecycle::FreezePolicy;
-    use crate::running::Programs;
 
-    /// A program out of sight, frozen at once, on the engine's time a test moves.
+    /// A program out of sight, frozen, on the engine's time a test moves.
     pub(in crate::audio) struct PausedProgram {
         pub(in crate::audio) time: ManualTime,
         pub(in crate::audio) clock: EngineClock,
@@ -158,10 +156,11 @@ pub(super) mod tests {
             let time = ManualTime::new();
             let engine = Arc::new(wasmtime::Engine::new(&engine_config(false)).unwrap());
             let clock = EngineTime::Manual(time.clone())
-                .start(&engine, &Programs::default())
+                .start(&engine)
                 .expect("one engine for this time");
-            let lifecycle = Lifecycle::new(FreezePolicy::default(), clock.clone());
+            let lifecycle = Lifecycle::new(clock.clone());
             lifecycle.waos_suspended();
+            lifecycle.freeze();
             PausedProgram {
                 time,
                 clock,

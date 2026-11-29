@@ -5,14 +5,19 @@
 //! number of the change that installed it, and a way to make what it runs with, made only once
 //! they decide to start it; they stop an instance when asked, or when an install or a removal of
 //! its app makes it outdated ([`PackageChange`]), as Android's activity manager stops a package
-//! the package manager replaces or removes. They know nothing of what is installed, of windows,
-//! or of the settings. The instances running ([`RunningInstances`]) are told as each starts and
+//! the package manager replaces or removes. They freeze an instance that has been out of sight
+//! long enough with nothing keeping it running, by the policy they are handed
+//! ([`FreezePolicy`]), of what the engine reports of it, at each tick of the engine's time, as an
+//! instance starts, and as WaOS is suspended and resumed ([`AppInstances::suspend`]); the engine
+//! carries the freeze out. They know nothing of what is installed, of windows, or of the
+//! settings. The instances running ([`RunningInstances`]) are told as each starts and
 //! ends, in a watch: the macOS shell keeps each app's window process while its instance runs. An
 //! instance runs under its app's id, which names it in WaOS's log, where its output goes under the
 //! `program` target, and in what it shows.
 //!
 //! The invariants: nothing starts an instance but [`AppInstances::start`], and nothing once
-//! [`AppInstances::shut_down`] has begun. A start and a change of one app take the app's turn
+//! [`AppInstances::shut_down`] has begun; nothing else in WaOS freezes or unfreezes one, so the
+//! policy is the one decider, a freeze it comes to taking at most a tick late. A start and a change of one app take the app's turn
 //! (`list`), so a start lands before a change, which stops it if it is of an earlier install, or
 //! after it, and is refused as outdated: no instance of an install older than one the app
 //! instances were told of is ever listed. An instance is taken out of the list once it ends, by a
@@ -23,20 +28,25 @@
 //! the app's turn, so it must not wait for the package manager's lock on the app, which a removal
 //! holds while it asks the app instances to stop the app.
 
+mod freeze_policy;
 mod list;
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::services::packages::SequenceNumber;
 use tokio::sync::watch;
 use tracing::Instrument;
-use waos_engine::{AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput};
+use waos_engine::{
+    AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Timer,
+};
 use waos_package::ProgramId;
 
 use crate::launch_outputs::{LaunchOutput, LaunchOutputs};
+pub use freeze_policy::FreezePolicy;
 use list::{InstanceList, Run};
 
 /// Why a tool the user opens does not open: there is nowhere for its input and output to go.
@@ -186,17 +196,34 @@ pub struct AppInstances {
     list: Arc<InstanceList>,
     engine: Arc<Engine>,
     outputs: Arc<LaunchOutputs>,
+    freeze: FreezePolicy,
+    /// The freeze policy applied to every instance, which the engine runs at each tick of its
+    /// time for as long as this holds it.
+    _freezes_at_each_tick: Arc<Timer>,
     /// Where the instances' ends are waited for.
     runtime: tokio::runtime::Handle,
 }
 
 impl AppInstances {
-    /// No instance running yet, on `engine`, each instance's end waited for on `runtime`.
-    pub fn new(engine: Arc<Engine>, runtime: tokio::runtime::Handle) -> AppInstances {
+    /// No instance running yet, on `engine`, each frozen as `freeze` says, each instance's end
+    /// waited for on `runtime`.
+    pub fn new(
+        engine: Arc<Engine>,
+        freeze: FreezePolicy,
+        runtime: tokio::runtime::Handle,
+    ) -> AppInstances {
+        let list = Arc::new(InstanceList::new(watch::Sender::default()));
+        let freezes_at_each_tick: Arc<Timer> = {
+            let list = Arc::clone(&list);
+            Arc::new(move |_| apply_freeze_policy(list.instances(), &freeze))
+        };
+        engine.at_each_tick(&freezes_at_each_tick);
         AppInstances {
-            list: Arc::new(InstanceList::new(watch::Sender::default())),
+            list,
             engine,
             outputs: Arc::default(),
+            freeze,
+            _freezes_at_each_tick: freezes_at_each_tick,
             runtime,
         }
     }
@@ -241,6 +268,8 @@ impl AppInstances {
                 (self.engine.run(&start.program, environment)).map_err(StartError::Failed)?;
             (instance, None)
         };
+        // Started while WaOS is suspended, it is frozen as the others are.
+        apply_freeze_policy([instance.clone()], &self.freeze);
         let run = self.list.list(id, instance.clone(), start.sequence);
         drop(turn);
         self.take_out_once_ended(run, output);
@@ -295,6 +324,22 @@ impl AppInstances {
         self.list.instances()
     }
 
+    /// The system suspends WaOS: every instance is paused and draws nothing from now, and is
+    /// frozen as the policy says, at once or once its grace period is over. Resolves once none of
+    /// their GPU work is in flight.
+    pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let gpu_work_done = self.engine.suspend();
+        apply_freeze_policy(self.list.instances(), &self.freeze);
+        gpu_work_done
+    }
+
+    /// The system resumes WaOS: every instance is back in the state its views give, and runs
+    /// unless the policy freezes it still, as one hidden long enough.
+    pub fn resume(&self) {
+        self.engine.resume();
+        apply_freeze_policy(self.list.instances(), &self.freeze);
+    }
+
     /// Stops every instance and waits until each has ended.
     pub async fn stop_all(&self) {
         let ends: Vec<_> = (self.list.instances().into_iter())
@@ -339,5 +384,18 @@ impl AppInstances {
     }
 }
 
+/// Freezes each of `instances` that `policy` freezes, and unfreezes every other.
+fn apply_freeze_policy(instances: impl IntoIterator<Item = AppInstance>, policy: &FreezePolicy) {
+    for instance in instances {
+        if policy.freezes(&instance.freeze_facts()) {
+            instance.freeze();
+        } else {
+            instance.unfreeze();
+        }
+    }
+}
+
+#[cfg(test)]
+mod freeze_tests;
 #[cfg(test)]
 mod tests;

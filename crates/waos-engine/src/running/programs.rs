@@ -1,15 +1,13 @@
 //! Every program the engine runs now, for what the engine does to all of them at once:
-//! suspending and resuming the app, reading the clock for each one's freeze rule, and serving a
-//! screen's refresh.
+//! suspending and resuming WaOS, and serving a screen's refresh.
 //!
-//! The invariant: a program joins before its code runs, under the lock that holds whether the
-//! app is suspended, so one started while WaOS is suspended starts paused and frozen; one
+//! The invariant: a program joins before its code runs, under the lock that holds whether WaOS
+//! is suspended, so one started while WaOS is suspended starts paused; one
 //! that ended is forgotten once every handle on it is dropped, and until then is told what every
 //! program is told, which does nothing to a program with no store.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
 
 use crate::bindings::wasdk::platform::screens::ScreenId;
 use crate::sync::locked;
@@ -28,8 +26,8 @@ struct Roster {
 }
 
 impl Programs {
-    /// `program` joins: told what every program is told from now on, and paused and frozen at
-    /// once while WaOS is suspended.
+    /// `program` joins: told what every program is told from now on, and paused at once while
+    /// WaOS is suspended.
     pub(crate) fn add(&self, program: &AppInstance) {
         let mut roster = locked(&self.0);
         roster.programs.push(Arc::downgrade(&program.0));
@@ -48,9 +46,8 @@ impl Programs {
             .find(|program| program.name() == name && !program.has_ended())
     }
 
-    /// WaOS is suspended: every program is paused and draws nothing from now, and is frozen
-    /// once the policy's grace period is over. Answers, for each, when none of its GPU work is
-    /// in flight any more.
+    /// WaOS is suspended: every program is paused and draws nothing from now. Answers, for each,
+    /// when none of its GPU work is in flight any more.
     pub(crate) fn suspend(&self) -> Vec<impl Future<Output = ()> + Send + 'static + use<>> {
         let mut roster = locked(&self.0);
         roster.waos_is_suspended = true;
@@ -64,8 +61,7 @@ impl Programs {
             .collect()
     }
 
-    /// WaOS resumed: every program is back in the state its views give, and unfrozen if that
-    /// shows it.
+    /// WaOS resumed: every program is back in the state its views give.
     pub(crate) fn resume(&self) {
         let mut roster = locked(&self.0);
         roster.waos_is_suspended = false;
@@ -80,13 +76,6 @@ impl Programs {
         let programs = locked(&self.0).live();
         for program in programs {
             program.program_views().screen_refreshed(screen, refresh);
-        }
-    }
-
-    /// The clock reads `now`: every program hidden for its delay is frozen.
-    pub(crate) fn freeze_if_due(&self, now: Instant) {
-        for program in locked(&self.0).live() {
-            program.lifecycle().freeze_if_due(now);
         }
     }
 }

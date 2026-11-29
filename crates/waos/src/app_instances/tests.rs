@@ -18,7 +18,11 @@ fn forever() -> ProgramId {
 /// The app instances over a test's engine, and a start of Forever's install numbered `nth`.
 fn instances_and_start() -> (AppInstances, impl Fn(u64) -> Start) {
     let engine = Arc::new(engine::engine(Arc::new(NoWindows)));
-    let instances = AppInstances::new(Arc::clone(&engine), tokio::runtime::Handle::current());
+    let instances = AppInstances::new(
+        Arc::clone(&engine),
+        FreezePolicy::default(),
+        tokio::runtime::Handle::current(),
+    );
     let start = move |nth| {
         let program = engine
             .load(

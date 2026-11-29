@@ -27,8 +27,7 @@ use waos_engine::bindings::wasdk::platform::menus::{
 use waos_engine::bindings::wasdk::platform::views::{EditCommand, KeyDevice, KeyEvent, KeyKind};
 use waos_engine::bindings::wasdk::platform::windows::Point;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime,
-    ProgramView,
+    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, ProgramView,
 };
 
 use crate::test_shell::clipboard::{CopiedFile, CopiedText};
@@ -286,11 +285,9 @@ fn every_stream_of_a_tray_icons_events_hears_each_event() {
 #[test]
 fn an_event_on_a_frozen_programs_tray_icon_unfreezes_it_until_it_has_handled_the_event() {
     let time = ManualTime::new();
-    let only_when_suspended = FreezePolicy::default();
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: only_when_suspended,
         ..config()
     };
     let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
@@ -299,6 +296,7 @@ fn an_event_on_a_frozen_programs_tray_icon_unfreezes_it_until_it_has_handled_the
     output.wait_for("tray icon: added");
     let icon = shell.menus.wait_for_icon(1);
     within(engine.suspend());
+    running.freeze();
     edit_while_frozen(&running, &time, &window, EditCommand::Undo);
     assert!(!output.has("edit: EditCommand::Undo"), "frozen");
 

@@ -18,9 +18,9 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
 use waos::sources::SourceProxy;
-use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
+use waos::{Config, EngineCompiler, FreezePolicy, Stores, WaOS, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::system::Locale;
-use waos_engine::{Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
+use waos_engine::{Compiler, Device, EngineTime, HttpProxy, Shell};
 use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
 use waos_local::LocalCapabilities;
 

@@ -127,12 +127,13 @@ mod tests {
     fn kept_news_unfreezes_a_frozen_program_only_once_a_stream_carries_it() {
         let lifecycle = Lifecycle::default();
         lifecycle.waos_suspended();
+        lifecycle.freeze();
         let news = KeptNews::default();
         news.tell("opened", &lifecycle);
         assert!(lifecycle.is_frozen(), "nothing carries it yet");
         let mut stream = news.subscribe(&lifecycle);
         assert!(!lifecycle.is_frozen(), "unfrozen while it is carried");
         drop(stream.try_recv().unwrap());
-        assert!(lifecycle.is_frozen(), "handled, the rule applies again");
+        assert!(lifecycle.is_frozen(), "handled, it is frozen again");
     }
 }

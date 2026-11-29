@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use waos_engine::{
-    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy,
-    ManualTime, Presence, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
+    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime,
+    Presence, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -240,20 +240,16 @@ const SHOWN: Presence = Presence {
     focused: false,
 };
 
-/// How long `examples/tone` stays hidden before the engine freezes it: three ticks.
-const AFTER_HIDDEN: Duration = Duration::from_millis(300);
+/// How long the test moves time while `examples/tone` is hidden: three ticks, at each of which
+/// its sound is read.
+const A_WHILE: Duration = Duration::from_millis(300);
 
 #[test]
 fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_starting_twice() {
     let time = ManualTime::new();
-    let policy = FreezePolicy {
-        freeze_hidden_after: Some(AFTER_HIDDEN),
-        ..FreezePolicy::default()
-    };
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: policy,
         ..config()
     };
     let device = Device {
@@ -276,17 +272,19 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
 
     view.presence_changed(HIDDEN);
     output.wait_for("hidden, playing");
-    time.elapse(AFTER_HIDDEN * 3);
+    time.elapse(A_WHILE);
+    running.freeze();
+    time.elapse(A_WHILE * 2);
     assert!(
         running.frozen().now_or_never().is_none(),
-        "audible, it is not frozen"
+        "audible, the freeze does not take"
     );
 
     view.presence_changed(SHOWN);
     output.wait_for("shown, ended, another an hour ahead");
     view.presence_changed(HIDDEN);
     output.wait_for("hidden, silent until then");
-    time.elapse(AFTER_HIDDEN);
+    running.freeze();
     within(running.frozen());
 
     view.presence_changed(SHOWN);

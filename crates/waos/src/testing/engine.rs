@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, NoPrompts,
-    Shell, ViewPlacement, ViewRequest, VsyncWaiter,
+    AppInstance, Device, Engine, EngineConfig, EngineTime, HttpProxy, NoPrompts, Shell,
+    ViewPlacement, ViewRequest, VsyncWaiter,
 };
 
 /// How long a test waits for a program or the app to do something before it fails. No wait
@@ -75,7 +75,6 @@ pub fn engine_over(shell: Shell, time: EngineTime) -> Engine {
 /// A test engine's configuration: on `time`, and nothing else.
 fn config(time: EngineTime) -> EngineConfig {
     EngineConfig {
-        freeze: FreezePolicy::default(),
         compiler: waos_engine::Compiler::new(false).expect("a compiler"),
         http_proxy: HttpProxy::None,
         time,

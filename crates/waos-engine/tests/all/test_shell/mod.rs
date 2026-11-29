@@ -49,9 +49,9 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
-    PlacedView, Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView,
-    ViewPlacement, ViewRequest,
+    AppInstance, Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, PlacedView,
+    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
+    ViewRequest,
 };
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
@@ -198,12 +198,11 @@ pub fn this_computers_fonts() -> Box<dyn FontManager> {
     waos_local::LocalCapabilities::new().fonts()
 }
 
-/// How the tests' engines are set up unless a test says otherwise: freezing by the default policy, no native unwind information, as an app has it, HTTP
+/// How the tests' engines are set up unless a test says otherwise: no native unwind information, as an app has it, HTTP
 /// through no proxy, whatever the machine's settings, real time, and the programs' `/tmp` in a
 /// folder of the tests' own in the system's temporary folder.
 pub fn config() -> EngineConfig {
     EngineConfig {
-        freeze: FreezePolicy::default(),
         compiler: Compiler::new(false).unwrap(),
         http_proxy: HttpProxy::None,
         time: EngineTime::Real,

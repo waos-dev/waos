@@ -21,8 +21,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
-    Answer, AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime,
-    NotificationAction, ProgramEnvironment, ProgramGrants, Question,
+    Answer, AppInstance, Engine, EngineConfig, EngineTime, ManualTime, NotificationAction,
+    ProgramEnvironment, ProgramGrants, Question,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -259,11 +259,9 @@ fn a_click_made_before_the_program_listens_reaches_its_first_stream_and_later_on
 #[test]
 fn an_activation_unfreezes_a_frozen_program_until_it_has_read_it() {
     let time = ManualTime::new();
-    let only_when_suspended = FreezePolicy::default();
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: only_when_suspended,
         ..config()
     };
     let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
@@ -272,6 +270,7 @@ fn an_activation_unfreezes_a_frozen_program_until_it_has_read_it() {
     output.wait_for("listening for activations");
 
     within(engine.suspend());
+    running.freeze();
     within(running.frozen());
     // A tick past the moment it last ran: woken without a unfreeze, it would stop at its next epoch
     // check, before it could say what it heard.

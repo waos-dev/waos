@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, ManualTime, Presence,
+    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, Presence,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -135,10 +135,6 @@ fn a_frozen_programs_worker_stops_counting_until_the_unfreeze() {
     let shell = TestShell::new();
     let config = EngineConfig {
         time: EngineTime::Manual(time.clone()),
-        freeze: FreezePolicy {
-            freeze_hidden_after: Some(AFTER_HIDDEN),
-            ..FreezePolicy::default()
-        },
         ..config()
     };
     let engine = engine_with_shell(config, shell.shell(), shell.device()).unwrap();
@@ -158,7 +154,7 @@ fn a_frozen_programs_worker_stops_counting_until_the_unfreeze() {
     output.wait_until("the worker counts", |lines| counts(lines) > first_count);
 
     view.presence_changed(OFF_SCREEN);
-    time.elapse(AFTER_HIDDEN);
+    running.freeze();
     within(running.frozen());
     let frozen_at = counts(&output.lines());
     time.elapse(AFTER_HIDDEN);

@@ -420,10 +420,11 @@ pub(super) mod tests {
         assert!(queue.take().is_none());
     }
 
-    /// A program's lifecycle, frozen as the app suspends.
+    /// A program's lifecycle, frozen while the app is suspended.
     fn frozen() -> Lifecycle {
         let lifecycle = Lifecycle::default();
         lifecycle.waos_suspended();
+        lifecycle.freeze();
         assert!(lifecycle.is_frozen());
         lifecycle
     }

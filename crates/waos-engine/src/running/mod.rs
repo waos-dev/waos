@@ -50,7 +50,7 @@ use crate::files::HandedFiles;
 use crate::gpu::{GpuInstance, InFlight, OpenedDevices, ProgramsAdapter};
 use crate::hardware_buffers::UnaskedRead;
 use crate::inspection::ProgramStorage;
-use crate::lifecycle::{ExecutionState, FreezePolicy, Lifecycle, OpenRequest};
+use crate::lifecycle::{ExecutionState, FreezeFacts, Lifecycle, OpenRequest};
 use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
@@ -111,6 +111,8 @@ struct Running {
     /// The mouse a tool moves over the program's views as its user would.
     mouse: Mouse,
     lifecycle: Lifecycle,
+    /// The engine it runs on, whose epoch a freeze moves so that busy code steps out at once.
+    engine: wasmtime::EngineWeak,
     /// The service extensions it serves to a development tool.
     service_extensions: ProgramServiceExtensions,
     /// Its menu bar, as it set it last.
@@ -193,8 +195,7 @@ pub(crate) struct ProgramStart {
     /// The days of what programs did, which its summary counts into, where the engine keeps
     /// them.
     pub(crate) days: Option<Days>,
-    pub(crate) freeze: FreezePolicy,
-    /// The engine's time, which its freeze and its hardware buffers read.
+    /// The engine's time, which its lifecycle and its hardware buffers read.
     pub(crate) clock: EngineClock,
     /// The proxy its HTTP goes through.
     pub(crate) http_proxy: HttpProxy,
@@ -214,7 +215,7 @@ impl AppInstance {
         temporary: Option<TemporaryFolder>,
     ) -> Result<AppInstance> {
         let clock = Clock::start();
-        let lifecycle = Lifecycle::new(start.freeze, start.clock.clone());
+        let lifecycle = Lifecycle::new(start.clock.clone());
         let program_views = ProgramViews::new(
             clock,
             lifecycle.clone(),
@@ -241,6 +242,7 @@ impl AppInstance {
             notifications: ProgramNotifications::new(lifecycle.clone()),
             service_extensions: ProgramServiceExtensions::new(lifecycle.clone()),
             lifecycle,
+            engine: start.engine.weak(),
             clock: start.clock.clone(),
             workers: ProgramWorkers::new(Arc::clone(&stats)),
             stats,
@@ -316,6 +318,32 @@ impl AppInstance {
     /// at once when none is open. Cancel if any cancelled, exit otherwise.
     pub fn request_exit(&self) -> impl Future<Output = AppExitResponse> + Send + 'static + use<> {
         self.0.lifecycle.request_exit()
+    }
+
+    /// Freezes the program, as whoever decides what runs tells it: none of its code runs from now
+    /// on, code busy now stepping out at once, until [`unfreeze`](Self::unfreeze), or until it
+    /// comes in sight, since a program on screen draws; nothing for a program in sight. While
+    /// something it does keeps it running (sound it plays that is audible, a recording, a camera,
+    /// a request it has yet to answer, as to end or to close a view) it runs, and is frozen again
+    /// once that is over. What tells it has taken is [`frozen`](Self::frozen).
+    pub fn freeze(&self) {
+        self.0.lifecycle.freeze();
+        if self.0.lifecycle.is_frozen()
+            && let Some(engine) = self.0.engine.upgrade()
+        {
+            engine.increment_epoch();
+        }
+    }
+
+    /// Unfreezes the program: it runs from now on, drawing nothing while WaOS is suspended.
+    pub fn unfreeze(&self) {
+        self.0.lifecycle.unfreeze();
+    }
+
+    /// How the program stands now, by the engine's clock: in sight or not and for how long, and
+    /// whether anything keeps it running. What whoever decides its freeze reads.
+    pub fn freeze_facts(&self) -> FreezeFacts {
+        self.0.lifecycle.freeze_facts()
     }
 
     /// Ends the program, from any thread, its store with it: first it is asked for every form its
@@ -497,9 +525,9 @@ impl AppInstance {
     }
 
     /// Resolves once the program is frozen and none of its instances is in its code, at once
-    /// while that is so: from then on nothing of it runs until it is unfrozen. Code busy when the
-    /// freeze was decided steps out at the next epoch tick. What the app's suspending awaits of
-    /// each program, and what a test waits on to see a program frozen.
+    /// while that is so: from then on nothing of it runs until it is unfrozen. Code busy when a
+    /// freeze takes again, as the last thing keeping it running goes, steps out at the next epoch
+    /// tick. What a test waits on to see a program frozen.
     pub fn frozen(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let mut execution_state = self.0.lifecycle.execution_state();
         let activity = Arc::clone(&self.0.activity);

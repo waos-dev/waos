@@ -1,8 +1,8 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
 //! device it asks, handed as it starts, and the shell, handed once after (`shell_side`), whose
-//! reports of their changes it follows (`reports`); the programs running, for what the app's suspending
-//! and resuming and a screen's refresh do to all of them; and the public API that loads
+//! reports of their changes it follows (`reports`); the programs running, for what WaOS's
+//! suspending and resuming and a screen's refresh do to all of them; and the public API that loads
 //! and runs programs.
 //!
 //! The invariant: code compiled ahead of time loads only into an engine of the same wasmtime and
@@ -27,9 +27,8 @@ use crate::clipboard::PlatformClipboard;
 use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::device::Device;
-use crate::engine_time::{EngineClock, EngineTime};
+use crate::engine_time::{EngineClock, EngineTime, Timer};
 use crate::gpu::{self, GpuInstance};
-use crate::lifecycle::FreezePolicy;
 use crate::network::HttpProxy;
 use crate::part::DevicePart;
 use crate::program::Program;
@@ -63,16 +62,15 @@ pub(crate) enum BufferKind {
 /// How the engine is set up.
 #[derive(Clone)]
 pub struct EngineConfig {
-    /// When a program out of sight is frozen.
-    pub freeze: FreezePolicy,
     /// What compiles programs' code, which the engine maps: made first, so whatever compiles apps
     /// at their install is handed it before the engine is made.
     pub compiler: Compiler,
     /// Which proxy programs' HTTP goes through: the system's, as an app sends, or none, as the
     /// tests send, so what they reach does not depend on the machine's settings.
     pub http_proxy: HttpProxy,
-    /// What moves the engine's time, which freezes, a view's hide and show and its spare
-    /// hardware buffers are timed by: its own thread every 100 ms, as an app has it, or a test.
+    /// What moves the engine's time, which a view's hide and show, its spare hardware buffers and
+    /// whatever runs at its ticks are timed by: its own thread every 100 ms, as an app has it, or
+    /// a test.
     pub time: EngineTime,
     /// Where each running program's `/tmp` is made, a folder of its own, removed once it ends: a
     /// folder of the app's own among its caches, on the volume of the programs' `/data`, so a file
@@ -107,9 +105,8 @@ pub struct Engine {
     /// The days of what each program did, counted in memory and kept by their writer, where the
     /// engine keeps them.
     days: Option<Days>,
-    freeze: FreezePolicy,
     http_proxy: HttpProxy,
-    /// The engine's time, which every program's freeze and hardware buffers read.
+    /// The engine's time, which every program's lifecycle and hardware buffers read.
     clock: EngineClock,
     programs: Programs,
 }
@@ -127,7 +124,7 @@ impl Engine {
         let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
         let programs = Programs::default();
-        let clock = config.time.start(&engine, &programs)?;
+        let clock = config.time.start(&engine)?;
         let gpu = gpu::instance();
         let screens = Screens::new(Vec::new());
         let settings = SystemSettings::new(
@@ -165,7 +162,6 @@ impl Engine {
             caption_settings,
             temporary_folders,
             days,
-            freeze: config.freeze,
             http_proxy: config.http_proxy,
             clock,
             programs,
@@ -290,7 +286,6 @@ impl Engine {
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),
-            freeze: self.freeze,
             http_proxy: self.http_proxy,
             clock: self.clock.clone(),
             programs: self.programs.clone(),
@@ -301,23 +296,25 @@ impl Engine {
     }
 
     /// The system suspended WaOS (iOS's `didEnterBackground`, Android's `ProcessLifecycleOwner`
-    /// `ON_STOP`): every program is `paused` and draws nothing from now, runs on for the
-    /// policy's grace period, and is frozen then; one started before WaOS resumes starts so.
-    /// Resolves once no GPU work of any program is in flight, which the shell awaits before it
-    /// lets the system suspend WaOS: iOS refuses GPU work from a suspended app. What tells a
-    /// program has frozen is [`AppInstance::frozen`].
+    /// `ON_STOP`): every program is `paused` and draws nothing from now; one started before WaOS
+    /// resumes starts so. Resolves once no GPU work of any program is in flight, which the shell
+    /// awaits before it lets the system suspend WaOS: iOS refuses GPU work from a suspended app.
+    /// Whoever decides the programs' freeze freezes them ([`AppInstance::freeze`]).
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let gpu_work_done = self.programs.suspend();
-        // A program frozen at once steps out of its code at an epoch tick: this one, rather
-        // than the next tick of the engine's time.
-        self.engine.increment_epoch();
         join_all(gpu_work_done).map(|_: Vec<()>| ())
     }
 
-    /// The system resumed WaOS: every program is back in the state its views give, and unfrozen
-    /// if that shows it.
+    /// The system resumed WaOS: every program is back in the state its views give.
     pub fn resume(&self) {
         self.programs.resume();
+    }
+
+    /// Runs `timer` at every tick of the engine's time from now on, every 100 ms of it, with the
+    /// clock's time then, for as long as its owner holds it: what decides a freeze by how long a
+    /// program has been out of sight runs so, on the time a test moves too.
+    pub fn at_each_tick(&self, timer: &Arc<Timer>) {
+        self.clock.at_each_tick(timer);
     }
 }
 
@@ -506,7 +503,6 @@ mod tests {
     /// An engine over `shell`, which `shell` reports its refreshes to.
     fn engine(shell: &Arc<Refreshing>) -> Arc<Engine> {
         let config = EngineConfig {
-            freeze: FreezePolicy::default(),
             compiler: Compiler::new(false).unwrap(),
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,

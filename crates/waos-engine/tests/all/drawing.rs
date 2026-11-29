@@ -25,8 +25,8 @@ use waos_engine::bindings::wasdk::platform::views::{
     Cursor, Placement, ViewFocusDirection, ViewFocusState,
 };
 use waos_engine::{
-    Engine, EngineConfig, EngineTime, ExitStatus, FreezePolicy, HardwareBuffer, ManualTime,
-    Presence, ProgramEnvironment, ShellCompositionLayer, ShellView,
+    Engine, EngineConfig, EngineTime, ExitStatus, HardwareBuffer, ManualTime, Presence,
+    ProgramEnvironment, ShellCompositionLayer, ShellView,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -34,7 +34,7 @@ use crate::test_shell::{
     DISPLAY, RecordedOutput, TestShell, WITHIN, config, pixel_of, place_view, printing_to, within,
 };
 
-/// How long a program stays hidden before the engine freezes it, in the freezing tests.
+/// How long the freezing tests move time to see a frozen program do nothing: three ticks.
 const AFTER_HIDDEN: Duration = Duration::from_millis(300);
 
 /// The engine's epoch tick, at which a freeze takes.
@@ -319,16 +319,12 @@ fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
     assert!(matches!(within(running.wait()), ExitStatus::Stopped));
 }
 
-/// An engine freezing a program [`AFTER_HIDDEN`] out of sight, on time the test moves.
-fn freezing_engine() -> (Engine, TestShell, ManualTime) {
+/// An engine on time the test moves.
+fn engine_on_test_time() -> (Engine, TestShell, ManualTime) {
     let time = ManualTime::new();
     let shell = TestShell::new();
     let engine = engine_with_shell(
         EngineConfig {
-            freeze: FreezePolicy {
-                freeze_hidden_after: Some(AFTER_HIDDEN),
-                ..FreezePolicy::default()
-            },
             time: EngineTime::Manual(time.clone()),
             ..config()
         },
@@ -341,7 +337,7 @@ fn freezing_engine() -> (Engine, TestShell, ManualTime) {
 
 #[test]
 fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreeze() {
-    let (engine, shell, time) = freezing_engine();
+    let (engine, shell, time) = engine_on_test_time();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
@@ -357,6 +353,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
     assert!(within(view.picture_after_events()), "triangle is drawing");
 
     view.presence_changed(OFF_SCREEN);
+    running.freeze();
     time.elapse(AFTER_HIDDEN);
     within(running.idle());
     let presented = running.stats().frames_presented();
@@ -390,7 +387,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
 
 #[test]
 fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
-    let (engine, shell, time) = freezing_engine();
+    let (engine, shell, time) = engine_on_test_time();
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),

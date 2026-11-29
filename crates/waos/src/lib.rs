@@ -67,11 +67,11 @@ use crate::services::permissions::Permissions;
 use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
 use waos_capabilities::Machines;
-use waos_engine::{
-    Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
-};
+use waos_engine::{Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, Shell};
 
-pub use app_instances::{OpenConfiguration, OpenError, Opened, OpenedFor, RunningInstances};
+pub use app_instances::{
+    FreezePolicy, OpenConfiguration, OpenError, Opened, OpenedFor, RunningInstances,
+};
 pub use launch_outputs::{Frames, LaunchOutput};
 pub use opens::{OpenStage, Opening};
 pub use stores::Stores;
@@ -132,7 +132,7 @@ pub struct Config {
     pub first_sources: Vec<Source>,
     /// How the apps' HTTP reaches the network.
     pub http_proxy: HttpProxy,
-    /// When an app out of sight is frozen.
+    /// When the app instances freeze an app out of sight.
     pub freeze: FreezePolicy,
     /// What moves the engine's time.
     pub time: EngineTime,
@@ -232,7 +232,6 @@ impl WaOS {
         ));
         audit_log.forget_unrecorded();
         let engine_config = EngineConfig {
-            freeze: config.freeze,
             compiler: config.compiler,
             http_proxy: config.http_proxy,
             time: config.time,
@@ -249,6 +248,7 @@ impl WaOS {
         );
         let app_instances = Arc::new(AppInstances::new(
             Arc::clone(&engine),
+            config.freeze,
             config.runtime.clone(),
         ));
         let Domains {
@@ -411,12 +411,13 @@ impl WaOSHandle {
     }
 
     /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day
-    /// is kept, and every app is frozen at once. Resolves once the days are kept and the work the
-    /// apps gave the GPU is done; at once where WaOS has shut down.
+    /// is kept, and every app is frozen, at once or once the policy's grace period is over.
+    /// Resolves once the days are kept and the work the apps gave the GPU is done; at once where
+    /// WaOS has shut down.
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let services = self.inner.services().ok();
         let suspended = services.map(|services| {
-            let gpu_work_done = services.engine.suspend();
+            let gpu_work_done = services.app_instances.suspend();
             let engine = Arc::clone(&services.engine);
             // Writes files.
             let kept = services
@@ -433,10 +434,11 @@ impl WaOSHandle {
         }
     }
 
-    /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again.
+    /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again, unless
+    /// the policy freezes it still, as one hidden long enough.
     pub fn resume(&self) {
         if let Ok(services) = self.inner.services() {
-            services.engine.resume();
+            services.app_instances.resume();
         }
     }
 

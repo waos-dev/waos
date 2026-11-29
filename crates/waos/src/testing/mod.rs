@@ -14,14 +14,14 @@ use std::sync::Arc;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 use waos_capabilities::{AuditLog as _, ProgramFolders};
-use waos_engine::{AuditDay, Compiler, Device, EngineTime, FreezePolicy, HttpProxy, Shell};
+use waos_engine::{AuditDay, Compiler, Device, EngineTime, HttpProxy, Shell};
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 
 use crate::services::permissions::{NoPrompts, Prompts};
 use crate::services::sources::SourceProxy;
 
-use crate::{Config, Stores, WaOS, WaOSHandle};
+use crate::{Config, FreezePolicy, Stores, WaOS, WaOSHandle};
 use engine::NoWindows;
 
 /// What a test's WaOS starts with: its configuration and its stores.

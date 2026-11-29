@@ -1,6 +1,6 @@
-//! The engine's time: one clock that what freezes a program, when a view was hidden or shown, when
-//! a view's spare hardware buffers go and when a program's sound is read, all read; and what moves
-//! it, which runs the tick at each 100 ms it passes (`epoch`). The engine's own thread moves real
+//! The engine's time: one clock that when a program was hidden or shown, which its freeze is
+//! decided by, when a view's spare hardware buffers go and when a program's sound is read, all
+//! read; and what moves it, which runs the tick at each 100 ms it passes (`epoch`). The engine's own thread moves real
 //! time ([`EngineTime::Real`]); a test moves time it keeps ([`EngineTime::Manual`]), as Waft's
 //! tests move their `AppCell`'s clock and Flutter's `FakeAsync.elapse` moves its own. A program's
 //! own clock (`clock`), which its `wasi:clocks` and its sleeps are on, is real time either way.
@@ -18,7 +18,6 @@ use anyhow::{Result, ensure};
 use wasmtime::Engine;
 
 use crate::epoch::{self, TICK, Ticks};
-use crate::running::Programs;
 use crate::sync::locked;
 
 /// What moves the engine's time.
@@ -31,15 +30,15 @@ pub enum EngineTime {
 }
 
 impl EngineTime {
-    /// The clock of an engine on this time, whose ticks move `engine`'s epoch and `programs`'
-    /// freezes from now on: on a thread of their own, or as the test moves the time. A test's
-    /// time moves one engine; another engine made with it is refused.
-    pub(crate) fn start(&self, engine: &Arc<Engine>, programs: &Programs) -> Result<EngineClock> {
+    /// The clock of an engine on this time, whose ticks run its timers and move `engine`'s epoch
+    /// from now on: on a thread of their own, or as the test moves the time. A test's time moves
+    /// one engine; another engine made with it is refused.
+    pub(crate) fn start(&self, engine: &Arc<Engine>) -> Result<EngineClock> {
         let clock = match self {
             EngineTime::Real => EngineClock::real(),
             EngineTime::Manual(time) => time.clock(),
         };
-        let ticks = Ticks::new(engine, programs.clone(), clock.clone());
+        let ticks = Ticks::new(engine, clock.clone());
         match self {
             EngineTime::Real => epoch::tick_in_real_time(ticks),
             EngineTime::Manual(time) => {
@@ -76,7 +75,7 @@ struct ClockParts {
 }
 
 /// What runs at a tick, with the clock's time then.
-pub(crate) type Timer = dyn Fn(Instant) + Send + Sync;
+pub type Timer = dyn Fn(Instant) + Send + Sync;
 
 enum Source {
     Real,
@@ -93,8 +92,8 @@ impl ManualTime {
         }))
     }
 
-    /// Moves time by `by`, running each 100 ms tick on the way, in order: the timers, the freezes
-    /// that come due, then the epoch.
+    /// Moves time by `by`, running each 100 ms tick on the way, in order: the timers, then the
+    /// epoch.
     pub fn elapse(&self, by: Duration) {
         let mut since_tick = locked(&self.0.since_tick);
         let mut left = by;
@@ -112,7 +111,7 @@ impl ManualTime {
     }
 
     /// The clock an engine made with this time reads.
-    fn clock(&self) -> EngineClock {
+    pub(crate) fn clock(&self) -> EngineClock {
         EngineClock::with_source(Source::Manual(Arc::clone(&self.0.now)))
     }
 
@@ -200,9 +199,7 @@ mod tests {
     fn moving_time_runs_each_tick_it_passes_at_its_own_moment() {
         let time = ManualTime::new();
         let engine = Arc::new(Engine::new(&engine_config(false)).unwrap());
-        let clock = EngineTime::Manual(time.clone())
-            .start(&engine, &Programs::default())
-            .unwrap();
+        let clock = EngineTime::Manual(time.clone()).start(&engine).unwrap();
         let start = clock.now();
         let ticks = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&ticks);
@@ -216,9 +213,7 @@ mod tests {
             [millis(100), millis(200), millis(300)]
         );
         assert!(
-            EngineTime::Manual(time)
-                .start(&engine, &Programs::default())
-                .is_err(),
+            EngineTime::Manual(time).start(&engine).is_err(),
             "one engine for one time"
         );
     }

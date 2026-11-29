@@ -193,9 +193,10 @@ fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go
     let run = Run::start(&engine, &answered(Answer::Granted));
     run.output.wait_for("state: running");
     within(engine.suspend());
+    run.running.freeze();
     assert!(
         run.running.frozen().now_or_never().is_none(),
-        "paused with its camera running, it is not frozen"
+        "paused and frozen with its camera running, it runs"
     );
     started(&shell).report(CaptureState::Ended(CameraError::Unplugged));
     run.output.wait_for("state: ended (unplugged)");
