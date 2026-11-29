@@ -1,5 +1,5 @@
-//! `examples/cameras` under the test shell, with grants of the test's own that keep the answers to
-//! the questions put: the cameras are listed without asking, and again each time one comes or
+//! `examples/cameras` under the test shell, with the tests' grants: the cameras are listed without
+//! asking, and again each time one comes or
 //! goes, and the first opens once its user
 //! allows it, asked at the first use, and not at all once refused; its formats are the shell's,
 //! and a session starts in the one picked with its outputs reaching the shell as the shell's own
@@ -17,16 +17,17 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use tempfile::TempDir;
-use waos_capabilities::{ProgramFolders, Setting};
+use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraInterruption, CaptureState};
 use waos_engine::{
     Answer, AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question,
     RecordingDevice,
 };
 
-use crate::asking::{app, permissions_with};
 use crate::test_shell::cameras::{Started, formats, listed};
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{
+    Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
+};
 
 /// What the program says of the cameras listed, before it opens one.
 const LISTED: [&str; 2] = [
@@ -44,20 +45,22 @@ const FORMATS: [&str; 2] = [
 fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until_it_ends() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::asking(&shell));
+    let grants = TestGrants::new();
+    let run = Run::start(&engine, &grants);
     for line in LISTED {
         run.output.wait_for(line);
     }
-    shell.changes.wait_until("the camera question is put", || {
-        !shell.prompts.questions().is_empty()
-    });
+    grants
+        .changes
+        .wait_until("the camera is asked for", || !grants.asked().is_empty());
     assert_eq!(
-        shell.prompts.questions(),
-        [(app().to_string(), Question::Camera)],
-        "listing asks nothing; opening asks once"
+        grants.asked(),
+        [Asked::Question(Question::Camera)],
+        "listing asks nothing; opening asks"
     );
     assert!(shell.cameras.opened().is_empty(), "nothing opens before");
-    shell.prompts.answer_questions(Some(Answer::Granted));
+    grants.set_answer(Question::Camera, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
 
     for line in FORMATS {
         run.output.wait_for(line);
@@ -124,11 +127,12 @@ fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until
 fn a_simulated_answer_opens_the_shells_own_camera_unasked_and_shows_it_simulated() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::answered(&shell, Answer::Simulated));
+    let grants = answered(Answer::Simulated);
+    let run = Run::start(&engine, &grants);
     run.output
         .wait_for("camera waos-test-pattern: WaOS test pattern (external)");
     run.output.wait_for("state: running");
-    assert!(shell.prompts.questions().is_empty(), "nothing asked");
+    assert!(grants.asked().is_empty(), "nothing asked");
     assert!(
         shell.cameras.opened().is_empty(),
         "the system's camera untouched"
@@ -153,7 +157,7 @@ fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
     let mut parts = shell.shell();
     parts.simulated_cameras = None;
     let engine = Engine::new(config(), parts, shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::answered(&shell, Answer::Simulated));
+    let run = Run::start(&engine, &answered(Answer::Simulated));
     within(run.running.ended());
     assert!(
         !run.output
@@ -170,7 +174,7 @@ fn a_simulated_answer_on_a_shell_without_cameras_of_its_own_lists_none() {
 fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::allowed(&shell));
+    let run = Run::start(&engine, &answered(Answer::Granted));
     run.output.wait_for("state: running");
     let cameras = listed();
     shell.cameras.set_listed(vec![cameras[1].clone()]);
@@ -185,7 +189,7 @@ fn the_program_hears_the_list_again_each_time_a_camera_comes_or_goes() {
 fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::allowed(&shell));
+    let run = Run::start(&engine, &answered(Answer::Granted));
     run.output.wait_for("state: running");
     within(engine.suspend());
     assert!(
@@ -203,11 +207,13 @@ fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go
 fn a_refused_camera_opens_nothing_and_the_program_hears_why() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start(&engine, Run::asking(&shell));
-    shell.changes.wait_until("the camera question is put", || {
-        !shell.prompts.questions().is_empty()
-    });
-    shell.prompts.answer_questions(Some(Answer::Denied));
+    let grants = TestGrants::new();
+    let run = Run::start(&engine, &grants);
+    grants
+        .changes
+        .wait_until("the camera is asked for", || !grants.asked().is_empty());
+    grants.set_answer(Question::Camera, Answer::Denied);
+    grants.answer_waiting(Some(Answer::Denied));
     run.output.wait_for("open front: not allowed");
     within(run.running.ended());
     assert!(shell.cameras.opened().is_empty());
@@ -219,14 +225,12 @@ fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     shell.cameras.run_elsewhere_in(formats()[0].clone());
-    let run = Run::start(&engine, Run::allowed(&shell));
+    let grants = answered(Answer::Granted);
+    let run = Run::start(&engine, &grants);
     run.output.wait_for("started in 1920x1080");
     let session = started(&shell);
     assert_eq!(sizes(&[session.picked.size]), ["640x480"], "the one picked");
-    assert!(
-        shell.prompts.questions().is_empty(),
-        "answered before, so not asked"
-    );
+    assert!(grants.asked().is_empty(), "answered before, so not asked");
     run.running.stop();
     within(run.running.ended());
     assert!(session.is_dropped(), "let go as the program is stopped");
@@ -236,7 +240,7 @@ fn a_session_on_a_camera_running_for_someone_else_says_the_format_it_joined() {
 fn a_format_the_camera_does_not_list_traps_the_program() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let run = Run::start_with(&engine, Run::allowed(&shell), &["unlisted"]);
+    let run = Run::start_with(&engine, &answered(Answer::Granted), &["unlisted"]);
     let end = within(run.running.ended());
     let ProgramEnd::Failed(trap) = end else {
         panic!("starting in an unlisted format traps: {end:?}");
@@ -264,7 +268,7 @@ fn a_shell_without_cameras_or_without_an_indicator_gives_the_program_none() {
         let mut parts = shell.shell();
         adjust(&mut parts);
         let engine = Engine::new(config(), parts, shell.platform()).unwrap();
-        let run = Run::start(&engine, Run::allowed(&shell));
+        let run = Run::start(&engine, &answered(Answer::Granted));
         assert!(matches!(
             within(run.running.ended()),
             ProgramEnd::Returned(Ok(()))
@@ -297,12 +301,12 @@ struct Run {
 }
 
 impl Run {
-    fn start(engine: &Engine, grants: Arc<dyn ProgramGrants>) -> Run {
+    fn start(engine: &Engine, grants: &Arc<TestGrants>) -> Run {
         Run::start_with(engine, grants, &[])
     }
 
     /// [`start`](Self::start), with an empty file of each of `files` in its `/data` first.
-    fn start_with(engine: &Engine, grants: Arc<dyn ProgramGrants>, files: &[&str]) -> Run {
+    fn start_with(engine: &Engine, grants: &Arc<TestGrants>, files: &[&str]) -> Run {
         let folders = TempDir::new().unwrap();
         let own = ProgramFolders {
             data: folders.path().join("data"),
@@ -315,7 +319,7 @@ impl Run {
         }
         let output = Arc::new(RecordedOutput::default());
         let environment = ProgramEnvironment {
-            grants: Some(grants),
+            grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
             folders: Some(own),
             ..printing_to(&output)
         };
@@ -332,22 +336,11 @@ impl Run {
             _folders: folders,
         }
     }
+}
 
-    /// Grants whose user, `shell`'s, has not answered the camera question yet.
-    fn asking(shell: &TestShell) -> Arc<dyn ProgramGrants> {
-        shell.permissions().of(&app())
-    }
-
-    /// Grants whose user allowed the camera before.
-    fn allowed(shell: &TestShell) -> Arc<dyn ProgramGrants> {
-        Run::answered(shell, Answer::Granted)
-    }
-
-    /// Grants whose user answered the camera question `answer` before.
-    fn answered(shell: &TestShell, answer: Answer) -> Arc<dyn ProgramGrants> {
-        let permissions = permissions_with(shell, |own| {
-            own.answers.set(Question::Camera, Setting::Own(answer));
-        });
-        permissions.of(&app())
-    }
+/// The tests' grants whose answer to the camera question is `answer`.
+fn answered(answer: Answer) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_answer(Question::Camera, answer);
+    grants
 }

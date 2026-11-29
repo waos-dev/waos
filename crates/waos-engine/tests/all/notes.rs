@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime};
 
 use futures::FutureExt;
 use tempfile::TempDir;
-use waos_capabilities::ProgramFolders;
+use waos_capabilities::{FileSystemGrant, ProgramFolders};
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::menus::{
     MenuEntry, MenuEntryKind, Provided, ProvidedItem, ShortcutModifiers, Submenu,
@@ -38,11 +38,12 @@ use waos_engine::{
 };
 use waos_headless::HeadlessView;
 
-use crate::asking::app;
 use waos_headless::testing::Changes;
 
 use crate::test_shell::clipboard::CopiedText;
-use crate::test_shell::{DISPLAY, RecordedOutput, TestShell, config, metrics, poll_until, within};
+use crate::test_shell::{
+    Asked, DISPLAY, RecordedOutput, TestGrants, TestShell, config, metrics, poll_until, within,
+};
 
 /// A note typed in, and its title.
 const SHOPPING: &str = "Shopping\nmilk, eggs";
@@ -57,7 +58,7 @@ fn an_empty_library_opens_one_window_kept_at_its_minimum_size_under_its_menus_an
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, shown, window, output) = launch(&engine, &shell, &folders, &grants);
     let headless_window = shown.window().expect("in a window");
     assert_eq!(headless_window.config().title, "Notes");
@@ -124,7 +125,7 @@ fn a_new_note_is_kept_as_it_is_typed_and_found_by_its_text() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
 
@@ -146,7 +147,7 @@ fn a_deleted_note_goes_to_recently_deleted_and_is_recovered_from_there() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
     type_new_note(&engine, &shell, &running, &window, "Plans", "Plans");
@@ -177,7 +178,7 @@ fn at_a_phones_width_the_list_is_a_pane_over_the_note_that_search_opens() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
     window.metrics_changed(metrics(PHONE_WIDTH, DISPLAY.height));
@@ -200,7 +201,7 @@ fn the_notes_kept_are_there_at_the_next_launch() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
     assert_eq!(
@@ -225,7 +226,7 @@ fn import_reads_a_picked_text_file_into_a_note_and_export_writes_the_note_where_
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let scratch = TempDir::new().unwrap();
     let scratch_path = fs::canonicalize(scratch.path()).unwrap();
     let (recipe, exported) = (
@@ -265,7 +266,7 @@ fn a_pick_the_system_denies_waos_is_asked_of_the_system_and_mounted_only_once_it
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let scratch = TempDir::new().unwrap();
     let scratch_path = fs::canonicalize(scratch.path()).unwrap();
     let recipe = scratch_path.join("recipe.txt");
@@ -305,18 +306,19 @@ fn a_reminder_is_scheduled_a_minute_later_with_the_notes_title_and_its_click_sho
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
     type_new_note(&engine, &shell, &running, &window, "Call Mum", "Call Mum");
 
     let asked_at = SystemTime::now();
     running.menu_chosen(id_of(&bar, "File", "Remind Me in 1 Minute"));
-    shell
+    grants
         .changes
-        .wait_until("the program asks", || !shell.prompts.questions().is_empty());
-    assert_eq!(shell.prompts.questions()[0].1, Question::Notifications);
-    shell.prompts.answer_questions(Some(Answer::Granted));
+        .wait_until("the program asks", || !grants.asked().is_empty());
+    assert_eq!(grants.asked(), [Asked::Question(Question::Notifications)]);
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
     shell.changes.wait_until("the reminder is scheduled", || {
         !shell.notifications.scheduled().is_empty()
     });
@@ -356,7 +358,7 @@ fn a_quit_while_a_note_cannot_be_saved_waits_for_the_users_answer() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let (running, _shown, window, output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
     assert!(within(window.picture_after_events()), "notes draws");
@@ -397,7 +399,7 @@ fn a_text_file_opened_from_the_open_dialog_is_edited_where_it_is_and_closed_from
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let todo = TextFile::new("todo.txt", "milk");
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
@@ -426,7 +428,7 @@ fn a_text_file_the_system_opens_notes_with_arrives_through_an_open_request() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let letter = TextFile::new("letter.txt", "Dear Sam,");
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     type_new_note(&engine, &shell, &running, &window, SHOPPING, SHOPPING_TITLE);
@@ -453,7 +455,7 @@ fn a_text_file_open_is_open_again_at_the_next_launch() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let folders = Folders::new();
-    let grants = shell.permissions().of(&app());
+    let grants = TestGrants::new();
     let todo = TextFile::new("todo.txt", "milk");
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     let bar = wait_for_bar(&shell);
@@ -467,19 +469,20 @@ fn a_text_file_open_is_open_again_at_the_next_launch() {
     );
     running.stop();
     within(running.ended());
+    let picked = grants.picked();
+    assert!(
+        picked
+            .iter()
+            .any(|mount| mount.at == todo.path && mount.writable),
+        "handed back to be kept mounted writable: {picked:?}"
+    );
 
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+    let grants = TestGrants::new();
+    grants.set_file_system(FileSystemGrant { mounts: picked });
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     wait_for_title(&shell.changes, &window, "todo.txt");
-    assert!(
-        grants
-            .file_system()
-            .mounts
-            .iter()
-            .any(|mount| mount.at == todo.path && mount.writable),
-        "WaOS keeps it mounted writable, where Notes reads it again"
-    );
     close(&running, &window);
 }
 
@@ -489,7 +492,7 @@ fn launch(
     engine: &Engine,
     shell: &TestShell,
     folders: &Folders,
-    grants: &Arc<dyn ProgramGrants>,
+    grants: &Arc<TestGrants>,
 ) -> (
     AppInstance,
     Arc<HeadlessView>,
@@ -505,7 +508,7 @@ fn launch(
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        grants: Some(Arc::clone(grants)),
+        grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         folders: Some(folders.own()),
         ..waos_local::LocalCapabilities::new().environment()
     };

@@ -1,6 +1,6 @@
-//! `examples/notifications` under the test shell, with the permissions WaOS hands an app, which
-//! keep the answer to the notifications question: a post without the user's permission
-//! is denied and asks nothing, and once the program has asked and its user allowed it, its posts
+//! `examples/notifications` under the test shell, with the tests' grants: a post without the
+//! grants' permission is denied and asks nothing, and once the program has asked and its grants
+//! allowed it, its posts
 //! are shown, a post of the same id replacing the one before, with a button and an action answered
 //! by typing, a reminder is scheduled at its time and a removal reaches the shell; with no grants,
 //! every post is denied and nobody is asked. Ids are each program's own: two programs' same id are
@@ -10,24 +10,24 @@
 //! (`EngineTime::Manual`), the program frozen again once it reads on (`AppInstance::frozen`). A
 //! shell without replies or scheduling offers neither, and one without notifications gives the
 //! program none. A system that keeps a permission of its own for each program, as macOS does for
-//! each program's app, is asked after WaOS, only once the user allowed the program notifications
-//! there, and its refusal reads `denied`, the user's answer kept, every post still reaching the
-//! shell, which answers it `denied`; a system that keeps none and denies a post leaves the
-//! permission as the user set it, since the engine never reads a refusal from a post's answer.
+//! each program's app, is asked after the grants, only once they allow the program notifications,
+//! and its refusal reads `denied`, every post still reaching the shell, which answers it `denied`;
+//! a system that keeps none and denies a post leaves the permission as the grants say, since the
+//! engine never reads a refusal from a post's answer.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use waos_capabilities::Setting;
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
     Answer, AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime,
     NotificationAction, ProgramEnvironment, ProgramGrants, Question,
 };
 
-use crate::asking::{app, permissions_with};
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{
+    Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
+};
 
 /// The engine's tick, at which a freeze takes.
 const TICK: Duration = Duration::from_millis(100);
@@ -37,10 +37,11 @@ fn a_post_is_denied_without_asking_until_the_user_allows_it_then_shown_scheduled
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let running = run(&engine, "notifications", not_asked(&shell), &output);
+    let grants = TestGrants::new();
+    let running = run(&engine, "notifications", &grants, &output);
     output.wait_for("permission: not asked");
     output.wait_for("post greeting: denied");
-    allow_when_asked(&shell);
+    allow_when_asked(&grants);
     for line in [
         "permission asked: granted",
         "post greeting again: ok",
@@ -51,11 +52,7 @@ fn a_post_is_denied_without_asking_until_the_user_allows_it_then_shown_scheduled
     ] {
         output.wait_for(line);
     }
-    assert_eq!(
-        shell.prompts.questions().len(),
-        1,
-        "the denied post asked nothing"
-    );
+    assert_eq!(grants.asked().len(), 1, "the denied post asked nothing");
 
     let shown = shell.notifications.shown();
     assert_eq!(shown.len(), 1, "each post replaced the one before");
@@ -92,7 +89,7 @@ fn a_post_is_denied_without_asking_until_the_user_allows_it_then_shown_scheduled
 }
 
 #[test]
-fn a_program_given_no_grants_is_denied_every_post_and_nobody_is_asked() {
+fn a_program_given_no_grants_is_denied_every_post() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -115,31 +112,31 @@ fn a_program_given_no_grants_is_denied_every_post_and_nobody_is_asked() {
     ] {
         output.wait_for(line);
     }
-    assert!(shell.prompts.questions().is_empty());
     assert!(shell.notifications.shown().is_empty());
     assert!(shell.notifications.scheduled().is_empty());
     stop(&running);
 }
 
 #[test]
-fn a_system_with_a_permission_per_program_is_asked_after_waos_and_its_refusal_reads_denied() {
+fn a_system_with_a_permission_per_program_is_asked_after_the_grants_and_its_refusal_reads_denied() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
-    let grants = not_asked(&shell);
-    let running = run(&engine, "notifications", Arc::clone(&grants), &output);
+    let grants = TestGrants::new();
+    let running = run(&engine, "notifications", &grants, &output);
     output.wait_for("permission: not asked");
     output.wait_for("post greeting: denied");
-    shell
+    grants
         .changes
-        .wait_until("the program asks", || !shell.prompts.questions().is_empty());
+        .wait_until("the program asks", || !grants.asked().is_empty());
     assert!(
         shell.notifications.asked().is_empty(),
-        "the system is not asked before WaOS's question is answered"
+        "the system is not asked before the grants answer"
     );
-    shell.prompts.answer_questions(Some(Answer::Granted));
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
     for line in [
         "permission asked: denied",
         "post greeting again: denied",
@@ -152,30 +149,25 @@ fn a_system_with_a_permission_per_program_is_asked_after_waos_and_its_refusal_re
     assert_eq!(
         shell.notifications.asked(),
         ["notifications"],
-        "asked once WaOS's answer was granted"
-    );
-    assert_eq!(
-        grants.answer(Question::Notifications),
-        Some(Answer::Granted),
-        "the user's answer is kept"
+        "asked once the grants allowed them"
     );
     assert_eq!(
         refused_ids(&shell),
         ["greeting", "greeting", "reminder"],
-        "every post after WaOS's grant reached the shell, which says what the system does"
+        "every post after the grants allowed them reached the shell, which says what the system does"
     );
     stop(&running);
 }
 
 #[test]
-fn a_system_that_refuses_the_program_reads_as_denied_and_the_users_answer_is_kept() {
+fn a_system_that_refuses_the_program_reads_as_denied_though_its_grants_allow_it() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     shell.notifications.keep_permissions();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
-    let grants = granted(&shell);
-    let running = run(&engine, "notifications", Arc::clone(&grants), &output);
+    let grants = granted();
+    let running = run(&engine, "notifications", &grants, &output);
     for line in [
         "permission: granted",
         "post greeting: denied",
@@ -187,19 +179,11 @@ fn a_system_that_refuses_the_program_reads_as_denied_and_the_users_answer_is_kep
     ] {
         output.wait_for(line);
     }
-    assert_eq!(
-        grants.answer(Question::Notifications),
-        Some(Answer::Granted),
-        "the user's answer is kept"
-    );
-    assert!(
-        shell.prompts.questions().is_empty(),
-        "nobody was asked in WaOS again"
-    );
+    assert!(grants.asked().is_empty(), "the grants' answer holds");
     assert_eq!(
         shell.notifications.asked(),
         ["notifications"],
-        "the system is asked although WaOS's question was answered before"
+        "the system is asked although the grants answered before"
     );
     assert_eq!(
         refused_ids(&shell),
@@ -210,14 +194,14 @@ fn a_system_that_refuses_the_program_reads_as_denied_and_the_users_answer_is_kep
 }
 
 #[test]
-fn a_post_a_system_without_a_permission_per_program_denies_leaves_the_permission_as_the_user_set_it()
- {
+fn a_post_a_system_without_a_permission_per_program_denies_leaves_the_permission_as_the_grants_say()
+{
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     shell.notifications.refuse(true);
     let output = Arc::new(RecordedOutput::default());
-    let grants = granted(&shell);
-    let running = run(&engine, "notifications", Arc::clone(&grants), &output);
+    let grants = granted();
+    let running = run(&engine, "notifications", &grants, &output);
     for line in [
         "permission: granted",
         "post greeting: denied",
@@ -249,14 +233,15 @@ fn a_click_made_before_the_program_listens_reaches_its_first_stream_and_later_on
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let running = run(&engine, "notifications", not_asked(&shell), &output);
-    shell
+    let grants = TestGrants::new();
+    let running = run(&engine, "notifications", &grants, &output);
+    grants
         .changes
         .wait_until("the program asks, not listening yet", || {
-            !shell.prompts.questions().is_empty()
+            !grants.asked().is_empty()
         });
     running.notification_activated(activation("later", None));
-    allow_when_asked(&shell);
+    allow_when_asked(&grants);
     output.wait_for("activated: greeting Some(\"later\") None");
 
     running.notification_activated(activation("answer", Some("on my way")));
@@ -282,7 +267,7 @@ fn an_activation_unfreezes_a_frozen_program_until_it_has_read_it() {
     };
     let engine = Engine::new(config, shell.shell(), shell.platform()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let running = run(&engine, "notifications", granted(&shell), &output);
+    let running = run(&engine, "notifications", &granted(), &output);
     output.wait_for("listening for activations");
 
     within(engine.suspend());
@@ -307,8 +292,8 @@ fn ids_are_each_programs_own() {
         Arc::new(RecordedOutput::default()),
         Arc::new(RecordedOutput::default()),
     );
-    let first = run(&engine, "first", granted(&shell), &first_output);
-    let second = run(&engine, "second", granted(&shell), &second_output);
+    let first = run(&engine, "first", &granted(), &first_output);
+    let second = run(&engine, "second", &granted(), &second_output);
     first_output.wait_for("listening for activations");
     second_output.wait_for("listening for activations");
 
@@ -338,7 +323,7 @@ fn a_shell_without_replies_or_scheduling_offers_neither() {
     let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
     shell.notifications.without_replies_or_scheduling();
     let output = Arc::new(RecordedOutput::default());
-    let running = run(&engine, "notifications", granted(&shell), &output);
+    let running = run(&engine, "notifications", &granted(), &output);
     output.wait_for("replies: none");
     output.wait_for("scheduling: none");
     output.wait_for("listening for activations");
@@ -353,7 +338,7 @@ fn a_shell_without_notifications_gives_the_program_none() {
     parts.notifications = None;
     let engine = Engine::new(config(), parts, shell.platform()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let running = run(&engine, "notifications", granted(&shell), &output);
+    let running = run(&engine, "notifications", &granted(), &output);
     within(running.ended());
     assert_eq!(output.lines(), ["notifications: none"]);
 }
@@ -362,11 +347,11 @@ fn a_shell_without_notifications_gives_the_program_none() {
 fn run(
     engine: &Engine,
     name: &str,
-    grants: Arc<dyn ProgramGrants>,
+    grants: &Arc<TestGrants>,
     output: &Arc<RecordedOutput>,
 ) -> AppInstance {
     let environment = ProgramEnvironment {
-        grants: Some(grants),
+        grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         ..printing_to(output)
     };
     let program = engine
@@ -379,16 +364,15 @@ fn run(
     engine.run(&program, environment).unwrap()
 }
 
-/// Waits until the program asks its user for notifications, and allows them.
-fn allow_when_asked(shell: &TestShell) {
-    shell
+/// Waits until the program asks its grants for notifications, and allows them, which then holds,
+/// as the permission manager keeps an answer.
+fn allow_when_asked(grants: &TestGrants) {
+    grants
         .changes
-        .wait_until("the program asks", || !shell.prompts.questions().is_empty());
-    assert_eq!(
-        shell.prompts.questions(),
-        [(app().to_string(), Question::Notifications)]
-    );
-    shell.prompts.answer_questions(Some(Answer::Granted));
+        .wait_until("the program asks", || !grants.asked().is_empty());
+    assert_eq!(grants.asked(), [Asked::Question(Question::Notifications)]);
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
 }
 
 /// The user chose the greeting's `action`, typing `reply`.
@@ -413,16 +397,9 @@ fn stop(running: &AppInstance) {
     within(running.ended());
 }
 
-/// The grants of an app whose user, `shell`'s, has not answered the notifications question yet.
-fn not_asked(shell: &TestShell) -> Arc<dyn ProgramGrants> {
-    shell.permissions().of(&app())
-}
-
-/// The grants of an app whose user allowed it notifications before.
-fn granted(shell: &TestShell) -> Arc<dyn ProgramGrants> {
-    let permissions = permissions_with(shell, |own| {
-        own.answers
-            .set(Question::Notifications, Setting::Own(Answer::Granted));
-    });
-    permissions.of(&app())
+/// The tests' grants of notifications, and nothing else.
+fn granted() -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants
 }

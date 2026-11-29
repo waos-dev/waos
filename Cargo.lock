@@ -9438,7 +9438,6 @@ dependencies = [
  "waos-headless",
  "waos-local",
  "waos-local-processes",
- "waos-services",
  "waos-test-programs",
  "waos-wit-serialize",
  "wasmparser 0.261.0",
