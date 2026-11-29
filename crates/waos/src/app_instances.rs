@@ -48,6 +48,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::services::app_storage::AppStorage;
+use crate::services::packages::{PackageChange, PackageManager, StopApp};
+use crate::services::permissions::Permissions;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
@@ -61,9 +64,6 @@ use waos_engine::{
     AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Role,
 };
 use waos_package::{ProgramId, ProgramKind};
-use waos_services::app_storage::AppStorage;
-use waos_services::packages::{PackageChange, PackageManager, StopApp};
-use waos_services::permissions::Permissions;
 
 pub use opens::OpenStage;
 

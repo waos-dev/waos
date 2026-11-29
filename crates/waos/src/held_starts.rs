@@ -8,11 +8,11 @@
 
 use std::sync::Arc;
 
+use crate::services::packages::PackageManager;
 use anyhow::Context as _;
 use waos_capabilities::AppHold;
 use waos_capabilities::wit::wasdk::inspect::devices::StartError;
 use waos_package::ProgramId;
-use waos_services::packages::PackageManager;
 
 use crate::app_instances::{AppInstances, OpenConfiguration, OpenedFor};
 

@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
+use crate::services::app_storage::AppStorage;
+use crate::services::permissions::Permissions;
 use waos_capabilities::Machines;
 use waos_engine::{AudioOutput, Engine, MachineChoice, ProgramEnvironment};
 use waos_package::ProgramId;
-use waos_services::app_storage::AppStorage;
-use waos_services::permissions::Permissions;
 
 /// The environments the app's programs run in.
 pub struct AppEnvironments {

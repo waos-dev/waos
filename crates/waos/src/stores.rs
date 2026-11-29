@@ -8,11 +8,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::services::activity::{ActivityFiles, ActivityStore};
+use crate::services::packages::{InstalledAppsFiles, InstalledAppsStore};
+use crate::services::permissions::{SettingsFiles, SettingsStore};
+use crate::services::sources::{SourcesFile, SourcesStore};
 use anyhow::{Context as _, Result};
-use waos_services::activity::{ActivityFiles, ActivityStore};
-use waos_services::packages::{InstalledAppsFiles, InstalledAppsStore};
-use waos_services::permissions::{SettingsFiles, SettingsStore};
-use waos_services::sources::{SourcesFile, SourcesStore};
 
 /// Where each domain keeps what it owns.
 pub struct Stores {
@@ -42,10 +42,10 @@ impl Stores {
 
 #[cfg(any(test, feature = "test-support"))]
 mod in_memory {
-    use waos_services::activity::ActivityInMemory;
-    use waos_services::packages::{AppInMemory, InstalledAppsInMemory};
-    use waos_services::permissions::SettingsInMemory;
-    use waos_services::sources::SourcesInMemory;
+    use crate::services::activity::ActivityInMemory;
+    use crate::services::packages::{AppInMemory, InstalledAppsInMemory};
+    use crate::services::permissions::SettingsInMemory;
+    use crate::services::sources::SourcesInMemory;
 
     use super::*;
 

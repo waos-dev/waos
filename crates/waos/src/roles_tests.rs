@@ -6,6 +6,7 @@ use std::future::ready;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::services::permissions::{App, Prompts};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use tokio::sync::mpsc;
@@ -13,7 +14,6 @@ use waos_capabilities::{Answer, AnswerFuture, Question, Role, SettingsClosedFutu
 use waos_engine::{ProgramEnd, RoleNotGranted};
 use waos_headless::testing::WITHIN;
 use waos_package::ProgramId;
-use waos_services::permissions::{App, Prompts};
 
 use crate::testing::{Setup, installs, start_with_no_windows_asking};
 use crate::{OpenConfiguration, Opened, OpenedFor, WaOS};

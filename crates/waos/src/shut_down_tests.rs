@@ -5,10 +5,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::services::packages::AppInMemory;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, Device, ProgramEnd, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
-use waos_services::packages::AppInMemory;
 
 use crate::testing::engine::{self, NoWindows, REFUSAL};
 use crate::testing::installs;
