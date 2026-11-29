@@ -14,7 +14,6 @@
 // A file's index on its volume, which tells a file compiled again from the one before it.
 #![cfg_attr(windows, feature(windows_by_handle))]
 
-mod asking;
 mod reaching;
 mod test_shell;
 

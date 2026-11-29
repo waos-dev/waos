@@ -1,7 +1,6 @@
 //! `examples/machines` under the test shell, given this computer as a machine whose commands run
-//! in a login environment the test gives, never the user's own shell, with grants of the test's own
-//! that keep the machines picked as an app keeps them: a machine its user picks is the program's
-//! and kept among its grants, and the program reads what it runs and its user's login shell, as
+//! in a login environment the test gives, never the user's own shell, with the tests' grants: a
+//! machine its user picks is the program's and handed back to its grants to be kept, and the program reads what it runs and its user's login shell, as
 //! the provider says them, runs `/bin/echo` with pipes and reads what it
 //! printed, reads a file in a new folder from the machine's root by its absolute path, through a
 //! symlink holding its absolute path and from above `/`, as any program on the machine does, runs
@@ -14,22 +13,21 @@
 //! picker holds no machine, nor one given no machines at all.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use tokio::sync::Notify;
-use waos_capabilities::{
-    Architecture, ChangedFuture, DomainRule, FileSystemGrant, Machines, NetworkGrant,
-    OperatingSystem,
-};
-use waos_engine::{Answer, AppInstance, Engine, ProgramEnvironment, ProgramGrants, Question};
+use waos_capabilities::{Architecture, Machines, OperatingSystem};
+use waos_engine::{AppInstance, Engine, ProgramEnvironment, ProgramGrants};
 use waos_local_processes::{LocalMachines, LoginEnvironment, THIS_COMPUTER};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, poll_until, printing_to, within};
+use crate::test_shell::{
+    RecordedOutput, TestGrants, TestShell, config, poll_until, printing_to, within,
+};
 
-/// What the program says of a machine picked and acted on, in order.
+/// What the program says of a machine picked and acted on, in order: the machines granted after
+/// the pick are still the grants' alone, which keep it only as the permission manager does.
 #[cfg(unix)]
 const ACTED_ON: [&str; 13] = [
-    "granted after: [This computer]",
+    "granted after: []",
     "echo: hello",
     "echo ended: exited 0",
     "root read: from the machine",
@@ -52,7 +50,7 @@ fn a_machine_picked_is_kept_and_acted_on_with_pipes_a_terminal_signals_and_its_r
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.answer_with(Some(THIS_COMPUTER));
-    let grants = Arc::new(MachineGrants::default());
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, Some(&grants), vec![this_computer()], &output);
     output.wait_for("granted: []");
@@ -73,7 +71,11 @@ fn a_machine_picked_is_kept_and_acted_on_with_pipes_a_terminal_signals_and_its_r
         )],
         "the user was shown this computer, once"
     );
-    assert_eq!(grants.machines(), [THIS_COMPUTER], "kept among its grants");
+    assert_eq!(
+        grants.machines_kept(),
+        [THIS_COMPUTER],
+        "handed back to be kept"
+    );
     within(running.ended());
     for left_running in ["sleep 6011", "sleep 6012"] {
         until_gone(left_running);
@@ -99,8 +101,8 @@ fn until_gone(command_line: &str) {
 fn a_machine_granted_before_needs_no_pick() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
-    let grants = Arc::new(MachineGrants::default());
-    grants.keep_machine(THIS_COMPUTER);
+    let grants = TestGrants::new();
+    grants.set_machines(&[THIS_COMPUTER]);
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, Some(&grants), vec![this_computer()], &output);
     output.wait_for("granted: [This computer]");
@@ -115,7 +117,7 @@ fn a_pick_cancelled_or_of_a_machine_not_offered_gives_nothing_and_keeps_nothing(
         let shell = TestShell::new();
         let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
         shell.machine_picker.answer_with(answer);
-        let grants = Arc::new(MachineGrants::default());
+        let grants = TestGrants::new();
         let output = Arc::new(RecordedOutput::default());
         let running = run(&engine, Some(&grants), vec![this_computer()], &output);
         within(running.ended());
@@ -124,7 +126,7 @@ fn a_pick_cancelled_or_of_a_machine_not_offered_gives_nothing_and_keeps_nothing(
             ["granted: []", "picked: none"],
             "{answer:?}"
         );
-        assert!(grants.machines().is_empty(), "{answer:?}");
+        assert!(grants.machines_kept().is_empty(), "{answer:?}");
     }
 }
 
@@ -137,7 +139,7 @@ fn a_machine_set_as_the_pickers_answer_is_picked_and_kept_unasked_and_one_not_of
         let shell = TestShell::new();
         let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
         shell.machine_picker.answer_with(Some(THIS_COMPUTER));
-        let grants = Arc::new(MachineGrants::answering_the_picker_with(set));
+        let grants = answering_the_picker_with(set);
         let output = Arc::new(RecordedOutput::default());
         let running = run(&engine, Some(&grants), vec![this_computer()], &output);
         let picked = if kept.is_empty() {
@@ -152,7 +154,7 @@ fn a_machine_set_as_the_pickers_answer_is_picked_and_kept_unasked_and_one_not_of
             shell.machine_picker.asked().is_empty(),
             "nothing shown for {set}"
         );
-        assert_eq!(grants.machines(), kept, "{set}");
+        assert_eq!(grants.machines_kept(), kept, "{set}");
     }
 }
 
@@ -203,7 +205,7 @@ fn a_program_given_no_machines_has_none() {
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.answer_with(Some(THIS_COMPUTER));
     let output = Arc::new(RecordedOutput::default());
-    let grants = Arc::new(MachineGrants::default());
+    let grants = TestGrants::new();
     let running = run(&engine, Some(&grants), Vec::new(), &output);
     within(running.ended());
     assert_eq!(output.lines(), ["machines: none"]);
@@ -215,7 +217,7 @@ fn a_waiting_machine_picker_is_answered_by_setting_its_row_and_drops_its_prompt(
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.machine_picker.hold_picks();
-    let grants = Arc::new(MachineGrants::default());
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
     let running = run(&engine, Some(&grants), vec![this_computer()], &output);
 
@@ -248,7 +250,7 @@ fn this_computer() -> Arc<dyn Machines> {
 /// `output`.
 fn run(
     engine: &Engine,
-    grants: Option<&Arc<MachineGrants>>,
+    grants: Option<&Arc<TestGrants>>,
     machines: Vec<Arc<dyn Machines>>,
     output: &Arc<RecordedOutput>,
 ) -> AppInstance {
@@ -266,78 +268,9 @@ fn run(
     engine.run(&program, environment).unwrap()
 }
 
-/// Grants that give nothing but the machines picked, kept as an app keeps them, and the
-/// picker's answer where a test set one.
-#[derive(Default)]
-struct MachineGrants {
-    machines: Mutex<Vec<String>>,
-    answer: Mutex<Option<String>>,
-    changed: Arc<Notify>,
-}
-
-impl MachineGrants {
-    /// Grants whose picker of machines answers `id`, unasked.
-    fn answering_the_picker_with(id: &str) -> MachineGrants {
-        MachineGrants {
-            answer: Mutex::new(Some(id.to_owned())),
-            ..MachineGrants::default()
-        }
-    }
-
-    fn set_machine_answer(&self, id: &str) {
-        *self.answer.lock().unwrap() = Some(id.to_owned());
-        self.changed.notify_waiters();
-    }
-}
-
-impl ProgramGrants for MachineGrants {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Any,
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant::default()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn machines(&self) -> Vec<String> {
-        self.machines.lock().unwrap().clone()
-    }
-
-    fn keep_machine(&self, id: &str) {
-        let mut machines = self.machines.lock().unwrap();
-        if !machines.iter().any(|kept| kept == id) {
-            machines.push(id.to_owned());
-        }
-    }
-
-    fn machine_answer(&self) -> Option<String> {
-        self.answer.lock().unwrap().clone()
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        Box::pin(Arc::clone(&self.changed).notified_owned())
-    }
+/// The tests' grants whose picker of machines answers `id`, unasked.
+fn answering_the_picker_with(id: &str) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_machine_answer(id);
+    grants
 }

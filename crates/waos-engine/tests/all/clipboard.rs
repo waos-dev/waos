@@ -15,23 +15,20 @@
 //! so it runs where the engine makes hardware buffers, on Apple's systems.
 
 use std::fs;
-use std::future::pending;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tempfile::TempDir;
-use waos_capabilities::{ChangedFuture, DomainRule, FileSystemGrant, NetworkGrant, ProgramFolders};
+use waos_capabilities::ProgramFolders;
 #[cfg(target_vendor = "apple")]
 use waos_engine::ProgramOutput;
 use waos_engine::{
-    Answer, AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, ProgramView,
-    Question,
+    AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, ProgramView,
 };
 
 use crate::test_shell::clipboard::CopiedText;
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 #[test]
 fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replaces_it() {
@@ -157,7 +154,7 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
     let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let output = Arc::new(RecordedOutput::default());
-    let running = start(&engine, &folders, &output, Switches::off());
+    let running = start(&engine, &folders, &output, switches(false));
     output.wait_for("a window");
     shell
         .clipboard
@@ -236,7 +233,7 @@ fn run_until_written(
     folders: &Folders,
     output: &Arc<RecordedOutput>,
 ) -> (AppInstance, ProgramView) {
-    let running = start(engine, folders, output, Switches::on());
+    let running = start(engine, folders, output, switches(true));
     let window = within(shell.headless.view(0))
         .and_then(|shown| shown.view())
         .expect("the program asks for its window");
@@ -262,7 +259,7 @@ fn start_copy_paste(engine: &Engine, output: &Arc<RecordedOutput>) -> AppInstanc
         .unwrap();
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(output) as Arc<dyn ProgramOutput>),
-        grants: Some(Switches::on() as Arc<dyn ProgramGrants>),
+        grants: Some(switches(true) as Arc<dyn ProgramGrants>),
         ..ProgramEnvironment::default()
     };
     engine.run(&program, environment).unwrap()
@@ -272,7 +269,7 @@ fn start(
     engine: &Engine,
     folders: &Folders,
     output: &Arc<RecordedOutput>,
-    switches: Arc<Switches>,
+    switches: Arc<TestGrants>,
 ) -> AppInstance {
     let program = engine
         .load(
@@ -314,58 +311,10 @@ impl Folders {
     }
 }
 
-/// The clipboard switches, on or off; nothing else granted.
-struct Switches {
-    on: AtomicBool,
-}
-
-impl Switches {
-    fn on() -> Arc<Switches> {
-        Arc::new(Switches {
-            on: AtomicBool::new(true),
-        })
-    }
-
-    fn off() -> Arc<Switches> {
-        Arc::new(Switches {
-            on: AtomicBool::new(false),
-        })
-    }
-}
-
-impl ProgramGrants for Switches {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Only(Vec::new()),
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
-    }
-
-    fn clipboard_write(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant { mounts: Vec::new() }
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        Box::pin(pending())
-    }
+/// The tests' grants of the clipboard switches, both `on` or both off, and nothing else.
+fn switches(on: bool) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_clipboard_read(on);
+    grants.set_clipboard_write(on);
+    grants
 }

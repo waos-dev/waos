@@ -11,58 +11,10 @@ use futures::future::{self, BoxFuture};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
-use waos_capabilities::{
-    AppFiles, AppHold, ChangedFuture, DomainRule, FileSystemGrant, InspectedApps, NetworkGrant,
-    ProgramFolders,
-};
-use waos_engine::{Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, Role};
+use waos_capabilities::{AppFiles, AppHold, InspectedApps, ProgramFolders};
+use waos_engine::{Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
-
-/// Grants that answer the inspector role with yes and let nothing else.
-struct Granted;
-
-impl ProgramGrants for Granted {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Any,
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant::default()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn role(&self, role: Role) -> Option<Answer> {
-        assert_eq!(role, Role::Inspector);
-        Some(Answer::Granted)
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        Box::pin(std::future::pending())
-    }
-}
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 /// The programs an inspector sees here: one running, with its own folders.
 struct StoragePrograms {
@@ -132,7 +84,7 @@ fn an_inspector_reads_a_programs_mounts_and_a_folders_entries_and_no_path_out_of
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
-        grants: Some(Arc::new(Granted)),
+        grants: Some(inspector()),
         inspected: Some(Arc::new(StoragePrograms { folders })),
         ..printing_to(&output)
     };
@@ -168,4 +120,11 @@ fn an_inspector_reads_a_programs_mounts_and_a_folders_entries_and_no_path_out_of
         "a path out of its mount is refused: {said}"
     );
     assert!(!said.contains("escape read"), "{said}");
+}
+
+/// The tests' grants of the inspector role, and nothing else.
+fn inspector() -> Arc<dyn ProgramGrants> {
+    let grants = TestGrants::new();
+    grants.set_role(Role::Inspector, Answer::Granted);
+    grants
 }

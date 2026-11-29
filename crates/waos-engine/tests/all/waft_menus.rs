@@ -25,11 +25,10 @@ use waos_engine::{
     ProgramOutput, ProgramView, Question,
 };
 
-use crate::asking::app;
 use crate::test_shell::clipboard::CopiedText;
 use crate::test_shell::menus::OpenedAt;
 use crate::test_shell::opener::Opened;
-use crate::test_shell::{RecordedOutput, TestShell, config, within};
+use crate::test_shell::{Asked, RecordedOutput, TestGrants, TestShell, config, within};
 
 /// The line the program's text field starts with.
 const LINE: &str = "a line of waft-menus";
@@ -103,8 +102,8 @@ fn it_opens_a_link_and_posts_a_notification_through_waos_and_hears_its_click_and
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let grants = shell.permissions().of(&app());
-    let (running, window) = run_with(&engine, &shell, &output, Some(grants));
+    let grants = TestGrants::new();
+    let (running, window) = run_with(&engine, &shell, &output, Some(Arc::clone(&grants) as _));
     let bar = wait_for_bar(&shell, "Open Link");
 
     running.menu_chosen(id_of(&bar, "Open Link"));
@@ -118,11 +117,12 @@ fn it_opens_a_link_and_posts_a_notification_through_waos_and_hears_its_click_and
     );
 
     running.menu_chosen(id_of(&bar, "Notify"));
-    shell
+    grants
         .changes
-        .wait_until("the program asks", || !shell.prompts.questions().is_empty());
-    assert_eq!(shell.prompts.questions()[0].1, Question::Notifications);
-    shell.prompts.answer_questions(Some(Answer::Granted));
+        .wait_until("the program asks", || !grants.asked().is_empty());
+    assert_eq!(grants.asked(), [Asked::Question(Question::Notifications)]);
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
     output.wait_for("notifications allowed: Granted");
     output.wait_for("posted: ok");
     let shown = shell.notifications.shown();

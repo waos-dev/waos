@@ -39,6 +39,8 @@ mod launch_outputs;
 mod places;
 mod quitting;
 #[cfg(test)]
+mod roles_tests;
+#[cfg(test)]
 mod shut_down_tests;
 mod stores;
 #[cfg(any(test, feature = "test-support"))]

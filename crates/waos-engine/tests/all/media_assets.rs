@@ -22,17 +22,17 @@ use waos_engine::bindings::wasdk::media::media_players::{
 };
 use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
-use crate::reaching::{TestGrants, off};
+use crate::reaching::{granting, off};
 use crate::test_shell::media_assets::{AssetAnswers, FrameAsked};
 use crate::test_shell::video_frames::{FRAME_HEIGHT, FRAME_WIDTH};
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 #[test]
 fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.media_assets.answer_with(answers());
-    let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
+    let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     run.output.wait_for("/data/clip.mp4: length 60s");
     run.output
         .wait_for("/data/clip.mp4: tracks video*, audio en*, text en");
@@ -85,7 +85,7 @@ fn a_link_opens_once_its_host_passes_the_rules_and_refused_sources_reach_no_shel
         "ftp://example.com/a.mp4",
         "http://localhost/a.mp4",
     ];
-    let run = Run::start(&engine, &TestGrants::new(off(), true), &sources.join("\n"));
+    let run = Run::start(&engine, &granting(off(), true), &sources.join("\n"));
     run.output.wait_for(
         "/elsewhere/clip.mp4: length failed (refused: no file at /elsewhere/clip.mp4 among the program's)",
     );
@@ -118,7 +118,7 @@ fn a_shell_without_a_reading_of_media_gives_the_program_none() {
     let mut device = shell.device();
     device.media_assets = None;
     let engine = Engine::new(config(), shell.shell(), device).unwrap();
-    let run = Run::start(&engine, &TestGrants::new(off(), false), "/data/clip.mp4\n");
+    let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
     assert!(matches!(
         within(run.running.ended()),
         ProgramEnd::Returned(Ok(()))

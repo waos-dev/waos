@@ -1,20 +1,16 @@
-//! What the tests of a program's network share: grants of the network and the local network,
-//! which a test sets as the user would, and a program run with them, what it is to reach written
-//! in its `/data`, and what it prints.
+//! What the tests of a program's network share: the tests' grants of the network and the local
+//! network, which a test sets as the user would, and a program run with them, what it is to reach
+//! written in its `/data`, and what it prints.
 
 use std::fs;
-use std::future::pending;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use futures::channel::oneshot;
 use tempfile::TempDir;
-use waos_capabilities::{ChangedFuture, DomainRule, FileSystemGrant, NetworkGrant, ProgramFolders};
-use waos_engine::{
-    Answer, AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question,
-};
+use waos_capabilities::{DomainRule, NetworkGrant, ProgramFolders};
+use waos_engine::{AppInstance, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 pub fn any() -> NetworkGrant {
     NetworkGrant {
@@ -37,69 +33,13 @@ pub fn only(names: &[&str]) -> NetworkGrant {
     }
 }
 
-/// Grants of nothing but the network and the local network.
-pub struct TestGrants {
-    network: Mutex<NetworkGrant>,
-    local_network: Mutex<bool>,
-    waiting: Mutex<Vec<oneshot::Sender<()>>>,
-}
-
-impl TestGrants {
-    pub fn new(network: NetworkGrant, local_network: bool) -> Arc<TestGrants> {
-        Arc::new(TestGrants {
-            network: Mutex::new(network),
-            local_network: Mutex::new(local_network),
-            waiting: Mutex::default(),
-        })
-    }
-
-    /// The user turns the local network on or off.
-    pub fn set_local_network(&self, on: bool) {
-        *self.local_network.lock().unwrap() = on;
-        for waiting in self.waiting.lock().unwrap().drain(..) {
-            let _ = waiting.send(());
-        }
-    }
-}
-
-impl ProgramGrants for TestGrants {
-    fn network(&self) -> NetworkGrant {
-        self.network.lock().unwrap().clone()
-    }
-
-    fn local_network(&self) -> bool {
-        *self.local_network.lock().unwrap()
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant::default()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        let (changed, heard) = oneshot::channel();
-        self.waiting.lock().unwrap().push(changed);
-        Box::pin(async move {
-            if heard.await.is_err() {
-                pending::<()>().await;
-            }
-        })
-    }
+/// Grants of nothing but `network` and the local network, `local_network` saying whether it is
+/// on.
+pub fn granting(network: NetworkGrant, local_network: bool) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_network(network);
+    grants.set_local_network(local_network);
+    grants
 }
 
 /// The program's `/data/port`: where its test's server answers.

@@ -1,22 +1,24 @@
-//! `examples/permissions` under the test shell, with the permissions WaOS hands an app, which the
-//! test changes as the user would: the program reads where each permission stands, puts the question
-//! about notifications to its user once however often it asks, keeps the answer, opens its
-//! network page and reads the switch the user turned off there once the user leaves it, and
-//! hears each change its user makes. Where the system keeps a permission of its own for the
-//! program's notifications and denies it, asking reads denied and the program's stream of changes
-//! hears it, the user's answer kept. With no grants, nothing is granted, no question is put and no
-//! page opens.
+//! `examples/permissions` under the test shell, with the tests' grants, which the test changes as
+//! the permission manager would: the program reads where each permission stands, waits for the
+//! answer to its question about notifications, opens its network page and reads the switch turned
+//! off there once the user leaves it, and hears each change of what holds. Where the system keeps
+//! a permission of its own for the program's notifications and denies it, the system is asked only
+//! once the grants allow them, and asking reads denied, as the program's stream of changes hears.
+//! With no grants, nothing is granted and nothing waits.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_capabilities::{DomainRule, NetworkGrant, Setting};
-use waos_engine::{Answer, Engine, ProgramEnd, ProgramEnvironment, Question, Switch};
-use waos_services::permissions::{Permissions, ProgramId};
+use waos_capabilities::{DomainRule, NetworkGrant};
+use waos_engine::{
+    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, Switch,
+};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{
+    Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
+};
 
-/// What the program prints first: where each permission stands at WaOS's defaults.
+/// What the program prints first: where each permission stands, as the test sets it.
 const FIRST_STATES: [&str; 7] = [
     "network: granted",
     "local-network: denied",
@@ -28,7 +30,7 @@ const FIRST_STATES: [&str; 7] = [
 ];
 
 #[test]
-fn a_program_reads_its_permissions_asks_once_and_hears_each_change() {
+fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
@@ -37,11 +39,13 @@ fn a_program_reads_its_permissions_asks_once_and_hears_each_change() {
             &waos_test_programs::code_of(waos_test_programs::PERMISSIONS),
         )
         .unwrap();
-    let permissions = shell.permissions();
-    let grants = permissions.of(&app());
+    let grants = TestGrants::new();
+    grants.set_network(network(true));
+    grants.set_clipboard_read(true);
+    grants.set_clipboard_write(true);
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
-        grants: Some(Arc::clone(&grants)),
+        grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
@@ -56,52 +60,39 @@ fn a_program_reads_its_permissions_asks_once_and_hears_each_change() {
         "no permission for processes: machines are picked"
     );
 
-    shell.changes.wait_until("the question is put", || {
-        !shell.prompts.questions().is_empty()
-    });
-    shell.prompts.answer_questions(Some(Answer::Granted));
+    grants
+        .changes
+        .wait_until("the question is asked", || !grants.asked().is_empty());
+    assert_eq!(grants.asked()[0], Asked::Question(Question::Notifications));
+    assert!(!output.has("notifications asked: granted"), "it waits");
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
     output.wait_for("notifications changed: granted");
     output.wait_until("both asks answered", |lines| {
         count(lines, "notifications asked: granted") == 2
     });
-    assert_eq!(
-        shell.prompts.questions(),
-        [(app().to_string(), Question::Notifications)],
-        "put once, though asked twice"
-    );
-    assert_eq!(
-        grants.answer(Question::Notifications),
-        Some(Answer::Granted),
-        "kept"
-    );
 
-    shell.changes.wait_until("the network page opens", || {
-        !shell.prompts.settings_opened().is_empty()
+    grants.changes.wait_until("the network page opens", || {
+        !grants.settings_opened().is_empty()
     });
-    assert_eq!(
-        shell.prompts.settings_opened(),
-        [(app().to_string(), Switch::Network)]
-    );
-    set_network(&permissions, false);
+    assert_eq!(grants.settings_opened(), [Switch::Network]);
+    grants.set_network(network(false));
     output.wait_for("network changed: denied");
     assert!(
         !output.has("network after its settings: denied"),
         "not before the user leaves"
     );
-    shell.prompts.leave_settings();
+    grants.leave_settings();
     output.wait_for("network after its settings: denied");
 
-    let changed = permissions.change_app_settings(&app(), |own| {
-        own.clipboard_write = Setting::Own(false);
-    });
-    changed.unwrap();
+    grants.set_clipboard_write(false);
     output.wait_for("clipboard-write changed: denied");
     let end = within(running.ended());
     assert!(matches!(end, ProgramEnd::Returned(Ok(()))), "{end:?}");
 }
 
 #[test]
-fn notifications_the_user_allowed_read_denied_once_the_system_asked_after_denies_them() {
+fn notifications_the_grants_allow_read_denied_once_the_system_asked_after_denies_them() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     shell.notifications.keep_permissions();
@@ -112,41 +103,36 @@ fn notifications_the_user_allowed_read_denied_once_the_system_asked_after_denies
             &waos_test_programs::code_of(waos_test_programs::PERMISSIONS),
         )
         .unwrap();
-    let permissions = shell.permissions();
-    let grants = permissions.of(&app());
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
-        grants: Some(Arc::clone(&grants)),
+        grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
     output.wait_for("notifications: not asked");
-    shell.changes.wait_until("the question is put", || {
-        !shell.prompts.questions().is_empty()
-    });
+    grants
+        .changes
+        .wait_until("the question is asked", || !grants.asked().is_empty());
     assert!(
         shell.notifications.asked().is_empty(),
-        "the system is not asked before the user allowed them in WaOS"
+        "the system is not asked before the grants allow them"
     );
-    shell.prompts.answer_questions(Some(Answer::Granted));
+    grants.set_answer(Question::Notifications, Answer::Granted);
+    grants.answer_waiting(Some(Answer::Granted));
     output.wait_until("both asks answered", |lines| {
         count(lines, "notifications asked: denied") == 2
     });
     output.wait_for("notifications changed: denied");
     assert!(
         !shell.notifications.asked().is_empty(),
-        "the system is asked once the user allowed them"
-    );
-    assert_eq!(
-        grants.answer(Question::Notifications),
-        Some(Answer::Granted),
-        "the user's answer is kept while the system denies"
+        "the system is asked once the grants allow them"
     );
     running.stop();
 }
 
 #[test]
-fn a_program_given_no_grants_is_granted_nothing_and_asks_nobody() {
+fn a_program_given_no_grants_is_granted_nothing_and_waits_for_nothing() {
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
@@ -170,10 +156,6 @@ fn a_program_given_no_grants_is_granted_nothing_and_asks_nobody() {
     }
     output.wait_for("notifications asked: denied");
     output.wait_for("network after its settings: denied");
-    assert!(
-        shell.prompts.questions().is_empty() && shell.prompts.settings_opened().is_empty(),
-        "nothing to ask and no page to open: nothing keeps its settings"
-    );
     running.stop();
     within(running.ended());
 }
@@ -183,19 +165,10 @@ fn count(lines: &[String], line: &str) -> usize {
     lines.iter().filter(|printed| *printed == line).count()
 }
 
-/// The id the program runs as, which its permissions are kept by.
-fn app() -> ProgramId {
-    "dev.waos.test.permissions".parse().unwrap()
-}
-
-/// The user sets the app's own network switch, on or off.
-fn set_network(permissions: &Permissions, on: bool) {
-    let network = NetworkGrant {
+/// The network switch, `on` or off, with every domain beneath it.
+fn network(on: bool) -> NetworkGrant {
+    NetworkGrant {
         on,
         domains: DomainRule::Any,
-    };
-    let changed = permissions.change_app_settings(&app(), |own| {
-        own.network = Setting::Own(network);
-    });
-    changed.unwrap();
+    }
 }

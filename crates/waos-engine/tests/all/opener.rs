@@ -1,14 +1,13 @@
-//! `examples/opener` under the test shell, with the permissions WaOS hands an app, which keep the
-//! user's answers to link schemes and the files picked: a web link opens without
-//! asking; a link of another scheme asks its user once, opens as the user allowed and is refused
-//! with `denied` as the user refused, without asking again; a link no app opens fails with
-//! `no-app`, and text that is no link fails; a file opens, and is shown, where it is on the
+//! `examples/opener` under the test shell, with the tests' grants: a web link opens without
+//! asking; a link of another scheme waits for its grants' answer, opens as they allow and is
+//! refused with `denied` as they refuse; a link no app opens fails with `no-app`, and text that
+//! is no link fails; a file opens, and is shown, where it is on the
 //! machine, and a path outside the program's files fails without reaching the shell. With no
 //! grants, a link of a scheme of its own is refused without asking; and a shell without an opener
 //! gives the program none.
 //!
 //! What the user opens with the program reaches it: a request made before it listens waits until
-//! it does, each file mounted writable at its own path and kept among its picks; and a request
+//! it does, each file mounted writable at its own path and handed back to its grants to be kept; and a request
 //! unfreezes a frozen program until it has read it, on time the test moves (`EngineTime::Manual`),
 //! the program frozen again once it reads on (`AppInstance::frozen`).
 
@@ -17,15 +16,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_capabilities::{Mount, ProgramFolders, Setting};
+use waos_capabilities::{Mount, ProgramFolders};
 use waos_engine::{
     Answer, AppInstance, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime, OpenRequest,
-    ProgramEnd, ProgramEnvironment,
+    ProgramEnd, ProgramEnvironment, ProgramGrants,
 };
-use waos_services::permissions::{Permissions, ProgramId};
 
 use crate::test_shell::opener::Opened;
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{
+    Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
+};
 
 /// The engine's tick, at which a freeze takes.
 const TICK: Duration = Duration::from_millis(100);
@@ -37,11 +37,10 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     shell.opener.without_app_for("nothing-opens:this");
     let scratch = tempfile::tempdir().unwrap();
     let own = own_folders(scratch.path());
-    let permissions = shell.permissions();
-    let grants = permissions.of(&app());
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
-        grants: Some(Arc::clone(&grants)),
+        grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         folders: Some(own.clone()),
         ..printing_to(&output)
     };
@@ -54,13 +53,13 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     let running = engine.run(&program, environment).unwrap();
 
     output.wait_for("open https://example.com/: ok");
-    answer_scheme(&shell, 0, "zoommtg", Answer::Granted);
+    answer_scheme(&grants, 0, "zoommtg", Answer::Granted);
     output.wait_for("open zoommtg://zoom.us/join: ok");
     output.wait_for("open zoommtg://zoom.us/again: ok");
-    answer_scheme(&shell, 1, "tel", Answer::Denied);
+    answer_scheme(&grants, 1, "tel", Answer::Denied);
     output.wait_for("open tel:+15550100: denied");
     output.wait_for("open tel:+15550101: denied");
-    answer_scheme(&shell, 2, "nothing-opens", Answer::Granted);
+    answer_scheme(&grants, 2, "nothing-opens", Answer::Granted);
     output.wait_for("open nothing-opens:this: no app");
     output.wait_for("open not a link: failed (\"not a link\" is not a link)");
     output.wait_for("open file /data/note.txt: ok");
@@ -72,15 +71,6 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     running.stop();
     assert!(matches!(within(running.ended()), ProgramEnd::Stopped));
 
-    let asked: Vec<String> = shell
-        .prompts
-        .link_schemes_asked()
-        .into_iter()
-        .map(|(_program, scheme)| scheme)
-        .collect();
-    assert_eq!(asked, ["zoommtg", "tel", "nothing-opens"], "each once");
-    assert_eq!(grants.link_scheme_answer("zoommtg"), Some(Answer::Granted));
-    assert_eq!(grants.link_scheme_answer("tel"), Some(Answer::Denied));
     let note =
         waos_engine::machine_paths::plain(fs::canonicalize(&own.data).unwrap()).join("note.txt");
     let link = |link: &str| Opened::Link {
@@ -130,10 +120,6 @@ fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking(
     ] {
         assert!(output.has(line), "no {line:?} in {:#?}", output.lines());
     }
-    assert!(
-        shell.prompts.link_schemes_asked().is_empty(),
-        "nobody asked"
-    );
 }
 
 #[test]
@@ -165,22 +151,22 @@ fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mou
     let shell = TestShell::new();
     let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let permissions = shell.permissions();
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
-    let (running, _own) = run(&engine, scratch.path(), &permissions, &output);
+    let (running, _own) = run(&engine, scratch.path(), &grants, &output);
     let notes = fs::canonicalize(scratch.path()).unwrap().join("notes.md");
     fs::write(&notes, "my notes").unwrap();
 
-    shell
+    grants
         .changes
         .wait_until("the program asks about zoommtg, not listening yet", || {
-            !shell.prompts.link_schemes_asked().is_empty()
+            !grants.asked().is_empty()
         });
     running.open_requested(OpenRequest {
         files: vec![notes.clone()],
         links: vec!["notes://today".to_owned()],
     });
-    answer_every_scheme(&shell);
+    answer_every_scheme(&grants);
     output.wait_for("listening for open requests");
     let named = waos_engine::machine_paths::in_program(&notes).unwrap();
     let shown = named.display();
@@ -188,18 +174,14 @@ fn a_request_made_before_the_program_listens_is_heard_once_it_does_its_files_mou
     output.wait_for(&format!("opened file {shown} written to: yes"));
     output.wait_for("opened link: notes://today");
     assert_eq!(fs::read_to_string(&notes).unwrap(), "my notes, seen");
-    let own = permissions.app_settings(&app()).unwrap().file_system;
-    let Setting::Own(own) = own else {
-        panic!("the pick is kept among its own mounts: {own:?}");
-    };
     assert_eq!(
-        own.mounts,
+        grants.picked(),
         [Mount {
             host: notes.clone(),
             at: named,
             writable: true,
         }],
-        "kept as a pick is, where the program names it"
+        "handed back to be kept as a pick is, where the program names it"
     );
     running.stop();
     within(running.ended());
@@ -217,15 +199,12 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
     };
     let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
     let scratch = tempfile::tempdir().unwrap();
-    let permissions = shell.permissions();
-    let answered = permissions.change_app_settings(&app(), |own| {
-        for (scheme, answer) in SCHEMES {
-            own.link_schemes.insert(scheme.to_owned(), answer);
-        }
-    });
-    answered.unwrap();
+    let grants = TestGrants::new();
+    for (scheme, answer) in SCHEMES {
+        grants.set_link_scheme_answer(scheme, answer);
+    }
     let output = Arc::new(RecordedOutput::default());
-    let (running, _own) = run(&engine, scratch.path(), &permissions, &output);
+    let (running, _own) = run(&engine, scratch.path(), &grants, &output);
     output.wait_for("listening for open requests");
 
     within(engine.suspend());
@@ -245,17 +224,17 @@ fn an_open_request_unfreezes_a_frozen_program_until_it_has_read_it() {
     within(running.ended());
 }
 
-/// Runs `examples/opener` with its own folders beneath `scratch`, `permissions` and its output
-/// into `output`.
+/// Runs `examples/opener` with its own folders beneath `scratch`, `grants` and its output into
+/// `output`.
 fn run(
     engine: &Engine,
     scratch: &Path,
-    permissions: &Permissions,
+    grants: &Arc<TestGrants>,
     output: &Arc<RecordedOutput>,
 ) -> (AppInstance, ProgramFolders) {
     let own = own_folders(scratch);
     let environment = ProgramEnvironment {
-        grants: Some(permissions.of(&app())),
+        grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         folders: Some(own.clone()),
         ..printing_to(output)
     };
@@ -270,23 +249,24 @@ fn run(
 }
 
 /// Answers the schemes the program asks about, as [`SCHEMES`] says, in order.
-fn answer_every_scheme(shell: &TestShell) {
+fn answer_every_scheme(grants: &TestGrants) {
     for (before, (scheme, answer)) in SCHEMES.into_iter().enumerate() {
-        answer_scheme(shell, before, scheme, answer);
+        answer_scheme(grants, before, scheme, answer);
     }
 }
 
-/// Waits until the program asks its user about links of `scheme`, the scheme it asks about after
-/// `before` others, and answers `answer`.
-fn answer_scheme(shell: &TestShell, before: usize, scheme: &str, answer: Answer) {
-    shell
+/// Waits until the program asks its grants about links of `scheme`, the scheme it asks about
+/// after `before` others, and answers `answer`, which then holds for the scheme, as the permission
+/// manager keeps an answer.
+fn answer_scheme(grants: &TestGrants, before: usize, scheme: &str, answer: Answer) {
+    grants
         .changes
         .wait_until(&format!("{scheme} is asked about"), || {
-            shell.prompts.link_schemes_asked().len() > before
+            grants.asked().len() > before
         });
-    let asked = shell.prompts.link_schemes_asked();
-    assert_eq!(asked[before], (app().to_string(), scheme.to_owned()));
-    shell.prompts.answer_link_schemes(Some(answer));
+    assert_eq!(grants.asked()[before], Asked::LinkScheme(scheme.to_owned()));
+    grants.set_link_scheme_answer(scheme, answer);
+    grants.answer_waiting(Some(answer));
 }
 
 /// The program's own `/data` and `/cache`, made beneath `scratch`.
@@ -306,8 +286,3 @@ const SCHEMES: [(&str, Answer); 3] = [
     ("tel", Answer::Denied),
     ("nothing-opens", Answer::Granted),
 ];
-
-/// The id the program runs as, which its permissions are kept by.
-fn app() -> ProgramId {
-    "dev.waos.test.opener".parse().unwrap()
-}

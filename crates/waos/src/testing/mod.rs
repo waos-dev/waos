@@ -80,23 +80,40 @@ pub fn start_asking_nobody(
     device: Device,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
-    let (waos, ()) = WaOS::start(
-        setup.config,
-        setup.stores,
-        Arc::new(NoPrompts) as Arc<dyn Prompts>,
-        |app_management| Ok((shell(app_management), ())),
-        device,
-    )
-    .expect("WaOS starts");
-    waos
+    start(setup, Arc::new(NoPrompts), device, shell)
 }
 
 /// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
 /// and no screens.
 pub fn start_with_no_windows(setup: Setup) -> WaOS {
-    start_asking_nobody(setup, Device::default(), |_app_management| {
+    start_with_no_windows_asking(setup, Arc::new(NoPrompts))
+}
+
+/// A test's WaOS started as `setup` says, its apps running with no windows and no screens, which
+/// asks its user through `prompts`: the user as the test plays them.
+pub fn start_with_no_windows_asking(setup: Setup, prompts: Arc<dyn Prompts>) -> WaOS {
+    start(setup, prompts, Device::default(), |_app_management| {
         engine::shell(Arc::new(NoWindows))
     })
+}
+
+/// A test's WaOS started as `setup` says, asking through `prompts`, over the shell `shell` makes
+/// from app management and `device`.
+fn start(
+    setup: Setup,
+    prompts: Arc<dyn Prompts>,
+    device: Device,
+    shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
+) -> WaOS {
+    let (waos, ()) = WaOS::start(
+        setup.config,
+        setup.stores,
+        prompts,
+        |app_management| Ok((shell(app_management), ())),
+        device,
+    )
+    .expect("WaOS starts");
+    waos
 }
 
 /// App management for a test of a shell, over apps installed in memory that never run, their own
