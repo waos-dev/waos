@@ -1,11 +1,12 @@
 //! The engine's tests' shell: the headless shell's windowing parts (`waos_headless`), and a
-//! stand-in for every other part of the platform, which a test plays: the user's answers to what
-//! an app's permissions ask (`prompts`), the clipboard, the menus, the dialogs, the cameras and the rest,
-//! each recording what the engine asked of it. A test makes one, makes an engine over it with the
-//! engine's own calls, and reads back what the engine told it; what a program prints, it reads
-//! from the program's own output (`output`), and whatever else it waits for, it waits for on the
-//! shell's changes (`TestShell::changes`), which every part announces, or with one deadline
-//! (`within`), as `waos_headless::testing` has them.
+//! stand-in for every other part of the platform, which a test plays: the clipboard, the menus, the
+//! dialogs, the cameras and the rest, each recording what the engine asked of it; and the
+//! permission manager as an app's run sees it (`grants`), handed to each run a test gives grants.
+//! A test makes one, makes an engine over it with the engine's own calls, and reads back what the
+//! engine told it; what a program prints, it reads from the program's own output (`output`), and
+//! whatever else it waits for, it waits for on the shell's changes (`TestShell::changes`), which
+//! every part announces, or on the grants' own, or with one deadline (`within`), as
+//! `waos_headless::testing` has them.
 //!
 //! The invariant: a test reads only its own shell and its own programs' outputs, so the tests run
 //! side by side in one process without seeing each other.
@@ -20,6 +21,7 @@ mod engine_log;
 mod events;
 pub mod file_dialogs;
 pub mod gpus;
+pub mod grants;
 pub mod hardware_buffer;
 pub mod image_codecs;
 pub mod machines;
@@ -29,7 +31,6 @@ pub mod menus;
 pub mod notifications;
 pub mod opener;
 mod output;
-mod prompts;
 pub mod sound;
 pub mod system_permissions;
 pub mod video_decoders;
@@ -56,8 +57,6 @@ use waos_engine::{
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
 use waos_headless::{Display, HeadlessShell, Refreshes, SCREEN};
-use waos_services::packages::NothingInstalled;
-use waos_services::permissions::{Permissions, Prompts, SettingsInMemory};
 
 use cameras::TestCameras;
 use clipboard::TestClipboard;
@@ -66,6 +65,7 @@ pub use engine_log::engine_log;
 pub use events::{metrics, mouse};
 use file_dialogs::TestFileDialogs;
 use gpus::TestGpus;
+pub use grants::{Asked, TestGrants};
 use image_codecs::TestImageCodecs;
 use machines::TestMachinePicker;
 use media_assets::TestMediaAssets;
@@ -74,7 +74,6 @@ use menus::TestMenus;
 use notifications::TestNotifications;
 use opener::TestOpener;
 pub use output::RecordedOutput;
-pub use prompts::TestPrompts;
 use sound::TestSound;
 use system_permissions::TestSystemPermissions;
 use video_frames::TestVideoFrameReaders;
@@ -94,7 +93,6 @@ pub struct TestShell {
     /// The changes to what any part was told, the headless shell's and every stand-in's: what a
     /// test waits on for what a part keeps but does not announce to the engine.
     pub changes: Arc<Changes>,
-    pub prompts: Arc<TestPrompts>,
     pub compositor: Arc<TestCompositor>,
     pub clipboard: Arc<TestClipboard>,
     pub menus: Arc<TestMenus>,
@@ -122,7 +120,6 @@ impl TestShell {
         let notifications = Arc::new(TestNotifications::announcing(&changes));
         TestShell {
             headless,
-            prompts: Arc::new(TestPrompts::announcing(&changes)),
             compositor: Arc::new(TestCompositor::announcing(&changes)),
             clipboard: Arc::new(TestClipboard::announcing(&changes)),
             menus: Arc::new(TestMenus::announcing(&changes)),
@@ -171,14 +168,6 @@ impl TestShell {
             machine_picker: Some(Arc::clone(&self.machine_picker) as Arc<dyn ShellMachinePicker>),
             ..self.headless.shell()
         }
-    }
-
-    /// The permissions an app the test runs is handed, as WaOS hands them: the real ones, over
-    /// settings in memory at WaOS's defaults, asking the user the test plays (`prompts`).
-    pub fn permissions(&self) -> Permissions {
-        let prompts = Arc::clone(&self.prompts) as Arc<dyn Prompts>;
-        let settings = Arc::new(SettingsInMemory::default());
-        Permissions::open(settings, prompts, Arc::new(NothingInstalled))
     }
 
     /// The platform as the engine starts with it: the shell's one screen, light, in American

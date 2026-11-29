@@ -7,16 +7,13 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use futures::channel::oneshot;
 use tempfile::TempDir;
-use waos_capabilities::{
-    ChangedFuture, DomainRule, FileSystemGrant, Mount, NetworkGrant, ProgramFolders,
-};
-use waos_engine::{Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question};
+use waos_capabilities::{FileSystemGrant, Mount, ProgramFolders};
+use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 /// What the program prints before it waits for `/later`, in order.
 const BEFORE_LATER: [&str; 26] = [
@@ -59,7 +56,7 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
             &waos_test_programs::code_of(waos_test_programs::FILES),
         )
         .unwrap();
-    let grants = Arc::new(TestGrants::new(machine.mounts()));
+    let grants = mounting(machine.mounts());
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
@@ -70,9 +67,9 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
     output.wait_for(BEFORE_LATER[BEFORE_LATER.len() - 1]);
     assert_eq!(output.lines(), BEFORE_LATER);
 
-    grants.set_mounts(machine.mounts_with_later());
+    grants.set_file_system(machine.mounts_with_later());
     output.wait_for("later read: hi");
-    grants.set_mounts(machine.mounts());
+    grants.set_file_system(machine.mounts());
     output.wait_for("later gone: NotFound");
     output.wait_for("later read through the kept file: hi");
     let end = within(running.ended());
@@ -158,67 +155,9 @@ pub(crate) fn mount(host: &Path, at: &str, writable: bool) -> Mount {
     }
 }
 
-/// Grants of the test's own: nothing granted but the mounts, which the test changes as the user
-/// would, each change heard by whoever waits for one.
-pub(crate) struct TestGrants {
-    mounts: Mutex<FileSystemGrant>,
-    waiting: Mutex<Vec<oneshot::Sender<()>>>,
-}
-
-impl TestGrants {
-    pub(crate) fn new(mounts: FileSystemGrant) -> TestGrants {
-        TestGrants {
-            mounts: Mutex::new(mounts),
-            waiting: Mutex::default(),
-        }
-    }
-
-    /// The user mounts these folders, and only these.
-    fn set_mounts(&self, mounts: FileSystemGrant) {
-        *self.mounts.lock().unwrap() = mounts;
-        for waiting in self.waiting.lock().unwrap().drain(..) {
-            let _ = waiting.send(());
-        }
-    }
-}
-
-impl ProgramGrants for TestGrants {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Only(Vec::new()),
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        self.mounts.lock().unwrap().clone()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        let (changed, heard) = oneshot::channel();
-        self.waiting.lock().unwrap().push(changed);
-        Box::pin(async move {
-            let _ = heard.await;
-        })
-    }
+/// The tests' grants of nothing but `mounts`.
+pub(crate) fn mounting(mounts: FileSystemGrant) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_file_system(mounts);
+    grants
 }

@@ -11,11 +11,11 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
-use crate::reaching::{Run, TestGrants, any, off, only, port_of};
+use crate::reaching::{Run, any, granting, off, only, port_of};
 
 #[test]
 fn a_name_the_rule_refuses_and_a_bare_address_under_only_some_are_refused() {
-    let grants = TestGrants::new(only(&["allowed.example"]), false);
+    let grants = granting(only(&["allowed.example"]), false);
     let run = Run::start(waos_test_programs::NETWORK, &grants, &port_of(serve_echo()));
     run.returned();
     assert_eq!(
@@ -38,7 +38,7 @@ fn a_name_the_rule_refuses_and_a_bare_address_under_only_some_are_refused() {
 
 #[test]
 fn the_network_switch_reaches_the_internet_but_not_this_computer() {
-    let grants = TestGrants::new(any(), false);
+    let grants = granting(any(), false);
     let run = Run::start(waos_test_programs::NETWORK, &grants, &port_of(serve_echo()));
     run.returned();
     assert_eq!(
@@ -61,7 +61,7 @@ fn the_network_switch_reaches_the_internet_but_not_this_computer() {
 
 #[test]
 fn the_local_network_switch_reaches_this_computer_until_it_is_turned_off() {
-    let grants = TestGrants::new(off(), true);
+    let grants = granting(off(), true);
     let run = Run::start(waos_test_programs::NETWORK, &grants, &port_of(serve_echo()));
     run.output.wait_for("hold: connected");
     grants.set_local_network(false);

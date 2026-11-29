@@ -1,8 +1,8 @@
 //! A program's roles, read from what its component imports: one that imports `wasdk:inspect`
-//! asks for the inspector role, is asked about at its start while its user has not answered,
-//! the answer kept and the question told through its access, and does not start without it, told
-//! apart as not granted; granted it, it sees the programs the embedder gives and traces one the
-//! engine runs. The inspector is `examples/inspect`, and the program it traces `examples/forever`.
+//! asks its grants for the inspector role at its start, the answer told through its access, and
+//! does not start without it, refused or unanswered, told apart as not granted; granted it, it
+//! sees the programs the embedder gives and traces one the engine runs. A program importing no
+//! role asks for none. The inspector is `examples/inspect`, and the program it traces `examples/forever`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -13,21 +13,17 @@ use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
 use waos_engine::{
-    Answer, Engine, ProgramEnd, ProgramEnvironment, Role, RoleNotGranted, TraceKind,
+    Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted, TraceKind,
 };
-use waos_services::permissions::{Permissions, ProgramId};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{
+    Asked, RecordedOutput, TestGrants, TestShell, config, printing_to, within,
+};
 
-/// The id the inspector runs as, which its permissions are kept by.
-fn app() -> ProgramId {
-    "dev.waos.test.inspector".parse().unwrap()
-}
-
-/// What the inspector runs with: its permissions, which ask the user the test plays.
-fn with(permissions: &Permissions) -> ProgramEnvironment {
+/// What the inspector runs with: `grants`.
+fn with(grants: &Arc<TestGrants>) -> ProgramEnvironment {
     ProgramEnvironment {
-        grants: Some(permissions.of(&app())),
+        grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         ..ProgramEnvironment::default()
     }
 }
@@ -41,38 +37,30 @@ fn not_granted(end: &ProgramEnd) -> Option<Role> {
 }
 
 #[test]
-fn a_program_importing_wasdk_inspect_is_asked_about_at_its_start_and_refused_without_it() {
-    let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
-    let inspector = engine
-        .load(
-            Path::new(waos_test_programs::IMPORTS_INSPECT),
-            &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
-        )
-        .unwrap();
-    let permissions = shell.permissions();
-    let running = engine.run(&inspector, with(&permissions)).unwrap();
-    shell.changes.wait_until("the role asked about", || {
-        !shell.prompts.roles_asked().is_empty()
-    });
-    assert_eq!(shell.prompts.roles_asked()[0].1, Role::Inspector);
-    shell.prompts.answer_roles(Some(Answer::Denied));
-    let end = within(running.ended());
-    assert_eq!(not_granted(&end), Some(Role::Inspector), "{end:?}");
-    assert_eq!(
-        permissions.of(&app()).role(Role::Inspector),
-        Some(Answer::Denied),
-        "kept"
-    );
-
-    let running = engine.run(&inspector, with(&permissions)).unwrap();
-    let end = within(running.ended());
-    assert_eq!(not_granted(&end), Some(Role::Inspector), "{end:?}");
-    assert_eq!(
-        shell.prompts.roles_asked().len(),
-        1,
-        "an answer kept is not asked again"
-    );
+fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refused_without_it() {
+    for answer in [Some(Answer::Denied), None] {
+        let shell = TestShell::new();
+        let engine = Engine::new(config(), shell.shell(), shell.platform()).unwrap();
+        let inspector = engine
+            .load(
+                Path::new(waos_test_programs::IMPORTS_INSPECT),
+                &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
+            )
+            .unwrap();
+        let grants = TestGrants::new();
+        let running = engine.run(&inspector, with(&grants)).unwrap();
+        grants
+            .changes
+            .wait_until("the role asked for", || !grants.asked().is_empty());
+        assert_eq!(grants.asked(), [Asked::Role(Role::Inspector)]);
+        grants.answer_waiting(answer);
+        let end = within(running.ended());
+        assert_eq!(
+            not_granted(&end),
+            Some(Role::Inspector),
+            "{answer:?}: {end:?}"
+        );
+    }
 }
 
 #[test]
@@ -85,14 +73,15 @@ fn the_role_question_is_told_through_the_programs_access() {
             &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
         )
         .unwrap();
-    let running = engine.run(&inspector, with(&shell.permissions())).unwrap();
-    shell.changes.wait_until("the role asked about", || {
-        !shell.prompts.roles_asked().is_empty()
-    });
+    let grants = TestGrants::new();
+    let running = engine.run(&inspector, with(&grants)).unwrap();
+    grants
+        .changes
+        .wait_until("the role asked for", || !grants.asked().is_empty());
     let mut permissions = running
         .trace(TraceKind::Permissions)
         .expect("the access is made before the role is checked");
-    shell.prompts.answer_roles(Some(Answer::Denied));
+    grants.answer_waiting(Some(Answer::Denied));
     let event = within(async move { permissions.next().await }).expect("the answer is told");
     let json = serde_json::to_value(event).unwrap();
     assert_eq!(
@@ -117,10 +106,6 @@ fn a_program_with_no_grants_holds_no_role() {
         .unwrap();
     let end = within(running.ended());
     assert_eq!(not_granted(&end), Some(Role::Inspector), "{end:?}");
-    assert!(
-        shell.prompts.roles_asked().is_empty(),
-        "nothing could keep the answer"
-    );
 }
 
 #[test]
@@ -141,14 +126,11 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
             &waos_test_programs::code_of(waos_test_programs::INSPECT),
         )
         .unwrap();
-    let permissions = shell.permissions();
-    let granted = permissions.change_app_settings(&app(), |own| {
-        own.roles.insert(Role::Inspector, Answer::Granted);
-    });
-    granted.unwrap();
+    let grants = TestGrants::new();
+    grants.set_role(Role::Inspector, Answer::Granted);
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
-        grants: Some(permissions.of(&app())),
+        grants: Some(grants as Arc<dyn ProgramGrants>),
         inspected: Some(Arc::new(TwoPrograms)),
         ..printing_to(&output)
     };
@@ -223,10 +205,9 @@ fn a_program_importing_no_role_is_asked_about_none() {
             &waos_test_programs::code_of(waos_test_programs::INCOMPATIBLE),
         )
         .unwrap();
-    let running = engine
-        .run(&incompatible, ProgramEnvironment::default())
-        .unwrap();
+    let grants = TestGrants::new();
+    let running = engine.run(&incompatible, with(&grants)).unwrap();
     let end = within(running.ended());
     assert_eq!(not_granted(&end), None, "{end:?}");
-    assert!(shell.prompts.roles_asked().is_empty());
+    assert!(grants.asked().is_empty());
 }

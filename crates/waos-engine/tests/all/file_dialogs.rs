@@ -7,19 +7,13 @@
 //! that does not hold now fails the dialog, saying why, with nothing shown in its place.
 
 use std::fs;
-use std::future::pending;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use tokio::sync::Notify;
-use waos_capabilities::{
-    ChangedFuture, DomainRule, FileDialog, FileSystemGrant, NetworkGrant, ProgramFolders,
-};
-use waos_engine::{Answer, Engine, ProgramEnd, ProgramEnvironment, ProgramGrants, Question};
-use waos_headless::testing::Changes;
+use waos_capabilities::{FileDialog, ProgramFolders};
+use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramGrants};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
+use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
 
 #[test]
 fn picks_are_mounted_as_asked_and_a_save_is_replaced_safely_from_the_programs_cache() {
@@ -98,11 +92,11 @@ fn dialogs_whose_answers_are_set_are_answered_with_them_and_show_nothing() {
     fs::create_dir_all(picks.join("pictures")).unwrap();
     fs::write(picks.join("read-me.txt"), "a line to read").unwrap();
     fs::write(picks.join("pictures").join("one.png"), "PNG").unwrap();
-    let grants = SetAnswers {
-        open_file: picks.join("read-me.txt"),
-        save_file: picks.join("saved.txt"),
-        open_folder: picks.join("pictures"),
-    };
+    let grants = answering_dialogs(
+        picks.join("read-me.txt"),
+        picks.join("saved.txt"),
+        picks.join("pictures"),
+    );
     let (output, end) = run_file_dialogs(&engine, scratch.path(), grants);
     assert!(
         matches!(end, ProgramEnd::Returned(Ok(()))),
@@ -134,11 +128,7 @@ fn a_set_answer_that_does_not_hold_fails_the_dialog_with_why_and_shows_nothing()
     let missing = fs::canonicalize(scratch.path())
         .unwrap()
         .join("missing.txt");
-    let grants = SetAnswers {
-        open_file: missing.clone(),
-        save_file: missing.join("saved.txt"),
-        open_folder: missing.clone(),
-    };
+    let grants = answering_dialogs(missing.clone(), missing.join("saved.txt"), missing.clone());
     let (output, _end) = run_file_dialogs(&engine, scratch.path(), grants);
     let said = format!(
         "open: failed (WaOS answers this dialog with {}, as the program's settings say, but it does not exist)",
@@ -167,7 +157,7 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
 
     let dialogs = &shell.file_dialogs;
     dialogs.hold_next();
-    let grants = Arc::new(LiveFileDialogGrants::default());
+    let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         folders: Some(own_folders(scratch.path())),
@@ -190,12 +180,12 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
     assert!(!dialogs.held_cancelled(0));
 
     // Setting an unrelated dialog's path leaves the waiting open-file dialog up.
-    let reads = grants.reads();
-    grants.set(FileDialog::OpenFolder, picks.join("pictures"));
+    let reads = grants.file_dialog_answer_reads(FileDialog::OpenFile);
+    grants.set_file_dialog_answer(FileDialog::OpenFolder, vec![picks.join("pictures")]);
     grants
-        .read
+        .changes
         .wait_until("the open-file answer is read again", || {
-            grants.reads() > reads
+            grants.file_dialog_answer_reads(FileDialog::OpenFile) > reads
         });
     assert!(
         !dialogs.held_cancelled(0),
@@ -204,7 +194,7 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
     assert!(!output.has("read: a line to read"));
 
     // Setting open-file answers it and drops the shell's dialog future.
-    grants.set(FileDialog::OpenFile, read_me);
+    grants.set_file_dialog_answer(FileDialog::OpenFile, vec![read_me]);
     shell
         .changes
         .wait_until("the waiting dialog future is dropped", || {
@@ -215,90 +205,16 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
     within(running.ended());
 }
 
-#[derive(Default)]
-struct LiveFileDialogGrants {
-    open_file: Mutex<Option<PathBuf>>,
-    open_folder: Mutex<Option<PathBuf>>,
-    reads: AtomicUsize,
-    changed: Arc<Notify>,
-    /// Announces each read of what the dialogs answer.
-    read: Changes,
-}
-
-impl LiveFileDialogGrants {
-    fn reads(&self) -> usize {
-        self.reads.load(Ordering::SeqCst)
-    }
-
-    fn set(&self, dialog: FileDialog, path: PathBuf) {
-        match dialog {
-            FileDialog::OpenFile => *self.open_file.lock().unwrap() = Some(path),
-            FileDialog::OpenFolder => *self.open_folder.lock().unwrap() = Some(path),
-            _ => {}
-        }
-        self.changed.notify_waiters();
-    }
-}
-
-impl ProgramGrants for LiveFileDialogGrants {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Only(Vec::new()),
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant::default()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn file_dialog_answer(&self, dialog: FileDialog) -> Option<Vec<PathBuf>> {
-        if dialog == FileDialog::OpenFile {
-            self.reads.fetch_add(1, Ordering::SeqCst);
-            self.read.announce();
-        }
-        match dialog {
-            FileDialog::OpenFile => self.open_file.lock().unwrap().clone().map(|p| vec![p]),
-            FileDialog::OpenFolder => self.open_folder.lock().unwrap().clone().map(|p| vec![p]),
-            _ => None,
-        }
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        Box::pin(Arc::clone(&self.changed).notified_owned())
-    }
-}
-
 /// Runs `examples/file-dialogs` to its end with `grants`, its own folders beneath `scratch`.
 fn run_file_dialogs(
     engine: &Engine,
     scratch: &Path,
-    grants: SetAnswers,
+    grants: Arc<TestGrants>,
 ) -> (Arc<RecordedOutput>, ProgramEnd) {
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         folders: Some(own_folders(scratch)),
-        grants: Some(Arc::new(grants) as Arc<dyn ProgramGrants>),
+        grants: Some(grants as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };
     let program = engine
@@ -312,57 +228,18 @@ fn run_file_dialogs(
     (output, end)
 }
 
-/// Grants that switch nothing on and answer each dialog with the path set for it.
-struct SetAnswers {
+/// The tests' grants that answer each dialog with the path set for it, and grant nothing else.
+fn answering_dialogs(
     open_file: PathBuf,
     save_file: PathBuf,
     open_folder: PathBuf,
-}
-
-impl ProgramGrants for SetAnswers {
-    fn network(&self) -> NetworkGrant {
-        NetworkGrant {
-            on: false,
-            domains: DomainRule::Only(Vec::new()),
-        }
-    }
-
-    fn local_network(&self) -> bool {
-        false
-    }
-
-    fn clipboard_read(&self) -> bool {
-        false
-    }
-
-    fn clipboard_write(&self) -> bool {
-        false
-    }
-
-    fn file_system(&self) -> FileSystemGrant {
-        FileSystemGrant::default()
-    }
-
-    fn answer(&self, _question: Question) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn link_scheme_answer(&self, _scheme: &str) -> Option<Answer> {
-        Some(Answer::Denied)
-    }
-
-    fn file_dialog_answer(&self, dialog: FileDialog) -> Option<Vec<PathBuf>> {
-        let path = match dialog {
-            FileDialog::OpenFile | FileDialog::OpenFiles => &self.open_file,
-            FileDialog::OpenFolder => &self.open_folder,
-            FileDialog::SaveFile => &self.save_file,
-        };
-        Some(vec![path.clone()])
-    }
-
-    fn changed(&self) -> ChangedFuture {
-        Box::pin(pending())
-    }
+) -> Arc<TestGrants> {
+    let grants = TestGrants::new();
+    grants.set_file_dialog_answer(FileDialog::OpenFile, vec![open_file.clone()]);
+    grants.set_file_dialog_answer(FileDialog::OpenFiles, vec![open_file]);
+    grants.set_file_dialog_answer(FileDialog::SaveFile, vec![save_file]);
+    grants.set_file_dialog_answer(FileDialog::OpenFolder, vec![open_folder]);
+    grants
 }
 
 /// The program's own `/data` and `/cache`, made beneath `scratch`.

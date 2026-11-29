@@ -79,12 +79,38 @@ pub fn start_asking_nobody(
     platform: PlatformState,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
+    start(setup, Arc::new(NoPrompts), platform, shell)
+}
+
+/// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
+/// and no screens.
+pub fn start_with_no_windows(setup: Setup) -> WaOS {
+    start_with_no_windows_asking(setup, Arc::new(NoPrompts))
+}
+
+/// A test's WaOS started as `setup` says, its apps running with no windows and no screens, which
+/// asks its user through `prompts`: the user as the test plays them.
+pub fn start_with_no_windows_asking(setup: Setup, prompts: Arc<dyn Prompts>) -> WaOS {
+    start(setup, prompts, engine::no_screens(), |_app_management| {
+        engine::shell(Arc::new(NoWindows))
+    })
+}
+
+/// A test's WaOS started as `setup` says, asking through `prompts`, on the machine `platform`
+/// says, over the shell `shell` makes from app management, its apps running with this computer's
+/// capabilities.
+fn start(
+    setup: Setup,
+    prompts: Arc<dyn Prompts>,
+    platform: PlatformState,
+    shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
+) -> WaOS {
     let capabilities = LocalCapabilities::new();
     let audio = capabilities.environment().audio;
     let (waos, ()) = WaOS::start(
         setup.config,
         setup.stores,
-        Arc::new(NoPrompts) as Arc<dyn Prompts>,
+        prompts,
         platform,
         capabilities,
         audio,
@@ -92,14 +118,6 @@ pub fn start_asking_nobody(
     )
     .expect("WaOS starts");
     waos
-}
-
-/// A test's WaOS started as `setup` says, with nobody to ask, its apps running with no windows
-/// and no screens.
-pub fn start_with_no_windows(setup: Setup) -> WaOS {
-    start_asking_nobody(setup, engine::no_screens(), |_app_management| {
-        engine::shell(Arc::new(NoWindows))
-    })
 }
 
 /// App management for a test of a shell, over apps installed in memory that never run, their own
