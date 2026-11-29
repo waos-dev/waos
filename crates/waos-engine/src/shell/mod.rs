@@ -132,6 +132,50 @@ pub struct Shell {
     pub machine_picker: Option<Box<dyn ShellMachinePicker>>,
 }
 
+/// A shell with no part, as on a Linux with no desktop: a part an app asks for is none, a
+/// request for a view is `unsupported`, there is no screen, and nobody is asked anything. What an
+/// engine has until it is handed its shell.
+impl Default for Shell {
+    fn default() -> Shell {
+        Shell {
+            views: Box::new(NoViews),
+            vsync: Box::new(NoRefreshes),
+            screens: watch::channel(Vec::new()).1,
+            compositor: None,
+            system_permissions: None,
+            menu_bar: None,
+            context_menus: None,
+            tray_icons: None,
+            audio_output_picker: None,
+            recording_indicator: None,
+            file_dialogs: None,
+            prompts: Box::new(crate::NoPrompts),
+            notifications: None,
+            machine_picker: None,
+        }
+    }
+}
+
+/// Where no view goes: every request is `unsupported`.
+struct NoViews;
+
+impl ViewPlacement for NoViews {
+    fn view_requested(
+        &self,
+        _program: &AppInstance,
+        _request: ViewRequest,
+    ) -> Result<(), ViewError> {
+        Err(ViewError::Unsupported)
+    }
+}
+
+/// No screen, so no refresh ever comes.
+struct NoRefreshes;
+
+impl VsyncWaiter for NoRefreshes {
+    fn next_vsync(&self, _screen: ScreenId, _on_refresh: OnRefresh) {}
+}
+
 /// The screens' refreshes: Flutter's `VsyncWaiter`, for any screen. The engine decides which
 /// views a refresh serves; the shell only says when it comes.
 pub trait VsyncWaiter: Send + Sync {

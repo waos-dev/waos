@@ -66,11 +66,11 @@ pub struct Compositor {
 impl Compositor {
     pub(crate) fn new(
         shell: ShellPart<dyn ShellCompositor>,
-        accepted_formats: Vec<HardwareBufferFormat>,
+        accepted_formats: Arc<[HardwareBufferFormat]>,
     ) -> Compositor {
         Compositor {
             shell,
-            accepted_formats: accepted_formats.into(),
+            accepted_formats,
         }
     }
 }

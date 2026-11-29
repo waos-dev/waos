@@ -25,6 +25,7 @@
 //! players' (`media_players`), the media
 //! assets' (`media_assets`), the image codecs' (`image_codecs`), the cameras' (`cameras`) and the openings (`opener`).
 
+pub(crate) mod added_views;
 #[cfg(target_os = "android")]
 pub(crate) mod android_shell;
 #[cfg(any(target_os = "macos", test))]
@@ -37,7 +38,6 @@ pub(crate) mod deck;
 pub(crate) mod desktop_host;
 mod device;
 pub(crate) mod file_dialogs;
-pub(crate) mod given_views;
 pub(crate) mod image_codecs;
 #[cfg(target_os = "ios")]
 pub(crate) mod ios_shell;
@@ -123,12 +123,12 @@ use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 #[cfg(desktop)]
 use crate::ui::launcher::launcher_window;
+use added_views::follow_added_views;
 use cameras::Cameras;
 use clipboard::Clipboard;
 use deck::home::keep_library_with_the_home;
 use deck::tabs::{DeckTabs, Tabs};
 use file_dialogs::FileDialogs;
-use given_views::follow_given_views;
 use image_codecs::ImageCodecs;
 #[cfg(desktop)]
 use launcher::Launcher;
@@ -760,11 +760,11 @@ fn library_window(
 }
 
 /// The deck, its tabs the home, which is the library, and each program opened in it, laid out as
-/// on a phone: in WaOS's own view the platform gives, as a phone gives its app the screen, or,
-/// where it gives none at the start, in a window of a phone's size it asks for, as Waft's
-/// `run_app_with` does for an app's own view (`phone_window`); its tabs are `tabs`. A program's
-/// window brought back from Recents, which no running program asked for, is `given_views`': a
-/// first one starts its program again in `view_windows`, an extra one closing.
+/// on a phone: in WaOS's implicit view, which the platform adds as a phone gives its app the
+/// screen, or, where it adds none at the start, in a window of a phone's size it asks for, as
+/// Waft's `run_app_with` does for an app's own view (`phone_window`); its tabs are `tabs`. An app's
+/// window Android restores from Recents, which no running app asked for, is `added_views`': a
+/// first one starts its app again in `view_windows`, any other closing.
 fn phone_deck(
     app: &mut App,
     library: Entity<Library>,
@@ -781,7 +781,7 @@ fn phone_deck(
         recordings,
     };
     let window = in_phone_window(app, deck.into_widget());
-    follow_given_views(app, &library, &tabs, view_windows);
+    follow_added_views(app, &library, &tabs, view_windows);
     window
 }
 

@@ -1,12 +1,13 @@
 //! The engine an app embeds: one wasmtime engine every program runs on, set up for components
 //! with their async ABI, fuel and an epoch tick; one GPU instance every program draws on; the
-//! device it asks, handed as it starts, and the shell, handed once after (`shell_presentation`), whose
-//! reports of their changes it follows (`reports`); the programs running, for what WaOS's
-//! suspending and resuming and a screen's refresh do to all of them; and the public API that loads
-//! and runs programs.
+//! device it asks, handed as it starts, and the shell, an empty one until it is handed once after,
+//! with how the apps' pictures reach its compositor (`compositor_config`), whose reports of their
+//! changes it follows (`reports`); the programs running, for what WaOS's suspending and resuming
+//! and a screen's refresh do to all of them; and the public API that loads and runs programs.
 //!
-//! The invariant: code compiled ahead of time loads only into an engine of the same wasmtime and
-//! the same settings. wasmtime checks most of them at every load, but not native unwind
+//! The invariants: a run keeps the shell it started with, and what was chosen from that shell is
+//! set before the shell is, and read after it, so every part a run uses comes from one shell. Code
+//! compiled ahead of time loads only into an engine of the same wasmtime and the same settings. wasmtime checks most of them at every load, but not native unwind
 //! information, so a code folder names each file after the engine's settings too
 //! (`code_folder`): a setting changed here names other files, and each program is compiled again
 //! at its next load.
@@ -26,20 +27,23 @@ use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::code_folder;
 use crate::compiler::Compiler;
+use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
 use crate::engine_time::{EngineClock, EngineTime, Timer};
 use crate::gpu::{self, GpuInstance};
+use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::DevicePart;
+use crate::part::ShellPart;
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
 use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
 use crate::screens::Screens;
 use crate::shell::{GpuId, Shell};
-use crate::shell_presentation::ShellPresentation;
 use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::temporary_folders::TemporaryFolders;
+use crate::views::ScreenRefreshes;
 
 /// What programs' pictures are kept in on Linux, chosen once as the engine starts from what the
 /// shell's compositor shows (`os::buffer_kind`). Every other system has GPU memory alone.
@@ -87,10 +91,19 @@ pub struct Engine {
     engine: Arc<wasmtime::Engine>,
     compiler: Compiler,
     gpu: GpuInstance,
-    /// What the engine has of no shell, which every program started before the shell runs with.
-    no_shell: ShellPresentation,
-    /// What the engine has of its shell, once it is handed one.
-    shell: OnceLock<ShellPresentation>,
+    /// The shell, once it is handed one; before, an empty one (`no_shell`), as on a Linux with no
+    /// desktop. A run keeps the one it started with for its life.
+    shell: OnceLock<Arc<Shell>>,
+    no_shell: Arc<Shell>,
+    /// How the apps' pictures reach the shell's compositor, chosen as the shell is handed, and
+    /// set before it, so a run that has the shell has its configuration; before, none's.
+    compositor: OnceLock<CompositorConfig>,
+    no_compositor: CompositorConfig,
+    /// The screens' refreshes, which every program's frames wait on, asked of the shell once it
+    /// is handed.
+    refreshes: ScreenRefreshes,
+    /// The thread following the screens the shell reports, once it is handed.
+    _shell_reports: OnceLock<Reports>,
     /// The device, kept once and reached through by every program.
     device: Arc<Device>,
     /// The screens, none until the shell says which it has.
@@ -151,8 +164,12 @@ impl Engine {
         Ok(Engine {
             engine,
             compiler,
-            no_shell: ShellPresentation::none(&gpu, &screens, &programs),
             shell: OnceLock::new(),
+            no_shell: Arc::new(Shell::default()),
+            compositor: OnceLock::new(),
+            no_compositor: CompositorConfig::none(&gpu),
+            refreshes: ScreenRefreshes::new(screens.clone(), programs.clone()),
+            _shell_reports: OnceLock::new(),
             gpu,
             clipboard,
             _reports: reports,
@@ -173,18 +190,30 @@ impl Engine {
     /// as WaOS's permissions ask the user through its prompts. An error where the engine has a
     /// shell already, which it keeps.
     pub fn set_shell(&self, shell: impl Into<Arc<Shell>>) -> Result<()> {
-        ensure!(self.shell.get().is_none(), "the engine has a shell already");
-        let presentation =
-            ShellPresentation::of(shell.into(), &self.gpu, &self.screens, &self.programs)?;
-        self.shell
-            .set(presentation)
-            .map_err(|_| anyhow::anyhow!("the engine has a shell already"))
+        let shell = shell.into();
+        let already = || anyhow::anyhow!("the engine has a shell already");
+        ensure!(self.shell.get().is_none(), already());
+        (self.compositor)
+            .set(CompositorConfig::of(&shell, &self.gpu))
+            .map_err(|_| already())?;
+        let reports = reports::follow_shell(&shell, self.screens.clone())?;
+        let _ = self._shell_reports.set(reports);
+        if let Some(vsync) = ShellPart::of(&shell, |shell| Some(&*shell.vsync)) {
+            self.refreshes.told_by(vsync);
+        }
+        // Last, so a run that has the shell has all that was chosen from it.
+        self.shell.set(shell).map_err(|_| already())
     }
 
-    /// What every program started now runs with of the shell: its shell's, or none's before it
-    /// has one.
-    fn shell_presentation(&self) -> &ShellPresentation {
+    /// The shell a program started now runs with: the engine's, or an empty one before it has
+    /// one.
+    fn shell(&self) -> &Arc<Shell> {
         self.shell.get().unwrap_or(&self.no_shell)
+    }
+
+    /// How the pictures of a program on the shell read just before reach its compositor.
+    fn compositor_config(&self) -> &CompositorConfig {
+        self.compositor.get().unwrap_or(&self.no_compositor)
     }
 
     /// The outputs the device's sound devices offer, as a picker shows them; none without sound
@@ -278,25 +307,26 @@ impl Engine {
             program.name()
         );
         let temporary = self.temporary_folders.make(program.name());
-        let presentation = self.shell_presentation();
+        let shell = Arc::clone(self.shell());
+        let compositor = self.compositor_config();
         let start = ProgramStart {
             engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
-            hardware_buffers: presentation.hardware_buffers,
-            programs_adapter: presentation.programs_adapter,
-            screenshots: Arc::clone(&presentation.screenshots),
+            hardware_buffers: compositor.hardware_buffers,
+            programs_adapter: compositor.programs_adapter,
+            screenshots: Arc::clone(&compositor.screenshots),
             component: program.component().clone(),
             name: program.name().to_owned(),
             file: program.file().clone(),
-            shell: presentation.shell.clone(),
+            compositor: compositor.compositor(&shell),
+            menus: MenuPlaces::of(&shell),
+            shell,
             device: Arc::clone(&self.device),
-            compositor: presentation.compositor.clone(),
             screens: self.screens.clone(),
-            refreshes: presentation.refreshes.clone(),
+            refreshes: self.refreshes.clone(),
             settings: self.settings.clone(),
             caption_settings: self.caption_settings.clone(),
             clipboard: self.clipboard.clone(),
-            menus: presentation.menus(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),
             days: self.days.clone(),

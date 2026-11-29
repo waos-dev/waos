@@ -111,7 +111,7 @@ AppInstance::active_uses(&self)                  // what it is doing: sound, a r
 The desktop or mobile environment WaOS is told: the window manager and the system's UI, as WindowServer, the Dock and Notification Center are, or Android's window manager and SystemUI. ([shell](/crates/waos-engine/src/shell/mod.rs))
 
 - **Each part is an interface.** The system WaOS runs on fulfils it, or a WaOS app holding that role does.
-- **With no shell, apps run as on a Linux with no desktop:** a part an app asks for is none, and a request for a view is `unsupported`.
+- **With no shell, apps run as on a Linux with no desktop:** a part an app asks for is none, and a request for a view is `unsupported`. The engine holds `Shell::default()`, such a shell, until it is handed one. ([shell](/crates/waos-engine/src/shell/mod.rs))
 - **The launcher is part of the shell, and WaOS never calls it:** the library, a click on the Dock, a shortcut. It calls `WaOS`.
 - **Where an app shows is the shell's alone:** a window, a task, a tab.
 - **Called by** the engine, and by permissions for its questions. **Calls** `WaOS`.
