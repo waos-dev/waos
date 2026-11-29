@@ -112,8 +112,8 @@ pub mod sources {
 /// Where a WaOS keeps the apps' folders, where their views usually go, how it compiles, reaches
 /// the network and keeps time, and the sources it comes with.
 pub struct Config {
-    /// The directory each app's own data and cache folders are made in, the first time it runs
-    /// (`AppStorage`).
+    /// The directory app storage keeps each app's own data and cache folders in, in a folder of
+    /// its own, made the first time the app runs (`AppStorage`).
     pub app_folders: PathBuf,
     /// Where each running app's `/tmp` is made (`EngineConfig::temporary_folders`).
     pub temporary_folders: PathBuf,
@@ -151,11 +151,9 @@ pub struct WaOS {
     packages: Arc<PackageManager>,
     permissions: Permissions,
     sources: Sources,
-    /// Each app's own folders, which a test of an inspector reads.
-    #[cfg(test)]
+    /// Each app's own folders, which a removal forgets.
     storage: AppStorage,
-    /// What each app did, which a test plants days in.
-    #[cfg(any(test, feature = "test-support"))]
+    /// What each app did, which a removal forgets.
     activity: ActivityRecord,
     engine: Arc<Engine>,
     environments: Arc<AppEnvironments>,
@@ -216,15 +214,12 @@ impl WaOS {
             app_management_calls,
             config.runtime.clone(),
         );
-        #[cfg(test)]
-        let storage = domains.storage.clone();
-        #[cfg(any(test, feature = "test-support"))]
-        let activity = domains.activity.clone();
         let Domains {
             packages,
             permissions,
             sources,
-            ..
+            storage,
+            activity,
         } = domains;
         let waos = WaOS {
             mailbox_tasks,
@@ -232,9 +227,7 @@ impl WaOS {
             packages,
             permissions,
             sources,
-            #[cfg(test)]
             storage,
-            #[cfg(any(test, feature = "test-support"))]
             activity,
             engine,
             environments,

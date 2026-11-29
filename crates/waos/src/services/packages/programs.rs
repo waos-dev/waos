@@ -1,13 +1,14 @@
-//! The installed apps on disk ([`InstalledAppsFiles`]). Each has a folder under `programs/`, named
-//! by its id, holding `current`, a file naming
-//! the folder its package, or its development build, unpacked into; beside them, what other
-//! owners keep there (the app's settings, Permissions', and its own folders, app storage's), which
-//! this keeps and never reads. What an install came from is in the folder it unpacked into: a package's
-//! `publisher.key`, or a development build's `development.sha256`, its component's SHA-256;
-//! beside them its `code`, the folder the compiler writes its component's code into.
+//! The installed apps on disk ([`InstalledAppsFiles`]), in the package manager's own folder of
+//! WaOS's store directory, `packages/`, which nothing else writes in. Each app has a folder under
+//! `packages/installed/`, named by its id, holding `current`, a file naming the folder its package,
+//! or its development build, unpacked into. What an install came from is in the folder it unpacked
+//! into: a package's `publisher.key`, or a development build's `development.sha256`, its
+//! component's SHA-256; beside them its `code`, the folder the compiler writes its component's code
+//! into. What else WaOS keeps of an app (its settings, its own folders, its days) is each other
+//! owner's, in a folder of its own.
 //!
 //! The invariant a later editor will break: replacing `current` is the one step that changes
-//! what is installed, and moving the app's folder out of `programs/` the one step that removes
+//! what is installed, and moving the app's folder out of `installed/` the one step that removes
 //! it; the system does each whole. An install unpacks into a folder of its own, under a fresh name
 //! (it is staged), before `current` names it (it is committed), and the folder of the version it
 //! replaces is removed only after; a version's files never change once `current` names it, but
@@ -20,17 +21,16 @@
 //! an image cache knows an image by its bytes' copy.
 //!
 //! ```text
-//! <folder>/
-//!   programs/
-//!     dev.example.triangle/
-//!       current           the name of the folder below that is installed
-//!       1.2.0-Xk3q9a/     what the package unpacked to: manifest.toml, program.wasm, icon.png, publisher.key
-//!         code/           the code compiled from program.wasm, a file per compiler
-//!       .receiving-Pq2x   a package arriving, before it is opened
-//!       settings.toml     Permissions', kept beside the versions and removed with the folder
-//!       data/  cache/     the app's own folders, app storage's, the same
-//!     dev.example.triangle.development/   its development install, an app of its own
-//!   removing/             an app being removed, moved here whole first
+//! <directory>/
+//!   packages/
+//!     installed/
+//!       dev.example.triangle/
+//!         current           the name of the folder below that is installed
+//!         1.2.0-Xk3q9a/     what the package unpacked to: manifest.toml, program.wasm, icon.png, publisher.key
+//!           code/           the code compiled from program.wasm, a file per compiler
+//!         .receiving-Pq2x   a package arriving, before it is opened
+//!       dev.example.triangle.development/   its development install, an app of its own
+//!     removing/             an app being removed, moved here whole first
 //! ```
 
 use std::collections::HashMap;
@@ -52,10 +52,13 @@ use crate::services::packages::installed::{
 };
 use crate::services::packages::store::{InstalledAppsStore, StagedVersion};
 
-/// The folder of installed apps, in the store's folder.
-const PROGRAMS: &str = "programs";
+/// The package manager's own folder, in WaOS's store directory.
+const PACKAGES: &str = "packages";
 
-/// Where an app being removed is moved to, in the store's folder, before it is removed.
+/// The folder of installed apps, in the package manager's folder.
+const INSTALLED: &str = "installed";
+
+/// Where an app being removed is moved to, in the package manager's folder, before it is removed.
 const REMOVING: &str = "removing";
 
 /// What a package being received is named with, in its app's folder.
@@ -71,10 +74,6 @@ const CURRENT: &str = "current";
 /// The code folder, in the folder a version unpacked into: the code the engine compiles from its
 /// component, which goes with the version.
 pub(crate) const CODE: &str = "code";
-
-/// What others keep in an app's folder, installed or not, which an install keeps and a removal
-/// takes with the folder: Permissions' settings of the app and app storage's own folders.
-const KEPT_BY_OTHERS: [&str; 3] = ["settings.toml", "data", "cache"];
 
 /// The folder `current` names in `program`, a program's folder: the one its package unpacked
 /// into; none when no version of it is installed.
@@ -169,7 +168,7 @@ impl InstalledIcons {
     }
 }
 
-/// The installed apps, kept in a folder on disk.
+/// The installed apps, kept in the package manager's folder on disk.
 pub struct InstalledAppsFiles {
     programs: PathBuf,
     removing: PathBuf,
@@ -177,12 +176,14 @@ pub struct InstalledAppsFiles {
 }
 
 impl InstalledAppsFiles {
-    /// The apps installed in `folder`, made when it is not there yet. Clears what installs,
-    /// receivings and removals a crash interrupted left; what cannot be cleared stays, unseen, and
-    /// is said to whoever subscribes to `tracing`'s events.
-    pub fn open(folder: &Path) -> Result<InstalledAppsFiles, FolderError> {
+    /// The apps installed in the package manager's folder of `directory`, WaOS's store
+    /// directory, made when it is not there yet. Clears what installs, receivings and removals a
+    /// crash interrupted left; what cannot be cleared stays, unseen, and is said to whoever
+    /// subscribes to `tracing`'s events.
+    pub fn open(directory: &Path) -> Result<InstalledAppsFiles, FolderError> {
+        let folder = directory.join(PACKAGES);
         let files = InstalledAppsFiles {
-            programs: folder.join(PROGRAMS),
+            programs: folder.join(INSTALLED),
             removing: folder.join(REMOVING),
             icons: InstalledIcons::default(),
         };
@@ -459,9 +460,9 @@ fn take_out(program: &Path, id: &ProgramId, removing: &Path) -> Result<(), Remov
     Ok(remove(&moved)?)
 }
 
-/// Removes from `program`, a program's folder, all but what it keeps (`current`, the folder it
-/// names, the program's settings and its own folders): the version an update replaced, and what
-/// an install a crash interrupted left. A folder left keeping nothing goes too.
+/// Removes from `program`, a program's folder, all but `current` and the folder it names: the
+/// version an update replaced, and what an install a crash interrupted left. A folder left
+/// keeping nothing goes too.
 fn clear_unfinished(program: &Path) -> Result<(), FolderError> {
     let installed = installed_folder(program)?;
     let entries = fs::read_dir(program).map_err(FolderError::io_at(program))?;
@@ -480,12 +481,9 @@ fn clear_unfinished(program: &Path) -> Result<(), FolderError> {
     Ok(())
 }
 
-/// Whether `path`, in a program's folder, is kept: `current` and the folder it names, the
-/// program's settings and its own folders.
+/// Whether `path`, in a program's folder, is kept: `current` and the folder it names.
 fn is_kept(path: &Path, installed: Option<&Path>) -> bool {
-    let name = path.file_name().and_then(|name| name.to_str());
-    Some(path) == installed
-        || name.is_some_and(|name| name == CURRENT || KEPT_BY_OTHERS.contains(&name))
+    Some(path) == installed || path.file_name().is_some_and(|name| name == CURRENT)
 }
 
 /// Removes whatever is at `path`, if anything is.
@@ -568,14 +566,6 @@ mod tests {
         read_installed(program)
             .unwrap()
             .map(|installed| installed.manifest.version().clone())
-    }
-
-    /// The app's own folders in `program`, as app storage makes them at its first run.
-    fn others_folders(program: &Path) -> (PathBuf, PathBuf) {
-        let (data, cache) = (program.join("data"), program.join("cache"));
-        fs::create_dir_all(&data).unwrap();
-        fs::create_dir_all(&cache).unwrap();
-        (data, cache)
     }
 
     fn entries(folder: &Path) -> usize {
@@ -671,26 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_run_in_development_keeps_its_folders_and_settings_uninstalled() {
-        let scratch = tempfile::tempdir().unwrap();
-        let program = scratch.path().join("dev.example.triangle");
-        let (data, cache) = others_folders(&program);
-        fs::write(data.join("notes.txt"), "kept").unwrap();
-        fs::write(program.join("settings.toml"), "").unwrap();
-        fs::create_dir(program.join("1.0.0-interrupted")).unwrap();
-        clear_unfinished(&program).unwrap();
-        assert_eq!(fs::read(data.join("notes.txt")).unwrap(), b"kept");
-        assert!(cache.is_dir());
-        assert_eq!(entries(&program), 3, "data, cache and settings");
-
-        let key = SigningKey::generate();
-        put_package(&program, package(scratch.path(), "1.0.0", &key));
-        assert_eq!(entries(&program), 5, "its install beside them");
-        assert_eq!(fs::read(data.join("notes.txt")).unwrap(), b"kept");
-    }
-
-    #[test]
-    fn taking_a_program_out_removes_its_folder_with_all_it_keeps() {
+    fn taking_a_program_out_removes_its_folder() {
         let scratch = tempfile::tempdir().unwrap();
         let program = scratch.path().join("dev.example.triangle");
         let removing = scratch.path().join("removing");
@@ -699,7 +670,6 @@ mod tests {
             &program,
             package(scratch.path(), "1.0.0", &SigningKey::generate()),
         );
-        others_folders(&program);
         take_out(&program, &id, &removing).unwrap();
         assert!(!program.exists());
         assert_eq!(entries(&removing), 0);
@@ -707,17 +677,6 @@ mod tests {
             take_out(&program, &id, &removing).unwrap_err(),
             RemoveError::NotInstalled(_)
         ));
-    }
-
-    #[test]
-    fn a_program_run_only_in_development_is_not_taken_out() {
-        let scratch = tempfile::tempdir().unwrap();
-        let program = scratch.path().join("dev.example.triangle");
-        let id: ProgramId = "dev.example.triangle".parse().unwrap();
-        let (data, _) = others_folders(&program);
-        let taken = take_out(&program, &id, &scratch.path().join("removing"));
-        assert!(matches!(taken.unwrap_err(), RemoveError::NotInstalled(_)));
-        assert!(data.is_dir());
     }
 
     #[test]

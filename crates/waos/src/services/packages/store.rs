@@ -52,7 +52,8 @@ pub trait InstalledAppsStore: Send + Sync {
         build: &DevelopmentBuild,
     ) -> Result<Box<dyn StagedVersion>, InstallError>;
 
-    /// Removes the app `id` whole, with everything kept with it.
+    /// Removes the app `id` whole: every version of it the store keeps. What other owners keep of
+    /// it is theirs to forget.
     fn remove(&self, id: &ProgramId) -> Result<(), RemoveError>;
 }
 

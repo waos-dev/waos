@@ -67,6 +67,14 @@ impl ActivityRecord {
         Ok(record)
     }
 
+    /// Forgets every day kept of `app`, as it is removed.
+    pub fn forget(&self, app: &ProgramId) {
+        let _changing = self.shared.lock_changes();
+        if let Err(error) = self.shared.store.forget(app) {
+            warn!(%app, %error, "a removed app's days are left");
+        }
+    }
+
     /// The apps a day is kept of, by id.
     #[cfg(test)]
     pub fn apps(&self) -> Vec<ProgramId> {
