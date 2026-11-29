@@ -317,10 +317,15 @@ impl ProgramGrants for TestGrants {
         self.holding().audio_output_answer.clone()
     }
 
+    /// Read and counted under one lock, then announced: a read is counted, and its waiter woken,
+    /// only once it has read what holds.
     fn file_dialog_answer(&self, dialog: FileDialog) -> Option<Vec<PathBuf>> {
+        let holding = self.holding();
+        let answer = holding.file_dialog_answers.get(&dialog).cloned();
         *locked(&self.dialog_answer_reads).entry(dialog).or_default() += 1;
+        drop(holding);
         self.changes.announce();
-        self.holding().file_dialog_answers.get(&dialog).cloned()
+        answer
     }
 
     fn role(&self, role: Role) -> Option<Answer> {
