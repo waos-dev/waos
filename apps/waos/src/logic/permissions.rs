@@ -96,7 +96,63 @@ fn follows_global(which: Which, shown: &ShownSettings) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use waos::permissions::{Answer, AppSettings, GlobalSettings};
+    use waos_engine::SimulatedSound;
+
     use super::*;
+    use crate::logic::setting_changes::{Offered, SettingChange, change_program, program_page};
+
+    /// The kinds an app whose own settings are `own` sets its own, under the default global
+    /// settings.
+    fn kinds_set_otherwise(own: &AppSettings) -> Vec<Permission> {
+        let page = program_page(&GlobalSettings::default(), own, &Offered::default());
+        (Permission::ALL.into_iter())
+            .filter(|kind| kind.set_its_own(&page))
+            .collect()
+    }
+
+    /// `own` after `change`, made as an app's page makes it.
+    fn changed(own: &mut AppSettings, change: SettingChange) {
+        change_program(own, &GlobalSettings::default(), change).unwrap();
+    }
+
+    #[test]
+    fn an_app_sets_a_kind_its_own_once_a_setting_the_kind_covers_stops_following_the_default() {
+        let mut own = AppSettings::default();
+        assert_eq!(
+            kinds_set_otherwise(&own),
+            [],
+            "a new app follows every default"
+        );
+
+        changed(
+            &mut own,
+            SettingChange::SimulatedMicrophone(SimulatedSound::Silence),
+        );
+
+        assert_eq!(
+            kinds_set_otherwise(&own),
+            [Permission::Microphone],
+            "the microphone's, which covers what a simulated one records"
+        );
+    }
+
+    #[test]
+    fn an_app_that_follows_the_default_again_no_longer_sets_the_kind_its_own() {
+        let mut own = AppSettings::default();
+        changed(
+            &mut own,
+            SettingChange::Answer(Question::Camera, Some(Answer::Denied)),
+        );
+        assert_eq!(kinds_set_otherwise(&own), [Permission::Camera]);
+
+        changed(
+            &mut own,
+            SettingChange::FollowGlobal(Which::Answer(Question::Camera)),
+        );
+
+        assert_eq!(kinds_set_otherwise(&own), []);
+    }
 
     /// Every setting a page shows with a default is covered by exactly one kind.
     #[test]

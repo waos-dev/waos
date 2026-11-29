@@ -112,3 +112,45 @@ impl ShellRecordingIndicator for RecordingIndicator {
         }
     }
 }
+
+/// The recordings as an indicator of the test's own tells them, as the engine does, on a desktop's
+/// shell of the tests' own (`state::test_shell`), drawing nothing: what the engine tells is its
+/// own tests'.
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::state::test_shell::{Environment, TestShell};
+    use crate::state::test_system::Lines;
+
+    const FOREVER: &str = "dev.example.forever";
+
+    #[test]
+    fn an_app_is_listed_by_its_name_with_a_device_while_it_records_with_it() {
+        let mut desktop = TestShell::start(Environment::desktop());
+        let output = Arc::new(Lines::default());
+        let forever = desktop.run_as(waos_test_programs::FOREVER, FOREVER, "Forever", &output);
+        let (indicator, changes) = RecordingIndicator::new();
+        let recordings =
+            Recordings::listen(&mut desktop.shell.app(), changes, desktop.waos.clone());
+        let names = |desktop: &TestShell, device| {
+            desktop.read(&recordings, |recordings| recordings.names(device))
+        };
+
+        indicator.recording_changed(&forever, RecordingDevice::Microphone, true);
+        desktop.run_until("forever listed", |desktop| {
+            names(desktop, RecordingDevice::Microphone) == ["Forever"]
+        });
+        assert_eq!(
+            names(&desktop, RecordingDevice::Camera),
+            Vec::<String>::new()
+        );
+
+        indicator.recording_changed(&forever, RecordingDevice::Microphone, false);
+        desktop.run_until("forever gone", |desktop| {
+            names(desktop, RecordingDevice::Microphone).is_empty()
+        });
+        forever.stop();
+    }
+}

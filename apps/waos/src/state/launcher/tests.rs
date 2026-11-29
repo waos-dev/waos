@@ -3,7 +3,7 @@
 //! drawing nothing: summoned at launch, the launcher's window is a borderless, see-through card
 //! with a shadow in the middle of the screen; started closed it has no window until it is summoned,
 //! or on Linux is minimized from the start; the system's close command hides it and keeps its
-//! window; dismissed, it comes back on the library's grid; a package opened with WaOS summons it
+//! window; dismissed, it comes back on the library's grid with nothing searched; a package opened with WaOS summons it
 //! with the question; and WaOS kept in the Dock has no icon in the menu bar, and not kept there it
 //! has one, whose click summons the launcher.
 //!
@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 use waft::ui::{HostWindow as _, Offset, TargetPlatform, View as _, WindowBackground, WindowLevel};
 use waft_test::TestWindow;
+
+use waos_package::Category;
 
 use crate::logic::command_line::LibraryPlace;
 use crate::state::library::{LibraryPage, Question};
@@ -104,16 +106,21 @@ fn the_systems_close_command_hides_the_launcher_and_keeps_its_window() {
 }
 
 #[test]
-fn a_dismissed_launcher_comes_back_on_the_librarys_grid() {
+fn a_dismissed_launcher_comes_back_on_the_librarys_grid_with_nothing_searched() {
     let mut desktop = desktop(LibraryPlace::Launcher);
-    desktop.update_library(|library, cx| library.show_page(LibraryPage::AppStore, cx));
+    desktop.update_library(|library, cx| {
+        library.search_for("tri", cx);
+        library.show_category(Some(Category::Games), cx);
+        library.show_page(LibraryPage::AppStore, cx);
+    });
     dismiss(&mut desktop);
     summon(&mut desktop);
     assert!(is_on_screen(&desktop));
-    assert_eq!(
-        desktop.read_library(|library| library.page().clone()),
-        LibraryPage::Home
-    );
+    desktop.read_library(|library| {
+        assert_eq!(library.page(), &LibraryPage::Home);
+        assert_eq!(library.search(), "");
+        assert_eq!(library.category(), None, "every app, under no chip");
+    });
 }
 
 #[test]
