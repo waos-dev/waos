@@ -77,7 +77,7 @@ impl Library {
         windows.update(cx, |windows, _| {
             windows.adopt_window(view, id.as_str(), &face)
         });
-        self.places.first_in_given_window(id.as_str());
+        self.places.restored(id.as_str());
         self.add_recent(id, cx);
         let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
         let (name, windows) = (id.as_str().to_owned(), windows.clone());

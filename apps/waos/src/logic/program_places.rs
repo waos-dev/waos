@@ -4,8 +4,8 @@
 //! each a task of its own), and each of its later views where its first went (`AppPlaces`). A
 //! view for a tab goes to the deck on the main thread, which opens a tab for it, each tab a window
 //! (`state::deck`); any other goes to the windows, WaOS's own (`placement`) or, on macOS, its
-//! app's. A window the system gives back for an app, as Android does a card from Recents, takes
-//! the app's next first view.
+//! app's. A window Android hands back for an app from Recents, restoring its task, takes the app's
+//! next first view.
 //!
 //! The invariant: a request taken for a tab is on its way to the main thread, which answers it
 //! once, so every `Ok` is followed by one answer; and an app's views go where its first went for
@@ -60,9 +60,9 @@ struct Shared {
 struct Placed {
     /// Where each app's first view went, which its later views follow.
     first: HashMap<String, AppPlace>,
-    /// The apps whose next first view goes to the windows, a window the system gave back waiting
-    /// for it there.
-    in_given_window: HashSet<String>,
+    /// The apps whose task Android restored, its first window handed back from Recents, where
+    /// the app's next first view goes.
+    restored: HashSet<String>,
 }
 
 impl AppPlaces {
@@ -99,10 +99,10 @@ impl AppPlaces {
         self.shared.inside_waos.store(inside, Ordering::SeqCst);
     }
 
-    /// The next first view of the app running as `name` goes to the windows, where a window the
-    /// system gave back for it waits.
-    pub(crate) fn first_in_given_window(&self, name: &str) {
-        self.placed().in_given_window.insert(name.to_owned());
+    /// Android restored the task of the app running as `name`, handing back its first window from
+    /// Recents: the app's next first view goes there, to the windows.
+    pub(crate) fn restored(&self, name: &str) {
+        self.placed().restored.insert(name.to_owned());
     }
 
     /// Where a view the app running as `name` asks for goes: its `first`, where its next first
@@ -112,7 +112,7 @@ impl AppPlaces {
         if !first && let Some(place) = placed.first.get(name) {
             return *place;
         }
-        let place = if placed.in_given_window.remove(name) || !self.open_in_tabs() {
+        let place = if placed.restored.remove(name) || !self.open_in_tabs() {
             AppPlace::Windows
         } else {
             AppPlace::Tab
@@ -218,10 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn a_window_the_system_gave_back_takes_the_apps_next_first_view() {
+    fn a_restored_tasks_window_takes_the_apps_next_first_view() {
         let android = AppPlaces::new(ProgramsOpen::AsChosen, true);
 
-        android.first_in_given_window(NOTES);
+        android.restored(NOTES);
 
         assert_eq!(android.place_of_view(NOTES, true), AppPlace::Windows);
         assert_eq!(android.place_of_view(NOTES, false), AppPlace::Windows);
