@@ -1,19 +1,14 @@
 //! Plain Rust, tested without Waft's UI: WaOS's command line and where it shows its library
 //! (`command_line`); where the app keeps its files, the programs running and the dev server that
 //! installs what `waos install` sends and uninstalls (`dev_install`), launches and stops a program
-//! (`dev_launch`), attaches to what a launch writes (`launch_outputs`, `dev_attach`), or opens the
+//! (`dev_launch`), attaches to what a launch writes (`dev_attach`), or opens the
 //! files it sends with a program (`opening`), and `waos open`'s side of that (`open_command`), or
 //! answers its screenshot of a program's windows (`dev_screenshot`), gives them its input
 //! (`dev_input`) or sizes one (`dev_resize`), or reads and sets a program's settings
 //! (`dev_settings`), with what WaOS asks each program's user now, which an attach says and a
 //! screenshot and an input read (`asking_now`), its file dialogs among it
-//! (`noted_file_dialogs`); what each program
-//! runs with (`environments`): this computer's capabilities and the grants of the store's settings;
-//! the library's side of the store: a package opened with WaOS, what a source's listing offers
-//! against what is installed, what runs, at most one instance of each app, and every way of
-//! opening one (`app_instances`), which a shell reaches as app management (`app_management`), and WaOS's one startup, which puts the domains together over where
-//! each keeps what it owns (`stores`) for the desktop app, the headless entry and the tests
-//! (`startup`), each installed program's shortcut on Android's home screen and WaOS's
+//! (`noted_file_dialogs`), and the instance of an app they read and drive (`driven`); the library's side of the store: a package opened with WaOS, what a source's listing offers
+//! against what is installed, each installed program's shortcut on Android's home screen and WaOS's
 //! icon's menu, made to match what is installed (`program_shortcuts`), and a settings
 //! page and what the user changes on it (`setting_changes`); when the desktop's launcher shows and
 //! goes (`launcher_rules`), and where it shows (`launcher_placement`); where the programs' prompts go (`prompts`), their questions
@@ -41,8 +36,6 @@
 //! application is `state`'s.
 
 pub(crate) mod activity;
-pub(crate) mod app_instances;
-pub(crate) mod app_management;
 pub(crate) mod app_store;
 pub(crate) mod asking_now;
 pub(crate) mod camera_values;
@@ -82,18 +75,16 @@ pub(crate) mod dev_server;
 pub(crate) mod dev_settings;
 #[cfg(desktop)]
 pub(crate) mod developer_access;
-pub(crate) mod environments;
+#[cfg(desktop)]
+pub(crate) mod driven;
 pub(crate) mod file_dialog_calls;
 pub(crate) mod folders;
 #[cfg(target_os = "macos")]
 pub(crate) mod forwarded_pointers;
 pub(crate) mod frame_readers;
 pub(crate) mod hardware_buffers;
-pub(crate) mod held_starts;
 pub(crate) mod icon_rows;
 pub(crate) mod image_values;
-pub(crate) mod inspected_programs;
-pub(crate) mod launch_outputs;
 #[cfg(desktop)]
 pub(crate) mod launcher_placement;
 #[cfg(desktop)]
@@ -150,15 +141,9 @@ pub(crate) mod recording_indicator;
 pub(crate) mod setting_changes;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod simulated_cameras;
-pub(crate) mod startup;
-pub(crate) mod stores;
 pub(crate) mod system_notifications;
 pub(crate) mod tab_list;
 pub(crate) mod tab_page;
-#[cfg(test)]
-pub(crate) mod test_engine;
-#[cfg(test)]
-pub(crate) mod test_installs;
 #[cfg(test)]
 pub(crate) mod test_outputs;
 #[cfg(any(target_os = "macos", target_os = "android"))]

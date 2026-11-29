@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
+use waos::{AppManagement, AppPlace, OpenConfiguration, OpenPlace, OpenedFor};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
@@ -30,10 +31,7 @@ use waos_window_messages::{
 
 use super::window_process::{SendToWindow, WindowProcess};
 use super::window_processes::{Bundles, ProcessTable};
-use crate::logic::app_instances::{OpenConfiguration, OpenPlace, OpenedFor};
-use crate::logic::app_management::AppManagement;
 use crate::logic::opening::hand_over;
-use crate::logic::program_places::ProgramPlace;
 
 /// The thread that takes the window processes' hellos, until it is stopped.
 pub(super) struct Listener {
@@ -199,7 +197,7 @@ impl Hellos {
             OpenedFor::User
         };
         let configuration = OpenConfiguration {
-            place: OpenPlace::Named(ProgramPlace::Windows),
+            place: OpenPlace::Named(AppPlace::Windows),
             ..OpenConfiguration::new(opened_for)
         };
         let opening = Arc::clone(&self.app_management).open(app.clone(), configuration);

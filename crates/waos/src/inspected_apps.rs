@@ -23,14 +23,14 @@ use waos_services::app_storage::AppStorage;
 use waos_services::packages::{InstalledProgram, PackageManager};
 use waos_services::permissions::Permissions;
 
-use super::app_instances::{AppInstances, RunningInstances};
-use super::held_starts::HeldStarts;
+use crate::app_instances::{AppInstances, RunningInstances};
+use crate::held_starts::HeldStarts;
 
 /// What this computer is called to an inspector, as its machine is to a program.
 const THIS_COMPUTER: &str = "This computer";
 
 /// The apps on this computer, as an inspector sees them.
-pub(crate) struct ProgramsOnThisComputer {
+pub struct AppsOnThisComputer {
     storage: AppStorage,
     permissions: Permissions,
     packages: Arc<PackageManager>,
@@ -41,17 +41,17 @@ pub(crate) struct ProgramsOnThisComputer {
     runtime: tokio::runtime::Handle,
 }
 
-impl ProgramsOnThisComputer {
+impl AppsOnThisComputer {
     /// The apps `starts`' package manager installs and those its app instances run, each with its
     /// own folders in `storage` and what `permissions` let it use, opened held by `starts` and
     /// ended on `runtime`.
-    pub(crate) fn new(
+    pub fn new(
         storage: AppStorage,
         permissions: Permissions,
         starts: HeldStarts,
         runtime: tokio::runtime::Handle,
-    ) -> ProgramsOnThisComputer {
-        ProgramsOnThisComputer {
+    ) -> AppsOnThisComputer {
+        AppsOnThisComputer {
             storage,
             permissions,
             packages: Arc::clone(&starts.packages),
@@ -62,7 +62,7 @@ impl ProgramsOnThisComputer {
     }
 }
 
-impl InspectedApps for ProgramsOnThisComputer {
+impl InspectedApps for AppsOnThisComputer {
     fn device_name(&self) -> String {
         THIS_COMPUTER.to_owned()
     }
@@ -243,22 +243,23 @@ mod tests {
     use waos_package::SigningKey;
 
     use super::*;
-    use crate::logic::opened_package::tests::write_package;
-    use crate::logic::startup::tests::start_with_no_windows;
-    use crate::logic::startup::{Setup, Started};
-    use crate::logic::test_installs;
+    use crate::WaOS;
+    use crate::testing::Setup;
+    use crate::testing::installs;
+    use crate::testing::packages::write_package;
+    use crate::testing::start_with_no_windows;
 
     /// What an inspector sees of a test's WaOS in `folder`, with nothing running.
-    fn programs_of(folder: &std::path::Path) -> (Started, ProgramsOnThisComputer) {
+    fn programs_of(folder: &std::path::Path) -> (WaOS, AppsOnThisComputer) {
         let setup = Setup::in_memory(folder, Vec::new(), tokio::runtime::Handle::current());
         let started = start_with_no_windows(setup);
         let starts = HeldStarts {
-            instances: Arc::clone(&started.instances),
-            packages: Arc::clone(&started.packages),
+            instances: Arc::clone(started.app_instances()),
+            packages: Arc::clone(started.packages()),
         };
-        let programs = ProgramsOnThisComputer::new(
-            started.storage.clone(),
-            started.permissions.clone(),
+        let programs = AppsOnThisComputer::new(
+            started.storage().clone(),
+            started.permissions().clone(),
             starts,
             tokio::runtime::Handle::current(),
         );
@@ -278,12 +279,12 @@ mod tests {
             "dev.example.notes",
             "Notes",
             "1.2.0",
-            test_installs::EMPTY_COMPONENT,
+            installs::EMPTY_COMPONENT,
             &key,
         );
         // Through the package manager alone, as a headless WaOS's dev server installs, with no
         // library to pass the change on.
-        test_installs::install_package(&started.packages, &package);
+        installs::install_package(started.packages(), &package);
         let notes = Program {
             id: "dev.example.notes".to_owned(),
             name: "Notes".to_owned(),
@@ -310,12 +311,12 @@ mod tests {
             "dev.example.notes",
             "Notes",
             "1.2.0",
-            test_installs::EMPTY_COMPONENT,
+            installs::EMPTY_COMPONENT,
             &key,
         );
-        test_installs::install_package(&started.packages, &package);
+        installs::install_package(started.packages(), &package);
         let id: ProgramId = "dev.example.notes".parse().unwrap();
-        let folders = started.storage.folders(&id).unwrap();
+        let folders = started.storage().folders(&id).unwrap();
 
         let files = programs.files("dev.example.notes").expect("its files");
         assert_eq!(files.folders, Some(folders), "app storage's folders of it");

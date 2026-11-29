@@ -20,11 +20,11 @@ mod tests;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::logic::app_management::AppManagement;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use waft::{App, Context, Entity, IntoWidget, WeakEntity};
+use waos::AppManagement;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
 

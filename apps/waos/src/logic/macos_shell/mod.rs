@@ -22,7 +22,7 @@
 //! when WaOS asks, as WaOS comes to the front.
 //!
 //! A window process the user opens alone, from the Dock or the Finder, finds WaOS, or starts it,
-//! and says hello; WaOS asks app management to open its app (`logic::app_management`), and so it
+//! and says hello; WaOS asks app management to open its app (`waos::AppManagement`), and so it
 //! does for one macOS launched for a click on one of the app's notifications, which the hello
 //! carries and the app's instance then hears. Every hello is checked: the process that sent it must be the
 //! app's bundle as WaOS signed it, by the code hash WaOS kept, which the record's HMAC must vouch
@@ -52,11 +52,11 @@ mod window_processes;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use waos::AppManagement;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
 use waos_window_messages::bootstrap_name;
 
-use crate::logic::app_management::AppManagement;
 use crate::os::check_layer_contexts;
 
 pub(crate) use app_bundles::{AppBundles, AppsFolders};

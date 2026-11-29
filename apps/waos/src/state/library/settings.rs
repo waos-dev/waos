@@ -27,7 +27,7 @@ use crate::logic::notification_permissions::{
 };
 use crate::logic::prompts::SettingsOpened;
 use crate::logic::setting_changes::{
-    SettingChange, SettingsOf, ShownSettings, change_global, change_program, global_page,
+    Offered, SettingChange, SettingsOf, ShownSettings, change_global, change_program, global_page,
     program_page,
 };
 use crate::os::notification_settings_link;
@@ -182,7 +182,7 @@ impl Library {
                     | SettingsPage::AppPermission(..)
                     | SettingsPage::AppDetail(..),
                 ) => {
-                    self.offered = self.environments.offered();
+                    self.offered = Offered::of(&self.environments);
                 }
                 LibraryPage::App(id) => self.read_screenshots_of(&id.clone(), cx),
                 LibraryPage::Home | LibraryPage::AppStore | LibraryPage::Settings(_) => {}

@@ -16,7 +16,7 @@ use std::time::Instant;
 use waft::ui::Dispatcher;
 use waft_test::TestPlatform;
 
-use crate::logic::test_engine::WITHIN;
+use waos::testing::engine::WITHIN;
 
 /// What one turn of a test's app left.
 pub(crate) enum Turn {

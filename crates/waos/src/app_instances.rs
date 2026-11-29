@@ -14,7 +14,7 @@
 //! An open loads the app's program under its lock from the package manager, then starts its
 //! instance with this computer's capabilities, the grants of its own settings and its own folders,
 //! its output to WaOS's log and to whoever attaches (`launch_outputs`), its views going where its
-//! place says, set before it starts (`program_places`): an open from an icon or for an inspector
+//! place says, set before it starts (`places`): an open from an icon or for an inspector
 //! sets it, a launch leaves it as it was. An instance runs under its app's id, which names it in
 //! WaOS's log, where its output goes under the `program` target, and in what it shows. A tool, an
 //! app its manifest declares has no UI, opened by the user from an icon is refused: no opening here
@@ -28,9 +28,7 @@
 //! given. As Android's package side asks its process side to stop an app, it puts "stop this app,
 //! and say when it has stopped" in a mailbox ([`stop_mailbox`]), made first in startup, whose
 //! reading end the app instances hold and answer on a task of their own: neither has to exist
-//! before the other. Every instance running is its user's to read and drive through the dev
-//! socket, through its own mouse and the keyboard, as `driven` finds it, which a phone, where
-//! `waos` reaches no WaOS yet, does not compile.
+//! before the other.
 //!
 //! The invariants: nothing starts an instance but [`AppInstances::open`]. An instance is taken out
 //! of the list once it ends, by a task of the app instances' runtime, its output told how it ended
@@ -40,8 +38,6 @@
 //! (`list`); and the program loaded keeps its app's lock until its instance is in the list, so no
 //! removal or update lands between the two, and nothing compiles in an app's turn.
 
-#[cfg(desktop)]
-mod driven;
 mod list;
 mod opens;
 
@@ -65,17 +61,15 @@ use waos_services::app_storage::AppStorage;
 use waos_services::packages::{PackageChange, PackageManager, StopApp};
 use waos_services::permissions::Permissions;
 
-#[cfg(desktop)]
-pub(crate) use driven::DrivenProgram;
-pub(crate) use opens::OpenStage;
+pub use opens::OpenStage;
 
-use super::app_management::{AppManagementCall, AppManagementCalls, Opening};
-use super::environments::ProgramEnvironments;
-use super::held_starts::HeldStarts;
-use super::inspected_programs::ProgramsOnThisComputer;
-use super::launch_outputs::{LaunchOutput, LaunchOutputs};
-use super::program_places::{ProgramPlace, ProgramPlaces};
-use super::startup::Domains;
+use crate::Domains;
+use crate::app_management::{AppManagementCall, AppManagementCalls, Opening};
+use crate::environments::AppEnvironments;
+use crate::held_starts::HeldStarts;
+use crate::inspected_apps::AppsOnThisComputer;
+use crate::launch_outputs::{LaunchOutput, LaunchOutputs};
+use crate::places::{AppPlace, AppPlaces};
 use list::{InstanceList, Run};
 use opens::{Open, Opens};
 
@@ -84,7 +78,7 @@ const NO_TERMINAL: &str = "it is a command-line program, with no window of its o
 
 /// What an app is opened for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OpenedFor {
+pub enum OpenedFor {
     /// The user opened it from an icon: the library's, the launcher's, the Dock's, a shortcut on
     /// a phone's home screen, or a card brought back from Recents.
     User,
@@ -97,33 +91,33 @@ pub(crate) enum OpenedFor {
 
 /// Where an open puts the app's views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OpenPlace {
+pub enum OpenPlace {
     /// Where they went before, or where apps usually go for an app not placed yet: a launch's.
     AsItWas,
     /// Where apps usually go.
     Usual,
     /// Where the configuration names.
-    Named(ProgramPlace),
+    Named(AppPlace),
 }
 
 /// How an app is opened, as macOS's `NSWorkspace.OpenConfiguration` says it.
-pub(crate) struct OpenConfiguration {
-    pub(crate) opened_for: OpenedFor,
+pub struct OpenConfiguration {
+    pub opened_for: OpenedFor,
     /// Whether the instance running is stopped, ending `Replaced`, and the app started again, as
     /// `waos launch` does; otherwise the one running is left as it is.
-    pub(crate) replaces_running: bool,
-    pub(crate) place: OpenPlace,
-    pub(crate) arguments: Vec<String>,
+    pub replaces_running: bool,
+    pub place: OpenPlace,
+    pub arguments: Vec<String>,
     /// The variables it alone adds to its environment.
-    pub(crate) variables: Vec<(String, String)>,
+    pub variables: Vec<(String, String)>,
     /// Whether it is held before its first instruction, for an inspector to listen from its start.
-    pub(crate) held: bool,
+    pub held: bool,
 }
 
 impl OpenConfiguration {
     /// An open for `opened_for`, the app's views going where apps usually go; the instance running
     /// left as it is.
-    pub(crate) fn new(opened_for: OpenedFor) -> OpenConfiguration {
+    pub fn new(opened_for: OpenedFor) -> OpenConfiguration {
         OpenConfiguration {
             opened_for,
             replaces_running: false,
@@ -136,7 +130,7 @@ impl OpenConfiguration {
 }
 
 /// What an open came to.
-pub(crate) enum Opened {
+pub enum Opened {
     /// Its instance started now; held, where the configuration asked, until `held` is dropped.
     Started {
         instance: AppInstance,
@@ -147,14 +141,14 @@ pub(crate) enum Opened {
 }
 
 impl Opened {
-    pub(crate) fn instance(&self) -> &AppInstance {
+    pub fn instance(&self) -> &AppInstance {
         match self {
             Opened::Started { instance, .. } | Opened::RunningAlready(instance) => instance,
         }
     }
 
     /// What holds the instance before its first instruction, where it started held.
-    pub(crate) fn held(self) -> Option<HeldProgram> {
+    pub fn held(self) -> Option<HeldProgram> {
         match self {
             Opened::Started { held, .. } => held,
             Opened::RunningAlready(_) => None,
@@ -164,7 +158,7 @@ impl Opened {
 
 /// Why an app did not open.
 #[derive(Debug)]
-pub(crate) enum OpenError {
+pub enum OpenError {
     /// It is a tool, which the user opened from an icon: there is nowhere for its input and output
     /// to go.
     Tool(ProgramId),
@@ -184,17 +178,17 @@ impl fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 /// The instances running, by their app's id: what the watch made first in startup holds.
-pub(crate) type RunningInstances = BTreeMap<ProgramId, AppInstance>;
+pub type RunningInstances = BTreeMap<ProgramId, AppInstance>;
 
 /// The package manager's end of the mailbox its stops go through: each stop is a request in it,
 /// answered once the app's instance has stopped; one answered at once once nobody reads the
 /// mailbox, which leaves nothing running.
-pub(crate) struct StopMailbox {
+pub struct StopMailbox {
     requests: UnboundedSender<StopRequest>,
 }
 
 /// The app instances' end of the mailbox the package manager's stops go through.
-pub(crate) struct StopRequests(UnboundedReceiver<StopRequest>);
+pub struct StopRequests(UnboundedReceiver<StopRequest>);
 
 /// "Stop this app, for this change, and say when it has stopped."
 struct StopRequest {
@@ -204,7 +198,7 @@ struct StopRequest {
 }
 
 /// The mailbox the package manager's stops go through: its end, and the app instances'.
-pub(crate) fn stop_mailbox() -> (StopMailbox, StopRequests) {
+pub fn stop_mailbox() -> (StopMailbox, StopRequests) {
     let (requests, received) = mpsc::unbounded();
     (StopMailbox { requests }, StopRequests(received))
 }
@@ -231,7 +225,7 @@ impl StopApp for StopMailbox {
 }
 
 /// The instances running, at most one per installed app, and every way of opening one.
-pub(crate) struct AppInstances {
+pub struct AppInstances {
     list: Arc<InstanceList>,
     opens: Arc<Opens>,
     packages: Arc<PackageManager>,
@@ -240,8 +234,8 @@ pub(crate) struct AppInstances {
     /// Each app's own folders, which an inspector reads of an app that does not run.
     storage: AppStorage,
     engine: Arc<Engine>,
-    environments: Arc<ProgramEnvironments>,
-    places: ProgramPlaces,
+    environments: Arc<AppEnvironments>,
+    places: AppPlaces,
     outputs: Arc<LaunchOutputs>,
     /// Where the instances' ends are waited for, the package manager's stops answered, and an
     /// inspector's opens and ends carried out.
@@ -255,11 +249,11 @@ impl AppInstances {
     /// package manager's stops read from `stops`, the shells' calls from `calls`, which the
     /// instances running and the opens under way are told to, and every task of theirs run on
     /// `runtime`.
-    pub(crate) fn new(
+    pub fn new(
         domains: &Domains,
         engine: Arc<Engine>,
-        environments: Arc<ProgramEnvironments>,
-        places: ProgramPlaces,
+        environments: Arc<AppEnvironments>,
+        places: AppPlaces,
         stops: StopRequests,
         calls: AppManagementCalls,
         runtime: tokio::runtime::Handle,
@@ -290,7 +284,7 @@ impl AppInstances {
     /// Opens the installed app `id` as `configuration` asks; answers its instance once it has
     /// started, or the one running where the configuration leaves it, or why it did not open. Its
     /// end is waited for on a task of the app instances' runtime.
-    pub(crate) async fn open(
+    pub async fn open(
         self: &Arc<Self>,
         id: &ProgramId,
         configuration: OpenConfiguration,
@@ -387,42 +381,39 @@ impl AppInstances {
     /// Stops the instance of the app `id`, if any, once an open under way is done, and waits until
     /// it has ended: it is out of the list first, so nothing finds it running meanwhile. Answers
     /// whether one ran.
-    pub(crate) async fn stop(&self, id: &ProgramId) -> bool {
+    pub async fn stop(&self, id: &ProgramId) -> bool {
         self.list.stop(id, false).await
     }
 
     /// The instances running now, and each change of them from now on.
-    pub(crate) fn running(&self) -> watch::Receiver<RunningInstances> {
+    pub fn running(&self) -> watch::Receiver<RunningInstances> {
         self.list.instances_running()
     }
 
     /// The opens under way now, each with its stage, and each change of them from now on.
-    pub(crate) fn opening(&self) -> watch::Receiver<Opening> {
+    pub fn opening(&self) -> watch::Receiver<Opening> {
         self.opens.stages()
     }
 
     /// The instance of the app `id` running now, if one is.
-    pub(crate) fn instance(&self, id: &ProgramId) -> Option<AppInstance> {
+    pub fn instance(&self, id: &ProgramId) -> Option<AppInstance> {
         self.list.instance(id)
     }
 
     /// What each instance writes, which an attach reads; a phone has no dev server yet, but a
     /// test attaches there too.
-    #[cfg(any(desktop, test))]
-    pub(crate) fn outputs(&self) -> &Arc<LaunchOutputs> {
+    pub fn outputs(&self) -> &Arc<LaunchOutputs> {
         &self.outputs
     }
 
     /// The instances running now, in no order: what a quit asks, which a phone's system never
     /// does.
-    #[cfg(desktop)]
-    pub(crate) fn instances(&self) -> Vec<AppInstance> {
+    pub fn instances(&self) -> Vec<AppInstance> {
         self.list.instances()
     }
 
     /// Stops every instance and waits until each has ended: once a quit is agreed to.
-    #[cfg(desktop)]
-    pub(crate) async fn stop_all(&self) {
+    pub async fn stop_all(&self) {
         let ends: Vec<_> = (self.list.instances().into_iter())
             .map(|instance| {
                 instance.stop();
@@ -433,8 +424,8 @@ impl AppInstances {
     }
 
     /// The ids running now, as text, in no order: the tests' window.
-    #[cfg(test)]
-    pub(crate) async fn names(&self) -> Vec<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn names(&self) -> Vec<String> {
         self.list
             .instances_running()
             .borrow()
@@ -484,7 +475,7 @@ impl AppInstances {
             instances: Arc::clone(self),
             packages: Arc::clone(&self.packages),
         };
-        Arc::new(ProgramsOnThisComputer::new(
+        Arc::new(AppsOnThisComputer::new(
             self.storage.clone(),
             self.permissions.clone(),
             starts,

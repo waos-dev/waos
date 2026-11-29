@@ -10,12 +10,12 @@
 
 use waft::Offset;
 use waft::ui::{HostWindow, View, ViewFocusState};
+use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
 use waos_engine::Question;
 use waos_program_window::{WindowRestoration, WindowRole};
 use waos_services::permissions::{App, Prompts};
 
 use super::test_phone::{BACK, PhoneKind, SURVEY, TRIANGLE, TestPhone};
-use crate::logic::opened_package::tests::{ICON_PIXEL, ICON_SIDE};
 use crate::logic::preferences::PreferencesFile;
 
 /// An app that never asks for a view.

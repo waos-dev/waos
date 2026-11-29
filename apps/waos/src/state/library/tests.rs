@@ -17,20 +17,22 @@ use tempfile::TempDir;
 use waft::ui::PlatformRef;
 use waft::{AppCell, Subscription};
 use waft_test::TestPlatform;
+use waos::{
+    AppInstances,
+    testing::Setup,
+    testing::installs,
+    testing::packages::{write_package, write_package_of},
+    testing::start_with_no_windows,
+};
 use waos_package::{Manifest, SigningKey};
 use waos_services::packages::AppInMemory;
 
 use super::test_server::Server;
 use super::*;
-use crate::logic::app_instances::AppInstances;
-use crate::logic::opened_package::tests::{write_package, write_package_of};
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
-use crate::logic::startup::Setup;
-use crate::logic::startup::tests::start_with_no_windows;
-use crate::logic::test_installs;
 use crate::state::test_turns::{Turn, turn_until};
 use waos_headless::testing::poll_until;
 
@@ -78,7 +80,7 @@ impl TestLibrary {
         let work = work().unwrap();
         let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
         let started = start_with_no_windows(setup);
-        let runs = Arc::clone(&started.instances);
+        let runs = Arc::clone(started.app_instances());
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let library = open_library(
@@ -205,11 +207,7 @@ fn question(library: &Library) -> Option<String> {
 #[test]
 fn a_package_opened_with_waos_is_installed_once_the_user_says_yes_and_not_after_no() {
     let library = TestLibrary::new();
-    let package = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let package = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
     library.update(|library, cx| library.open_files(vec![package.clone()], cx));
     assert_eq!(
         library.read(question).as_deref(),
@@ -244,7 +242,7 @@ fn a_development_install_made_elsewhere_shows_named_as_one() {
         "0.1.0".parse().unwrap(),
     )
     .unwrap();
-    test_installs::install_development(&packages, manifest, waos_test_programs::FOREVER);
+    installs::install_development(&packages, manifest, waos_test_programs::FOREVER);
     test.wait_until("the development install shows", |library| {
         !library.installed().is_empty()
     });
@@ -268,16 +266,8 @@ fn a_development_install_made_elsewhere_shows_named_as_one() {
 #[test]
 fn packages_the_system_opens_with_waos_at_launch_and_later_are_asked_about() {
     let library = TestLibrary::new();
-    let triangle = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
-    let survey = library.package(
-        SURVEY,
-        "2.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let triangle = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
+    let survey = library.package(SURVEY, "2.0.0", waos::testing::installs::EMPTY_COMPONENT);
     let opened = |package: PathBuf| waft::ui::OpenRequest {
         files: vec![waft::ui::PickedFile::Path(package)],
         links: vec!["https://example.com/".to_owned()],
@@ -303,16 +293,8 @@ fn packages_the_system_opens_with_waos_at_launch_and_later_are_asked_about() {
 #[test]
 fn packages_opened_together_are_asked_about_one_at_a_time() {
     let library = TestLibrary::new();
-    let triangle = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
-    let survey = library.package(
-        SURVEY,
-        "2.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let triangle = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
+    let survey = library.package(SURVEY, "2.0.0", waos::testing::installs::EMPTY_COMPONENT);
     library.update(|library, cx| library.open_files(vec![triangle, survey], cx));
     assert_eq!(
         library.read(question).as_deref(),
@@ -353,7 +335,7 @@ fn a_program_is_removed_once_the_user_says_yes() {
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     let triangle: ProgramId = TRIANGLE.parse().unwrap();
     library.update(|library, cx| library.ask_to_remove(&triangle, cx));
@@ -372,11 +354,7 @@ fn a_program_is_removed_once_the_user_says_yes() {
 fn a_sources_offer_is_read_again_after_an_install_from_it() {
     let library = TestLibrary::new();
     let server = Server::start();
-    let package = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let package = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
     server.publish(TRIANGLE, &package, "1.0.0");
     library.update(|library, cx| library.add_source(&server.source(), cx));
     library.wait_until("the source's listing", |library| {
@@ -393,12 +371,9 @@ fn a_sources_offer_is_read_again_after_an_install_from_it() {
 fn update_all_updates_every_app_listed_newer() {
     let library = TestLibrary::new();
     let packages = library.read(|library| Arc::clone(&library.packages));
-    let (empty, server) = (
-        crate::logic::test_installs::EMPTY_COMPONENT,
-        Server::start(),
-    );
+    let (empty, server) = (waos::testing::installs::EMPTY_COMPONENT, Server::start());
     for id in [TRIANGLE, SURVEY] {
-        test_installs::install_package(&packages, &library.package(id, "1.0.0", empty));
+        installs::install_package(&packages, &library.package(id, "1.0.0", empty));
     }
     let newer = [TRIANGLE, SURVEY].map(|id| (id, library.package(id, "1.1.0", empty)));
     server.publish_each(
@@ -487,11 +462,7 @@ fn a_removed_source_takes_its_listing_with_it() {
     let server = Server::start();
     server.publish(
         TRIANGLE,
-        &library.package(
-            TRIANGLE,
-            "1.0.0",
-            crate::logic::test_installs::EMPTY_COMPONENT,
-        ),
+        &library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT),
         "1.0.0",
     );
     let index = server.source();
@@ -521,7 +492,7 @@ fn a_launch_for_a_program_no_longer_installed_says_so() {
 #[test]
 fn files_opened_with_an_installed_program_at_start_open_it_and_reach_it() {
     let library = TestLibrary::with(|_| {
-        let opener = test_installs::built_app(waos_test_programs::OPENER, TRIANGLE, "Opener");
+        let opener = installs::built_app(waos_test_programs::OPENER, TRIANGLE, "Opener");
         vec![opener]
     });
     let notes = std::fs::canonicalize(library.folder.path())
@@ -565,7 +536,7 @@ fn files_opened_with_a_program_not_installed_are_the_librarys_problem() {
 #[test]
 fn a_program_that_cannot_be_loaded_is_the_librarys_problem() {
     let library =
-        TestLibrary::with(|folder| vec![test_installs::spoiled_app(TRIANGLE, "Triangle", folder)]);
+        TestLibrary::with(|folder| vec![installs::spoiled_app(TRIANGLE, "Triangle", folder)]);
     let triangle: ProgramId = TRIANGLE.parse().unwrap();
     library.update(|library, cx| library.open(&triangle, cx));
     library.wait_until("the open's answer", |library| library.problem().is_some());
@@ -676,11 +647,7 @@ impl TestLibrary {
 #[test]
 fn a_package_handed_as_a_handle_is_copied_asked_about_and_its_copy_removed_once_installed() {
     let library = TestLibrary::new();
-    let package = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let package = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
     library.open_document(TestLibrary::handle("triangle.wapk", &package));
     library.wait_until("the question", |library| library.question().is_some());
     assert_eq!(library.copies().len(), 1, "a copy while it is asked about");
@@ -695,11 +662,7 @@ fn a_package_handed_as_a_handle_is_copied_asked_about_and_its_copy_removed_once_
 #[test]
 fn a_package_handed_as_a_stream_is_asked_about_and_its_copy_removed_once_refused() {
     let library = TestLibrary::new();
-    let package = library.package(
-        TRIANGLE,
-        "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
-    );
+    let package = library.package(TRIANGLE, "1.0.0", waos::testing::installs::EMPTY_COMPONENT);
     library.open_document(PickedFile::Stream(Box::new(TestStream {
         name: "triangle.wapk".to_owned(),
         bytes: std::io::Cursor::new(std::fs::read(&package).unwrap()),
@@ -873,7 +836,7 @@ fn a_program_installed_for_the_first_time_is_offered_the_home_screen_and_an_upda
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     library.wait_until("the pin's request", |_| {
         !shortcuts.pin_requests.borrow().is_empty()
@@ -881,7 +844,7 @@ fn a_program_installed_for_the_first_time_is_offered_the_home_screen_and_an_upda
     library.installs_after_yes(library.package(
         TRIANGLE,
         "2.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     library.wait_until("the update's shortcut updated", |_| {
         !shortcuts.updates.borrow().is_empty()
@@ -899,7 +862,7 @@ fn the_home_screen_is_offered_only_where_the_launcher_pins() {
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     let triangle: ProgramId = TRIANGLE.parse().unwrap();
     assert!(!library.read(|library| library.adds_to_home_screen(&triangle)));
@@ -913,7 +876,7 @@ fn a_program_opened_goes_first_among_the_recent_programs() {
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     let shortcuts = library.keeping_shortcuts(true, &[]);
     let triangle: ProgramId = TRIANGLE.parse().unwrap();
@@ -931,7 +894,7 @@ fn a_tool_is_offered_no_place_on_the_home_screen_and_a_shortcut_it_had_is_disabl
     library.installs_after_yes(library.tool_package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     library.wait_until("the tool's shortcut disabled", |_| {
         shortcuts.state_of(TRIANGLE) == Some(false)
@@ -948,7 +911,7 @@ fn a_removed_programs_shortcut_is_disabled_and_enabled_once_it_is_installed_agai
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     let shortcuts = library.keeping_shortcuts(true, &[TRIANGLE, SURVEY]);
     library.wait_until("the shortcut of a program not installed disabled", |_| {
@@ -964,7 +927,7 @@ fn a_removed_programs_shortcut_is_disabled_and_enabled_once_it_is_installed_agai
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     library.wait_until("the shortcut enabled again", |_| {
         shortcuts.state_of(TRIANGLE) == Some(true)
@@ -984,7 +947,7 @@ fn a_program_only_among_the_recent_ones_is_offered_the_home_screen_when_installe
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     library.wait_until("the pin's request", |_| {
         !shortcuts.pin_requests.borrow().is_empty()
@@ -999,7 +962,7 @@ fn choosing_programs_inside_waos_points_the_shortcuts_at_waos() {
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     ));
     let shortcuts = library.keeping_shortcuts(true, &[TRIANGLE]);
     library.update(|library, cx| library.show_programs_inside_waos(true, cx));

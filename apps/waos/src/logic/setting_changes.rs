@@ -14,6 +14,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use waos::AppEnvironments;
 use waos_engine::SimulatedSound;
 use waos_engine::{
     AudioOutput, FileDialog, MachineChoice, file_dialog_answer_refusal, machine_paths,
@@ -83,6 +84,16 @@ pub(crate) struct ShownAnswerWith {
 pub(crate) struct Offered {
     pub(crate) machines: Vec<MachineChoice>,
     pub(crate) outputs: Vec<AudioOutput>,
+}
+
+impl Offered {
+    /// What the apps' pickers offer now in `environments`: the machines and the sound outputs.
+    pub(crate) fn of(environments: &AppEnvironments) -> Offered {
+        Offered {
+            machines: environments.machines_offered(),
+            outputs: environments.outputs_offered(),
+        }
+    }
 }
 
 /// One of a page's settings, by name.

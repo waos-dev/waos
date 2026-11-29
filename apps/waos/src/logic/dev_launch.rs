@@ -1,7 +1,7 @@
 //! What `waos launch` and `waos stop` ask. A launch opens an installed app, a development install
-//! or any other, in place of its instance if it runs, which ends `Replaced` (`app_instances`),
+//! or any other, in place of its instance if it runs, which ends `Replaced` (`waos::AppInstances`),
 //! with the launch's arguments and the variables it alone adds, and its output going to the
-//! attaches (`launch_outputs`). Where its code is compiled first, after a compiler change, the app
+//! attaches (`waos::LaunchOutputs`). Where its code is compiled first, after a compiler change, the app
 //! instances say the open is `Optimizing`, and the connection hears `Compiling`. The launch is
 //! answered `Launched` once the instance runs, and it runs on whoever attaches or not, until it
 //! ends or is stopped; a launch whose connection closes while its code compiles, as Ctrl-C in
@@ -9,19 +9,19 @@
 //! opened.
 //!
 //! The invariant: a launched instance's end is told to its output, then the instance is taken out
-//! of the list, by a task of the app instances' runtime (`app_instances`), so every attach hears
+//! of the list, by a task of the app instances' runtime (`waos::AppInstances`), so every attach hears
 //! how it ended and the list never holds an ended instance.
 
 use std::sync::Arc;
 
 use tracing::Instrument;
+use waos::{AppInstances, OpenConfiguration, OpenPlace, OpenStage, OpenedFor};
 use waos_dev_protocol::{
     Launch, LaunchAnswer, Refusal, ServerConnection, ServerReadHalf, ServerWriteHalf, StopAnswer,
 };
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 
-use super::app_instances::{AppInstances, OpenConfiguration, OpenPlace, OpenStage, OpenedFor};
 use super::dev_refusal;
 
 /// What launching and stopping need of the app.

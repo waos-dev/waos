@@ -14,19 +14,19 @@ use waos_capabilities::wit::wasdk::inspect::devices::StartError;
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
 
-use super::app_instances::{AppInstances, OpenConfiguration, OpenedFor};
+use crate::app_instances::{AppInstances, OpenConfiguration, OpenedFor};
 
 /// What opening an app held needs of WaOS.
 #[derive(Clone)]
-pub(crate) struct HeldStarts {
-    pub(crate) instances: Arc<AppInstances>,
-    pub(crate) packages: Arc<PackageManager>,
+pub struct HeldStarts {
+    pub instances: Arc<AppInstances>,
+    pub packages: Arc<PackageManager>,
 }
 
 impl HeldStarts {
     /// Opens the app `id` held, in place of its instance running, and answers what holds it once
     /// it is linked.
-    pub(crate) async fn start(&self, id: &str) -> Result<AppHold, StartError> {
+    pub async fn start(&self, id: &str) -> Result<AppHold, StartError> {
         let id: ProgramId = id.parse().map_err(|_| StartError::Unknown)?;
         tracing::info!(%id, "an inspector asks to start it held");
         if self.packages.installed_program(&id).is_none() {
@@ -49,7 +49,7 @@ impl HeldStarts {
     }
 }
 
-#[cfg(all(test, desktop))]
+#[cfg(test)]
 mod tests {
     use futures::StreamExt;
     use waos_engine::TraceKind;
@@ -57,30 +57,30 @@ mod tests {
     use super::*;
     use waos_capabilities::InspectedApps;
 
-    use crate::logic::inspected_programs::ProgramsOnThisComputer;
-    use crate::logic::startup::{self, Setup};
-    use crate::logic::test_installs;
+    use crate::inspected_apps::AppsOnThisComputer;
+    use crate::testing::installs;
+    use crate::testing::{self, Setup};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_inspector_starts_an_installed_app_held_in_place_of_the_one_running_and_ends_it() {
         let folder = tempfile::tempdir().unwrap();
         let id: ProgramId = "dev.example.forever".parse().unwrap();
-        let forever = test_installs::built_app(waos_test_programs::FOREVER, id.as_str(), "Forever");
+        let forever = installs::built_app(waos_test_programs::FOREVER, id.as_str(), "Forever");
         let runtime = tokio::runtime::Handle::current();
         let setup = Setup::in_memory(folder.path(), vec![forever], runtime);
-        let started = startup::tests::start_with_no_windows(setup);
+        let started = testing::start_with_no_windows(setup);
         let (runs, packages) = (
-            Arc::clone(&started.instances),
-            Arc::clone(&started.packages),
+            Arc::clone(started.app_instances()),
+            Arc::clone(started.packages()),
         );
         let starts = HeldStarts {
             instances: Arc::clone(&runs),
             packages,
         };
         // What an inspector sees, as its instance is handed it.
-        let programs = ProgramsOnThisComputer::new(
-            started.storage,
-            started.permissions,
+        let programs = AppsOnThisComputer::new(
+            started.storage().clone(),
+            started.permissions().clone(),
             starts,
             tokio::runtime::Handle::current(),
         );

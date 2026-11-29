@@ -1,10 +1,10 @@
 //! What the library says, in every layout.
 
 use waft::ui::TargetPlatform;
+use waos::OpenStage;
 use waos_engine::{RecordingDevice, Switch};
 use waos_package::Category;
 
-use crate::logic::app_instances::OpenStage;
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{SettingsOf, ShownSettings};
 use crate::state::library::AppDetail;

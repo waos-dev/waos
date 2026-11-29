@@ -23,11 +23,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::logic::app_management::AppManagement;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::{FutureExt, StreamExt};
 use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
 use waft::{App, AsyncApp};
+use waos::AppManagement;
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
 use waos_engine::{AppInstance, Notification, ShellNotifications};
 

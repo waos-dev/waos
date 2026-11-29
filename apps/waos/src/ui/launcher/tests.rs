@@ -168,14 +168,14 @@ fn typing_filters_the_grid() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     install(
         &mut desktop,
         GALLERY,
         "Gallery",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     assert!(desktop.shows("Triangle") && desktop.shows("Gallery"));
     let view = launcher_view(&desktop);
@@ -201,7 +201,7 @@ fn enter_opens_the_first_program_shown_and_dismisses_the_launcher() {
         GALLERY,
         "Gallery",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     desktop.type_text(view, "tri");
@@ -299,7 +299,7 @@ fn the_empty_search_field_shows_no_caret_and_takes_what_is_typed() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     assert!(!search_draws_its_caret(&mut desktop), "empty");
@@ -333,7 +333,7 @@ fn with_apps(count: usize) -> LibraryDesktop {
             &mut desktop,
             &id_of(name),
             name,
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
     }
     desktop
@@ -495,7 +495,7 @@ fn a_categorys_chip_shows_its_apps_alone_until_backspace_takes_it_back_or_the_la
         &mut desktop,
         &id_of("Delta"),
         "Delta",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     let across = |desktop: &LibraryDesktop, chip: &str| desktop.find(chip).expect("a chip").dx();
@@ -638,7 +638,7 @@ fn enter_opens_the_highlighted_app_and_typing_clears_the_highlight() {
         &id_of("Alpha"),
         "Alpha",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     install(&mut desktop, &id_of("Bravo"), "Bravo", "1.0.0", &forever);
     let view = launcher_view(&desktop);
@@ -670,21 +670,21 @@ fn the_grid_lists_the_apps_from_a_to_z_by_name() {
         "dev.example.a",
         "Zebra",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     install(
         &mut desktop,
         "dev.example.b",
         "apple",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     install(
         &mut desktop,
         "dev.example.c",
         "Mango",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let across = |name: &str| desktop.find(name).expect("in the grid").dx();
     assert!(
@@ -703,7 +703,7 @@ fn more_reaches_getting_programs_and_the_settings_each_with_back_to_the_grid() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     tap_symbol(&mut desktop, FluentSymbol::More);
@@ -737,7 +737,7 @@ fn a_page_rises_into_place_over_the_grid_as_winuis_pages_enter() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     tap_symbol(&mut desktop, FluentSymbol::More);
@@ -765,7 +765,7 @@ fn a_dismissed_launcher_comes_back_on_its_grid() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     tap_symbol(&mut desktop, FluentSymbol::More);
@@ -784,7 +784,7 @@ fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     desktop.update(|library, cx| library.open_files(vec![package], cx));
     assert!(is_on_screen(&desktop));
@@ -828,7 +828,7 @@ fn a_program_is_removed_from_its_icons_menu_once_the_user_says_so() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let view = launcher_view(&desktop);
     desktop.right_click(view, "Triangle");
@@ -847,10 +847,10 @@ fn a_program_that_cannot_be_opened_summons_the_launcher_again_with_why() {
         TRIANGLE,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let version = desktop.version_of(TRIANGLE);
-    crate::logic::test_installs::spoil(&version);
+    waos::testing::installs::spoil(&version);
     let view = launcher_view(&desktop);
     desktop.tap(view, "Triangle");
     desktop.settle_until("the launcher shows again", is_on_screen);

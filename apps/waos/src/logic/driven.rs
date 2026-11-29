@@ -4,11 +4,11 @@
 //!
 //! The invariant: an instance is reached by its app's id, the one the app instances list it under.
 
+use waos::AppInstances;
 use waos_dev_protocol::{Refusal, WindowId};
 use waos_engine::{AppInstance, ProgramView};
 use waos_package::ProgramId;
 
-use super::AppInstances;
 use crate::logic::dev_refusal;
 
 /// A program running in WaOS, however it was installed or started, as `waos`'s screenshots,
@@ -20,6 +20,15 @@ pub(crate) struct DrivenProgram {
 }
 
 impl DrivenProgram {
+    /// The instance of the app `id` running among `instances` now, however it was opened, as the
+    /// dev tools reach it.
+    pub(crate) fn of(instances: &AppInstances, id: &ProgramId) -> Option<DrivenProgram> {
+        Some(DrivenProgram {
+            id: id.clone(),
+            program: instances.instance(id)?,
+        })
+    }
+
     /// The program's windows open now, each with the id the engine gave it as it opened (`ViewId`,
     /// minted from 1 and never reused within the run).
     pub(crate) fn windows(&self) -> Vec<(WindowId, ProgramView)> {
@@ -48,15 +57,5 @@ impl DrivenProgram {
                 .min_by_key(|(each, _)| *each)
                 .ok_or_else(|| dev_refusal::no_window(&self.id, WindowId(1), 0)),
         }
-    }
-}
-
-impl AppInstances {
-    /// The instance of the app `id` running now, however it was opened, as the dev tools reach it.
-    pub(crate) fn driven(&self, id: &ProgramId) -> Option<DrivenProgram> {
-        Some(DrivenProgram {
-            id: id.clone(),
-            program: self.instance(id)?,
-        })
     }
 }

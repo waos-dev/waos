@@ -50,8 +50,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::logic::app_management::AppManagement;
 use serde::{Deserialize, Serialize};
+use waos::AppManagement;
 use waos_package::{Category, FileAssociation, ProgramId, ProgramKind};
 
 #[cfg(any(windows, target_os = "linux"))]

@@ -32,17 +32,17 @@ use waos_services::packages::{
 use waos_services::permissions::NoPrompts;
 use waos_services::sources::SourceProxy;
 
-use super::app_instances::stop_mailbox;
-use super::startup::{self, Domains};
-use super::stores::Stores;
+use crate::app_instances::stop_mailbox;
+use crate::stores::Stores;
+use crate::{Domains, open_domains};
 
 /// The smallest component, as text, which the engine compiles as it does a binary: what a test
 /// installs where it shows or removes a program but never runs it, since an install compiles, and
 /// this compiles at once.
-pub(crate) const EMPTY_COMPONENT: &[u8] = b"(component)";
+pub const EMPTY_COMPONENT: &[u8] = b"(component)";
 
 /// The engine's compiler, compiling each component's content once in a test run.
-pub(crate) struct TestCompiler(pub(crate) Compiler);
+pub struct TestCompiler(pub Compiler);
 
 impl CodeCompiler for TestCompiler {
     fn compile(&self, component: &Path, code: &Path) -> Result<()> {
@@ -105,11 +105,11 @@ fn turn_of(sha256: &str) -> Arc<Mutex<()>> {
 
 /// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`).
 #[derive(Default)]
-pub(crate) struct HeldCompiler(Arc<Hold>);
+pub struct HeldCompiler(Arc<Hold>);
 
 impl HeldCompiler {
     /// Holds the compiler: a compile begun from now waits until the guard is dropped.
-    pub(crate) fn hold(&self) -> HoldGuard {
+    pub fn hold(&self) -> HoldGuard {
         self.0.take()
     }
 }
@@ -126,7 +126,7 @@ impl CodeCompiler for HeldCompiler {
 }
 
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
-pub(crate) fn test_compiler() -> TestCompiler {
+pub fn test_compiler() -> TestCompiler {
     static COMPILER: OnceLock<Compiler> = OnceLock::new();
     let compiler = COMPILER.get_or_init(|| Compiler::new(false).expect("a compiler"));
     TestCompiler(compiler.clone())
@@ -134,7 +134,7 @@ pub(crate) fn test_compiler() -> TestCompiler {
 
 /// A compiler for a test that never runs what it installs: it writes a marker in the code folder,
 /// which is all it takes to be usable.
-pub(crate) struct MarkerCompiler;
+pub struct MarkerCompiler;
 
 /// The file [`MarkerCompiler`] writes.
 const MARKER: &str = "compiled";
@@ -154,18 +154,18 @@ impl CodeCompiler for MarkerCompiler {
 /// A test's domains, kept in memory, as WaOS opens them, for apps it never runs, with nobody to
 /// ask: each app's own folders in `folder`, and the package manager's stops put in a mailbox
 /// nobody reads, which answers each at once.
-pub(crate) fn domains_never_run(folder: &Path) -> Domains {
+pub fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
     let (stops, _nobody_reads) = stop_mailbox();
     let (compiler, prompts) = (Arc::new(MarkerCompiler), Arc::new(NoPrompts));
-    startup::open_domains(stores, folder, compiler, stops, SourceProxy::None, prompts)
+    open_domains(stores, folder, compiler, stops, SourceProxy::None, prompts)
         .expect("the domains open")
 }
 
 /// The test program at `component` as an app kept in memory, `id` named `name`, published with a
 /// key of the test's own: its version the component and the code folder the build made, compiled
 /// as an install leaves it, so it runs with nothing installed on disk and compiles at no launch.
-pub(crate) fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
+pub fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
     let code = compiled_code_of(component);
     AppInMemory {
         version: Some(InstalledVersion::new(component.into(), code)),
@@ -176,7 +176,7 @@ pub(crate) fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
 /// The code folder the build made for the test program at `component`, compiled now by the tests'
 /// compiler where it holds none of its code: an install compiles an app, so a test's launch never
 /// waits on a compile, which takes seconds for a large program on a slow machine.
-pub(crate) fn compiled_code_of(component: &str) -> PathBuf {
+pub fn compiled_code_of(component: &str) -> PathBuf {
     let code = waos_test_programs::code_of(component);
     let compiler = test_compiler();
     if !compiler.is_usable(&code) {
@@ -201,7 +201,7 @@ fn published(id: &str, name: &str) -> InstalledProgram {
 /// The app `id`, named `name`, kept in memory as a disk that lost its files leaves it: its
 /// component, written in `folder`, is no component, and it has no code, so it neither loads nor
 /// compiles.
-pub(crate) fn spoiled_app(id: &str, name: &str, folder: &Path) -> AppInMemory {
+pub fn spoiled_app(id: &str, name: &str, folder: &Path) -> AppInMemory {
     let component = folder.join(format!("{id}.wasm"));
     fs::write(&component, b"spoiled").unwrap();
     let code = folder.join("code").join(id);
@@ -213,12 +213,7 @@ pub(crate) fn spoiled_app(id: &str, name: &str, folder: &Path) -> AppInMemory {
 
 /// [`built_app`] as an update of WaOS that changed its engine leaves it: its code folder, in
 /// `folder`, holds no code of this engine's, so its first open compiles it there.
-pub(crate) fn built_app_not_compiled(
-    component: &str,
-    id: &str,
-    name: &str,
-    folder: &Path,
-) -> AppInMemory {
+pub fn built_app_not_compiled(component: &str, id: &str, name: &str, folder: &Path) -> AppInMemory {
     let app = built_app(component, id, name);
     let code = folder.join("code").join(id);
     AppInMemory {
@@ -229,7 +224,7 @@ pub(crate) fn built_app_not_compiled(
 
 /// Installs the package at `file` with `packages`, for the user, and waits until it is installed,
 /// on a thread and a runtime of its own, so a test on a runtime or off one calls it alike.
-pub(crate) fn install_package(packages: &PackageManager, file: &Path) -> InstalledProgram {
+pub fn install_package(packages: &PackageManager, file: &Path) -> InstalledProgram {
     let bytes = fs::read(file).unwrap();
     let app = waos_package::Package::open(file)
         .expect("a package")
@@ -247,7 +242,7 @@ pub(crate) fn install_package(packages: &PackageManager, file: &Path) -> Install
 
 /// Installs the build of `manifest`, its component the test program at `component`, as its
 /// development install, as `install_package` does.
-pub(crate) fn install_development(
+pub fn install_development(
     packages: &PackageManager,
     manifest: Manifest,
     component: &str,
@@ -287,7 +282,7 @@ fn wait_installed(
 }
 
 /// The version of `id` installed now in `packages`, read under its lock, on a runtime of its own.
-pub(crate) fn installed_version(packages: &PackageManager, id: &str) -> InstalledVersion {
+pub fn installed_version(packages: &PackageManager, id: &str) -> InstalledVersion {
     let id = id.parse().unwrap();
     std::thread::scope(|scope| {
         scope
@@ -305,7 +300,7 @@ pub(crate) fn installed_version(packages: &PackageManager, id: &str) -> Installe
 
 /// Spoils `version`, installed, as a disk that lost its files would: its component and every code
 /// file in its code folder, so the engine neither maps the code nor compiles it again.
-pub(crate) fn spoil(version: &InstalledVersion) {
+pub fn spoil(version: &InstalledVersion) {
     fs::write(version.component(), b"spoiled").unwrap();
     for file in fs::read_dir(version.code()).unwrap() {
         let file = file.unwrap().path();

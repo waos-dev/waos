@@ -8696,7 +8696,7 @@ dependencies = [
 [[package]]
 name = "waft"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-embedder",
  "waft-embedder-default",
@@ -8712,7 +8712,7 @@ dependencies = [
 [[package]]
 name = "waft-animation"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -8736,7 +8736,7 @@ dependencies = [
 [[package]]
 name = "waft-cupertino"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "indexmap",
  "waft-animation",
@@ -8754,7 +8754,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "bytes",
  "http",
@@ -8775,7 +8775,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-android"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "ash",
  "jni",
@@ -8797,7 +8797,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-apple"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8832,7 +8832,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-default"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-embedder",
  "waft-embedder-android",
@@ -8844,7 +8844,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-ios"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8867,7 +8867,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-web"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -8885,7 +8885,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-winit"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "arboard",
  "ash",
@@ -8927,7 +8927,7 @@ dependencies = [
 [[package]]
 name = "waft-foundation"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "async-task",
  "indexmap",
@@ -8940,7 +8940,7 @@ dependencies = [
 [[package]]
 name = "waft-gestures"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -8987,7 +8987,7 @@ dependencies = [
 [[package]]
 name = "waft-macros"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9010,7 +9010,7 @@ dependencies = [
 [[package]]
 name = "waft-painting"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "http",
  "indexmap",
@@ -9025,7 +9025,7 @@ dependencies = [
 [[package]]
 name = "waft-physics"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-embedder",
 ]
@@ -9033,7 +9033,7 @@ dependencies = [
 [[package]]
 name = "waft-rendering"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "indexmap",
  "unicode-general-category",
@@ -9049,7 +9049,7 @@ dependencies = [
 [[package]]
 name = "waft-scheduler"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -9059,7 +9059,7 @@ dependencies = [
 [[package]]
 name = "waft-service-protocol"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "serde",
  "serde_json",
@@ -9068,7 +9068,7 @@ dependencies = [
 [[package]]
 name = "waft-services"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "indexmap",
  "unicode-segmentation",
@@ -9081,7 +9081,7 @@ dependencies = [
 [[package]]
 name = "waft-shell"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -9095,7 +9095,7 @@ dependencies = [
 [[package]]
 name = "waft-single-instance"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "windows-sys 0.60.2",
  "zbus",
@@ -9104,7 +9104,7 @@ dependencies = [
 [[package]]
 name = "waft-test"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "http",
  "valo-system-fonts",
@@ -9127,7 +9127,7 @@ dependencies = [
 [[package]]
 name = "waft-video-codecs"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "h264-reader",
  "scuffle-av1",
@@ -9140,7 +9140,7 @@ dependencies = [
 [[package]]
 name = "waft-widgets"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "base64 0.22.1",
  "cssparser",
@@ -9164,7 +9164,7 @@ dependencies = [
 [[package]]
 name = "waft-winui"
 version = "0.14.1"
-source = "git+https://github.com/waos-dev/waft?branch=app-singleton-value#4a8223f1b2c0b95b34ec71258e47d07e87363e05"
+source = "git+https://github.com/waos-dev/waft?rev=eba18447f62c14ff1a74b96a228e17be0184e07c#eba18447f62c14ff1a74b96a228e17be0184e07c"
 dependencies = [
  "waft-animation",
  "waft-embedder",
@@ -9200,6 +9200,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "waos"
+version = "0.8.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "hex",
+ "png 0.18.1",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "waos-capabilities",
+ "waos-dev-protocol",
+ "waos-engine",
+ "waos-headless",
+ "waos-local",
+ "waos-package",
+ "waos-services",
+ "waos-test-programs",
 ]
 
 [[package]]
@@ -9259,6 +9282,7 @@ dependencies = [
  "waft-test",
  "waft-widgets",
  "waft-winui",
+ "waos",
  "waos-activity",
  "waos-capabilities",
  "waos-cli",

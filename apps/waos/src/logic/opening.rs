@@ -2,7 +2,7 @@
 //! <file> --program <id>` asks until programs register what opens them, and a click on one of its
 //! notifications. Each goes to the app the id names (`program_named`), its instance running,
 //! whether `waos launch` started it or the library opened it, or else the installed app, opened by
-//! app management (`app_management`); the program hears it once it listens
+//! app management (`waos::AppManagement`); the program hears it once it listens
 //! (`AppInstance::open_requested`, `AppInstance::notification_activated`), as a shell hands an
 //! app it opened what it was opened for (`hand_over`).
 //!
@@ -12,15 +12,13 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use waos::{AppManagement, OpenConfiguration, OpenedFor};
 #[cfg(desktop)]
 use waos_dev_protocol::{OpenAnswer, Refusal, RefusalKind, ServerConnection};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{AppInstance, OpenRequest};
 use waos_package::ProgramId;
 use waos_services::packages::PackageManager;
-
-use super::app_instances::{OpenConfiguration, OpenedFor};
-use super::app_management::AppManagement;
 
 /// Hands `request` to the app `id`: its instance running, or else the installed app, opened
 /// first; fails for an id neither installed nor running.

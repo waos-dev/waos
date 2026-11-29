@@ -206,7 +206,7 @@ fn the_settings_first_page_leads_to_each_apps_settings_and_back_in_either_layout
             &mut desktop,
             TRIANGLE,
             "Triangle",
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
         let page = |desktop: &LibraryDesktop| desktop.read(|library| library.page().clone());
         open_settings(&mut desktop, view);
@@ -365,7 +365,7 @@ fn a_permissions_page_lists_the_apps_set_otherwise_each_leading_to_its_page() {
             &mut desktop,
             TRIANGLE,
             "Triangle",
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
         open_permission(&mut desktop, view, Permission::Network);
         assert!(
@@ -406,7 +406,7 @@ fn a_programs_settings_follow_those_for_every_program_until_changed_in_the_launc
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let settings_of_triangle = || LibraryPage::Settings(SettingsPage::App(triangle()));
     desktop.update(|library, cx| library.show_page(settings_of_triangle(), cx));
@@ -453,7 +453,7 @@ fn a_programs_machines_are_shown_under_the_warning_and_taken_back_in_the_launche
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     desktop
         .permissions
@@ -539,7 +539,7 @@ fn a_programs_file_pickers_ask_or_are_simulated_with_a_path_in_the_launcher() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     let save = triangle_answered(&desktop, scratch.path());
@@ -568,7 +568,7 @@ fn a_programs_sound_output_and_computer_show_as_set_and_change_in_the_launcher()
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     triangle_answered(&desktop, scratch.path());
@@ -603,7 +603,7 @@ fn a_path_no_dialog_could_choose_is_refused_and_kept_out_of_the_settings() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     triangle_answered(&desktop, scratch.path());
@@ -627,7 +627,7 @@ fn a_programs_sound_output_changes_on_the_phone() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     triangle_answered(&desktop, scratch.path());
@@ -664,7 +664,7 @@ fn a_programs_file_picker_is_simulated_with_a_path_on_the_phone() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     let save = triangle_answered(&desktop, scratch.path());
@@ -683,7 +683,7 @@ fn a_programs_answer_to_a_link_scheme_shows_and_is_forgotten_in_the_launcher() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     triangle_answered(&desktop, scratch.path());
@@ -702,7 +702,7 @@ fn a_programs_answer_to_a_role_shows_and_is_forgotten_in_the_launcher() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let scratch = tempfile::tempdir().unwrap();
     triangle_answered(&desktop, scratch.path());
@@ -736,7 +736,7 @@ fn a_programs_simulated_microphone_records_what_its_page_picks_in_the_launcher_a
             &mut desktop,
             TRIANGLE,
             "Triangle",
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
         let simulated = desktop.permissions.change_app_settings(&triangle(), |own| {
             own.answers.set(
@@ -773,7 +773,7 @@ fn no_page_offers_commands_in_the_launcher_or_on_the_phone() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     open_permission(&mut desktop, view, Permission::Network);
     assert!(desktop.shows(words::NETWORK), "{:?}", desktop.labels());
@@ -800,7 +800,7 @@ fn a_programs_settings_open_from_its_icon_in_the_launcher() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     open_settings_from_icon(&mut desktop, view, "Triangle");
     assert!(desktop.shows("Triangle"), "{:?}", desktop.labels());
@@ -875,7 +875,7 @@ fn a_programs_settings_change_on_the_phone_and_follow_again() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     open_app_permission(&mut desktop, view, "Triangle", Permission::Network);
     assert!(
@@ -992,7 +992,7 @@ fn a_programs_last_seven_days_are_said_on_its_page_on_the_phone() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     triangle_posted_once(&desktop);
     open_app_permission(&mut desktop, view, "Triangle", Permission::ActivityRecord);
@@ -1011,7 +1011,7 @@ fn a_programs_last_seven_days_are_said_on_its_page_in_the_launcher() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     triangle_posted_once(&desktop);
     open_app_permission(&mut desktop, view, "Triangle", Permission::ActivityRecord);
@@ -1031,7 +1031,7 @@ fn a_programs_record_turned_off_removes_what_was_kept_of_it_on_the_phone() {
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     let day = waos_engine::AuditDay::starting(std::time::SystemTime::UNIX_EPOCH);
     desktop.activity.keep(triangle().as_str(), &day);
@@ -1057,7 +1057,7 @@ fn a_programs_switch_says_it_follows_the_setting_for_every_program_on_the_phone(
         &mut desktop,
         TRIANGLE,
         "Triangle",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     open_app_permission(&mut desktop, view, "Triangle", Permission::Network);
     let global = desktop.permissions.global_settings().unwrap();
@@ -1167,7 +1167,7 @@ mod system_refusals {
             &mut desktop,
             TRIANGLE,
             "Triangle",
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
         let permissions = macos_permissions(&mut desktop);
         open_app_permission(&mut desktop, view, "Triangle", Permission::Notifications);
@@ -1215,7 +1215,7 @@ mod system_refusals {
             &mut desktop,
             TRIANGLE,
             "Triangle",
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
         let permissions = macos_permissions(&mut desktop);
         macos_says_of_triangle(&mut desktop, &permissions, SystemPermissionState::Denied);

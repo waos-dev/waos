@@ -18,7 +18,7 @@ use waos_dev_protocol::{OutputStream as ProtocolStream, RunEvent};
 pub(super) const OUTPUT_IN_FLIGHT: usize = 1 << 20;
 
 /// The frames a run's connection sends, in the order queued, with async backpressure on output.
-pub(crate) struct Frames {
+pub struct Frames {
     queued: Mutex<Queued>,
     /// Wakes the connection sender when a frame is queued or the run ends.
     wake: Notify,
@@ -35,7 +35,7 @@ struct Queued {
 }
 
 impl Frames {
-    pub(in crate::logic) fn new() -> Arc<Frames> {
+    pub fn new() -> Arc<Frames> {
         Arc::new(Frames {
             queued: Mutex::default(),
             wake: Notify::new(),
@@ -43,7 +43,7 @@ impl Frames {
     }
 
     /// Queues `event`; a queue already closed drops it.
-    pub(in crate::logic) fn push(&self, event: RunEvent) {
+    pub fn push(&self, event: RunEvent) {
         let mut queued = self.lock();
         if queued.closed {
             return;
@@ -97,7 +97,7 @@ impl Frames {
     }
 
     /// The next frame, once one is queued; none once closed and drained.
-    pub(crate) async fn next(&self) -> Option<RunEvent> {
+    pub async fn next(&self) -> Option<RunEvent> {
         loop {
             let woken = self.wake.notified();
             {
@@ -125,7 +125,7 @@ impl Frames {
 
     /// Closes the queue: waiting writers wake to drop further output, and the sender ends once
     /// buffered frames drain.
-    pub(in crate::logic) fn close(&self) {
+    pub fn close(&self) {
         let writers = {
             let mut queued = self.lock();
             queued.closed = true;

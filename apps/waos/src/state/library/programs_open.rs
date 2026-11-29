@@ -14,13 +14,12 @@ use std::sync::Arc;
 
 use waft::ui::ViewRef;
 use waft::{Context, Entity};
+use waos::{AppPlace, OpenConfiguration, OpenPlace, OpenedFor};
 use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};
-use crate::logic::app_instances::{OpenConfiguration, OpenPlace, OpenedFor};
 use crate::logic::program_faces::program_face;
-use crate::logic::program_places::ProgramPlace;
 use crate::state::ViewWindows;
 
 /// Where the programs opened from the library open.
@@ -46,14 +45,14 @@ impl Library {
     }
 
     /// Where the program `id` opens: where it runs, or where programs open.
-    pub(super) fn place_to_open(&self, id: &ProgramId) -> ProgramPlace {
+    pub(super) fn place_to_open(&self, id: &ProgramId) -> AppPlace {
         if self.is_running(id) {
             return self.places.place_of(id);
         }
         if self.programs_open_in_tabs() {
-            ProgramPlace::Tab
+            AppPlace::Tab
         } else {
-            ProgramPlace::Windows
+            AppPlace::Windows
         }
     }
 
@@ -133,7 +132,7 @@ impl Library {
         }
         self.add_recent(id, cx);
         let configuration = OpenConfiguration {
-            place: OpenPlace::Named(ProgramPlace::Windows),
+            place: OpenPlace::Named(AppPlace::Windows),
             ..OpenConfiguration::new(OpenedFor::User)
         };
         let opening = Arc::clone(&self.app_management).open(id.clone(), configuration);

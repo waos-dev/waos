@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use waos::AppEnvironments;
 use waos_dev_protocol::{
     ASK, AUDIO_OUTPUT, Answer, FileDialog, LINK_SCHEME, MACHINE, Offered, Question, Refusal,
     RefusalKind, Role, Row, SIMULATED_MICROPHONE, ServerConnection, SettingRow, SettingsAnswer,
@@ -19,7 +20,6 @@ use waos_services::permissions::Permissions;
 
 use super::dev_refusal;
 use super::dev_server::BUILD;
-use super::environments::ProgramEnvironments;
 use super::setting_changes::{
     self, SettingChange, Shown, ShownSettings, Which, change_program, program_page,
 };
@@ -27,7 +27,7 @@ use super::setting_changes::{
 /// What reading and setting a program's settings needs of the app.
 pub(crate) struct SettingsContext {
     pub(crate) permissions: Permissions,
-    pub(crate) environments: Arc<ProgramEnvironments>,
+    pub(crate) environments: Arc<AppEnvironments>,
 }
 
 /// Answers a connection's `Settings`, with `set` none, or its `Set`: the rows of the program
@@ -54,7 +54,7 @@ async fn rows_after(
 ) -> Result<Vec<SettingRow>, Refusal> {
     let environments = Arc::clone(&context.environments);
     // Listing the sound outputs waits for the system's audio.
-    let offered = tokio::task::spawn_blocking(move || environments.offered())
+    let offered = tokio::task::spawn_blocking(move || setting_changes::Offered::of(&environments))
         .await
         .map_err(|error| failed(format!("reading what the pickers offer: {error}")))?;
     if let Some(row) = set {

@@ -20,7 +20,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
-pub(crate) use frames::Frames;
+pub use frames::Frames;
 use logged_lines::LoggedLines;
 use waos_dev_protocol::{OutputStream as ProtocolStream, RunEnd, RunEvent};
 use waos_engine::{OutputStream, ProgramOutput};
@@ -28,11 +28,11 @@ use waos_package::ProgramId;
 
 /// How much of a program's output is kept while nobody is attached: what the next attach hears
 /// first. Older output goes as newer comes.
-pub(crate) const KEPT_UNATTACHED: usize = 1 << 20;
+pub const KEPT_UNATTACHED: usize = 1 << 20;
 
 /// What one run writes and how it ends, for the log and the attaches to it; the engine writes the
 /// program's output here.
-pub(crate) struct LaunchOutput {
+pub struct LaunchOutput {
     state: Mutex<OutputState>,
 }
 
@@ -51,7 +51,7 @@ struct OutputState {
 
 impl LaunchOutput {
     /// The output of the program that runs as `program`, which names its lines in the log.
-    pub(crate) fn new(program: &str) -> Arc<LaunchOutput> {
+    pub fn new(program: &str) -> Arc<LaunchOutput> {
         Arc::new(LaunchOutput {
             state: Mutex::new(OutputState {
                 logged: LoggedLines::of(program),
@@ -65,7 +65,7 @@ impl LaunchOutput {
 
     /// Attaches a queue that hears `Started`, what was kept, then what the program writes and how
     /// it ends; one that ended already hears how, and is closed.
-    pub(crate) fn attach(&self) -> Arc<Frames> {
+    pub fn attach(&self) -> Arc<Frames> {
         let frames = Frames::new();
         frames.push(RunEvent::Started);
         let mut state = self.lock();
@@ -85,7 +85,7 @@ impl LaunchOutput {
 
     /// The run ended as `end`: every attach hears it and is closed. Answers whether any attach
     /// heard it.
-    pub(crate) fn ended(&self, end: RunEnd) -> bool {
+    pub fn ended(&self, end: RunEnd) -> bool {
         let mut state = self.lock();
         state.logged.finish();
         let attached = std::mem::take(&mut state.attached);
@@ -100,7 +100,7 @@ impl LaunchOutput {
     }
 
     /// Whether the run ended.
-    pub(crate) fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         self.lock().end.is_some()
     }
 
@@ -161,26 +161,26 @@ impl ProgramOutput for LaunchOutput {
 /// The output of each id's last run, while it runs, and after it ended until one attach heard
 /// how.
 #[derive(Default)]
-pub(crate) struct LaunchOutputs {
+pub struct LaunchOutputs {
     launches: Mutex<HashMap<ProgramId, Arc<LaunchOutput>>>,
 }
 
 impl LaunchOutputs {
     /// The output of a new run of `id`, in place of the one before.
-    pub(crate) fn launched(&self, id: &ProgramId) -> Arc<LaunchOutput> {
+    pub fn launched(&self, id: &ProgramId) -> Arc<LaunchOutput> {
         let output = LaunchOutput::new(id.as_str());
         self.lock().insert(id.clone(), Arc::clone(&output));
         output
     }
 
     /// The output of the last launch of `id`, if one is kept.
-    pub(crate) fn of(&self, id: &ProgramId) -> Option<Arc<LaunchOutput>> {
+    pub fn of(&self, id: &ProgramId) -> Option<Arc<LaunchOutput>> {
         self.lock().get(id).cloned()
     }
 
     /// Lets go of `output`, the run of `id` whose end an attach heard, unless a later run took
     /// its place already.
-    pub(crate) fn heard(&self, id: &ProgramId, output: &Arc<LaunchOutput>) {
+    pub fn heard(&self, id: &ProgramId, output: &Arc<LaunchOutput>) {
         let mut launches = self.lock();
         if launches
             .get(id)

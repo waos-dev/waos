@@ -13,6 +13,7 @@
 //! The invariant: a program is read only while it runs, through its view's own picture, never a
 //! window of the app's reached around the engine.
 
+use waos::AppInstances;
 use waos_dev_protocol::{
     Asked, Refusal, RefusalKind, ScreenshotAnswer, ServerConnection, WindowId, WindowPicture,
 };
@@ -20,9 +21,9 @@ use waos_engine::ProgramView;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_package::ProgramId;
 
-use super::app_instances::{AppInstances, DrivenProgram};
 use super::asking_now::WhatIsAsked;
 use super::dev_refusal;
+use crate::logic::driven::DrivenProgram;
 
 /// Answers a connection's `Screenshot`: the pictures of the windows of the program `id`, or of
 /// `window` alone, or why neither was taken.
@@ -33,7 +34,7 @@ pub(crate) async fn answer(
     id: &ProgramId,
     window: Option<WindowId>,
 ) {
-    let answer = match runs.driven(id) {
+    let answer = match DrivenProgram::of(runs, id) {
         Some(run) => {
             let asked = asking.of(id.as_str());
             let id = id.clone();
@@ -266,12 +267,12 @@ mod tests {
         use std::path::Path;
         use std::time::{Duration, Instant};
 
+        use waos::testing::engine::WITHIN;
         use waos_dev_protocol::Input;
         use waos_engine::Presence;
 
         use super::*;
-        use crate::logic::test_engine::WITHIN;
-        use crate::logic::test_engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
+        use waos::testing::engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
 
         /// The id `examples/input` is installed as, and the development id it runs as.
         const INPUT: &str = "dev.waos.examples.input";
@@ -526,7 +527,7 @@ mod tests {
             );
 
             // As a third request would be answered: the program made two.
-            let third = crate::logic::test_engine::drawing::add_window(&program, 3);
+            let third = waos::testing::engine::drawing::add_window(&program, 3);
             assert_eq!(third.id(), 3);
             let ScreenshotAnswer::Pictures(with_third) = server
                 .ask::<ScreenshotAnswer>(&screenshot(TWO_WINDOWS_DEVELOPMENT))

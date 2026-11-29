@@ -25,13 +25,13 @@ use tokio::sync::watch;
 use waos_package::ProgramId;
 use waos_services::packages::{InstallSessionInfo, InstalledProgram, PackageManager};
 
-use super::app_instances::{OpenConfiguration, OpenError, OpenStage, Opened, RunningInstances};
+use crate::app_instances::{OpenConfiguration, OpenError, OpenStage, Opened, RunningInstances};
 
 /// The opens under way, by app, each with its stage.
-pub(crate) type Opening = BTreeMap<ProgramId, OpenStage>;
+pub type Opening = BTreeMap<ProgramId, OpenStage>;
 
 /// App management as a shell uses it.
-pub(crate) trait AppManagement: Send + Sync {
+pub trait AppManagement: Send + Sync {
     /// Every installed app, by id.
     fn installed(&self) -> Vec<InstalledProgram>;
 
@@ -67,7 +67,7 @@ pub(crate) trait AppManagement: Send + Sync {
 }
 
 /// The shells' end of the mailbox to app management.
-pub(crate) struct AppManagementMailbox {
+pub struct AppManagementMailbox {
     /// What answers what is installed.
     packages: Arc<PackageManager>,
     calls: UnboundedSender<AppManagementCall>,
@@ -77,14 +77,14 @@ pub(crate) struct AppManagementMailbox {
 
 /// The app instances' end of the mailbox: the calls to answer, and the watches to write what runs
 /// and what opens to.
-pub(crate) struct AppManagementCalls {
-    pub(crate) calls: UnboundedReceiver<AppManagementCall>,
-    pub(crate) running: watch::Sender<RunningInstances>,
-    pub(crate) opening: watch::Sender<Opening>,
+pub struct AppManagementCalls {
+    pub calls: UnboundedReceiver<AppManagementCall>,
+    pub running: watch::Sender<RunningInstances>,
+    pub opening: watch::Sender<Opening>,
 }
 
 /// One call a shell made through the mailbox, with where its answer goes.
-pub(crate) enum AppManagementCall {
+pub enum AppManagementCall {
     Open {
         app: ProgramId,
         configuration: OpenConfiguration,
@@ -98,9 +98,7 @@ pub(crate) enum AppManagementCall {
 
 /// The mailbox to app management, what is installed answered by `packages`: the shells' end, and
 /// the app instances'.
-pub(crate) fn mailbox(
-    packages: Arc<PackageManager>,
-) -> (Arc<AppManagementMailbox>, AppManagementCalls) {
+pub fn mailbox(packages: Arc<PackageManager>) -> (Arc<AppManagementMailbox>, AppManagementCalls) {
     let (calls, received) = mpsc::unbounded();
     let (running, read_running) = watch::channel(RunningInstances::new());
     let (opening, read_opening) = watch::channel(Opening::new());

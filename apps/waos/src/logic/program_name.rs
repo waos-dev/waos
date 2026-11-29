@@ -1,10 +1,9 @@
 //! A program's name as its user knows it: an installed program's name, which its package gives,
 //! else what it runs as, as a program `waos` sends runs under its id.
 
+use waos::AppManagement;
 use waos_engine::AppInstance;
 use waos_package::ProgramId;
-
-use super::app_management::AppManagement;
 
 /// `program`'s name: its name where `apps` has it installed, else what it runs as.
 pub(crate) fn program_name(apps: &dyn AppManagement, program: &AppInstance) -> String {

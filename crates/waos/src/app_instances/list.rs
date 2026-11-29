@@ -190,11 +190,11 @@ mod tests {
     use waos_engine::ProgramEnvironment;
 
     use super::*;
-    use crate::logic::test_engine::{self, NoWindows};
+    use crate::testing::engine::{self, NoWindows};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_list_is_read_and_another_app_opened_while_one_app_holds_its_turn() {
-        let engine = test_engine::engine(Arc::new(NoWindows));
+        let engine = engine::engine(Arc::new(NoWindows));
         let forever = engine
             .load(
                 Path::new(waos_test_programs::FOREVER),

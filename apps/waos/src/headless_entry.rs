@@ -17,22 +17,19 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures::StreamExt;
 use tokio::sync::{oneshot, watch};
+use waos::{AppInstances, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS};
 use waos_engine::bindings::wasdk::platform::system::{Brightness, Locale};
-use waos_engine::{Compiler, Engine, EngineTime, FreezePolicy, HttpProxy, PlatformState};
+use waos_engine::{Compiler, EngineTime, FreezePolicy, HttpProxy, PlatformState, Shell};
 use waos_headless::{Display, HeadlessShell, Refreshes};
 use waos_local::LocalCapabilities;
 use waos_services::permissions::Prompts;
 use waos_services::sources::SourceProxy;
 
-use crate::logic::app_instances::AppInstances;
 use crate::logic::asking_now::AskingNow;
 use crate::logic::dev_server::{DevServer, ServedDomains};
 use crate::logic::developer_access::DeveloperAccess;
 use crate::logic::folders::{self, AppFolders};
-use crate::logic::program_places::ProgramPlace;
 use crate::logic::prompts::{PromptRequests, PromptsOnRequest};
-use crate::logic::startup::{self, EngineCompiler, Outside, Setup};
-use crate::logic::stores::Stores;
 use crate::logic::video_decoder_thread;
 use crate::os;
 use crate::write_traces;
@@ -81,7 +78,7 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
     let idle_timeout = config.idle_timeout;
     let daemon = HeadlessDaemon::start(config, tokio::runtime::Handle::current())?;
     let active_connections = daemon.server.active_connections();
-    let runs = Arc::clone(&daemon.runs);
+    let runs = Arc::clone(daemon.waos.app_instances());
 
     tokio::select! {
         _ = shutdown_signal() => {
@@ -99,21 +96,19 @@ async fn serve_until_shutdown(config: HeadlessConfig) -> Result<()> {
     Ok(())
 }
 
-/// A running headless WaOS daemon: engine, store, prompt waiter, and dev server. Dropping it stops
-/// the dev server (stopping every run and removing the socket file) and closes prompt tasks.
+/// A running headless WaOS daemon: WaOS, its prompt waiter, and the dev server. Dropping it stops
+/// the dev server (removing the socket file) and closes prompt tasks.
 struct HeadlessDaemon {
-    runs: Arc<AppInstances>,
+    waos: WaOS,
     server: DevServer,
     stop_prompts: Option<oneshot::Sender<()>>,
-    _engine: Arc<Engine>,
 }
 
 impl HeadlessDaemon {
     fn start(config: HeadlessConfig, runtime: tokio::runtime::Handle) -> Result<HeadlessDaemon> {
         let compiler =
             Compiler::new(native_unwind_info_asked()).context("starting the compiler")?;
-        let setup = Setup {
-            stores: Stores::files(&config.folders.store)?,
+        let waos_config = Config {
             app_folders: config.folders.store.clone(),
             temporary_folders: config.folders.temporary_folders.clone(),
             install_compiler: Arc::new(EngineCompiler(compiler.clone())),
@@ -122,39 +117,25 @@ impl HeadlessDaemon {
             http_proxy: HttpProxy::System,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
-            usual_place: ProgramPlace::Windows,
+            places: AppPlaces::new(AppPlace::Windows),
             runtime: runtime.clone(),
         };
-        let display = config.display;
-        let (started, (prompted, asking)) = startup::start(
-            setup,
-            || {
-                let (prompts, prompted) = PromptsOnRequest::new();
-                let prompts = Arc::new(prompts);
-                (
-                    Arc::clone(&prompts) as Arc<dyn Prompts>,
-                    (prompts, prompted),
-                )
-            },
-            |_before, (prompts, prompted)| Ok(headless_outside(display, &prompts, prompted)),
+        let (prompts, prompted) = PromptsOnRequest::new();
+        let prompts = Arc::new(prompts);
+        let headless = HeadlessShell::new(config.display, Refreshes::Every(REFRESH_INTERVAL));
+        let platform = headless_platform(&headless);
+        let capabilities = LocalCapabilities::new();
+        let audio = capabilities.environment().audio;
+        let (waos, asking) = WaOS::start(
+            waos_config,
+            Stores::files(&config.folders.store)?,
+            Arc::clone(&prompts) as Arc<dyn Prompts>,
+            platform,
+            capabilities,
+            audio,
+            |_app_management| Ok(headless_shell(&headless, &prompts)),
         )?;
-        let startup::Started {
-            instances,
-            app_management,
-            packages,
-            permissions,
-            engine,
-            environments,
-            ..
-        } = started;
-        let served = ServedDomains {
-            instances: Arc::clone(&instances),
-            app_management: Arc::clone(&app_management),
-            packages,
-            permissions,
-            environments,
-            engine: Arc::clone(&engine),
-        };
+        let served = ServedDomains::of(&waos);
 
         let (stop_prompts, stop_prompts_rx) = oneshot::channel();
         runtime.spawn(hold_prompts(prompted, stop_prompts_rx));
@@ -168,10 +149,9 @@ impl HeadlessDaemon {
         tracing::info!(socket = %config.socket.display(), "headless WaOS listening");
 
         Ok(HeadlessDaemon {
-            runs: instances,
+            waos,
             server,
             stop_prompts: Some(stop_prompts),
-            _engine: engine,
         })
     }
 
@@ -183,33 +163,27 @@ impl HeadlessDaemon {
     }
 }
 
-/// What a headless WaOS's engine runs over: a screen of `display` with no window system, the
-/// pickers put to its user through `prompts`, the system's video decoders and this computer's
-/// capabilities; with the questions `prompted` and what its users are asked now kept.
-fn headless_outside(
-    display: Display,
-    prompts: &PromptsOnRequest,
-    prompted: PromptRequests,
-) -> Outside<(PromptRequests, Arc<AskingNow>)> {
-    let asking = AskingNow::new();
-    let headless = HeadlessShell::new(display, Refreshes::Every(REFRESH_INTERVAL));
-    let mut shell = headless.shell();
-    shell.audio_output_picker = Some(Arc::new(prompts.output_picker(Arc::clone(&asking))));
-    shell.machine_picker = Some(Arc::new(prompts.machine_picker(Arc::clone(&asking), None)));
-    shell.gpus = video_decoder_thread::start();
-    let platform = PlatformState {
+/// The machine a headless WaOS runs on: `headless`'s one screen, light, in the system's locales
+/// and time zone.
+fn headless_platform(headless: &HeadlessShell) -> PlatformState {
+    PlatformState {
         screens: vec![headless.screen()],
         platform_brightness: Brightness::Light,
         caption_style: None,
         locales: system_locales(),
         time_zone: os::time_zone(),
-    };
-    Outside::new(
-        shell,
-        platform,
-        LocalCapabilities::new(),
-        (prompted, asking),
-    )
+    }
+}
+
+/// A headless WaOS's shell: `headless`'s, with no window system, the pickers put to its user
+/// through `prompts`, and the system's video decoders; with what its users are asked now kept.
+fn headless_shell(headless: &HeadlessShell, prompts: &PromptsOnRequest) -> (Shell, Arc<AskingNow>) {
+    let asking = AskingNow::new();
+    let mut shell = headless.shell();
+    shell.audio_output_picker = Some(Arc::new(prompts.output_picker(Arc::clone(&asking))));
+    shell.machine_picker = Some(Arc::new(prompts.machine_picker(Arc::clone(&asking), None)));
+    shell.gpus = video_decoder_thread::start();
+    (shell, asking)
 }
 
 /// Holds each pending prompt alive until the engine cancels it (for example when `waos settings
@@ -612,7 +586,7 @@ mod tests {
         let idle = tokio::time::timeout(
             Duration::from_secs(5),
             wait_until_idle(
-                &daemon.runs,
+                daemon.waos.app_instances(),
                 daemon.server.active_connections(),
                 Some(Duration::from_millis(150)),
             ),

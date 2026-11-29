@@ -18,8 +18,8 @@ default-members = ["crates/*", "capabilities/*", "sdk/*", "apps/*"]
 version = "0.8.1"
 edition = "2024"
 license = "MIT"
-# A crate is published only where its manifest says so: the SDK, `waos` and the engine with what it
-# needs.
+# A crate is published only where its manifest says so: the SDK, the `waos` command and the engine
+# with what it needs.
 publish = false
 homepage = "https://waos.app"
 repository = "https://github.com/waos-dev/waos"
@@ -38,6 +38,7 @@ waos-dev-protocol = { version = "0.8.1", path = "crates/waos-dev-protocol" }
 waos-cli = { version = "0.8.1", path = "crates/waos-cli" }
 waos-wit-serialize = { version = "0.8.1", path = "crates/waos-wit-serialize" }
 waos-activity = { version = "0.8.1", path = "crates/waos-activity" }
+waos = { path = "crates/waos" }
 waos-services = { path = "crates/waos-services" }
 waos-program-window = { path = "crates/waos-program-window" }
 waos-headless = { path = "crates/waos-headless" }
@@ -376,31 +377,31 @@ opt-level = 3
 [profile.dev.package.zlib-rs]
 opt-level = 3
 
-# Waft with `App::set_singleton` (waos-dev/waft#175), which the WaOS app keeps the whole in, until
-# Waft releases it: every Waft crate the workspace builds, so none comes twice.
+# Waft's main with `App::set_singleton` (waos-dev/waft#175), which the WaOS app keeps the whole in,
+# until Waft releases it: every Waft crate the workspace builds, so none comes twice.
 [patch.crates-io]
-waft = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-animation = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-android = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-apple = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-default = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-ios = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-web = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-embedder-winit = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-foundation = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-gestures = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-macros = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-painting = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-physics = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-rendering = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-scheduler = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-service-protocol = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-services = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-shell = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-single-instance = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-test = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-video-codecs = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
-waft-winui = { git = "https://github.com/waos-dev/waft", branch = "app-singleton-value" }
+waft = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-animation = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-default = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-ios = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-web = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-gestures = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-macros = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-painting = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-physics = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-rendering = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-service-protocol = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-services = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-shell = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-single-instance = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-test = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-video-codecs = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }
+waft-winui = { git = "https://github.com/waos-dev/waft", rev = "eba18447f62c14ff1a74b96a228e17be0184e07c" }

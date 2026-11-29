@@ -1,0 +1,51 @@
+[package]
+name = "waos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# Not yet: the services it starts are not published.
+publish = false
+description = "WaOS, the whole: starts the services and the engine in order over the stores, shell and machine it is handed, and owns what runs."
+homepage.workspace = true
+repository.workspace = true
+
+[features]
+# What a test of WaOS, or of an app over it, starts it with: the tests' compilers and installs, a
+# shell that makes no windows, and packages written as a publisher writes them.
+test-support = ["dep:waos-headless", "dep:waos-test-programs", "dep:sha2", "dep:hex", "dep:png"]
+
+[dependencies]
+waos-engine.workspace = true
+# What is installed, what the user lets each app use, the sources, each app's activity and its
+# own folders.
+waos-services.workspace = true
+# This computer's capabilities, which every app runs with.
+waos-local.workspace = true
+# The inspector's view of the apps on this computer, in the WIT's plain types.
+waos-capabilities.workspace = true
+waos-package.workspace = true
+# How an instance ended and what it wrote, as an attach hears it.
+waos-dev-protocol.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing.workspace = true
+# For `test-support` alone.
+waos-headless = { workspace = true, optional = true }
+waos-test-programs = { path = "../waos-engine/tests/programs", optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
+
+[dev-dependencies]
+waos-headless.workspace = true
+waos-test-programs = { path = "../waos-engine/tests/programs" }
+sha2.workspace = true
+hex.workspace = true
+png.workspace = true
+tempfile.workspace = true
+# What an inspector is handed, read as the dev connection sends it.
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -12,10 +12,11 @@ use waos_package::Manifest;
 use waos_services::packages::{AppInMemory, CodeCompiler};
 
 use super::*;
-use crate::logic::launch_outputs::Frames;
-use crate::logic::startup::tests::start_with_no_windows;
-use crate::logic::startup::{Setup, Started};
-use crate::logic::test_installs::{self, HeldCompiler};
+use crate::WaOS;
+use crate::launch_outputs::Frames;
+use crate::testing::Setup;
+use crate::testing::installs::{self, HeldCompiler};
+use crate::testing::start_with_no_windows;
 
 const FOREVER: &str = "dev.example.forever";
 
@@ -25,11 +26,11 @@ fn forever_id() -> ProgramId {
 
 /// Forever, built, which runs until it is stopped.
 fn forever() -> AppInMemory {
-    test_installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever")
+    installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever")
 }
 
 /// A test's WaOS kept in memory, with `apps` installed, their own folders in `folder`.
-fn started_with(folder: &Path, apps: Vec<AppInMemory>) -> Started {
+fn started_with(folder: &Path, apps: Vec<AppInMemory>) -> WaOS {
     let runtime = tokio::runtime::Handle::current();
     start_with_no_windows(Setup::in_memory(folder, apps, runtime))
 }
@@ -49,8 +50,8 @@ async fn an_app_opened_again_runs_once() {
     let started = started_with(folder.path(), vec![forever()]);
     let user = || OpenConfiguration::new(OpenedFor::User);
 
-    let first = started.instances.open(&forever_id(), user()).await;
-    let again = started.instances.open(&forever_id(), user()).await;
+    let first = started.app_instances().open(&forever_id(), user()).await;
+    let again = started.app_instances().open(&forever_id(), user()).await;
 
     let (first, again) = (first.expect("it opens"), again.expect("it opens again"));
     assert!(matches!(again, Opened::RunningAlready(_)), "nothing starts");
@@ -64,11 +65,11 @@ async fn an_app_opened_again_runs_once() {
 async fn a_launch_replaces_the_instance_running_and_leaves_the_apps_place_as_it_was() {
     let folder = tempfile::tempdir().unwrap();
     let started = started_with(folder.path(), vec![forever()]);
-    let (instances, id) = (&started.instances, forever_id());
+    let (instances, id) = (&started.app_instances(), forever_id());
     let user = OpenConfiguration::new(OpenedFor::User);
     instances.open(&id, user).await.expect("it opens");
     let output = instances.outputs().of(&id).expect("its output").attach();
-    started.places.set(&id, ProgramPlace::Tab);
+    started.places().set(&id, AppPlace::Tab);
 
     let launch = OpenConfiguration {
         replaces_running: true,
@@ -83,7 +84,7 @@ async fn a_launch_replaces_the_instance_running_and_leaves_the_apps_place_as_it_
         Some(RunEvent::Ended(RunEnd::Replaced)),
         "the one before ends replaced"
     );
-    assert_eq!(started.places.place_of(&id), ProgramPlace::Tab);
+    assert_eq!(started.places().place_of(&id), AppPlace::Tab);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -92,7 +93,7 @@ async fn a_tool_opened_from_an_icon_is_refused_and_one_opened_for_files_runs() {
     let mut tool = forever();
     tool.program.manifest = tool.program.manifest.with_kind(ProgramKind::Tool);
     let started = started_with(folder.path(), vec![tool]);
-    let (instances, id) = (&started.instances, forever_id());
+    let (instances, id) = (&started.app_instances(), forever_id());
 
     let from_an_icon = instances.open(&id, OpenConfiguration::new(OpenedFor::User));
     assert!(matches!(from_an_icon.await, Err(OpenError::Tool(_))));
@@ -112,9 +113,12 @@ fn forever_at(version: &str) -> Manifest {
 async fn an_update_of_a_running_app_stops_its_instance_first_and_waits_for_it() {
     let folder = tempfile::tempdir().unwrap();
     let id = forever_id().development();
-    let built = test_installs::built_app(waos_test_programs::FOREVER, id.as_str(), "Forever");
+    let built = installs::built_app(waos_test_programs::FOREVER, id.as_str(), "Forever");
     let started = started_with(folder.path(), vec![built]);
-    let (instances, packages) = (started.instances, started.packages);
+    let (instances, packages) = (
+        Arc::clone(started.app_instances()),
+        Arc::clone(started.packages()),
+    );
     let configuration = OpenConfiguration::new(OpenedFor::Development);
     let opened = instances.open(&id, configuration).await.expect("it opens");
     let before = opened.instance().clone();
@@ -122,7 +126,7 @@ async fn an_update_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
 
     let update = tokio::task::spawn_blocking(move || {
         let forever = waos_test_programs::FOREVER;
-        test_installs::install_development(&packages, forever_at("0.2.0"), forever)
+        installs::install_development(&packages, forever_at("0.2.0"), forever)
     });
     update.await.expect("the update is installed");
 
@@ -142,13 +146,13 @@ async fn an_update_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
 async fn a_removal_of_a_running_app_stops_its_instance_first_and_waits_for_it() {
     let folder = tempfile::tempdir().unwrap();
     let started = started_with(folder.path(), vec![forever()]);
-    let (instances, id) = (&started.instances, forever_id());
+    let (instances, id) = (&started.app_instances(), forever_id());
     let configuration = OpenConfiguration::new(OpenedFor::User);
     let opened = instances.open(&id, configuration).await.expect("it opens");
     let before = opened.instance().clone();
     let output = instances.outputs().of(&id).expect("its output").attach();
 
-    started.packages.remove(&id).await.expect("it is removed");
+    started.packages().remove(&id).await.expect("it is removed");
 
     assert!(
         matches!(before.ended().now_or_never(), Some(ProgramEnd::Stopped)),
@@ -165,19 +169,17 @@ async fn a_removal_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_is_told_optimizing_while_its_code_compiles() {
     let folder = tempfile::tempdir().unwrap();
-    let app = test_installs::built_app_not_compiled(
+    let app = installs::built_app_not_compiled(
         waos_test_programs::FOREVER,
         FOREVER,
         "Forever",
         folder.path(),
     );
     let compiler = Arc::new(HeldCompiler::default());
-    let setup = Setup {
-        install_compiler: Arc::clone(&compiler) as Arc<dyn CodeCompiler>,
-        ..Setup::in_memory(folder.path(), vec![app], tokio::runtime::Handle::current())
-    };
+    let mut setup = Setup::in_memory(folder.path(), vec![app], tokio::runtime::Handle::current());
+    setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
     let started = start_with_no_windows(setup);
-    let (instances, id) = (Arc::clone(&started.instances), forever_id());
+    let (instances, id) = (Arc::clone(started.app_instances()), forever_id());
     let mut opening = instances.opening();
     let held = compiler.hold();
 

@@ -6,6 +6,7 @@ use waft::ui::PlatformRef;
 use waft::ui::{EmbedderClient, View as _};
 use waft::{IntoWidget, Shell, SizedBox};
 use waft_test::{TestPlatform, TestWindows};
+use waos::testing::engine::{self, NoWindows};
 use waos_engine::{AppInstance, Engine, ProgramEnvironment};
 use waos_package::ProgramId;
 use waos_window_messages::ToWindow;
@@ -14,7 +15,6 @@ use super::*;
 use crate::logic::macos_shell::{
     Compositing, LaunchAttempt, Launches, Listening, Served, said_hello, window_process,
 };
-use crate::logic::test_engine::{self, NoWindows};
 
 /// The id forever runs under, as an installed program's.
 const FOREVER: &str = "dev.example.forever";
@@ -112,7 +112,7 @@ fn a_prompt_of_a_program_with_no_app_launches_the_app_and_shows_there_not_in_wao
     let launches = Launches::default();
     let listening = launches.listening();
     let window_processes = Arc::clone(&listening.window_processes);
-    let engine = test_engine::engine(Arc::new(NoWindows));
+    let engine = engine::engine(Arc::new(NoWindows));
     let program = forever(&engine);
     let prompting = Prompting::new(listening);
 
@@ -156,7 +156,7 @@ fn a_prompts_view_arrives_as_every_view_and_is_built_from_the_data_naming_the_pr
     let launches = Launches::default();
     let listening = launches.listening();
     let window_processes = Arc::clone(&listening.window_processes);
-    let engine = test_engine::engine(Arc::new(NoWindows));
+    let engine = engine::engine(Arc::new(NoWindows));
     let program = forever(&engine);
     let mut prompting = Prompting::new(listening);
     let dismissed = Rc::new(Cell::new(false));
@@ -211,7 +211,7 @@ fn a_prompt_whose_app_never_comes_is_put_away_unanswered() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _within = runtime.enter();
     let launches = Launches::default();
-    let engine = test_engine::engine(Arc::new(NoWindows));
+    let engine = engine::engine(Arc::new(NoWindows));
     let program = forever(&engine);
     let prompting = Prompting::new(launches.listening());
 

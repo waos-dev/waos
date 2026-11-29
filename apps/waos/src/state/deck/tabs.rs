@@ -36,13 +36,13 @@ use waft::{
     App, Context, Entity, FrameCallback, SchedulerBinding, WeakEntity, WidgetsBinding,
     WidgetsBindingObserver,
 };
+use waos::{AppInstances, Opened};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{AppInstance, PlacedView, Presence, ProgramEnd, ProgramView, ViewRequest};
 use waos_package::ProgramId;
 use waos_program_window::ShownView;
 
 use super::tab_view::TabView;
-use crate::logic::app_instances::{AppInstances, Opened};
 use crate::logic::program_places::TabRequest;
 use crate::logic::tab_list::{TabId, TabKind, TabList};
 use crate::logic::tab_page::page_metrics;

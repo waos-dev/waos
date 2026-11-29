@@ -191,12 +191,12 @@ mod tests {
         PickedFolder, SaveOptions as WaftSaveOptions,
     };
     use waft_test::TestPlatform;
+    use waos::testing::engine;
     use waos_engine::OpenOptions;
 
     use super::*;
     use crate::logic::placement::WindowsOnRequest;
     use crate::logic::program_faces::ProgramFaces;
-    use crate::logic::test_engine;
 
     #[derive(Clone, Default)]
     struct PendingWaftDialogs {
@@ -256,7 +256,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let apps = crate::logic::placement::tests::apps_in(folder.path());
         let (placement, requests) = WindowsOnRequest::new(ProgramFaces::new(apps, None));
-        let engine = test_engine::engine(Arc::new(placement));
+        let engine = engine::engine(Arc::new(placement));
         let program = engine
             .load(
                 Path::new(waos_test_programs::FOREVER),

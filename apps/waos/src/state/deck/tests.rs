@@ -12,13 +12,13 @@
 use waft::ui::{SystemBarsBehavior as WaftSystemBarsBehavior, View};
 use waft_cupertino::CupertinoAlertDialog;
 use waft_test::BarsShown;
+use waos::testing::packages::write_package;
 use waos_engine::ProgramEnd;
 use waos_engine::bindings::wasdk::platform::views::SystemBarsBehavior;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramCanvas, ProgramPicture};
 
 use super::test_phone::{SURVEY, TRAP, TRIANGLE, TWO_WINDOWS, TestPhone, with_triangle_running};
-use crate::logic::opened_package::tests::write_package;
 use crate::logic::tab_page::page_metrics;
 use crate::ui::library::icon_actions::{IconAction, actions_offered};
 
@@ -225,7 +225,7 @@ fn a_package_opened_while_a_tab_is_in_sight_is_asked_about_over_the_tab() {
         SURVEY,
         "Survey",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
         &phone.key,
     );
     phone.library.update(&mut phone.shell.app(), |library, cx| {

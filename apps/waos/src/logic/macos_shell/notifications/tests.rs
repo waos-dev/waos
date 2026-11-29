@@ -4,6 +4,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
+use waos::{
+    Domains,
+    testing::engine::{self, NoWindows, WITHIN},
+    testing::installs,
+};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
     Answer, EngineTime, OpenRequest, ProgramEnvironment, ProgramGrants, ProgramOutput, Question,
@@ -23,9 +28,6 @@ use crate::logic::macos_shell::window_processes::LaunchAttempt;
 use crate::logic::macos_shell::window_processes::tests::{Launches, said_hello};
 use crate::logic::notification_permissions::NotificationPermissionReading;
 use crate::logic::opening::hand_over;
-use crate::logic::startup::Domains;
-use crate::logic::test_engine::{self, NoWindows, WITHIN};
-use crate::logic::test_installs;
 
 /// The id notifications runs under, as an installed program's.
 const NOTIFICATIONS: &str = "dev.example.notifications";
@@ -44,14 +46,14 @@ fn notifications_through(
     store: &Domains,
     printed: &Arc<Printed>,
 ) -> AppInstance {
-    let mut shell = test_engine::shell(Arc::new(NoWindows));
+    let mut shell = engine::shell(Arc::new(NoWindows));
     let in_apps = Arc::new(AppNotifications::new(
         Arc::clone(window_processes),
         permissions.clone(),
     ));
     shell.notifications = Some(Arc::clone(&in_apps) as Arc<dyn ShellNotifications>);
     shell.system_permissions = Some(in_apps as Arc<dyn ShellSystemPermissions>);
-    let engine = test_engine::engine_over(shell, EngineTime::Real);
+    let engine = engine::engine_over(shell, EngineTime::Real);
     let notifications = engine
         .load(
             Path::new(waos_test_programs::NOTIFICATIONS),
@@ -95,7 +97,7 @@ async fn next_said(
 /// The store and the permissions in a folder of the test's own, kept as long as the folder.
 fn store() -> (tempfile::TempDir, Domains) {
     let folder = tempfile::tempdir().unwrap();
-    let domains = test_installs::domains_never_run(&folder.path().join("store"));
+    let domains = installs::domains_never_run(&folder.path().join("store"));
     (folder, domains)
 }
 

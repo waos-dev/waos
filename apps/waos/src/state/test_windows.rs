@@ -28,6 +28,12 @@ use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockPopupMenus, MockTrayIcons, TestPlatform,
     TestWindows,
 };
+use waos::{
+    AppInstances, Stores, WaOS,
+    testing::Setup,
+    testing::engine::{self, NoWindows},
+    testing::installs,
+};
 use waos_engine::AppInstance;
 use waos_program_window::WaftCompositor;
 use waos_services::packages::{InstalledAppsInMemory, InstalledAppsStore};
@@ -38,15 +44,10 @@ use super::clipboard::Clipboard;
 use super::file_dialogs::FileDialogs;
 use super::library::work;
 use super::menus::Menus;
-use crate::logic::app_instances::AppInstances;
 use crate::logic::machine_facts::platform_state;
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::prompts::PromptsOnRequest;
-use crate::logic::startup::{self, Outside, Setup};
-use crate::logic::stores::Stores;
-use crate::logic::test_engine::{self, NoWindows};
-use crate::logic::test_installs;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::state::questions::{self, Questions};
 use crate::state::test_system::{Lines, run_heard};
@@ -105,17 +106,19 @@ impl Desktop {
         };
         let work = work().unwrap();
         let setup = Setup::for_tests(folder.path(), stores, work.handle().clone());
-        let prompts = || {
-            let (prompts, prompted) = PromptsOnRequest::new();
-            let prompts = Arc::new(prompts);
-            (
-                Arc::clone(&prompts) as Arc<dyn Prompts>,
-                (prompts, prompted),
-            )
-        };
-        let (started, (prompts, prompted, requests)) =
-            startup::start(setup, prompts, |before, (prompts, prompted)| {
-                let faces = ProgramFaces::new(Arc::clone(before.app_management), None);
+        let (prompts, prompted) = PromptsOnRequest::new();
+        let prompts = Arc::new(prompts);
+        let capabilities = waos_local::LocalCapabilities::new();
+        let audio = capabilities.environment().audio;
+        let (waos, requests) = WaOS::start(
+            setup.config,
+            setup.stores,
+            Arc::clone(&prompts) as Arc<dyn Prompts>,
+            facts,
+            capabilities,
+            audio,
+            |app_management| {
+                let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
                 let shell = waos_engine::Shell {
                     views: Arc::new(placement),
@@ -129,23 +132,20 @@ impl Desktop {
                     context_menus: menus.context_menus(),
                     tray_icons: menus.tray_icons(),
                     file_dialogs: Some(file_dialogs.shell()),
-                    ..test_engine::shell(Arc::new(NoWindows))
+                    ..engine::shell(Arc::new(NoWindows))
                 };
-                let capabilities = waos_local::LocalCapabilities::new();
-                let kept = (prompts, prompted, requests);
-                Ok(Outside::new(shell, facts, capabilities, kept))
-            })
-            .expect("WaOS starts");
-        let startup::Started {
-            instances,
-            app_management,
-            permissions,
-            engine,
-            ..
-        } = started;
+                Ok((shell, requests))
+            },
+        )
+        .expect("WaOS starts");
+        let instances = Arc::clone(waos.app_instances());
+        let app_management = Arc::clone(waos.app_management());
+        let permissions = waos.permissions().clone();
+        let engine = Arc::clone(waos.engine());
         let kept = Rc::new(RefCell::new(None));
         let shown = Rc::clone(&kept);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
+            app.set_singleton(waos);
             served.serve(app, engine);
             let windows = ViewWindows::listen(app, requests);
             let prompt_windows = questions::prompt_windows(
@@ -210,8 +210,7 @@ impl Desktop {
         name: &str,
         output: &Arc<Lines>,
     ) -> AppInstance {
-        self.installed
-            .put(test_installs::built_app(component, id, name));
+        self.installed.put(installs::built_app(component, id, name));
         let host = self.platform.inner.dispatcher();
         let app = id.parse().expect("an id");
         run_heard(&self.instances, self.work.handle(), &app, output, host)

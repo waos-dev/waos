@@ -114,11 +114,11 @@ mod host {
 
     use tokio::sync::watch;
     use waft::{App, Entity};
+    use waos::OpenStage;
     use waos_package::ProgramId;
     use waos_services::packages::InstallSessionInfo;
 
     use super::{AppNapExemption, WindowKey};
-    use crate::logic::app_instances::OpenStage;
     use crate::logic::macos_shell::WindowPresence;
     use crate::state::desktop_host::with_macos_platform;
 

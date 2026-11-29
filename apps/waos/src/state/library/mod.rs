@@ -20,7 +20,7 @@
 //! manager (`waos_services::packages`), as Android's launcher asks its package manager: an install
 //! is done once its code is compiled, and a program removed or updated while it runs ends first,
 //! its tab closing and its windows with it, as a system ends an app it uninstalls or updates, and
-//! opened by app management (`logic::app_management`). What the package manager is doing to an app,
+//! opened by app management (`waos::AppManagement`). What the package manager is doing to an app,
 //! whoever asked (an install in flight, its session begun at the tap, downloading or installing,
 //! or a removal), and a start optimizing it, compiling its code again, are shown on its tile and
 //! its page, read from the package manager and app management alone. What was asked last and failed is the library's problem,
@@ -61,6 +61,10 @@ use tokio::sync::watch;
 use waft::ui::{self, NotificationActivation, PickedFile};
 use waft::{App, Context, Entity, EventEmitter, OpenRequestedCallback, WeakEntity};
 use waft_single_instance::{LaterLaunches, Launch};
+use waos::{
+    AppEnvironments, AppManagement, AppPlace, AppPlaces, OpenConfiguration, OpenPlace, OpenStage,
+    OpenedFor, WaOS,
+};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{Engine, OpenRequest};
 use waos_package::{Category, ListedProgram, ProgramId, ProgramKind};
@@ -70,15 +74,12 @@ use waos_services::packages::{
 use waos_services::permissions::Permissions;
 use waos_services::sources::{Source, Sources, Url};
 
-use crate::logic::app_instances::{OpenConfiguration, OpenPlace, OpenStage, OpenedFor};
-use crate::logic::app_management::AppManagement;
 use crate::logic::app_store::{
     AppStorePlace, CatalogApp, ListedSource, catalog, featured, updates,
 };
 use crate::logic::command_line::{Command, command};
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
-use crate::logic::environments::ProgramEnvironments;
 use crate::logic::notification_permissions::NotificationPermissions;
 use crate::logic::offers::{Offer, offer_of};
 use crate::logic::often_used::{most_started, starts_lately};
@@ -87,7 +88,6 @@ use crate::logic::opening;
 use crate::logic::package_copies::{PackageCopies, document_name};
 use crate::logic::preferences::{KeptPreferences, Preferences, PreferencesFile};
 use crate::logic::program_faces::program_face;
-use crate::logic::program_places::{ProgramPlace, ProgramPlaces};
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::setting_changes::Offered;
 use crate::logic::system_notifications::program_activation;
@@ -130,9 +130,9 @@ pub(crate) struct Library {
     /// What the user lets each app use.
     permissions: Permissions,
     /// What the apps run with, whose pickers' offers the settings show.
-    environments: Arc<ProgramEnvironments>,
+    environments: Arc<AppEnvironments>,
     /// Where each app's views go.
-    places: ProgramPlaces,
+    places: AppPlaces,
     /// The engine, which counts today's activity of each app.
     engine: Arc<Engine>,
     /// The deck's tabs a program opened from the library may open in, on a phone; none on a
@@ -314,23 +314,22 @@ pub(crate) struct LibraryDomains {
     pub(crate) packages: Arc<PackageManager>,
     pub(crate) app_management: Arc<dyn AppManagement>,
     pub(crate) permissions: Permissions,
-    pub(crate) environments: Arc<ProgramEnvironments>,
-    pub(crate) places: ProgramPlaces,
+    pub(crate) environments: Arc<AppEnvironments>,
+    pub(crate) places: AppPlaces,
     pub(crate) engine: Arc<Engine>,
 }
 
-#[cfg(test)]
 impl LibraryDomains {
-    /// The domains a test's WaOS, `started`, hands its library, as the app hands them.
-    pub(crate) fn of(started: &crate::logic::startup::Started) -> LibraryDomains {
+    /// The parts of `waos` the library is handed.
+    pub(crate) fn of(waos: &WaOS) -> LibraryDomains {
         LibraryDomains {
-            sources: started.sources.clone(),
-            packages: Arc::clone(&started.packages),
-            app_management: Arc::clone(&started.app_management),
-            permissions: started.permissions.clone(),
-            environments: Arc::clone(&started.environments),
-            places: started.places.clone(),
-            engine: Arc::clone(&started.engine),
+            sources: waos.sources().clone(),
+            packages: Arc::clone(waos.packages()),
+            app_management: Arc::clone(waos.app_management()),
+            permissions: waos.permissions().clone(),
+            environments: Arc::clone(waos.environments()),
+            places: waos.places().clone(),
+            engine: Arc::clone(waos.engine()),
         }
     }
 }
@@ -843,7 +842,7 @@ impl Library {
         }
         self.opened(id, activation_token, cx);
         if let Some(tabs) = self.tabs.clone()
-            && self.place_to_open(id) == ProgramPlace::Tab
+            && self.place_to_open(id) == AppPlace::Tab
         {
             self.open_in_tab(tabs, id, cx);
             return;
@@ -861,7 +860,7 @@ impl Library {
             return;
         }
         let configuration = OpenConfiguration {
-            place: OpenPlace::Named(ProgramPlace::Windows),
+            place: OpenPlace::Named(AppPlace::Windows),
             ..OpenConfiguration::new(OpenedFor::User)
         };
         let opening = Arc::clone(&self.app_management).open(id.clone(), configuration);
@@ -884,7 +883,7 @@ impl Library {
             Err(why) => return self.failed(format!("{id} could not be opened: {why}"), cx),
         }
         let configuration = OpenConfiguration {
-            place: OpenPlace::Named(ProgramPlace::Tab),
+            place: OpenPlace::Named(AppPlace::Tab),
             ..OpenConfiguration::new(OpenedFor::User)
         };
         let opening = Arc::clone(&self.app_management).open(id.clone(), configuration);

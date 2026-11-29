@@ -23,7 +23,8 @@
 //! what Waft's host does not say, the Dock's preferences.
 //!
 //! The invariant: the app is the shell and the embedder, never the engine. What the engine does
-//! for a program lives in `waos`; this crate supplies what the person sees and decides.
+//! for a program lives in `waos-engine`, and what WaOS keeps and runs in `waos`; this crate
+//! supplies what the person sees and decides.
 
 // Waft's observers and states take `self: Handle<Self>`.
 #![feature(arbitrary_self_types)]

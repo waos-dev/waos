@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
+use waos::testing::engine::{self, NoWindows, WITHIN};
 use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_engine::{EngineTime, ProgramEnd, ProgramEnvironment, ProgramOutput, ShellFileDialogs};
 use waos_package::ProgramId;
@@ -15,7 +16,6 @@ use crate::logic::macos_shell::window_process::tests::{
 };
 use crate::logic::macos_shell::window_processes::LaunchAttempt;
 use crate::logic::macos_shell::window_processes::tests::{Launches, said_hello};
-use crate::logic::test_engine::{self, NoWindows, WITHIN};
 
 /// The id file-dialogs runs under, as an installed program's.
 const FILE_DIALOGS: &str = "dev.example.filedialogs";
@@ -30,9 +30,9 @@ fn file_dialogs_through(
     window_processes: &Arc<WindowProcesses>,
     printed: &Arc<Printed>,
 ) -> AppInstance {
-    let mut shell = test_engine::shell(Arc::new(NoWindows));
+    let mut shell = engine::shell(Arc::new(NoWindows));
     shell.file_dialogs = Some(Arc::clone(window_processes) as Arc<dyn ShellFileDialogs>);
-    let engine = test_engine::engine_over(shell, EngineTime::Real);
+    let engine = engine::engine_over(shell, EngineTime::Real);
     let file_dialogs = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),

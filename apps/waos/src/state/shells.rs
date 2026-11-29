@@ -13,14 +13,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use waos::{AppManagement, AppPlaces};
 use waos_engine::Shell;
 use waos_program_window::{PromptPlacement, PromptWindows};
 
-use crate::logic::app_management::AppManagement;
 use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
 use crate::logic::notification_permissions::NotificationPermissions;
-use crate::logic::program_places::{ProgramPlaces, TabsOnRequest};
+use crate::logic::program_places::TabsOnRequest;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::ui::every_window::ViewContent;
 
@@ -47,7 +47,7 @@ pub(crate) struct SharedParts<'a> {
     /// tabs, as each was opened, Waft's parts, and this system's simulated cameras.
     pub(crate) shell: Shell,
     /// Where each app's views go, a tab or windows.
-    pub(crate) places: ProgramPlaces,
+    pub(crate) places: AppPlaces,
     /// Where the apps' views in tabs go.
     pub(crate) tabs: TabsOnRequest,
     /// What the apps' users are asked now, a file dialog among it.

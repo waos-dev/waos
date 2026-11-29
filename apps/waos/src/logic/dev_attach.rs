@@ -1,6 +1,6 @@
 //! What `waos attach` asks: the output of any program running, however it was started, `Started`
 //! first, then what it wrote with nobody attached, then what it writes as it writes it and how it
-//! ended (`launch_outputs`); or how its run ended, where it ended with nobody attached. While
+//! ended (`waos::LaunchOutputs`); or how its run ended, where it ended with nobody attached. While
 //! attached, the program's windows count as in sight though other windows cover them, so a tool's
 //! screenshot and input meet windows that draw, and what WaOS asks the program's user, a row of its
 //! settings on Ask, is heard as `Asking`. Closing the connection detaches: the program runs on.
@@ -12,16 +12,15 @@
 use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
+use waos::{AppInstances, Frames, LaunchOutput, LaunchOutputs};
 use waos_dev_protocol::{
     Refusal, RefusalKind, Request, RunEvent, ServerConnection, ServerReadHalf, ServerWriteHalf,
 };
 use waos_engine::Watching;
 use waos_package::ProgramId;
 
-use super::app_instances::AppInstances;
 use super::asking_now::{Told, WhatIsAsked};
 use super::dev_refusal;
-use super::launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
 
 /// What an attach needs of the app.
 pub(crate) struct AttachContext<'a> {

@@ -22,9 +22,9 @@ use futures::channel::oneshot;
 use futures::future::Shared;
 use waft::ui::AppExitResponse;
 use waft::{App, AppLifecycleListener, AsyncApp, Task};
+use waos::AppInstances;
 use waos_engine::{AppInstance, Engine};
 
-use crate::logic::app_instances::AppInstances;
 use crate::logic::dev_server::DevServer;
 use crate::logic::quit_question::every_program_agrees;
 

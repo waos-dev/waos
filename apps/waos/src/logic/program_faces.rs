@@ -11,10 +11,9 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use waft::ui::IconImage;
+use waos::AppManagement;
 use waos_package::ProgramId;
 use waos_program_window::{ProgramFace, ProgramIdentity};
-
-use super::app_management::AppManagement;
 
 use super::program_identities::{Identities, installed_app_id};
 use super::program_name::name_of;

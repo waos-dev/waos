@@ -225,7 +225,7 @@ fn walks_the_library(layout: &str, (mut desktop, view): (LibraryDesktop, ViewId)
                 &mut desktop,
                 id,
                 name,
-                crate::logic::test_installs::EMPTY_COMPONENT,
+                waos::testing::installs::EMPTY_COMPONENT,
             ),
         }
     }
@@ -236,7 +236,7 @@ fn walks_the_library(layout: &str, (mut desktop, view): (LibraryDesktop, ViewId)
         LISTED,
         "Triangle",
         "1.0.0",
-        crate::logic::test_installs::EMPTY_COMPONENT,
+        waos::testing::installs::EMPTY_COMPONENT,
     );
     server.publish_saying(LISTED, &listed, "1.0.0", says_what_a_store_shows);
     for (_, _, built_in) in INSTALLED {
@@ -398,7 +398,7 @@ fn walks_the_library(layout: &str, (mut desktop, view): (LibraryDesktop, ViewId)
             &mut desktop,
             id,
             name,
-            crate::logic::test_installs::EMPTY_COMPONENT,
+            waos::testing::installs::EMPTY_COMPONENT,
         );
     }
     for (id, starts) in [

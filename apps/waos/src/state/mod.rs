@@ -88,6 +88,9 @@ use waft::{App, Entity, IntoWidget, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_single_instance::LaterLaunches;
 use waft_winui::install_icon_font;
+use waos::{
+    AppInstances, AppManagement, AppPlace, AppPlaces, Config, EngineCompiler, Stores, WaOS,
+};
 use waos_engine::{
     AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Shell, ShellCompositor,
     ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ShellVideoFrameReaders,
@@ -99,8 +102,6 @@ use waos_program_window::{PromptWindows, WaftCompositor};
 use waos_services::permissions::Prompts;
 use waos_services::sources::SourceProxy;
 
-use crate::logic::app_instances::AppInstances;
-use crate::logic::app_management::AppManagement;
 use crate::logic::asking_now::AskingNow;
 use crate::logic::command_line::LibraryPlace;
 #[cfg(desktop)]
@@ -115,18 +116,14 @@ use crate::logic::notification_permissions::{
     NotificationPermissionReading, NotificationPermissions,
 };
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::phone_files::{PhoneFilesAccess, ThisComputerHome};
+use crate::logic::phone_files::{PhoneFilesAccess, PhoneFilesOnRequest, ThisComputerHome};
 use crate::logic::placement::WindowsOnRequest;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
-use crate::logic::program_places::{PlacedWhereOpened, ProgramPlace, TabRequest, TabsOnRequest};
+use crate::logic::program_places::{PlacedWhereOpened, TabRequest, TabsOnRequest};
 use crate::logic::program_shortcuts::SystemShortcuts;
-use crate::logic::prompts::{
-    MachinePickerOnRequest, OutputPickerOnRequest, PromptRequests, PromptsOnRequest,
-};
+use crate::logic::prompts::{MachinePickerOnRequest, OutputPickerOnRequest, PromptsOnRequest};
 use crate::logic::recording_indicator::RecordingIndicatorOnRequest;
-use crate::logic::startup::{self, BeforeTheEngine, EngineCompiler, Outside, Setup};
-use crate::logic::stores::Stores;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
@@ -237,41 +234,46 @@ pub(crate) fn start(
     let work = library::work()?;
     let waft = WaftParts::of(app);
     let (recording_indicator, recording_changes) = RecordingIndicatorOnRequest::new();
-    let setup = desktop_setup(&folders, place, work.handle().clone())?;
-    let (started, made) = startup::start(
-        setup,
-        || {
-            let (prompts, prompted) = PromptsOnRequest::new();
-            let prompts = Arc::new(prompts);
-            (
-                Arc::clone(&prompts) as Arc<dyn Prompts>,
-                (prompts, prompted),
-            )
-        },
-        |before, (prompts, prompted)| {
-            let asked = Asked { prompts, prompted };
-            outside(
-                app,
-                &folders,
-                &waft,
-                recording_indicator,
-                phone_files,
-                before,
-                asked,
-            )
+    let (prompts, prompted) = PromptsOnRequest::new();
+    let prompts = Arc::new(prompts);
+    let places = AppPlaces::new(usual_place(place));
+    let config = desktop_config(&folders, places.clone(), work.handle().clone())?;
+    let stores = Stores::files(&folders.store)?;
+    let platform = platform_state(app.platform().as_ref());
+    let phone_files = reach_phone_files(app, phone_files, &prompts);
+    let capabilities = local_capabilities(phone_files.home(app));
+    let audio = capabilities.environment().audio;
+    let (waos, made) = WaOS::start(
+        config,
+        stores,
+        Arc::clone(&prompts) as Arc<dyn Prompts>,
+        platform,
+        capabilities,
+        audio,
+        |app_management| {
+            let parts = ShellParts {
+                folders: &folders,
+                waft: &waft,
+                indicator: recording_indicator,
+                places: &places,
+                prompts: &prompts,
+                phone_files: phone_files.on_request.clone(),
+            };
+            shell(app, parts, app_management)
         },
     )?;
-    let startup::Started {
-        instances,
-        app_management,
-        packages,
-        permissions,
-        sources,
-        engine,
-        environments,
-        places,
-        ..
-    } = started;
+    let waos = app.set_singleton(waos);
+    let domains = LibraryDomains::of(app.get(waos));
+    #[cfg(desktop)]
+    let served = ServedDomains::of(app.get(waos));
+    let (instances, app_management, engine) = {
+        let waos = app.get(waos);
+        (
+            Arc::clone(waos.app_instances()),
+            Arc::clone(waos.app_management()),
+            Arc::clone(waos.engine()),
+        )
+    };
     let MadeWithTheShell {
         view_windows,
         prompt_windows,
@@ -281,11 +283,13 @@ pub(crate) fn start(
         tab_requests,
         #[cfg(desktop)]
         asking,
-        prompted,
-        phone_files,
-        phone_storage,
         ..
     } = made;
+    let PhoneFilesReached {
+        followed: phone_files,
+        storage: phone_storage,
+        ..
+    } = phone_files;
     let WaftParts {
         clipboard,
         menus,
@@ -298,7 +302,7 @@ pub(crate) fn start(
         video_decoders,
         cameras,
     } = waft;
-    if let Err(error) = sources.start_with(&library::first_sources()) {
+    if let Err(error) = domains.sources.start_with(&library::first_sources()) {
         tracing::warn!("the sources WaOS comes with are not added: {error}");
     }
     machine_facts::keep_current(app, Arc::clone(&engine));
@@ -314,26 +318,8 @@ pub(crate) fn start(
     #[cfg(desktop)]
     let developer_access = DeveloperAccess::at(folders.developer_access.clone());
     #[cfg(desktop)]
-    let served = ServedDomains {
-        instances: Arc::clone(&instances),
-        app_management: Arc::clone(&app_management),
-        packages: Arc::clone(&packages),
-        permissions: permissions.clone(),
-        environments: Arc::clone(&environments),
-        engine: Arc::clone(&engine),
-    };
-    #[cfg(desktop)]
     listen_for_the_command(app, served, asking, developer_access.clone())?;
     let recordings = Recordings::listen(app, recording_changes, Arc::clone(&app_management));
-    let domains = LibraryDomains {
-        sources,
-        packages: Arc::clone(&packages),
-        app_management: Arc::clone(&app_management),
-        permissions,
-        environments,
-        places,
-        engine,
-    };
     let library = open_library(
         app,
         domains,
@@ -431,22 +417,21 @@ pub(crate) fn start(
     Ok(())
 }
 
-/// How the WaOS app starts: its store and its apps' `/tmp` among `folders`, compiling with native
-/// unwind information where it was asked for, through the system's proxy, freezing an app out of
-/// sight as the system does, its apps' views going where WaOS shown in `place` puts them, and its
-/// own tasks on `runtime`.
-fn desktop_setup(
+/// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, compiling with
+/// native unwind information where it was asked for, through the system's proxy, freezing an app
+/// out of sight as the system does, its apps' views going where `places` says, and its own tasks
+/// on `runtime`.
+fn desktop_config(
     folders: &AppFolders,
-    place: LibraryPlace,
+    places: AppPlaces,
     runtime: tokio::runtime::Handle,
-) -> Result<Setup> {
+) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
         tracing::info!("programs are compiled with native unwind information");
     }
     let compiler = Compiler::new(native_unwind_info).context("starting the compiler")?;
-    Ok(Setup {
-        stores: Stores::files(&folders.store)?,
+    Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),
         install_compiler: Arc::new(EngineCompiler(compiler.clone())),
@@ -455,15 +440,45 @@ fn desktop_setup(
         http_proxy: HttpProxy::System,
         freeze: crate::os::freeze_policy(),
         time: EngineTime::Real,
-        usual_place: usual_place(place),
+        places,
         runtime,
     })
 }
 
-/// What asks the programs' users, and where its questions arrive on the main thread.
-struct Asked {
-    prompts: Arc<PromptsOnRequest>,
-    prompted: PromptRequests,
+/// The phone's files, where WaOS reaches them only as the user allows: what a pick of This
+/// computer asks for them through, where they are, and what follows the user's leave.
+struct PhoneFilesReached {
+    on_request: Option<PhoneFilesOnRequest>,
+    storage: Option<PathBuf>,
+    followed: Option<Entity<PhoneFiles>>,
+}
+
+impl PhoneFilesReached {
+    /// This computer's home, as the phone's files say it, where WaOS gives the apps one.
+    fn home(&self, app: &App) -> Option<ThisComputerHome> {
+        (self.followed.as_ref()).map(|phone_files| phone_files.read(app).home())
+    }
+}
+
+/// The phone's files reached through `access`, where WaOS reaches them only as the user allows,
+/// the user told through `prompts` when they are off.
+fn reach_phone_files(
+    app: &mut App,
+    access: Option<Rc<dyn PhoneFilesAccess>>,
+    prompts: &PromptsOnRequest,
+) -> PhoneFilesReached {
+    let (on_request, followed) = (access.as_ref())
+        .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))
+        .unzip();
+    let storage = (followed.as_ref()).map(|followed| followed.storage.root().to_owned());
+    let followed = access
+        .zip(followed)
+        .map(|(access, followed)| follow_phone_files(app, access, followed));
+    PhoneFilesReached {
+        on_request,
+        storage,
+        followed,
+    }
 }
 
 /// What Waft's platform gives the engine's shell, made before the engine and served once it is.
@@ -505,8 +520,7 @@ impl WaftParts {
 /// What the desktop app made with the engine's shell and keeps: the apps' windows in WaOS's own
 /// process and their prompts there, where the system's shell shows the prompts, the system's
 /// shortcuts of the installed apps, what the system says of each app's notifications, the tabs
-/// asked for, what their users are asked now and the questions, and the phone's files, where WaOS
-/// reaches them only as the user allows.
+/// asked for, and what their users are asked now.
 struct MadeWithTheShell {
     view_windows: Entity<ViewWindows>,
     prompt_windows: Rc<PromptWindows>,
@@ -520,71 +534,67 @@ struct MadeWithTheShell {
     /// What the programs' users are asked now, which the dev server tells; a phone has none.
     #[cfg_attr(mobile, expect(dead_code, reason = "the dev server's alone"))]
     asking: Arc<AskingNow>,
-    prompted: PromptRequests,
-    phone_files: Option<Entity<PhoneFiles>>,
-    phone_storage: Option<PathBuf>,
 }
 
-/// The engine's shell in the WaOS app, made from the domains `before` the engine: the parts every
+/// What the WaOS app builds the engine's shell with besides app management: where WaOS keeps its
+/// files, Waft's parts, the indicator of who records, where each app's views go, what asks the
+/// apps' users, and the phone's files, where a pick of This computer asks for them.
+struct ShellParts<'a> {
+    folders: &'a AppFolders,
+    waft: &'a WaftParts,
+    indicator: RecordingIndicatorOnRequest,
+    places: &'a AppPlaces,
+    prompts: &'a PromptsOnRequest,
+    phone_files: Option<PhoneFilesOnRequest>,
+}
+
+/// The engine's shell in the WaOS app, made from `parts` and `app_management`: the parts every
 /// system takes from Waft (`shared_shell`), which this system's shell fills in where it differs,
 /// with the apps' windows in WaOS's own process and their prompts there.
-fn outside(
+fn shell(
     app: &mut App,
-    folders: &AppFolders,
-    waft: &WaftParts,
-    indicator: RecordingIndicatorOnRequest,
-    phone_files: Option<Rc<dyn PhoneFilesAccess>>,
-    before: BeforeTheEngine<'_>,
-    asked: Asked,
-) -> Result<Outside<MadeWithTheShell>> {
-    let Asked { prompts, prompted } = asked;
-    let facts = platform_state(app.platform().as_ref());
-    let faces = program_faces(before.app_management, folders);
+    parts: ShellParts<'_>,
+    app_management: &Arc<dyn AppManagement>,
+) -> Result<(Shell, MadeWithTheShell)> {
+    let ShellParts {
+        folders,
+        waft,
+        indicator,
+        places,
+        prompts,
+        phone_files,
+    } = parts;
+    let faces = program_faces(app_management, folders);
     let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
     let view_windows = ViewWindows::listen(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
     let (tabs, tab_requests) = TabsOnRequest::new();
     let views = Arc::new(PlacedWhereOpened {
-        places: before.places.clone(),
+        places: places.clone(),
         tabs: tabs.clone(),
         windows: Arc::new(own_windows),
     });
     let asking = AskingNow::new();
-    let (phone_files_on_request, phone_files_followed) = phone_files
-        .as_ref()
-        .map(|access| phone_files_on_request(access.as_ref(), prompts.phone_files_off()))
-        .unzip();
-    let machine_picker =
-        prompts.machine_picker(Arc::clone(&asking), phone_files_on_request.clone());
     let pickers = Pickers {
         output: prompts.output_picker(Arc::clone(&asking)),
-        machine: machine_picker,
+        machine: prompts.machine_picker(Arc::clone(&asking), phone_files.clone()),
     };
     let mut shell = shared_shell(app, waft, views, indicator, pickers, &asking)?;
-    shell.system_permissions = phone_files_on_request
-        .map(|phone_files| Arc::new(phone_files) as Arc<dyn ShellSystemPermissions>);
+    shell.system_permissions =
+        phone_files.map(|phone_files| Arc::new(phone_files) as Arc<dyn ShellSystemPermissions>);
     shell.simulated_cameras = this_system::simulated_cameras(shell.image_codecs.clone());
     let (notification_permissions, permission_readings) = NotificationPermissions::new();
     let shared = SharedParts {
         shell,
-        places: before.places.clone(),
+        places: places.clone(),
         tabs,
         asking: Arc::clone(&asking),
         folders,
-        app_management: Arc::clone(before.app_management),
+        app_management: Arc::clone(app_management),
         prompt_windows: Rc::clone(&prompt_windows),
         notification_permissions: notification_permissions.clone(),
     };
     let built = this_system::shell(app, shared);
-    let phone_storage = phone_files_followed
-        .as_ref()
-        .map(|followed| followed.storage.root().to_owned());
-    let phone_files = phone_files
-        .zip(phone_files_followed)
-        .map(|(access, followed)| follow_phone_files(app, access, followed));
-    let home = phone_files
-        .as_ref()
-        .map(|phone_files| phone_files.read(app).home());
     let made = MadeWithTheShell {
         view_windows,
         prompt_windows,
@@ -593,16 +603,8 @@ fn outside(
         notification_permissions: (notification_permissions, permission_readings),
         tab_requests,
         asking,
-        prompted,
-        phone_files,
-        phone_storage,
     };
-    Ok(Outside::new(
-        built.shell,
-        facts,
-        local_capabilities(home),
-        made,
-    ))
+    Ok((built.shell, made))
 }
 
 /// The pickers the apps' users pick a sound's output and a machine with, on sheets put as the
@@ -692,11 +694,11 @@ fn listen_for_the_command(
 /// Where a program goes in WaOS shown in `place` unless it was opened somewhere else: in windows,
 /// a desktop's or on Android a task each, but in the deck's tabs in a phone's place on a desktop,
 /// where nothing else shows a program.
-fn usual_place(place: LibraryPlace) -> ProgramPlace {
+fn usual_place(place: LibraryPlace) -> AppPlace {
     if place == LibraryPlace::Phone && !this_system::APPS_OPEN_AS_CHOSEN {
-        ProgramPlace::Tab
+        AppPlace::Tab
     } else {
-        ProgramPlace::Windows
+        AppPlace::Windows
     }
 }
 

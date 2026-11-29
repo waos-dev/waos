@@ -16,6 +16,9 @@ name = "waos"
 path = "src/main.rs"
 
 [dependencies]
+# WaOS, the whole, which the app starts and shows; and the engine it runs, whose shell the app
+# builds.
+waos.workspace = true
 waos-engine.workspace = true
 # The contracts the app serves its runs through, the inspector's among them, in the WIT's plain
 # types.
@@ -154,6 +157,8 @@ waft-embedder-android.workspace = true
 # The example programs the tests run, built as components by that crate's build script, and a
 # platform with no window server for the tests of the programs' windows.
 [dev-dependencies]
+# The tests' WaOS: their compilers and installs, a shell with no windows, packages to install.
+waos = { workspace = true, features = ["test-support"] }
 waos-test-programs = { path = "../../crates/waos-engine/tests/programs" }
 waft-test.workspace = true
 # What a test reads back of a widget it looks at (`testing::capture_pixels`).

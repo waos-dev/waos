@@ -15,20 +15,20 @@ use waos_services::permissions::{SettingsFiles, SettingsStore};
 use waos_services::sources::{SourcesFile, SourcesStore};
 
 /// Where each domain keeps what it owns.
-pub(crate) struct Stores {
+pub struct Stores {
     /// The package manager's installed apps.
-    pub(crate) installed_apps: Arc<dyn InstalledAppsStore>,
+    pub installed_apps: Arc<dyn InstalledAppsStore>,
     /// Permissions' settings: what the user lets each app use.
-    pub(crate) settings: Arc<dyn SettingsStore>,
+    pub settings: Arc<dyn SettingsStore>,
     /// The sources the user added, and the pictures read from them.
-    pub(crate) sources: Arc<dyn SourcesStore>,
+    pub sources: Arc<dyn SourcesStore>,
     /// What each app did.
-    pub(crate) activity: Arc<dyn ActivityStore>,
+    pub activity: Arc<dyn ActivityStore>,
 }
 
 impl Stores {
     /// The stores of a WaOS kept in `folder`, its store's directory.
-    pub(crate) fn files(folder: &Path) -> Result<Stores> {
+    pub fn files(folder: &Path) -> Result<Stores> {
         let installed_apps = InstalledAppsFiles::open(folder)
             .with_context(|| format!("opening the apps installed at {}", folder.display()))?;
         Ok(Stores {
@@ -40,7 +40,7 @@ impl Stores {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod in_memory {
     use waos_services::activity::ActivityInMemory;
     use waos_services::packages::{AppInMemory, InstalledAppsInMemory};
@@ -51,7 +51,7 @@ mod in_memory {
 
     impl Stores {
         /// Stores that keep everything in memory, with `apps` installed already.
-        pub(crate) fn in_memory(apps: Vec<AppInMemory>) -> Stores {
+        pub fn in_memory(apps: Vec<AppInMemory>) -> Stores {
             Stores {
                 installed_apps: Arc::new(InstalledAppsInMemory::with(apps)),
                 settings: Arc::new(SettingsInMemory::default()),
@@ -66,10 +66,10 @@ mod in_memory {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use crate::logic::app_instances::{OpenConfiguration, OpenedFor};
-    use crate::logic::startup::Setup;
-    use crate::logic::startup::tests::start_with_no_windows;
-    use crate::logic::test_installs;
+    use crate::app_instances::{OpenConfiguration, OpenedFor};
+    use crate::testing::Setup;
+    use crate::testing::installs;
+    use crate::testing::start_with_no_windows;
 
     const FOREVER: &str = "dev.example.forever";
 
@@ -92,21 +92,21 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_app_kept_in_memory_starts_from_its_build_with_no_file_in_the_store() {
         let folder = tempfile::tempdir().unwrap();
-        let app = test_installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever");
+        let app = installs::built_app(waos_test_programs::FOREVER, FOREVER, "Forever");
         let runtime = tokio::runtime::Handle::current();
         let setup = Setup::in_memory(folder.path(), vec![app], runtime);
-        let app_folders = setup.app_folders.clone();
+        let app_folders = setup.config.app_folders.clone();
         let started = start_with_no_windows(setup);
 
         let id = FOREVER.parse().unwrap();
         let configuration = OpenConfiguration::new(OpenedFor::User);
         started
-            .instances
+            .app_instances()
             .open(&id, configuration)
             .await
             .expect("it opens");
 
-        assert!(started.instances.instance(&id).is_some(), "it runs");
+        assert!(started.app_instances().instance(&id).is_some(), "it runs");
         assert_eq!(files_under(&app_folders), Vec::<PathBuf>::new());
     }
 }

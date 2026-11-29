@@ -1,0 +1,290 @@
+//! WaOS, the whole, as Android's `SystemServer` starts the system: the services opened over the
+//! stores it is handed, in the order each needs the others, each handed what it needs as it is
+//! made; the engine started over the shell it is handed, keeping its days in the activity record;
+//! and the one owner of what runs, the app instances (`app_instances`). The mailbox the package
+//! manager stops an app's instance through is made first, so neither end needs the other, and the
+//! mailbox the shell reaches app management through (`app_management`) once the package manager is
+//! open, since app management lists what is installed; the app instances answer both.
+//!
+//! What differs between one WaOS and another is passed in: where each service keeps what it owns
+//! ([`Stores`]); where the apps' own folders are, where their views usually go, and how WaOS
+//! compiles, reaches the network and keeps time ([`Config`]); what asks the user; the machine as
+//! it starts, this computer's capabilities, and the shell, which a caller builds from app
+//! management alone. Tests pass the tests' compiler, their prompts and their shells
+//! (`testing`).
+//!
+//! The invariant: each service is made once, here, from the others it needs, so none is handed
+//! another after it is made; the package manager is made before the engine, since the shell reads
+//! what it installs, and so the compiler it is handed is made before the engine; and the app
+//! instances are made last, from the package manager, Permissions and the engine.
+
+mod app_instances;
+mod app_management;
+mod environments;
+mod held_starts;
+mod inspected_apps;
+mod launch_outputs;
+mod places;
+mod stores;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use waos_engine::{
+    AudioDevices, Compiler, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
+    PlatformState, Shell,
+};
+use waos_local::LocalCapabilities;
+use waos_services::activity::ActivityRecord;
+use waos_services::app_storage::AppStorage;
+use waos_services::packages::{CodeCompiler, InstalledApps, PackageManager};
+use waos_services::permissions::{Permissions, Prompts};
+use waos_services::sources::{SourceProxy, Sources};
+
+pub use app_instances::{
+    AppInstances, OpenConfiguration, OpenError, OpenPlace, OpenStage, Opened, OpenedFor,
+    RunningInstances,
+};
+pub use app_management::{AppManagement, Opening};
+pub use environments::AppEnvironments;
+pub use launch_outputs::{Frames, LaunchOutput, LaunchOutputs};
+pub use places::{AppPlace, AppPlaces};
+pub use stores::Stores;
+
+use app_instances::{StopMailbox, stop_mailbox};
+
+/// Where a WaOS keeps the apps' folders, where their views usually go, and how it compiles,
+/// reaches the network and keeps time.
+pub struct Config {
+    /// The directory each app's own data and cache folders are made in, the first time it runs
+    /// (`AppStorage`).
+    pub app_folders: PathBuf,
+    /// Where each running app's `/tmp` is made (`EngineConfig::temporary_folders`).
+    pub temporary_folders: PathBuf,
+    /// What compiles the apps' code, which the engine maps.
+    pub compiler: Compiler,
+    /// What the package manager compiles an install with: the engine's compiler
+    /// ([`EngineCompiler`]), or the tests'.
+    pub install_compiler: Arc<dyn CodeCompiler>,
+    /// How the sources reach the network.
+    pub source_proxy: SourceProxy,
+    /// How the apps' HTTP reaches the network.
+    pub http_proxy: HttpProxy,
+    /// When an app out of sight is frozen.
+    pub freeze: FreezePolicy,
+    /// What moves the engine's time.
+    pub time: EngineTime,
+    /// Where each app's views go, the usual place among it, which the shell reads too.
+    pub places: AppPlaces,
+    /// Where WaOS's own tasks run: the app instances' answers to the package manager's stops and to
+    /// app management, and their waits for each instance's end.
+    pub runtime: tokio::runtime::Handle,
+}
+
+/// WaOS, started: its services, the engine, and what runs. The one value whoever started it
+/// keeps for as long as WaOS runs, handing each part to what uses it.
+pub struct WaOS {
+    app_instances: Arc<AppInstances>,
+    app_management: Arc<dyn AppManagement>,
+    packages: Arc<PackageManager>,
+    permissions: Permissions,
+    sources: Sources,
+    storage: AppStorage,
+    activity: ActivityRecord,
+    engine: Arc<Engine>,
+    environments: Arc<AppEnvironments>,
+    places: AppPlaces,
+}
+
+impl WaOS {
+    /// Starts WaOS as `config` says: the services over `stores`, asking the user through
+    /// `prompts`; the shell `shell` builds from app management, with what it keeps; the engine over
+    /// that shell on the machine `platform` says; and the app instances, whose apps run with
+    /// `capabilities`, `audio` their sound devices. Answers WaOS, and what `shell` kept.
+    pub fn start<S>(
+        config: Config,
+        stores: Stores,
+        prompts: Arc<dyn Prompts>,
+        platform: PlatformState,
+        capabilities: LocalCapabilities,
+        audio: Option<Arc<dyn AudioDevices>>,
+        shell: impl FnOnce(&Arc<dyn AppManagement>) -> Result<(Shell, S)>,
+    ) -> Result<(WaOS, S)> {
+        let (stops, stop_requests) = stop_mailbox();
+        let domains = open_domains(
+            stores,
+            &config.app_folders,
+            config.install_compiler,
+            stops,
+            config.source_proxy,
+            prompts,
+        )?;
+        let (app_management, app_management_calls) =
+            app_management::mailbox(Arc::clone(&domains.packages));
+        let app_management = app_management as Arc<dyn AppManagement>;
+        let (shell, kept) = shell(&app_management)?;
+        let engine_config = EngineConfig {
+            freeze: config.freeze,
+            compiler: config.compiler,
+            http_proxy: config.http_proxy,
+            time: config.time,
+            temporary_folders: config.temporary_folders,
+            audit: Some(Arc::new(domains.activity.clone())),
+        };
+        let engine = Engine::new(engine_config, shell, platform).context("starting the engine")?;
+        let engine = Arc::new(engine);
+        let environments = AppEnvironments::new(
+            capabilities,
+            audio,
+            domains.permissions.clone(),
+            domains.storage.clone(),
+        );
+        let app_instances = AppInstances::new(
+            &domains,
+            Arc::clone(&engine),
+            Arc::clone(&environments),
+            config.places.clone(),
+            stop_requests,
+            app_management_calls,
+            config.runtime,
+        );
+        let Domains {
+            packages,
+            permissions,
+            sources,
+            storage,
+            activity,
+        } = domains;
+        let waos = WaOS {
+            app_instances,
+            app_management,
+            packages,
+            permissions,
+            sources,
+            storage,
+            activity,
+            engine,
+            environments,
+            places: config.places,
+        };
+        Ok((waos, kept))
+    }
+
+    /// What runs: at most one instance per installed app, and every way of opening one.
+    pub fn app_instances(&self) -> &Arc<AppInstances> {
+        &self.app_instances
+    }
+
+    /// What is installed and what runs, as a shell and the library open and stop apps.
+    pub fn app_management(&self) -> &Arc<dyn AppManagement> {
+        &self.app_management
+    }
+
+    /// What is installed, and every change of it.
+    pub fn packages(&self) -> &Arc<PackageManager> {
+        &self.packages
+    }
+
+    /// What the user lets each app use, and the questions being asked.
+    pub fn permissions(&self) -> &Permissions {
+        &self.permissions
+    }
+
+    /// The sources the user added, and what each lists.
+    pub fn sources(&self) -> &Sources {
+        &self.sources
+    }
+
+    /// Each app's own folders.
+    pub fn storage(&self) -> &AppStorage {
+        &self.storage
+    }
+
+    /// What each app did, which the engine keeps its days in.
+    pub fn activity(&self) -> &ActivityRecord {
+        &self.activity
+    }
+
+    /// The engine the apps run on.
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    /// What each app runs with.
+    pub fn environments(&self) -> &Arc<AppEnvironments> {
+        &self.environments
+    }
+
+    /// Where each app's views go.
+    pub fn places(&self) -> &AppPlaces {
+        &self.places
+    }
+}
+
+/// What WaOS keeps of its apps over its stores, each with the service that owns it: what is
+/// installed, what the user lets each app use, the sources, each app's own folders, and what each
+/// app did.
+pub struct Domains {
+    pub packages: Arc<PackageManager>,
+    pub permissions: Permissions,
+    pub sources: Sources,
+    pub storage: AppStorage,
+    pub activity: ActivityRecord,
+}
+
+/// The services over `stores`, opened in the order each needs the other: the package manager,
+/// compiling with `compiler` and stopping an app's instance through `stops`; Permissions, asking the
+/// user through `prompts` and following the package manager's record; the sources, read through
+/// `proxy`; app storage, making the apps' own folders in `app_folders`; and the activity record,
+/// recording as Permissions say, of the apps the package manager holds. The first steps of
+/// [`WaOS::start`], which a test that never runs an app takes alone.
+pub(crate) fn open_domains(
+    stores: Stores,
+    app_folders: &Path,
+    compiler: Arc<dyn CodeCompiler>,
+    stops: StopMailbox,
+    proxy: SourceProxy,
+    prompts: Arc<dyn Prompts>,
+) -> Result<Domains> {
+    let packages = Arc::new(PackageManager::new(
+        stores.installed_apps,
+        compiler,
+        Arc::new(stops),
+    ));
+    let permissions = Permissions::open(
+        stores.settings,
+        prompts,
+        Arc::clone(&packages) as Arc<dyn InstalledApps>,
+    );
+    let sources = Sources::open(stores.sources, proxy).context("opening the sources")?;
+    let activity = ActivityRecord::open(
+        stores.activity,
+        permissions.clone(),
+        Arc::clone(&packages) as Arc<dyn InstalledApps>,
+    )
+    .context("opening the activity record")?;
+    Ok(Domains {
+        packages,
+        permissions,
+        sources,
+        storage: AppStorage::new(app_folders),
+        activity,
+    })
+}
+
+/// The engine's compiler, as the package manager is handed it, since neither the engine nor the
+/// package manager knows the other.
+pub struct EngineCompiler(pub Compiler);
+
+impl CodeCompiler for EngineCompiler {
+    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+        self.0.compile(component, code)
+    }
+
+    fn is_usable(&self, code: &Path) -> bool {
+        self.0.is_compiled(code)
+    }
+}

@@ -9,11 +9,11 @@
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use waos::AppInstances;
 use waos_dev_protocol::{InspectAnswer, Inspection, ServerConnection, TracedCapability};
 use waos_engine::{AppInstance, Engine, TraceKind};
 use waos_package::ProgramId;
 
-use super::app_instances::AppInstances;
 use super::dev_refusal;
 use super::dev_server::BUILD;
 

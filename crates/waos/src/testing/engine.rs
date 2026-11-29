@@ -4,7 +4,7 @@
 //! the time it gives; or, on Apple's systems and Linux, a shell whose programs' windows draw
 //! (`drawing::outside`), built over `waos_headless`'s screen. A test loads
 //! `waos_test_programs`' programs from their code folders (`waos_test_programs::code_of`), and
-//! installs them with their code compiled already (`test_installs`).
+//! installs them with their code compiled already (`testing::installs`).
 
 use std::sync::Arc;
 
@@ -17,13 +17,13 @@ use waos_engine::{
 
 /// How long a test waits for a program or the app to do something before it fails. No wait
 /// includes compiling a program the test did not install itself: the tests share compiled code.
-pub(crate) use waos_headless::testing::WITHIN;
+pub use waos_headless::testing::WITHIN;
 
 /// Why [`NoWindows`] refuses every request.
-pub(crate) const REFUSAL: &str = "the tests make no windows";
+pub const REFUSAL: &str = "the tests make no windows";
 
 /// A placement with no windows, for programs that run with none.
-pub(crate) struct NoWindows;
+pub struct NoWindows;
 
 impl ViewPlacement for NoWindows {
     fn view_requested(
@@ -36,20 +36,20 @@ impl ViewPlacement for NoWindows {
 }
 
 /// Screens that never refresh, for an engine whose programs draw nothing.
-pub(crate) struct NoRefreshes;
+pub struct NoRefreshes;
 
 impl VsyncWaiter for NoRefreshes {
     fn next_vsync(&self, _screen: u64, _on_refresh: waos_engine::OnRefresh) {}
 }
 
 /// An engine placing views with `views`.
-pub(crate) fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
+pub fn engine(views: Arc<dyn ViewPlacement>) -> Engine {
     engine_over(shell(views), EngineTime::Real)
 }
 
 /// The shell of an engine for the app's tests: `views` places its views, its screens never
 /// refresh, and it has nothing else.
-pub(crate) fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
+pub fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
     Shell {
         views,
         vsync: Arc::new(NoRefreshes) as Arc<dyn VsyncWaiter>,
@@ -76,7 +76,7 @@ pub(crate) fn shell(views: Arc<dyn ViewPlacement>) -> Shell {
 }
 
 /// An engine over `shell`, on `time`, with no screens.
-pub(crate) fn engine_over(shell: Shell, time: EngineTime) -> Engine {
+pub fn engine_over(shell: Shell, time: EngineTime) -> Engine {
     engine_of(config(time), shell)
 }
 
@@ -98,7 +98,7 @@ fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
 }
 
 /// A machine with no screens, light, of no language or time zone.
-pub(crate) fn no_screens() -> PlatformState {
+pub fn no_screens() -> PlatformState {
     PlatformState {
         screens: Vec::new(),
         platform_brightness: Brightness::Light,
@@ -111,7 +111,7 @@ pub(crate) fn no_screens() -> PlatformState {
 /// A shell whose programs' windows draw, where the engine makes hardware buffers (or Linux
 /// offscreen buffers).
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-pub(crate) mod drawing {
+pub mod drawing {
     use waos_engine::bindings::wasdk::platform::system::Brightness;
     use waos_engine::bindings::wasdk::platform::views::RequestId;
     use waos_engine::{AppInstance, PlatformState, ProgramView, ViewRequest, WindowConfig};
@@ -119,8 +119,8 @@ pub(crate) mod drawing {
     use waos_headless::{Display, HeadlessShell, Refreshes};
 
     /// The size of a window [`outside`]'s shell gives, in physical pixels, at 2x.
-    pub(crate) const WINDOW_WIDTH: u32 = 400;
-    pub(crate) const WINDOW_HEIGHT: u32 = 300;
+    pub const WINDOW_WIDTH: u32 = 400;
+    pub const WINDOW_HEIGHT: u32 = 300;
 
     /// The screen's display, in windows or, for a deck, in none.
     fn display(windows: bool) -> Display {
@@ -137,7 +137,7 @@ pub(crate) mod drawing {
     /// one screen that refreshes as soon as it is asked, each window keeping the picture presented
     /// last until the next replaces it: the headless shell, whose changes a test waits on, and
     /// the machine with the one screen.
-    pub(crate) fn outside(in_windows: bool) -> (HeadlessShell, PlatformState) {
+    pub fn outside(in_windows: bool) -> (HeadlessShell, PlatformState) {
         let headless = HeadlessShell::new(display(in_windows), Refreshes::WhenAsked);
         let platform = PlatformState {
             screens: vec![headless.screen()],
@@ -150,7 +150,7 @@ pub(crate) mod drawing {
     }
 
     /// Opens a view for `program`'s `request` in a window of its own, filling the test screen.
-    pub(crate) fn add_window(program: &AppInstance, request: RequestId) -> ProgramView {
+    pub fn add_window(program: &AppInstance, request: RequestId) -> ProgramView {
         let request = ViewRequest {
             id: request,
             config: WindowConfig::default(),

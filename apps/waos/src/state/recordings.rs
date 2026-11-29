@@ -6,11 +6,11 @@
 //! with it until it says it stopped, which it says once, its end among the ways, so nothing here
 //! watches the programs.
 
-use crate::logic::app_management::AppManagement;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use std::sync::Arc;
 use waft::{App, Context, Entity, WeakEntity};
+use waos::AppManagement;
 use waos_engine::{AppInstance, RecordingDevice};
 
 use crate::logic::program_name::program_name;

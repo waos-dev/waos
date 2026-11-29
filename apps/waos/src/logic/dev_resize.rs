@@ -13,12 +13,13 @@
 
 use std::time::Duration;
 
+use waos::AppInstances;
 use waos_dev_protocol::{Refusal, ResizeAnswer, Resized, ServerConnection, WindowId};
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_package::ProgramId;
 
-use super::app_instances::AppInstances;
 use super::dev_refusal;
+use crate::logic::driven::DrivenProgram;
 
 /// How long WaOS waits for the view to report the size it took: a window its system leaves as it
 /// was reports nothing.
@@ -52,9 +53,7 @@ async fn resize(
     window: Option<WindowId>,
     size: Size,
 ) -> Result<Resized, Refusal> {
-    let run = runs
-        .driven(id)
-        .ok_or_else(|| dev_refusal::not_running(id))?;
+    let run = DrivenProgram::of(runs, id).ok_or_else(|| dev_refusal::not_running(id))?;
     let (window, view) = run.window(window)?;
     tracing::info!(%id, %window, size.width, size.height, "a resize from waos");
     let reported = view
@@ -80,9 +79,10 @@ mod tests {
         Refusal, RefusalKind, Request, ResizeAnswer, Resized, ScreenshotAnswer, WindowId,
     };
 
+    use waos::testing::engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
+
     use crate::logic::dev_input::tests::{INPUT, run_input};
     use crate::logic::dev_server::tests::{TestServer, development};
-    use crate::logic::test_engine::drawing::{WINDOW_HEIGHT, WINDOW_WIDTH};
 
     fn resize(window: WindowId, width: f64, height: f64) -> Request {
         Request::Resize {
