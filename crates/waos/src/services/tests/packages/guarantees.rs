@@ -10,7 +10,7 @@ use super::support::{
     triangle_at,
 };
 use crate::services::packages::{
-    Caller, InstallError, InstallProgress, PackageChange, PackageContent, RemoveError,
+    Caller, InstallError, InstallProgress, PackageContent, RemoveError,
 };
 use futures::StreamExt as _;
 use futures::stream;
@@ -178,42 +178,48 @@ async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open(
         .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
-    let lock = manager.packages.lock(&triangle()).await;
-    let code = lock.version().unwrap().code();
+    let code = (manager.packages.lock(&triangle()).await.version())
+        .unwrap()
+        .code();
     fs::remove_file(code.join(MARKER)).unwrap();
     let (told, compiling) = std::sync::mpsc::channel();
-    let opened = lock
-        .open(
+    let loaded = manager
+        .packages
+        .load(
+            &triangle(),
             move || told.send(()).unwrap(),
             |version| Ok(version.clone()),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("it is installed");
     compiling
         .try_recv()
         .expect("the caller is told as it compiles");
-    assert!(opened.code().join(MARKER).is_file());
+    assert!(loaded.opened.code().join(MARKER).is_file());
 
     // Code there that does not open is compiled again, once.
     let compiles = *manager.compiler.compiles.lock().unwrap();
     let opens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = std::sync::Arc::clone(&opens);
-    lock.open(
-        || {},
-        move |_| match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-            0 => anyhow::bail!("stale code"),
-            _ => Ok(()),
-        },
-    )
-    .await
-    .unwrap();
+    (manager.packages)
+        .load(
+            &triangle(),
+            || {},
+            move |_| match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => anyhow::bail!("stale code"),
+                _ => Ok(()),
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles + 1);
 }
 
-// 6. An app is stopped before it changes, and does not start while it changes.
+// 6. Each change of an app is numbered, a load answers the number, and no change lands in a load.
 
 #[tokio::test]
-async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock() {
+async fn an_install_waits_for_the_apps_lock() {
     let manager = Manager::new();
     let key = SigningKey::generate();
     manager
@@ -234,14 +240,39 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
     assert_eq!(manager.installed(), triangle_at("1.0.0"));
     drop(lock);
     finished.await.unwrap();
-    manager.remove(&triangle()).await.unwrap();
+    assert_eq!(manager.installed(), triangle_at("1.1.0"));
+}
+
+#[tokio::test]
+async fn each_change_of_an_app_takes_a_later_number_which_a_load_answers() {
+    let manager = Manager::new();
+    let key = SigningKey::generate();
+    let loaded = || async {
+        let triangle = triangle();
+        let load = manager.packages.load(&triangle, || {}, |_version| Ok(()));
+        load.await.unwrap().expect("it is installed").sequence
+    };
+    manager
+        .install(manager.package("1.0.0", &key))
+        .await
+        .unwrap();
+    let first = loaded().await;
+    manager
+        .install(manager.package("1.1.0", &key))
+        .await
+        .unwrap();
+    let update = loaded().await;
+
+    let removal = manager.packages.begin_removal(&triangle()).await.unwrap();
+
+    let removed = removal.sequence();
+    assert!(first < update, "{first:?} {update:?}");
+    assert!(update < removed, "a removal is numbered as it begins");
+    drop(removal);
     assert_eq!(
-        *manager.stops.stops.lock().unwrap(),
-        [
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Removal),
-        ]
+        loaded().await,
+        removed,
+        "a removal dropped leaves the app installed under its number"
     );
 }
 

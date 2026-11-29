@@ -1,83 +1,44 @@
 //! What runs in WaOS: at most one instance of each installed app, by the app's id, as Windows and
-//! Linux call an app single-instance, and every way of opening one, as macOS's `NSWorkspace` opens
-//! an app and Chromium's App Service keeps its instance registry beside the registry of installed
-//! apps. The user opening an app from an icon (the library's, the launcher's, the Dock's, a
-//! shortcut on a phone's home screen, a card brought back from Recents), WaOS opening it to hand it
-//! files or a click on one of its notifications, `waos launch` with its arguments and variables,
-//! and an inspector, which opens it held at its first instruction: each is an
-//! [`OpenConfiguration`], and each starts the app's instance here, or finds the one running and
-//! leaves it as it is, for the caller to bring forward. The opens under way are told with their
-//! stage ([`AppInstances::opening`]), and the instances running ([`RunningInstances`]) as each
-//! starts and ends, each in a watch: the macOS shell keeps each app's window process while its
-//! instance runs.
+//! Linux call an app single-instance, and only of the app's latest install, as Chromium's App
+//! Service keeps its instance registry beside the registry of installed apps. The app instances
+//! start what WaOS's open hands them ([`Start`]): a program loaded from the package manager, the
+//! number of the change that installed it, and a way to make what it runs with, made only once
+//! they decide to start it; they stop an instance when asked, or when an install or a removal of
+//! its app makes it outdated ([`PackageChange`]), as Android's activity manager stops a package
+//! the package manager replaces or removes. They know nothing of what is installed, of windows,
+//! or of the settings. The instances running ([`RunningInstances`]) are told as each starts and
+//! ends, in a watch: the macOS shell keeps each app's window process while its instance runs. An
+//! instance runs under its app's id, which names it in WaOS's log, where its output goes under the
+//! `program` target, and in what it shows.
 //!
-//! An open made while the app installs waits for the install to end, then opens what it installed.
-//! An open loads the app's program under its lock from the package manager, then starts its
-//! instance with this computer's capabilities, the grants of its own settings and its own folders,
-//! its output to WaOS's log and to whoever attaches (`launch_outputs`), its views going where its
-//! place says, set before it starts (`places`): an open from an icon or for an inspector
-//! sets it, a launch leaves it as it was. An instance runs under its app's id, which names it in
-//! WaOS's log, where its output goes under the `program` target, and in what it shows. A tool, an
-//! app its manifest declares has no UI, opened by the user from an icon is refused: no opening here
-//! has a terminal for its input and output, and WaOS shows none of its own yet. One opened to be
-//! handed files or a click on its notification runs as any app does, which it may answer with no
-//! window. A launch, or an open an inspector asks for, stops the instance running first, which
-//! ends `Replaced`.
-//!
-//! The package manager stops an app's instance before it changes the app, as a system ends an app
-//! it uninstalls or updates, so no instance outlives the package it came from or the folders it was
-//! given. As Android's package side asks its process side to stop an app, it puts "stop this app,
-//! and say when it has stopped" in a mailbox ([`stop_mailbox`]), made first in startup, whose
-//! reading end the app instances hold and answer on a task of their own: neither has to exist
-//! before the other.
-//!
-//! The invariants: nothing starts an instance but [`AppInstances::open`], and nothing once
-//! [`AppInstances::shut_down`] has begun. An instance is taken out
-//! of the list once it ends, by a task of the app instances' runtime, its output told how it ended
-//! first, so the list never holds an ended instance and every attach hears its end; every instance
-//! writes to an output of its own, so any app running is attached to; nothing of an instance (its
-//! output, its place) is made for an app left running; one open or stop of an app at a time
-//! (`list`); and the program loaded keeps its app's lock until its instance is in the list, so no
-//! removal or update lands between the two, and nothing compiles in an app's turn.
+//! The invariants: nothing starts an instance but [`AppInstances::start`], and nothing once
+//! [`AppInstances::shut_down`] has begun. A start and a change of one app take the app's turn
+//! (`list`), so a start lands before a change, which stops it if it is of an earlier install, or
+//! after it, and is refused as outdated: no instance of an install older than one the app
+//! instances were told of is ever listed. An instance is taken out of the list once it ends, by a
+//! task of the app instances' runtime, its output told how it ended first, so the list never holds
+//! an ended instance and every attach hears its end; every instance writes to an output of its
+//! own, so any app running is attached to; and nothing of an instance (its output, what it runs
+//! with) is made for an app left running. What a start is handed to make its environment runs in
+//! the app's turn, so it must not wait for the package manager's lock on the app, which a removal
+//! holds while it asks the app instances to stop the app.
 
 mod list;
-mod opens;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::services::app_storage::AppStorage;
-use crate::services::packages::{PackageChange, PackageManager, StopApp};
-use crate::services::permissions::Permissions;
-use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use futures::channel::oneshot;
-use futures::future::BoxFuture;
-use futures::{FutureExt as _, StreamExt as _};
+use crate::services::packages::SequenceNumber;
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 use tracing::Instrument;
-use waos_capabilities::InspectedApps;
-use waos_engine::{
-    AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput, Role,
-};
-use waos_package::{ProgramId, ProgramKind};
+use waos_engine::{AppInstance, Engine, HeldProgram, Program, ProgramEnvironment, ProgramOutput};
+use waos_package::ProgramId;
 
-pub use opens::OpenStage;
-
-use crate::Domains;
-use crate::environments::AppEnvironments;
-use crate::held_starts::HeldStarts;
-use crate::inspected_apps::AppsOnThisComputer;
 use crate::launch_outputs::{LaunchOutput, LaunchOutputs};
-use crate::places::{AppPlace, AppPlaces};
+use crate::places::AppPlace;
 use list::{InstanceList, Run};
-use opens::{Open, Opens};
-
-/// The opens under way, by app, each with its stage.
-pub type Opening = BTreeMap<ProgramId, OpenStage>;
 
 /// Why a tool the user opens does not open: there is nowhere for its input and output to go.
 const NO_TERMINAL: &str = "it is a command-line program, with no window of its own, and WaOS cannot show its terminal yet";
@@ -198,216 +159,121 @@ impl fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// The instances running, by their app's id: what the watch made first in startup holds.
+/// The instances running, by their app's id: what the watch of the instances running holds.
 pub type RunningInstances = BTreeMap<ProgramId, AppInstance>;
 
-/// The package manager's end of the mailbox its stops go through: each stop is a request in it,
-/// answered once the app's instance has stopped; one answered at once once nobody reads the
-/// mailbox, which leaves nothing running.
-pub struct StopMailbox {
-    requests: UnboundedSender<StopRequest>,
+/// What WaOS's open hands the app instances to start: the app's program, loaded from its installed
+/// version, the number of the change that installed that version, and how it starts.
+pub struct Start {
+    pub program: Program,
+    pub sequence: SequenceNumber,
+    /// Whether the instance running is stopped, ending `Replaced`, and the app started again;
+    /// otherwise the one running is left as it is.
+    pub replaces_running: bool,
+    /// Whether it is held before its first instruction.
+    pub held: bool,
 }
 
-/// The app instances' end of the mailbox the package manager's stops go through.
-pub struct StopRequests(UnboundedReceiver<StopRequest>);
-
-/// "Stop this app, for this change, and say when it has stopped."
-struct StopRequest {
-    app: ProgramId,
-    change: PackageChange,
-    stopped: oneshot::Sender<()>,
+/// Why the app instances did not start an app.
+#[derive(Debug)]
+pub enum StartError {
+    /// WaOS is shutting down, and starts no app.
+    ShuttingDown,
+    /// The install it loaded is older than a change of its app the app instances were told of:
+    /// it is loaded again from what is installed now.
+    Outdated,
+    /// What it runs with could not be made, or its instance did not start, for this.
+    Failed(anyhow::Error),
 }
 
-/// The mailbox the package manager's stops go through: its end, and the app instances'.
-pub fn stop_mailbox() -> (StopMailbox, StopRequests) {
-    let (requests, received) = mpsc::unbounded();
-    (StopMailbox { requests }, StopRequests(received))
+/// A change of an app's package, which stops the instance of an earlier install, as the change's
+/// number says: one an install replaces ends `Replaced`, one removed `Stopped`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageChange {
+    /// Another version of it, or another build, is installed in its place.
+    Install(SequenceNumber),
+    /// It is being removed.
+    Removal(SequenceNumber),
 }
 
-/// The package manager stops an app's instance before it changes the app: one an install replaces
-/// ends `Replaced`, one removed `Stopped`.
-impl StopApp for StopMailbox {
-    fn stop<'a>(&'a self, id: &'a ProgramId, change: PackageChange) -> BoxFuture<'a, ()> {
-        let (stopped, answered) = oneshot::channel();
-        let request = StopRequest {
-            app: id.clone(),
-            change,
-            stopped,
-        };
-        let sent = self.requests.unbounded_send(request).is_ok();
-        async move {
-            if sent {
-                // Nobody left to answer stopped nothing, as nothing runs.
-                let _ = answered.await;
-            }
-        }
-        .boxed()
-    }
-}
-
-/// The instances running, at most one per installed app, and every way of opening one.
+/// The instances running, at most one per installed app.
 pub struct AppInstances {
     list: Arc<InstanceList>,
-    opens: Arc<Opens>,
-    packages: Arc<PackageManager>,
-    /// What the user lets each app use, which an inspector reads of an app that does not run.
-    permissions: Permissions,
-    /// Each app's own folders, which an inspector reads of an app that does not run.
-    storage: AppStorage,
     engine: Arc<Engine>,
-    environments: Arc<AppEnvironments>,
-    places: AppPlaces,
     outputs: Arc<LaunchOutputs>,
-    /// Where the instances' ends are waited for, the package manager's stops answered, and an
-    /// inspector's opens and ends carried out.
+    /// Where the instances' ends are waited for.
     runtime: tokio::runtime::Handle,
 }
 
 impl AppInstances {
-    /// The instances of the apps `domains`' package manager loads, on `engine`, each with what
-    /// `environments` gives it, its views going where `places` says, and an inspector with the
-    /// apps it sees, what `domains`' permissions let each and its own folders among them; the
-    /// package manager's stops read from `stops`, and every task of theirs run on `runtime`; with
-    /// the task answering the stops, which whoever made them ends.
-    pub fn new(
-        domains: &Domains,
-        engine: Arc<Engine>,
-        environments: Arc<AppEnvironments>,
-        places: AppPlaces,
-        stops: StopRequests,
-        runtime: tokio::runtime::Handle,
-    ) -> (Arc<AppInstances>, MailboxTask) {
-        let task = MailboxTask::default();
-        let list = Arc::new(InstanceList::new(watch::Sender::default()));
-        answer_stops(&runtime, Arc::clone(&list), stops, &task);
-        let instances = Arc::new(AppInstances {
-            list,
-            opens: Arc::new(Opens::new(watch::Sender::default())),
-            packages: Arc::clone(&domains.packages),
-            permissions: domains.permissions.clone(),
-            storage: domains.storage.clone(),
+    /// No instance running yet, on `engine`, each instance's end waited for on `runtime`.
+    pub fn new(engine: Arc<Engine>, runtime: tokio::runtime::Handle) -> AppInstances {
+        AppInstances {
+            list: Arc::new(InstanceList::new(watch::Sender::default())),
             engine,
-            environments,
-            places,
             outputs: Arc::default(),
             runtime,
-        });
-        (instances, task)
+        }
     }
 
-    /// Opens the installed app `id` as `configuration` asks; answers its instance once it has
-    /// started, or the one running where the configuration leaves it, or why it did not open: an
-    /// app not installed is an error. Its end is waited for on a task of the app instances'
-    /// runtime.
-    pub async fn open(
-        self: &Arc<Self>,
+    /// Starts the app `id` as `start` says, once no other start or stop of it is under way, and
+    /// answers its instance; or the one running, where `start` leaves it as it is. Refuses where
+    /// WaOS is shutting down, or `start`'s install is outdated. What it runs with is made by
+    /// `environment` once the start is decided, in the app's turn, with an output of its own; its
+    /// end is waited for on a task of the app instances' runtime.
+    pub async fn start(
+        &self,
         id: &ProgramId,
-        configuration: OpenConfiguration,
-    ) -> Result<Opened, OpenError> {
-        if self.packages.installed_program(id).is_none() {
-            return Err(OpenError::NotInstalled(id.clone()));
-        }
-        let open = Open::begin(&self.opens, id);
-        let opened_for = configuration.opened_for;
-        let opened = self.open_now(id, configuration, &open).await;
-        // A developer's tool says what it asked for itself; the library says what the user did.
-        let opened = opened.map_err(|error| match (error, opened_for) {
-            (OpenError::Failed(error), OpenedFor::User | OpenedFor::HandOver) => {
-                OpenError::Failed(error.context(format!("{id} could not be opened")))
-            }
-            (error, _) => error,
-        })?;
-        match &opened {
-            Opened::Started { .. } => tracing::info!(%id, "started"),
-            Opened::RunningAlready(_) => {
-                tracing::info!(%id, "asked to open while it runs: left as it is");
-            }
-        }
-        Ok(opened)
-    }
-
-    /// [`open`](Self::open), told as `open`.
-    async fn open_now(
-        self: &Arc<Self>,
-        id: &ProgramId,
-        configuration: OpenConfiguration,
-        open: &Open,
-    ) -> Result<Opened, OpenError> {
-        if !configuration.replaces_running
-            && let Some(instance) = self.list.instance(id)
-        {
-            return Ok(Opened::RunningAlready(instance));
-        }
-        self.installs_of(id).await;
-        let optimizing = open.set_later(OpenStage::Optimizing);
-        let lock = self.packages.lock(id).await;
-        let (engine, name) = (Arc::clone(&self.engine), id.clone());
-        let loaded = lock
-            .open(optimizing, move |version| {
-                let program = engine.load(&version.component(), &version.code())?;
-                Ok(program.named(name.as_str()))
-            })
-            .await;
-        open.set(OpenStage::Starting);
-        let program = loaded.map_err(OpenError::Failed)?;
+        start: Start,
+        environment: impl FnOnce() -> anyhow::Result<ProgramEnvironment>,
+    ) -> Result<Opened, StartError> {
         let turn = self.list.turn_of(id).await;
         if self.list.is_closed() {
-            return Err(OpenError::ShuttingDown(id.clone()));
+            return Err(StartError::ShuttingDown);
         }
-        if configuration.replaces_running {
+        if self.list.is_outdated(id, start.sequence) {
+            return Err(StartError::Outdated);
+        }
+        if start.replaces_running {
             if self.list.end(id, true).await {
                 tracing::info!(%id, "a later instance of the app: the one before stopped");
             }
         } else if let Some(instance) = self.list.instance(id) {
             return Ok(Opened::RunningAlready(instance));
         }
-        let (instance, held, output) = self.start(id, &configuration, &program)?;
-        let run = self.list.list(id, instance.clone());
+        let environment = environment().map_err(StartError::Failed)?;
+        let output = self.outputs.launched(id);
+        let environment = ProgramEnvironment {
+            output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
+            ..environment
+        };
+        let (instance, held) = if start.held {
+            let (instance, held) =
+                (self.engine.run_held(&start.program, environment)).map_err(StartError::Failed)?;
+            (instance, Some(held))
+        } else {
+            let instance =
+                (self.engine.run(&start.program, environment)).map_err(StartError::Failed)?;
+            (instance, None)
+        };
+        let run = self.list.list(id, instance.clone(), start.sequence);
         drop(turn);
-        drop(lock);
         self.take_out_once_ended(run, output);
         Ok(Opened::Started { instance, held })
     }
 
-    /// Resolves once no install of the app `id` is under way, so an open made while it installs
-    /// opens what it installed, rather than the version it replaces, which the install would stop.
-    async fn installs_of(&self, id: &ProgramId) {
-        let mut installing = self.packages.sessions();
-        // A package manager gone has nothing under way.
-        let _ = installing
-            .wait_for(|sessions| !sessions.iter().any(|session| &session.app == id))
-            .await;
-    }
-
-    /// Starts `program`, the installed app `id`'s, as `configuration` asks: its views going where
-    /// it says, held where it asks, writing to an output of its own. A tool the user opened from
-    /// an icon is refused.
-    fn start(
-        self: &Arc<Self>,
-        id: &ProgramId,
-        configuration: &OpenConfiguration,
-        program: &Program,
-    ) -> Result<(AppInstance, Option<HeldProgram>, Arc<LaunchOutput>), OpenError> {
-        if configuration.opened_for == OpenedFor::User && self.kind_of(id) != ProgramKind::App {
-            return Err(OpenError::Tool(id.clone()));
-        }
-        let (environment, output) = self
-            .environment_of(id, configuration, program)
-            .map_err(OpenError::Failed)?;
-        match configuration.place {
-            OpenPlace::AsItWas => {}
-            OpenPlace::Usual => self.places.set(id, self.places.usual()),
-            OpenPlace::Named(place) => self.places.set(id, place),
-        }
-        let (instance, held) = if configuration.held {
-            let (instance, held) =
-                (self.engine.run_held(program, environment)).map_err(OpenError::Failed)?;
-            (instance, Some(held))
-        } else {
-            let instance = (self.engine.run(program, environment)).map_err(OpenError::Failed)?;
-            (instance, None)
+    /// Stops the instance of the app `id` that `change` makes outdated, one of an earlier install,
+    /// once a start or stop of the app under way is done, and waits until it has ended; and
+    /// refuses every start of an earlier install from now on.
+    pub async fn stop_for_change(&self, id: &ProgramId, change: PackageChange) {
+        let (sequence, replaced) = match change {
+            PackageChange::Install(sequence) => (sequence, true),
+            PackageChange::Removal(sequence) => (sequence, false),
         };
-        Ok((instance, held, output))
+        let _turn = self.list.turn_of(id).await;
+        if self.list.change(id, sequence) && self.list.end(id, replaced).await {
+            tracing::info!(%id, ?change, "its instance is stopped for a change of its package");
+        }
     }
 
     /// Stops the instance of the app `id`, if any, once an open under way is done, and waits until
@@ -420,11 +286,6 @@ impl AppInstances {
     /// The instances running now, and each change of them from now on.
     pub fn running(&self) -> watch::Receiver<RunningInstances> {
         self.list.instances_running()
-    }
-
-    /// The opens under way now, each with its stage, and each change of them from now on.
-    pub fn opening(&self) -> watch::Receiver<Opening> {
-        self.opens.stages()
     }
 
     /// The instance of the app `id` running now, if one is.
@@ -460,67 +321,11 @@ impl AppInstances {
         futures::future::join_all(ends).await;
     }
 
-    /// Refuses every open from now on, whichever way it comes, lets the opens under way finish,
-    /// then stops every instance and waits until each has ended: as WaOS shuts down.
+    /// Refuses every start from now on, lets the starts under way finish, then stops every
+    /// instance and waits until each has ended: as WaOS shuts down.
     pub async fn shut_down(&self) {
         self.list.close().await;
         self.stop_all().await;
-    }
-
-    /// The name the user knows the app `id` by: its installed name, or its id where it has none.
-    fn name_of(&self, id: &ProgramId) -> String {
-        self.packages
-            .installed_program(id)
-            .map_or_else(|| id.to_string(), |installed| installed.name())
-    }
-
-    /// What the installed app `id` declares it is, an app or a tool; an app where its manifest
-    /// cannot be read.
-    fn kind_of(&self, id: &ProgramId) -> ProgramKind {
-        self.packages
-            .installed_program(id)
-            .map_or(ProgramKind::App, |installed| installed.manifest.kind())
-    }
-
-    /// What the app `id` runs with, the arguments and variables `configuration` gives among it,
-    /// with its output to a new output of `outputs`, the log's and the attaches', and the apps on
-    /// this computer where its `program` asks for the inspector role: made as its instance starts,
-    /// never for an app that runs already, whose output it would take the place of.
-    fn environment_of(
-        self: &Arc<Self>,
-        id: &ProgramId,
-        configuration: &OpenConfiguration,
-        program: &Program,
-    ) -> anyhow::Result<(ProgramEnvironment, Arc<LaunchOutput>)> {
-        let environment = self.environments.of(id, &self.name_of(id))?;
-        let output = self.outputs.launched(id);
-        let inspected = program
-            .roles()
-            .contains(&Role::Inspector)
-            .then(|| self.inspected_apps());
-        let environment = ProgramEnvironment {
-            output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-            arguments: configuration.arguments.clone(),
-            variables: configuration.variables.clone(),
-            inspected,
-            ..environment
-        };
-        Ok((environment, output))
-    }
-
-    /// The apps on this computer as an inspector sees them, opened held here and ended on the
-    /// app instances' runtime.
-    fn inspected_apps(self: &Arc<Self>) -> Arc<dyn InspectedApps> {
-        let starts = HeldStarts {
-            instances: Arc::clone(self),
-            packages: Arc::clone(&self.packages),
-        };
-        Arc::new(AppsOnThisComputer::new(
-            self.storage.clone(),
-            self.permissions.clone(),
-            starts,
-            self.runtime.clone(),
-        ))
     }
 
     /// Takes `run` out of the list once its instance ends, on a task of the app instances'
@@ -547,73 +352,6 @@ impl AppInstances {
             .instrument(span),
         );
     }
-}
-
-/// The tasks answering one mailbox: its loop, which ends once `cancel` is, and the answers it
-/// started, which `tracker` waits for.
-#[derive(Clone, Default)]
-pub struct MailboxTask {
-    cancel: CancellationToken,
-    tracker: TaskTracker,
-}
-
-impl MailboxTask {
-    /// Ends the mailbox's loop, leaving the answers under way to finish.
-    pub fn cancel(&self) {
-        self.cancel.cancel();
-    }
-
-    /// Ends the mailbox's loop, so it takes no more calls, and waits until it and every answer
-    /// under way have ended; a call put in the mailbox from then on is refused at once.
-    pub async fn end(&self) {
-        self.cancel.cancel();
-        self.tracker.close();
-        self.tracker.wait().await;
-    }
-
-    /// The next of `received`, or none once the mailbox is ended or nothing more can arrive.
-    async fn next<T>(&self, received: &mut UnboundedReceiver<T>) -> Option<T> {
-        tokio::select! {
-            biased;
-            () = self.cancel.cancelled() => None,
-            next = received.next() => next,
-        }
-    }
-}
-
-/// Answers each stop the package manager puts in the mailbox, read from `stops` on `runtime`
-/// until `task` is ended, once the app's instance in `list` has stopped; each on a task of its
-/// own, so an instance slow to end holds back no other app's change.
-fn answer_stops(
-    runtime: &tokio::runtime::Handle,
-    list: Arc<InstanceList>,
-    stops: StopRequests,
-    task: &MailboxTask,
-) {
-    let StopRequests(mut requests) = stops;
-    let (each, answering) = (runtime.clone(), task.clone());
-    task.tracker.spawn_on(
-        async move {
-            while let Some(StopRequest {
-                app,
-                change,
-                stopped,
-            }) = answering.next(&mut requests).await
-            {
-                let list = Arc::clone(&list);
-                let replaced = matches!(change, PackageChange::Install);
-                answering.tracker.spawn_on(
-                    async move {
-                        list.stop(&app, replaced).await;
-                        // A package manager that stopped waiting has nobody to tell.
-                        let _ = stopped.send(());
-                    },
-                    &each,
-                );
-            }
-        },
-        runtime,
-    );
 }
 
 #[cfg(test)]

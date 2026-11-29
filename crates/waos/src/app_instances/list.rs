@@ -4,8 +4,10 @@
 //! id never names two instances. The list's own lock is held only to read or change the list, never
 //! while an instance starts or ends, so an instance slow to end holds back no screenshot, input,
 //! open or quit, nor another app's open; the instances running, which the list writes to the watch
-//! it is handed ([`RunningInstances`]), change with the list under that lock. Each instance knows whether a later one took its place, so its
-//! end is told as `Replaced`. Once the list is closed, as WaOS shuts down, an open finds it closed
+//! it is handed ([`RunningInstances`]), change with the list under that lock. Each instance knows
+//! whether a later one took its place, so its end is told as `Replaced`, and which install it
+//! runs, by the number of the change that installed it; the list keeps, for each app, the newest
+//! change it was told of, read and written in the app's turn. Once the list is closed, as WaOS shuts down, an open finds it closed
 //! in its app's turn, and the close waits through every turn taken before it, so no instance is
 //! listed after the close but those whose open was under way, which the shut-down then stops.
 
@@ -13,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::services::packages::SequenceNumber;
 use tokio::sync::{OwnedMutexGuard, watch};
 use waos_dev_protocol::RunEnd;
 use waos_engine::{AppInstance, ProgramEnd};
@@ -26,6 +29,8 @@ pub(super) struct InstanceList {
     running: Mutex<HashMap<ProgramId, Listed>>,
     /// Each app's turn, one open or stop of the app at a time.
     turns: Mutex<HashMap<ProgramId, Arc<tokio::sync::Mutex<()>>>>,
+    /// The newest change of each app the list was told of, the number of its install or removal.
+    changes: Mutex<HashMap<ProgramId, SequenceNumber>>,
     /// Tells one instance of an app from the next.
     serials: AtomicU64,
     /// The instances in the list, for whoever follows which apps run.
@@ -38,6 +43,8 @@ pub(super) struct InstanceList {
 struct Listed {
     serial: u64,
     instance: AppInstance,
+    /// The number of the change that installed what it runs.
+    sequence: SequenceNumber,
     /// Set before the instance is stopped for a later one of its app, or a new build of it.
     replaced: Arc<AtomicBool>,
 }
@@ -70,6 +77,7 @@ impl InstanceList {
         InstanceList {
             running: Mutex::default(),
             turns: Mutex::default(),
+            changes: Mutex::default(),
             serials: AtomicU64::default(),
             told,
             closed: AtomicBool::new(false),
@@ -137,8 +145,33 @@ impl InstanceList {
         Some(current)
     }
 
-    /// Puts `instance` in the list as the instance of `id`. The caller holds the app's turn.
-    pub(super) fn list(&self, id: &ProgramId, instance: AppInstance) -> Run {
+    /// Whether a start of the install numbered `sequence` is older than a change of the app `id`
+    /// the list was told of. The caller holds the app's turn.
+    pub(super) fn is_outdated(&self, id: &ProgramId, sequence: SequenceNumber) -> bool {
+        self.changed()
+            .get(id)
+            .is_some_and(|newest| sequence < *newest)
+    }
+
+    /// Notes the change of the app `id` numbered `sequence`, unless the list knows a newer one;
+    /// answers whether the instance listed runs an install older than it. The caller holds the
+    /// app's turn.
+    pub(super) fn change(&self, id: &ProgramId, sequence: SequenceNumber) -> bool {
+        let mut changes = self.changed();
+        let newest = changes.entry(id.clone()).or_default();
+        *newest = (*newest).max(sequence);
+        drop(changes);
+        (self.listed().get(id)).is_some_and(|listed| listed.sequence < sequence)
+    }
+
+    /// Puts `instance`, which runs the install numbered `sequence`, in the list as the instance of
+    /// `id`. The caller holds the app's turn.
+    pub(super) fn list(
+        &self,
+        id: &ProgramId,
+        instance: AppInstance,
+        sequence: SequenceNumber,
+    ) -> Run {
         let mut running = self.listed();
         let serial = self.serials.fetch_add(1, Ordering::SeqCst);
         let replaced = Arc::new(AtomicBool::new(false));
@@ -147,6 +180,7 @@ impl InstanceList {
             Listed {
                 serial,
                 instance: instance.clone(),
+                sequence,
                 replaced: Arc::clone(&replaced),
             },
         );
@@ -203,6 +237,11 @@ impl InstanceList {
     fn listed(&self) -> MutexGuard<'_, HashMap<ProgramId, Listed>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The newest change of each app, for a moment: never held across an await.
+    fn changed(&self) -> MutexGuard<'_, HashMap<ProgramId, SequenceNumber>> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(test)]
@@ -239,7 +278,7 @@ mod tests {
             .await
             .expect("and another app's turn comes meanwhile");
         let instance = engine.run(&forever, ProgramEnvironment::default()).unwrap();
-        let run = list.list(&other, instance);
+        let run = list.list(&other, instance, SequenceNumber::default());
         drop(other_turn);
         assert!(list.instance(&other).as_ref() == Some(&run.instance));
         assert!(list.instance(&slow).is_none());

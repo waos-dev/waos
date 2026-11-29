@@ -10,13 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::services::packages::{
     ByteStream, Caller, CodeCompiler, DevelopmentBuild, InstallError, InstalledAppsFiles,
-    InstalledAppsInMemory, InstalledProgram, PackageChange, PackageContent, PackageManager,
-    RemoveError, StopApp,
+    InstalledAppsInMemory, InstalledProgram, PackageContent, PackageManager, RemoveError,
 };
 use crate::services::tests::support::install_now;
-use futures::FutureExt as _;
 use futures::channel::mpsc;
-use futures::future::BoxFuture;
 use futures::stream::{self, StreamExt as _};
 use tempfile::TempDir;
 use waos_package::{Manifest, ProgramId, SigningKey};
@@ -55,24 +52,10 @@ impl CodeCompiler for MarkerCompiler {
     }
 }
 
-/// Records each stop it is asked for, and stops nothing.
-#[derive(Default)]
-pub struct RecordedStops {
-    pub stops: Mutex<Vec<(ProgramId, PackageChange)>>,
-}
-
-impl StopApp for RecordedStops {
-    fn stop<'a>(&'a self, id: &'a ProgramId, change: PackageChange) -> BoxFuture<'a, ()> {
-        self.stops.lock().unwrap().push((id.clone(), change));
-        async {}.boxed()
-    }
-}
-
 /// A package manager over a throwaway folder, or over memory, with what it was handed.
 pub struct Manager {
     pub packages: PackageManager,
     pub compiler: Arc<MarkerCompiler>,
-    pub stops: Arc<RecordedStops>,
     /// The folder the installed apps are kept in, for a manager over a folder.
     pub folder: PathBuf,
     /// Where the packages it installs are written first.
@@ -84,12 +67,10 @@ impl Manager {
         let scratch = tempfile::tempdir().unwrap();
         let folder = scratch.path().join("store");
         let compiler = Arc::new(MarkerCompiler::default());
-        let stops = Arc::new(RecordedStops::default());
-        let packages = open(&folder, &compiler, &stops);
+        let packages = open(&folder, &compiler);
         Manager {
             packages,
             compiler,
-            stops,
             folder,
             scratch,
         }
@@ -100,16 +81,13 @@ impl Manager {
         let scratch = tempfile::tempdir().unwrap();
         let folder = scratch.path().join("store");
         let compiler = Arc::new(MarkerCompiler::default());
-        let stops = Arc::new(RecordedStops::default());
         let packages = PackageManager::new(
             Arc::new(InstalledAppsInMemory::default()),
             Arc::clone(&compiler) as Arc<dyn CodeCompiler>,
-            Arc::clone(&stops) as Arc<dyn StopApp>,
         );
         Manager {
             packages,
             compiler,
-            stops,
             folder,
             scratch,
         }
@@ -117,7 +95,7 @@ impl Manager {
 
     /// The package manager opened again over the same folder, as after a restart.
     pub fn reopened(&self) -> PackageManager {
-        open(&self.folder, &self.compiler, &self.stops)
+        open(&self.folder, &self.compiler)
     }
 
     /// The triangle at `version`, signed with `key`, as a package's bytes.
@@ -154,15 +132,10 @@ impl Manager {
     }
 }
 
-fn open(
-    folder: &Path,
-    compiler: &Arc<MarkerCompiler>,
-    stops: &Arc<RecordedStops>,
-) -> PackageManager {
+fn open(folder: &Path, compiler: &Arc<MarkerCompiler>) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(folder).unwrap()),
         Arc::clone(compiler) as Arc<dyn CodeCompiler>,
-        Arc::clone(stops) as Arc<dyn StopApp>,
     )
 }
 

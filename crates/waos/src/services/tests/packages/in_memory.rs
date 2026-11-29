@@ -1,12 +1,12 @@
 //! The package manager's own rules hold over the installed apps kept in memory: it needs no disk.
 
 use super::support::{Manager, TRIANGLE, content, sent, triangle, triangle_at};
-use crate::services::packages::{Caller, InstallError, PackageChange};
+use crate::services::packages::{Caller, InstallError};
 use crate::services::tests::support::begin_install;
 use waos_package::SigningKey;
 
 #[tokio::test]
-async fn an_app_kept_in_memory_is_stopped_before_each_change() {
+async fn an_app_kept_in_memory_is_installed_updated_and_removed() {
     let manager = Manager::in_memory();
     let key = SigningKey::generate();
     for version in ["1.0.0", "1.1.0"] {
@@ -18,14 +18,6 @@ async fn an_app_kept_in_memory_is_stopped_before_each_change() {
     assert_eq!(manager.installed(), triangle_at("1.1.0"));
     manager.remove(&triangle()).await.unwrap();
     assert!(manager.installed().is_empty());
-    assert_eq!(
-        *manager.stops.stops.lock().unwrap(),
-        [
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Install),
-            (triangle(), PackageChange::Removal),
-        ]
-    );
 }
 
 #[tokio::test]

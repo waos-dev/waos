@@ -11,15 +11,14 @@ use std::sync::Arc;
 
 use crate::services::packages::{
     Caller, CodeCompiler, InstallError, InstallSession, InstalledAppsFiles, InstalledProgram,
-    PackageChange, PackageContent, PackageManager, StopApp,
+    PackageContent, PackageManager,
 };
 use crate::services::sources::{Source, SourceProxy, Sources, SourcesInMemory};
-use futures::future::BoxFuture;
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{StreamExt as _, stream};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use waos_package::{ListedProgram, Manifest, ProgramId, SigningKey};
+use waos_package::{ListedProgram, Manifest, SigningKey};
 
 /// A compiler that compiles nothing, and finds nothing to compile.
 struct NoCompiler;
@@ -34,21 +33,11 @@ impl CodeCompiler for NoCompiler {
     }
 }
 
-/// No app runs in the store's tests.
-struct NothingRuns;
-
-impl StopApp for NothingRuns {
-    fn stop<'a>(&'a self, _id: &'a ProgramId, _change: PackageChange) -> BoxFuture<'a, ()> {
-        async {}.boxed()
-    }
-}
-
 /// The package manager over `directory`, a store directory.
 pub fn packages(directory: &Path) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(directory).unwrap()),
         Arc::new(NoCompiler),
-        Arc::new(NothingRuns),
     )
 }
 
@@ -103,7 +92,7 @@ pub async fn install_now(
 ) -> Result<InstalledProgram, InstallError> {
     let (session, work) = packages.install(&content, caller);
     let installed = work.install(content).await;
-    work.answer(installed);
+    work.answer(installed.map(|installed| installed.program));
     session.finished().await
 }
 
@@ -117,7 +106,7 @@ pub fn begin_install(
     let (session, work) = packages.install(&content, caller);
     tokio::spawn(async move {
         let installed = work.install(content).await;
-        work.answer(installed);
+        work.answer(installed.map(|installed| installed.program));
     });
     session
 }

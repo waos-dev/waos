@@ -1,12 +1,22 @@
 //! What is installed ([`WaOSPackages`]): the apps, their icons and each change of them; installing
 //! a package from a file, what a source lists, or a developer's build; removing an app; and the
 //! installs and removals under way. Each install runs on WaOS's own runtime, whoever asks.
+//!
+//! Installing and removing an app are use cases over several owners, each asked in order, as a
+//! system ends an app it updates or uninstalls: an install puts the new version in place, then
+//! has the app instances stop the version that runs, which ends `Replaced`, and answers its
+//! session after; a removal begins (its installs cancelled, the app's lock held, the change
+//! numbered), has the app instances stop the app and refuse to start it, has app storage and
+//! Permissions forget it, takes it out of the record last, so a removal cut short leaves it
+//! installed, to remove again, then forgets its days. Each change carries the package manager's
+//! number to the app instances, which is how no start of an older version lands after it.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::app_instances::PackageChange;
 use crate::services::packages::{
     Caller, DevelopmentBuild, InstallError, InstallSession, InstallSessionInfo, InstalledProgram,
     Origin, PackageContent, RemoveError,
@@ -189,10 +199,13 @@ impl WaOSPackages {
             return Either::Left(ready(Err(RemoveError::NotInstalled(app.clone()))));
         }
         let removal = self.waos.packages.begin_removal(app);
+        let instances = Arc::clone(&self.waos.app_instances);
         let (storage, permissions) = (self.waos.storage.clone(), self.waos.permissions.clone());
         let (activity, app) = (self.waos.activity.clone(), app.clone());
         Either::Right(async move {
             let removal = removal.await?;
+            let removed = PackageChange::Removal(removal.sequence());
+            instances.stop_for_change(&app, removed).await;
             let forgotten = app.clone();
             blocking(move || {
                 storage.forget(&forgotten)?;
@@ -232,9 +245,14 @@ impl WaOSPackages {
         caller: Caller,
     ) -> (InstallSession, impl Future<Output = ()> + Send + 'static) {
         let (session, work) = self.waos.packages.install(&content, caller);
+        let instances = Arc::clone(&self.waos.app_instances);
         let installing = async move {
             let installed = work.install(content).await;
-            work.answer(installed);
+            if let Ok(installed) = &installed {
+                let replaced = PackageChange::Install(installed.sequence);
+                instances.stop_for_change(work.app(), replaced).await;
+            }
+            work.answer(installed.map(|installed| installed.program));
         };
         (session, installing)
     }

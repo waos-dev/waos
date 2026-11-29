@@ -7,6 +7,7 @@ WaOS is built as an operating system is: a runtime that runs apps, services that
 The whole: the services and the engine, started in order. As an operating system and its system calls. ([lib.rs](/crates/waos/src/lib.rs))
 
 - **Everything outside asks `WaOS`, and nothing inside it:** the shell, the library, the dev server. Its calls are the things they do; a rule that spans services lives here.
+- **No service calls another:** each is made over its own store, and a call of `WaOS` asks them in order, handing each what is another's (the version to run, an app's name). *Why:* two services that call each other need a lock order nobody sees: an open came to start the old version during an install. ([lib.rs](/crates/waos/src/lib.rs))
 - **Called by** the shell and the dev server. **Calls** its services and the engine.
 - **Its host keeps `WaOS` and shuts it down; everyone else holds a `WaOSHandle`,** on any thread, which keeps no WaOS running: after the shut-down each call answers `ShutDown`. *Why:* a part that held WaOS itself kept a whole WaOS alive.
 
@@ -80,7 +81,7 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 Serves an app and the interface, and nothing else: it compiles, loads, runs and stops an app's code in its sandbox, passes each call of the interface to the part of the shell or the device that answers it, and freezes or stops an app when told. As a kernel and an app's runtime. ([engine.rs](/crates/waos-engine/src/engine.rs), [running](/crates/waos-engine/src/running/mod.rs))
 
 - **It decides nothing about what runs,** and knows no other app, nor what is installed. An app that embeds one WaOS app needs the engine alone.
-- **Called by** `WaOS`, or by an app that embeds it. **Calls** the shell and the device.
+- **Called by** `WaOS`, or by an app that embeds it. **Calls** the shell, the device, and the audit log `WaOS` hands it.
 
 ```rust
 Engine::new(config, device) -> Result<Engine>
@@ -169,13 +170,13 @@ Device {
 
 Each thing WaOS keeps has one owner, which keeps every rule about it. None is reached from outside.
 
-- **The app instances** start, stop and freeze apps, at most one of each. They know nothing of windows. ([app_instances.rs](/crates/waos/src/app_instances.rs))
+- **The app instances** start, stop and freeze apps, at most one of each, and only its latest install: a start of an install older than a change they were told of is refused. They know nothing of windows, nor of what is installed. ([app_instances.rs](/crates/waos/src/app_instances.rs))
   - *Today:* the engine decides the freeze.
-- **Packages** own what is installed, and every change to it. ([packages](/crates/waos/src/services/packages/mod.rs))
+- **Packages** own what is installed, and every change to it, each numbered. ([packages](/crates/waos/src/services/packages/mod.rs))
 - **Permissions** own what the user lets each app use, and the questions being asked. ([permissions](/crates/waos/src/services/permissions/mod.rs))
 - **App storage** owns each app's own folders. ([app_storage](/crates/waos/src/services/app_storage/mod.rs))
-- **The activity record** owns what each app did. ([activity](/crates/waos/src/services/activity/mod.rs))
+- **The activity record** owns what each app did; whose days are kept (an app installed, and recorded) is `WaOS`'s rule, handed to it with each call. ([activity](/crates/waos/src/services/activity/mod.rs))
   - *Today:* the engine counts the day and hands it over.
 - **Sources** own the app listings and their downloads. ([sources](/crates/waos/src/services/sources/mod.rs))
 - **Inspection and an app's entries in the system** own nothing: they follow. ([inspection.rs](/crates/waos-capabilities/src/inspection.rs))
-- **Removing an app** takes everything that is its. ([waos_packages.rs](/crates/waos/src/waos_packages.rs))
+- **Installing an app** stops the version that runs, once the new one is in place. **Removing an app** stops it, asks each owner to forget it (its own folders, its settings, its days), and takes it out of the record last, so a removal cut short leaves it installed, to remove again; nothing starts it in between. ([waos_packages.rs](/crates/waos/src/waos_packages.rs))

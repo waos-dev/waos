@@ -40,7 +40,6 @@ use waos_engine::Compiler;
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, ProgramId, SigningKey};
 
-use crate::app_instances::stop_mailbox;
 use crate::stores::Stores;
 use crate::{Domains, EngineCompiler, WaOSHandle, open_domains};
 
@@ -182,13 +181,11 @@ impl CodeCompiler for MarkerCompiler {
 }
 
 /// A test's domains, kept in memory, as WaOS opens them, for apps it never runs, with nobody to
-/// ask: each app's own folders in `folder`, and the package manager's stops put in a mailbox
-/// nobody reads, which answers each at once.
+/// ask: each app's own folders in `folder`.
 pub(crate) fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
-    let (stops, _nobody_reads) = stop_mailbox();
     let compiler = Arc::new(MarkerCompiler);
-    open_domains(stores, folder, compiler, stops, SourceProxy::None).expect("the domains open")
+    open_domains(stores, folder, compiler, SourceProxy::None).expect("the domains open")
 }
 
 /// What `app` may use, as WaOS hands it to its run: the real permissions, over settings kept in

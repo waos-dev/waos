@@ -1,8 +1,8 @@
 //! The package manager: the apps installed on a WaOS device, and every change to them, as one unit
 //! (Android's `PackageManagerService`). It is handed what it needs when it is made: where the apps
 //! are kept ([`InstalledAppsStore`]: [`InstalledAppsFiles`] on disk, [`InstalledAppsInMemory`] for
-//! tests), a compiler ([`CodeCompiler`], the engine's) and a way to stop an app's instance
-//! ([`StopApp`], the WaOS app's mailbox to its app instances); it knows nothing of sources, UI or the engine. Installs in flight are sessions
+//! tests) and a compiler ([`CodeCompiler`], the engine's); it knows nothing of what runs, sources,
+//! UI or the engine. Installs in flight are sessions
 //! ([`InstallSession`], Android's `PackageInstaller.Session`), fed a package's bytes from its first
 //! byte.
 //!
@@ -13,8 +13,8 @@
 //! 3. An update comes from the same publisher, at a newer version.
 //! 4. Installed means ready to open: an install ends once its code is compiled.
 //! 5. Compiled code is a cache, compiled again whenever it cannot be used.
-//! 6. An app is stopped before it changes, and does not start while it changes
-//!    ([`AppLock`](manager::AppLock)).
+//! 6. Each change of an app is numbered ([`SequenceNumber`]), and a load answers the number of
+//!    the version it read, so whoever runs apps can tell a start of an older version.
 //! 7. Removing takes everything the store keeps with the app; what other owners keep of it, they
 //!    forget as WaOS's removal asks them.
 //! 8. Every change is announced: [`PackageManager::installed_changes`], the sessions, and the
@@ -40,7 +40,7 @@ pub use installed::{DevelopmentBuild, InstalledProgram, InstalledVersion, Origin
 pub use installed_apps_in_memory::{AppInMemory, InstalledAppsInMemory};
 #[cfg(test)]
 pub use manager::ByteStream;
-pub use manager::{CodeCompiler, PackageChange, PackageContent, PackageManager, StopApp};
+pub use manager::{CodeCompiler, PackageContent, PackageManager, SequenceNumber};
 pub use programs::InstalledAppsFiles;
 pub use sessions::{Caller, InstallProgress, InstallSession, InstallSessionInfo};
 pub use store::InstalledAppsStore;
