@@ -39,13 +39,13 @@ use waos::{
 use waos_engine::AppInstance;
 use waos_program_window::WaftCompositor;
 
-use super::ViewWindows;
 use super::clipboard::Clipboard;
 use super::file_dialogs::FileDialogs;
 use super::library::work;
 use super::menus::Menus;
+use super::{ViewWindows, listen_for_windows};
 use crate::logic::machine_facts::{brightness, locales, screens};
-use crate::logic::placement::WindowsOnRequest;
+use crate::logic::placement::WaosWindows;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::state::prompts::WaosPrompts;
@@ -122,7 +122,7 @@ impl Desktop {
         );
         let waos = owner.handle();
         let faces = ProgramFaces::new(waos.clone(), None);
-        let (placement, requests) = WindowsOnRequest::new(faces);
+        let (placement, requests) = WaosWindows::new(faces);
         let shell = waos_engine::Shell {
             views: Box::new(placement),
             vsync: Box::new(Arc::clone(&vsync)),
@@ -143,7 +143,7 @@ impl Desktop {
         let (shown, started) = (Rc::clone(&kept), waos.clone());
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
             served.serve(app);
-            let windows = ViewWindows::listen(app, requests);
+            let windows = listen_for_windows(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 windows.clone(),

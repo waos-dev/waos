@@ -12,9 +12,9 @@ use waft::ui::Platform;
 use waos_engine::DeviceGpus;
 use waos_thread_bound::ThreadBoundCalls;
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::open_video_decoders::OpenVideoDecoders;
 use crate::logic::video_decoder_calls::WaftGpus;
+use waos_program_window::serve_on_main_thread;
 
 /// Waft's video decoders of every GPU, served to the engine as its shell's GPUs.
 pub(crate) struct VideoDecoders {

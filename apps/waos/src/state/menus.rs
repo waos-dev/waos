@@ -33,9 +33,9 @@ use waos_program_window::{waft_image, waft_menu};
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::{AppEntity, serve_on_main_thread};
 use crate::logic::menu_bar::waos_bar;
 use crate::state::ViewWindows;
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 /// The id the app gives each tray icon a program adds, which its calls carry.
 type IconKey = u64;

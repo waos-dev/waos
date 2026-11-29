@@ -32,7 +32,7 @@ use crate::logic::setting_changes::{
     program_page,
 };
 use crate::os::notification_settings_link;
-use crate::state::main_thread::{AppEntity, serve_on_main_thread};
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 /// What the system denies of what a settings page shows, whatever the page allows: the user's
 /// answer in WaOS is one layer, the system's another.

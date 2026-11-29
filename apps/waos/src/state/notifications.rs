@@ -35,10 +35,10 @@ use waos_engine::{
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::program_identities::installed_app_id;
 use crate::logic::program_name::program_name;
 use crate::logic::system_notifications::{Titled, system_id, system_notification};
+use waos_program_window::serve_on_main_thread;
 
 /// Waft's notifications, served to the engine as its shell's.
 pub(crate) struct Notifications {

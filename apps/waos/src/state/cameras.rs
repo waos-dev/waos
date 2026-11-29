@@ -36,12 +36,12 @@ use waos_program_window::waft_layer;
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::camera_values::{
     program_angles, program_camera, program_error, program_format, program_photo, program_state,
     waft_format, waft_size,
 };
 use crate::logic::frame_readers::FrameReader;
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each camera and each session a program opens or starts, which its calls
 /// carry.

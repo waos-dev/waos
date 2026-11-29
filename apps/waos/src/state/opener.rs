@@ -18,7 +18,7 @@ use waos_engine::{AppInstance, DeviceOpener, OpenFuture};
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
+use waos_program_window::serve_on_main_thread;
 
 /// Waft's opener, served to the engine as its shell's.
 pub(crate) struct Opener {

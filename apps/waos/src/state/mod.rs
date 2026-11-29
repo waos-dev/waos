@@ -50,7 +50,6 @@ pub(crate) mod linux_shell;
 pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
-mod main_thread;
 pub(crate) mod media_assets;
 pub(crate) mod media_players;
 pub(crate) mod menus;
@@ -114,7 +113,7 @@ use crate::logic::notification_permissions::{
 };
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::phone_files::{PhoneFilesAccess, ThisComputerHome};
-use crate::logic::placement::WindowsOnRequest;
+use crate::logic::placement::{WaosWindows, WindowsOnMainThread};
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
@@ -141,7 +140,6 @@ use library::{
     open_library, open_settings_when_asked, request_to_open_with_waos, show_phone_files,
     take_files_opened_with_waos, take_notification_clicks,
 };
-use main_thread::AppEntity;
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
 use menus::Menus;
@@ -153,12 +151,24 @@ use questions::Questions;
 use recordings::{RecordingIndicator, Recordings};
 use shells::{AppPrompts, SharedParts, this_system};
 use video_decoders::VideoDecoders;
+use waos_program_window::{AppEntity, serve_on_main_thread};
 use waos_thread_bound::ThreadBoundCalls;
 #[cfg(desktop)]
 use waos_tray::WaosTray;
 
 /// The windows WaOS shows in its own process for the programs running in it.
 pub(crate) type ViewWindows = waos_program_window::ViewWindows<AppInstance>;
+
+/// WaOS's own windows, none yet, which ask Waft for one for each request posted through
+/// `requests` (`logic::placement`).
+pub(crate) fn listen_for_windows(
+    app: &mut App,
+    requests: ThreadBoundCalls<WindowsOnMainThread>,
+) -> Entity<ViewWindows> {
+    let windows = ViewWindows::listen(app);
+    serve_on_main_thread(app, requests, AppEntity::new(app, windows.clone()));
+    windows
+}
 
 /// Whether WaOS.app's bundle declares why WaOS uses the microphone, its
 /// `NSMicrophoneUsageDescription`, without which macOS ends an app that opens it: it does, in
@@ -551,8 +561,8 @@ fn shell(
         screens,
     } = parts;
     let faces = program_faces(waos, folders);
-    let (own_windows, requests) = WindowsOnRequest::new(faces.clone());
-    let view_windows = ViewWindows::listen(app, requests);
+    let (own_windows, requests) = WaosWindows::new(faces.clone());
+    let view_windows = listen_for_windows(app, requests);
     let prompt_windows = questions::prompt_windows(app, view_windows.clone(), faces);
     let (tabs, tab_requests) = DeckTabs::new();
     let views = Box::new(WindowManager {

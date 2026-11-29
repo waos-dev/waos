@@ -46,16 +46,16 @@ use waos_package::{Category, Manifest, SigningKey};
 
 use super::{Library, open_library, open_settings_when_asked, work};
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::placement::WindowsOnRequest;
+use crate::logic::placement::WaosWindows;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
-use crate::state::ViewWindows;
 use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::RecordingIndicator;
 use crate::state::recordings::Recordings;
+use crate::state::{ViewWindows, listen_for_windows};
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 
 /// How far apart the frames are drawn.
@@ -166,7 +166,7 @@ impl LibraryDesktop {
         );
         let waos = owner.handle();
         let faces = ProgramFaces::new(waos.clone(), None);
-        let (placement, requests) = WindowsOnRequest::new(faces);
+        let (placement, requests) = WaosWindows::new(faces);
         let shell = waos_engine::Shell {
             prompts: Box::new(Arc::clone(&prompts)),
             ..engine::shell(Arc::new(placement))
@@ -180,7 +180,7 @@ impl LibraryDesktop {
         let started = Rc::new(RefCell::new(None));
         let (kept, served) = (Rc::clone(&started), waos.clone());
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            let view_windows = ViewWindows::listen(app, requests);
+            let view_windows = listen_for_windows(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),

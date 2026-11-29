@@ -9545,6 +9545,7 @@ dependencies = [
  "waft-widgets",
  "waos-engine",
  "waos-package",
+ "waos-thread-bound",
  "waos-window-messages",
 ]
 

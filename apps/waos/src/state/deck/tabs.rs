@@ -51,7 +51,7 @@ use crate::logic::tab_stages::TabStages;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use crate::state::main_thread::{AppEntity, serve_on_main_thread};
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 pub(crate) struct Tabs {
     list: TabList,

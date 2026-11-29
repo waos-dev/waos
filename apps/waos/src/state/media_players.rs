@@ -30,10 +30,10 @@ use waos_program_window::waft_layer;
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::cues::program_cue;
 use crate::logic::frame_readers::FrameReader;
 use crate::logic::player_states::{program_metadata, program_state, waft_tolerance};
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each player a program opens, which its calls carry.
 type PlayerKey = u64;

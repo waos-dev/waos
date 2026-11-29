@@ -31,12 +31,12 @@ use waos_package::ProgramId;
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
 use super::library::Library;
-use super::main_thread::AppEntity;
 use super::phone_files::PhoneFilesPermission;
 use super::questions::Questions;
 use crate::logic::asking_now::AskingNow;
 use crate::logic::phone_files::asks_for_phone_files;
 use crate::logic::prompts::{Asked, Asking, ProgramQuestion, SettingsOpened};
+use waos_program_window::AppEntity;
 
 /// The questions on the main thread, as any thread reaches them.
 type QuestionsToAsk = ThreadBound<AppEntity<Questions>>;

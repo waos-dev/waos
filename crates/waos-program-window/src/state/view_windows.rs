@@ -45,8 +45,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::FutureExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use futures::{FutureExt, StreamExt};
 use waft::ui::{ViewError, ViewFocusEvent, ViewFocusState, ViewId, ViewMetrics, ViewRef};
 use waft::{
     App, AppLifecycleState, Context, Entity, Subscription, WeakEntity, WidgetsBinding,
@@ -130,19 +130,15 @@ pub(crate) struct ShownWindow<P: ProgramLink> {
 }
 
 impl<P: ProgramLink> ViewWindows<P> {
-    /// The windows, which ask Waft for one for each request arriving on `requests`, and follow
-    /// what Waft reports of the views they show.
-    pub fn listen(
-        app: &mut App,
-        requests: UnboundedReceiver<WindowRequest<P>>,
-    ) -> Entity<ViewWindows<P>> {
+    /// The windows, none yet, which follow what Waft reports of the views they show; each is asked
+    /// for through [`ask_for_window`](Self::ask_for_window).
+    pub fn listen(app: &mut App) -> Entity<ViewWindows<P>> {
         let windows = app.new_entity(|_| ViewWindows {
             awaiting: Vec::new(),
             restored: Vec::new(),
             shown: Vec::new(),
             activation_tokens: HashMap::new(),
         });
-        take_requests(app, windows.downgrade(), requests);
         let reports = Rc::new(ViewReports {
             windows: windows.downgrade(),
         });
@@ -345,8 +341,9 @@ impl<P: ProgramLink> ViewWindows<P> {
         restored.is_some()
     }
 
-    /// Asks Waft for the window `asked` wants; a request Waft refuses at once fails.
-    fn ask_for_window(&mut self, asked: WindowRequest<P>, cx: &mut Context<ViewWindows<P>>) {
+    /// Asks Waft for the window `asked` wants, answering the program once it is there or refused;
+    /// a request Waft refuses at once fails.
+    pub fn ask_for_window(&mut self, asked: WindowRequest<P>, cx: &mut Context<ViewWindows<P>>) {
         let WindowRequest {
             program,
             request,
@@ -817,23 +814,6 @@ fn program_error_of(error: ViewError) -> ProgramViewError {
         ViewError::Unsupported => ProgramViewError::Unsupported,
         ViewError::Failed(reason) => ProgramViewError::Failed(reason),
     }
-}
-
-/// One task takes every request the programs make, on the main thread, for as long as the
-/// windows are there to take them.
-fn take_requests<P: ProgramLink>(
-    app: &mut App,
-    windows: WeakEntity<ViewWindows<P>>,
-    mut requests: UnboundedReceiver<WindowRequest<P>>,
-) {
-    app.spawn(async move |cx| {
-        while let Some(request) = requests.next().await {
-            let Some(windows) = windows.upgrade() else {
-                break;
-            };
-            cx.update(|app| windows.update(app, |windows, cx| windows.ask_for_window(request, cx)));
-        }
-    });
 }
 
 /// Closes the window `view` is in, where it is in one.

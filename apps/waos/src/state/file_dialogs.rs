@@ -27,8 +27,8 @@ use waos_program_window::{
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::state::ViewWindows;
+use waos_program_window::serve_on_main_thread;
 
 /// Waft's file dialogs, served to the engine as its shell's.
 pub(crate) struct FileDialogs {
@@ -304,8 +304,9 @@ mod tests {
     use waos_engine::OpenOptions;
 
     use super::*;
-    use crate::logic::placement::WindowsOnRequest;
+    use crate::logic::placement::WaosWindows;
     use crate::logic::program_faces::ProgramFaces;
+    use crate::state::listen_for_windows;
 
     #[derive(Clone, Default)]
     struct PendingWaftDialogs {
@@ -368,7 +369,7 @@ mod tests {
             folder.path(),
             runtime.handle().clone(),
         );
-        let (placement, requests) = WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
+        let (placement, requests) = WaosWindows::new(ProgramFaces::new(waos.handle(), None));
         let engine = engine::engine(Arc::new(placement));
         let program = engine
             .load(
@@ -384,7 +385,7 @@ mod tests {
         let kept = Rc::clone(&served);
         let mut shell = Shell::new(platform, move |app| {
             let dialogs = FileDialogs::of(&*app.platform()).expect("waft file dialogs");
-            let windows = ViewWindows::listen(app, requests);
+            let windows = listen_for_windows(app, requests);
             *kept.borrow_mut() = Some(dialogs.shell());
             dialogs.serve(app, windows, None, None);
         });

@@ -12,8 +12,8 @@ use waos::WaOSHandle;
 use waos_engine::{AppInstance, RecordingDevice, ShellRecordingIndicator};
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::{AppEntity, serve_on_main_thread};
 use crate::logic::program_name::program_name;
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 /// The app's indicator of who records, as the engine reaches it from any thread: each change is
 /// posted to the recordings on the main thread, in the order told.

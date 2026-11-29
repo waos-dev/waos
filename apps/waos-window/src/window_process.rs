@@ -85,8 +85,7 @@ pub(crate) fn run() -> c_int {
 /// Shows the program's windows, none until WaOS asks, and connects to WaOS; a window process that
 /// cannot make a port of its own quits.
 fn start(app: &mut App, bundle: BundleInfo, launcher: Launcher) {
-    let (requests, requested) = mpsc::unbounded();
-    let view_windows = ViewWindows::<WaosProgram>::listen(app, requested);
+    let view_windows = ViewWindows::<WaosProgram>::listen(app);
     let dialogs = PromptDialogs::new(app, view_windows.clone());
     let windows = ProgramWindows {
         view_windows: view_windows.clone(),
@@ -110,7 +109,6 @@ fn start(app: &mut App, bundle: BundleInfo, launcher: Launcher) {
         launcher,
         own_port: Some(own_port),
         waits,
-        requests,
         view_windows,
         dialogs,
         file_dialogs: OpenFileDialogs::default(),
@@ -251,7 +249,6 @@ struct WindowProcess {
     own_port: Option<SendRight>,
     /// What a window's wait in its resize hangs on, as the connection's thread records it.
     waits: Arc<ResizeWaits>,
-    requests: UnboundedSender<WindowRequest<WaosProgram>>,
     /// The program's windows, at whose views its context menus open and on which its file
     /// dialogs are sheets.
     view_windows: Entity<ViewWindows<WaosProgram>>,
@@ -361,11 +358,12 @@ impl WindowProcess {
                     icon: None,
                     identity: None,
                 };
-                let _ = self.requests.unbounded_send(WindowRequest {
+                let asked = WindowRequest {
                     program,
                     request,
                     face,
-                });
+                };
+                (self.view_windows).update(app, |windows, cx| windows.ask_for_window(asked, cx));
                 true
             }
             Carried::PromptAsked {

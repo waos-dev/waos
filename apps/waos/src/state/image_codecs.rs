@@ -37,11 +37,11 @@ use waos_engine::{
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::hardware_buffers::{engine_buffer, waft_buffer};
 use crate::logic::image_values::{
     program_error, program_facts, program_pixels, waft_pixels, waft_size,
 };
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each image a program opens, which its calls carry.
 type ImageKey = u64;

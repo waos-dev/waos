@@ -8,6 +8,7 @@ use waft::ui::{CompositionLayer, Compositor, HardwareBuffer, LayerPicture, Place
 use waos::WaOS;
 use waos::testing::engine::{self, WITHIN};
 use waos::testing::installs;
+use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::bindings::wasdk::platform::views::{
     Insets, KeyDevice, KeyKind, PointerButtons, PointerChange, PointerDeviceKind, PointerEvent,
     PointerSignalKind,
@@ -15,7 +16,7 @@ use waos_engine::bindings::wasdk::platform::views::{
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
 use waos_engine::{
     EngineTime, ExitStatus, OutputStream, Presence, ProgramEnvironment, ProgramOutput,
-    ShellContextMenus, ShellMenuBar,
+    ShellContextMenus, ShellMenuBar, ViewPlacement,
 };
 use waos_program_window::Canvas;
 use waos_window_messages::os::macos::ReceiveRight;
@@ -23,9 +24,7 @@ use waos_window_messages::{ViewCall, WindowCall};
 
 use super::super::canvases::{CanvasCall, CanvasPlace};
 use super::*;
-use crate::logic::placement::WindowsOnRequest;
 use crate::logic::placement::tests::nothing_installed;
-use crate::logic::program_faces::ProgramFaces;
 
 /// The id forever runs under, as an installed app's.
 const FOREVER: &str = "dev.example.forever";
@@ -119,9 +118,7 @@ fn window_process_asking(
 
 /// Survey, running, and the window it asks for as it starts.
 async fn survey() -> (AppInstance, ViewRequest) {
-    let folder = tempfile::tempdir().unwrap();
-    let waos = nothing_installed(folder.path(), tokio::runtime::Handle::current());
-    let (placement, mut requests) = WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
+    let (placement, mut requests) = RequestsTaken::new();
     let engine = engine::engine(Arc::new(placement));
     let survey = engine
         .load(
@@ -137,7 +134,7 @@ async fn survey() -> (AppInstance, ViewRequest) {
         .await
         .expect("survey asks for a window in time")
         .expect("a request");
-    (program, asked.request)
+    (program, asked)
 }
 
 /// A layer of Waft's that shows nothing.
@@ -884,9 +881,7 @@ impl Printed {
 /// Menus, running with its app's menus, what it prints into `printed`, and the window it asks for
 /// as it starts.
 async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, ViewRequest) {
-    let folder = tempfile::tempdir().unwrap();
-    let waos = nothing_installed(folder.path(), tokio::runtime::Handle::current());
-    let (placement, mut requests) = WindowsOnRequest::new(ProgramFaces::new(waos.handle(), None));
+    let (placement, mut requests) = RequestsTaken::new();
     let mut shell = engine::shell(Arc::new(placement));
     shell.menu_bar = Some(Box::new(app_menus.clone()));
     shell.context_menus = Some(Box::new(app_menus.clone()));
@@ -907,7 +902,7 @@ async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, Vi
         .await
         .expect("menus asks for a window in time")
         .expect("a request");
-    (program, asked.request)
+    (program, asked)
 }
 
 /// Opens the window `request` asks for in the app `process` serves, as the app reports it open;
@@ -1104,4 +1099,26 @@ async fn quitting_the_programs_app_asks_the_program_and_its_answer_reaches_the_a
         .expect("a program that agreed to end is stopped");
     assert!(matches!(end, ExitStatus::Stopped), "{end:?}");
     drop(kept);
+}
+
+/// A placement that hands the test each request a program makes, as WaOS's windows would take it.
+struct RequestsTaken(mpsc::UnboundedSender<ViewRequest>);
+
+impl RequestsTaken {
+    fn new() -> (RequestsTaken, UnboundedReceiver<ViewRequest>) {
+        let (taken, requests) = mpsc::unbounded();
+        (RequestsTaken(taken), requests)
+    }
+}
+
+impl ViewPlacement for RequestsTaken {
+    fn view_requested(
+        &self,
+        _program: &AppInstance,
+        request: ViewRequest,
+    ) -> Result<(), ViewError> {
+        self.0
+            .unbounded_send(request)
+            .map_err(|_| ViewError::Unsupported)
+    }
 }

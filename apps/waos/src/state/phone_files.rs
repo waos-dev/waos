@@ -23,9 +23,9 @@ use waos_engine::{
 };
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::{AppEntity, serve_on_main_thread};
 use super::prompts::PhoneFilesOffNotice;
 use crate::logic::phone_files::{PhoneFilesAccess, SharedStorage, ThisComputerHome};
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 /// Whether WaOS may reach the phone's files, as last read.
 pub(crate) struct PhoneFiles {

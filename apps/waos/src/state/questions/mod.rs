@@ -26,12 +26,12 @@ use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
 use waos_thread_bound::ThreadBoundCalls;
 
-use super::main_thread::{AppEntity, serve_on_main_thread};
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_name::name_of;
 use crate::logic::prompts::{Asked, Asking, Reply};
 use crate::state::ViewWindows;
 use crate::ui::question_sheet::QuestionSheet;
+use waos_program_window::{AppEntity, serve_on_main_thread};
 
 pub(crate) struct Questions {
     /// The questions waiting for an answer, in the order asked.

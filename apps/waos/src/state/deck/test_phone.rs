@@ -47,13 +47,13 @@ use waos_program_window::WindowRestoration;
 
 use super::tabs::{DeckTabs, TabContent, TabStage, Tabs};
 use crate::logic::package_copies::PackageCopies;
-use crate::logic::placement::WindowsOnRequest;
+use crate::logic::placement::WaosWindows;
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
-use crate::state::ViewWindows;
 use crate::state::library::test_desktop::label_of;
 use crate::state::library::{Library, open_library, work};
+use crate::state::listen_for_windows;
 use crate::state::prompts::WaosPrompts;
 use crate::state::questions::{self, Questions};
 use crate::state::recordings::RecordingIndicator;
@@ -237,7 +237,7 @@ impl TestPhone {
             },
         );
         let waos = owner.handle();
-        let (own_windows, requests) = WindowsOnRequest::new(ProgramFaces::new(waos.clone(), None));
+        let (own_windows, requests) = WaosWindows::new(ProgramFaces::new(waos.clone(), None));
         let windows: Box<dyn ViewPlacement> = match kind {
             PhoneKind::Tabs => Box::new(NoWindows),
             PhoneKind::Tasks => Box::new(own_windows),
@@ -270,7 +270,7 @@ impl TestPhone {
         let started = Rc::new(std::cell::RefCell::new(None));
         let kept = Rc::clone(&started);
         let shell = Shell::new(Rc::clone(&platform) as PlatformRef, move |app| {
-            let view_windows = ViewWindows::listen(app, requests);
+            let view_windows = listen_for_windows(app, requests);
             let prompt_windows = questions::prompt_windows(
                 app,
                 view_windows.clone(),

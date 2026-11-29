@@ -27,10 +27,10 @@ use waos_engine::{AppInstance, DeviceMediaAsset, DeviceMediaAssets, MediaAssetFu
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
-use super::main_thread::serve_on_main_thread;
 use crate::logic::camera_values::waft_size;
 use crate::logic::frame_readers::engine_frame;
 use crate::logic::player_states::{program_error, program_metadata, program_track, waft_tolerance};
+use waos_program_window::serve_on_main_thread;
 
 /// The id the app gives each asset a program opens, which its calls carry.
 type AssetKey = u64;
