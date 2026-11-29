@@ -2,8 +2,8 @@
 //! reads no file, and written through to the store under one lock, each change heard by every
 //! [`Permissions::changed`] asked for before it; and the questions being asked of the user now
 //! (`asking`), through the prompts it is handed. An app's settings are kept whether or not it is
-//! installed: `waos settings set` answers ahead for an id before its install, so nothing is
-//! forgotten but what the package manager removes.
+//! installed: `waos settings set` answers ahead for an id before its install, so an app's own
+//! are forgotten only as it is removed ([`Permissions::forget`]).
 //!
 //! The invariants: two changes never interleave, as every change holds the one lock from its read
 //! to its write; an app being removed takes no write, and an app the package manager removed is
@@ -122,6 +122,12 @@ impl Permissions {
         self.shared.change_app(app, change)
     }
 
+    /// Forgets the app's own settings, as it is removed: what was kept of it, and its file; every
+    /// app hears it. A setting asked for later starts from the global ones again.
+    pub fn forget(&self, app: &ProgramId) -> std::io::Result<()> {
+        self.shared.forget(app)
+    }
+
     /// Resolves at the next change of any settings, the global ones or an app's own.
     pub fn changed(&self) -> ChangedFuture {
         self.shared.changed()
@@ -196,6 +202,14 @@ impl Shared {
 
     pub(crate) fn changed(&self) -> ChangedFuture {
         Box::pin(Arc::clone(&self.changed).notified_owned())
+    }
+
+    fn forget(&self, app: &ProgramId) -> std::io::Result<()> {
+        let mut held = self.held();
+        self.store.forget(app)?;
+        held.apps.remove(app);
+        self.changed.notify_waiters();
+        Ok(())
     }
 
     /// The settings held, once the removals the package manager told since are forgotten.

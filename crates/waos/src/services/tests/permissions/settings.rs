@@ -40,7 +40,7 @@ fn in_memory() -> Permissions {
 }
 
 #[test]
-fn the_settings_are_kept_in_the_files_they_always_were_in() {
+fn the_settings_are_kept_in_permissions_own_folder() {
     let scratch = tempfile::tempdir().unwrap();
     let permissions = over_files(scratch.path());
     let defaults = permissions.global_settings().unwrap();
@@ -50,8 +50,9 @@ fn the_settings_are_kept_in_the_files_they_always_were_in() {
         permissions.app_settings(&triangle()).unwrap(),
         AppSettings::default()
     );
-    let folder = scratch.path().join("programs").join(triangle().as_str());
-    assert!(!folder.exists(), "reading keeps nothing");
+    let settings = scratch.path().join("settings");
+    let own = settings.join("apps").join("dev.example.triangle.toml");
+    assert!(!settings.exists(), "reading keeps nothing");
 
     permissions
         .change_global_settings(|settings| settings.clipboard_read = false)
@@ -61,11 +62,8 @@ fn the_settings_are_kept_in_the_files_they_always_were_in() {
             settings.network = Setting::Own(network_off());
         })
         .unwrap();
-    assert!(scratch.path().join("settings.toml").is_file());
-    assert!(
-        folder.join("settings.toml").is_file(),
-        "in the app's folder, set before its install"
-    );
+    assert!(settings.join("global.toml").is_file());
+    assert!(own.is_file(), "the app's own file, set before its install");
 
     let reopened = over_files(scratch.path());
     assert!(!reopened.global_settings().unwrap().clipboard_read);
@@ -207,10 +205,10 @@ fn an_apps_grants_answer_its_pickers_and_dialogs_as_its_user_set_them() {
 #[test]
 fn settings_that_cannot_be_read_grant_nothing() {
     let scratch = tempfile::tempdir().unwrap();
-    let folder = scratch.path().join("programs").join(triangle().as_str());
-    fs::create_dir_all(&folder).unwrap();
+    let apps = scratch.path().join("settings").join("apps");
+    fs::create_dir_all(&apps).unwrap();
     fs::write(
-        folder.join("settings.toml"),
+        apps.join("dev.example.triangle.toml"),
         "clipboard-read = \"perhaps\"\n",
     )
     .unwrap();

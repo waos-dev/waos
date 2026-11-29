@@ -150,7 +150,7 @@ async fn a_removal_of_a_running_app_stops_its_instance_first_and_waits_for_it() 
     let before = opened.instance().clone();
     let output = instances.output(&id).expect("its output").attach();
 
-    started.packages.remove(&id).await.expect("it is removed");
+    started.packages().remove(&id).await.expect("it is removed");
 
     assert!(
         matches!(before.ended().now_or_never(), Some(ProgramEnd::Stopped)),

@@ -233,7 +233,7 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
     assert_eq!(manager.installed(), triangle_at("1.0.0"));
     drop(lock);
     finished.await.unwrap();
-    manager.packages.remove(&triangle()).await.unwrap();
+    manager.remove(&triangle()).await.unwrap();
     assert_eq!(
         *manager.stops.stops.lock().unwrap(),
         [
@@ -244,7 +244,7 @@ async fn an_app_is_stopped_before_it_changes_and_an_install_waits_for_its_lock()
     );
 }
 
-// 7. Removing takes everything that is the app's.
+// 7. Removing takes every version of the app, and nothing else.
 
 #[tokio::test]
 async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
@@ -253,20 +253,17 @@ async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
         .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
-    let data = manager.program_folder(&triangle()).join("data");
-    fs::create_dir_all(&data).unwrap();
-    fs::write(data.join("notes.txt"), "the app's").unwrap();
     let mut removals = manager.packages.removals();
-    let removal = manager.packages.remove(&triangle());
+    let removal = manager.packages.begin_removal(&triangle());
     assert!(
         manager.packages.removing().borrow().contains(&triangle()),
         "being removed from the call"
     );
-    removal.await.unwrap();
+    removal.await.unwrap().commit().await.unwrap();
     assert!(manager.packages.removing().borrow().is_empty());
     assert!(!manager.program_folder(&triangle()).exists());
     assert_eq!(removals.recv().await, Some(triangle()));
-    let again = manager.packages.remove(&triangle()).await;
+    let again = manager.remove(&triangle()).await;
     assert!(
         matches!(again, Err(RemoveError::NotInstalled(_))),
         "{again:?}"
@@ -280,27 +277,17 @@ async fn a_removal_takes_the_apps_folder_whole_and_says_so() {
 }
 
 #[tokio::test]
-async fn an_update_keeps_the_apps_own_data() {
+async fn a_removal_dropped_before_its_commit_leaves_the_app_installed() {
     let manager = Manager::new();
-    let key = SigningKey::generate();
     manager
-        .install(manager.package("1.0.0", &key))
-        .await
-        .unwrap();
-    let data = manager.program_folder(&triangle()).join("data");
-    fs::create_dir_all(&data).unwrap();
-    fs::write(data.join("notes.txt"), "the app's").unwrap();
-
-    manager
-        .install(manager.package("1.1.0", &key))
+        .install(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
 
-    assert_eq!(manager.installed(), triangle_at("1.1.0"));
-    assert_eq!(
-        fs::read_to_string(data.join("notes.txt")).unwrap(),
-        "the app's"
-    );
+    drop(manager.packages.begin_removal(&triangle()).await.unwrap());
+
+    assert_eq!(manager.installed(), triangle_at("1.0.0"));
+    assert!(manager.packages.removing().borrow().is_empty());
 }
 
 // 8. Every change is announced; 9. who asked is recorded.
@@ -416,7 +403,7 @@ async fn a_removal_cancels_the_apps_sessions_so_it_stays_removed() {
     sending
         .unbounded_send(Ok(manager.package("1.1.0", &key)))
         .unwrap();
-    manager.packages.remove(&triangle()).await.unwrap();
+    manager.remove(&triangle()).await.unwrap();
     drop(sending);
     assert!(matches!(
         update.finished().await,

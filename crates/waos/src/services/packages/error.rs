@@ -143,6 +143,9 @@ pub enum RemoveError {
     NotInstalled(ProgramId),
     /// The package manager's own files could not be read or written.
     Folder(FolderError),
+    /// What another part of WaOS keeps of the app, its settings or its own folders, could not be
+    /// removed, so the app stays installed: what the files said.
+    Forgetting(io::Error),
 }
 
 impl fmt::Display for RemoveError {
@@ -150,6 +153,9 @@ impl fmt::Display for RemoveError {
         match self {
             RemoveError::NotInstalled(id) => write!(f, "no app {id} is installed"),
             RemoveError::Folder(error) => write!(f, "{error}"),
+            RemoveError::Forgetting(error) => {
+                write!(f, "what the app kept could not be removed: {error}")
+            }
         }
     }
 }

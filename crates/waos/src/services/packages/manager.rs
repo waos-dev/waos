@@ -10,7 +10,9 @@
 //! - A session checks its update again under the lock, against what was installed meanwhile, and
 //!   is cancelled until it takes the lock: once it has, it installs. A removal cancels its app's
 //!   sessions and waits for them to end before it takes the lock, so no session installs the app
-//!   it removed, and no file of theirs is open in the folder it moves.
+//!   it removed, and no file of theirs is open in the folder it moves. It holds the lock from its
+//!   beginning to its commit, so what its caller does in between (the other owners forgetting the
+//!   app) meets no install or open of it.
 //! - An install is done only once its code is compiled, so an installed app opens at once.
 
 use std::collections::{BTreeSet, HashMap};
@@ -269,29 +271,33 @@ impl PackageManager {
         self.shared.removing.subscribe()
     }
 
-    /// Removes the app `id`, with everything kept in its folder: cancels its sessions at once and
-    /// waits for them to end, then, under its lock, stops it and takes it out of the record in
-    /// one step, and tells [`removals`](Self::removals).
-    pub fn remove(
+    /// Begins removing the app `id`: it is among [`removing`](Self::removing) from the call, its
+    /// sessions are cancelled at once and waited for, then, under its lock, it is stopped. Answers
+    /// the removal, which holds the app's lock until it is committed, so nothing installs, opens or
+    /// removes the app meanwhile; dropped uncommitted, it leaves the app installed. An app not
+    /// installed by then is refused.
+    pub fn begin_removal(
         &self,
         id: &ProgramId,
-    ) -> impl Future<Output = Result<(), RemoveError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Removal, RemoveError>> + Send + 'static {
         let cancelled = self.shared.sessions.cancel_all_of(id);
-        let removal = Removal::begin(&self.shared, id);
+        let entry = RemovingEntry::begin(&self.shared, id);
         let (shared, id) = (Arc::clone(&self.shared), id.clone());
         async move {
-            let _removal = removal;
             shared.sessions.ended(&cancelled).await;
-            let _lock = shared.lock(&id).await;
+            let lock = shared.lock(&id).await;
+            let (store, read) = (Arc::clone(&shared.store), id.clone());
+            // An app whose files cannot be read is still there to remove.
+            if matches!(blocking(move || store.app(&read)).await, Ok(None)) {
+                return Err(RemoveError::NotInstalled(id));
+            }
             shared.stop_app.stop(&id, PackageChange::Removal).await;
-            let (store, taken) = (Arc::clone(&shared.store), id.clone());
-            blocking(move || store.remove(&taken)).await?;
-            shared.installed_changed();
-            shared
-                .listeners()
-                .retain(|listener| listener.send(id.clone()).is_ok());
-            tracing::info!(%id, "removed");
-            Ok(())
+            Ok(Removal {
+                _lock: lock,
+                _entry: entry,
+                shared,
+                id,
+            })
         }
     }
 
@@ -350,25 +356,52 @@ impl AppLock {
     }
 }
 
-/// A removal under way, among the apps being removed until it is dropped.
-struct Removal {
+/// An app's removal under way, begun by [`PackageManager::begin_removal`]: the app is stopped,
+/// among those being removed, and holds its lock, so nothing installs, opens or removes it until
+/// the removal is committed or dropped.
+pub struct Removal {
+    _lock: OwnedMutexGuard<()>,
+    _entry: RemovingEntry,
     shared: Arc<Shared>,
     id: ProgramId,
 }
 
 impl Removal {
-    fn begin(shared: &Arc<Shared>, id: &ProgramId) -> Removal {
+    /// Takes the app out of the record, with every version of it, and tells
+    /// [`removals`](PackageManager::removals); out of those being removed once it ends, however
+    /// it ends.
+    pub async fn commit(self) -> Result<(), RemoveError> {
+        let (store, taken) = (Arc::clone(&self.shared.store), self.id.clone());
+        blocking(move || store.remove(&taken)).await?;
+        self.shared.installed_changed();
+        self.shared
+            .listeners()
+            .retain(|listener| listener.send(self.id.clone()).is_ok());
+        tracing::info!(id = %self.id, "removed");
+        Ok(())
+    }
+}
+
+/// The app's place among those being removed, from the call that begins its removal until it is
+/// dropped.
+struct RemovingEntry {
+    shared: Arc<Shared>,
+    id: ProgramId,
+}
+
+impl RemovingEntry {
+    fn begin(shared: &Arc<Shared>, id: &ProgramId) -> RemovingEntry {
         shared.removing.send_modify(|removing| {
             removing.insert(id.clone());
         });
-        Removal {
+        RemovingEntry {
             shared: Arc::clone(shared),
             id: id.clone(),
         }
     }
 }
 
-impl Drop for Removal {
+impl Drop for RemovingEntry {
     fn drop(&mut self) {
         self.shared.removing.send_modify(|removing| {
             removing.remove(&self.id);

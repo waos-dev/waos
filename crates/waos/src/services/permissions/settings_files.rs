@@ -1,7 +1,17 @@
-//! The settings kept as TOML files in a directory ([`SettingsFiles`]): the global ones in
-//! `settings.toml` at its top, and each app's own in `programs/<id>/settings.toml`, in the app's
-//! folder, beside its install. Both have the same keys; a key missing from the global file is the
-//! default, and one missing from an app's file follows the global setting:
+//! The settings kept as TOML files in Permissions' own folder of WaOS's store directory,
+//! `settings/`, which nothing else writes in ([`SettingsFiles`]): the global ones in
+//! `global.toml`, and each app's own in `apps/<id>.toml`, installed or not yet:
+//!
+//! ```text
+//! <directory>/
+//!   settings/
+//!     global.toml
+//!     apps/
+//!       dev.example.triangle.toml
+//! ```
+//!
+//! Both have the same keys; a key missing from the global file is the default, and one missing
+//! from an app's file follows the global setting:
 //!
 //! ```toml
 //! clipboard-read = true
@@ -45,8 +55,8 @@
 //! of the machines its user picked for it; nor `answer-with`, the answers its user set for its
 //! pickers and file dialogs.
 //!
-//! The invariant a later editor will break: these are the files and the places WaOS has always
-//! kept the settings in, which people have; a change of a key or a place loses what they set.
+//! The invariant a later editor will break: the keys are what people set, so a change of one
+//! loses what they set; and an app's file goes only when Permissions forget the app.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -67,57 +77,65 @@ use crate::services::permissions::settings::{
     AnswerWith, AppSettings, GlobalSettings, PerQuestion,
 };
 
-/// The file of settings, at the directory's top for the global ones and in an app's folder for
-/// its own.
-const SETTINGS: &str = "settings.toml";
+/// Permissions' own folder, in WaOS's store directory.
+const SETTINGS: &str = "settings";
 
-/// The folder of the apps' folders, in the directory.
-const PROGRAMS: &str = "programs";
+/// The file of the global settings, in Permissions' folder.
+const GLOBAL: &str = "global.toml";
 
-/// The settings as files in a directory, WaOS's own: the one the package manager keeps the apps
-/// in, each app's settings in its folder.
+/// The folder of each app's own file, in Permissions' folder.
+const APPS: &str = "apps";
+
+/// What an app's own file is named with after its id.
+const EXTENSION: &str = "toml";
+
+/// The settings as files in Permissions' folder of WaOS's store directory.
 pub struct SettingsFiles {
-    directory: PathBuf,
+    folder: PathBuf,
 }
 
 impl SettingsFiles {
-    /// The settings in `directory`.
+    /// The settings in Permissions' folder of `directory`, WaOS's store directory.
     pub fn new(directory: &Path) -> SettingsFiles {
         SettingsFiles {
-            directory: directory.to_path_buf(),
+            folder: directory.join(SETTINGS),
         }
     }
 
     fn global_path(&self) -> PathBuf {
-        self.directory.join(SETTINGS)
+        self.folder.join(GLOBAL)
     }
 
-    fn app_folder(&self, app: &ProgramId) -> PathBuf {
-        self.directory.join(PROGRAMS).join(app.as_str())
+    fn apps_folder(&self) -> PathBuf {
+        self.folder.join(APPS)
+    }
+
+    fn app_path(&self, app: &ProgramId) -> PathBuf {
+        self.apps_folder()
+            .join(app.as_str())
+            .with_added_extension(EXTENSION)
     }
 }
 
 impl SettingsStore for SettingsFiles {
-    /// None where the app has no folder: neither installed nor run, nor set before either.
+    /// None where the app has no file: nothing was set for it.
     fn load(&self, app: &ProgramId) -> io::Result<Option<AppSettings>> {
-        let folder = self.app_folder(app);
-        if !folder.is_dir() {
+        let path = self.app_path(app);
+        if !path.is_file() {
             return Ok(None);
         }
-        read_app(&folder.join(SETTINGS)).map(Some)
+        read_app(&path).map(Some)
     }
 
-    /// Makes the app's folder where it has none, so a setting is kept before its install or its
-    /// first run.
+    /// Keeps a setting before the app's install or its first run, too.
     fn save(&self, app: &ProgramId, settings: &AppSettings) -> io::Result<()> {
-        let folder = self.app_folder(app);
+        let folder = self.apps_folder();
         fs::create_dir_all(&folder).map_err(at(&folder))?;
-        write_app(&folder.join(SETTINGS), settings)
+        write_app(&self.app_path(app), settings)
     }
 
-    /// Removes the app's file alone: its folder is the package manager's.
     fn forget(&self, app: &ProgramId) -> io::Result<()> {
-        let path = self.app_folder(app).join(SETTINGS);
+        let path = self.app_path(app);
         match fs::remove_file(&path) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(at(&path)(error)),
             _ => Ok(()),
@@ -125,16 +143,17 @@ impl SettingsStore for SettingsFiles {
     }
 
     fn apps(&self) -> io::Result<Vec<ProgramId>> {
-        let folder = self.directory.join(PROGRAMS);
-        let folders = match fs::read_dir(&folder) {
-            Ok(folders) => folders,
+        let folder = self.apps_folder();
+        let files = match fs::read_dir(&folder) {
+            Ok(files) => files,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(at(&folder)(error)),
         };
-        let mut apps: Vec<ProgramId> = folders
+        let mut apps: Vec<ProgramId> = files
             .flatten()
-            .filter(|folder| folder.path().join(SETTINGS).is_file())
-            .filter_map(|folder| folder.file_name().to_str()?.parse().ok())
+            .map(|file| file.path())
+            .filter(|path| path.is_file() && path.extension().is_some_and(|e| e == EXTENSION))
+            .filter_map(|path| path.file_stem()?.to_str()?.parse().ok())
             .collect();
         apps.sort();
         Ok(apps)
@@ -145,7 +164,7 @@ impl SettingsStore for SettingsFiles {
     }
 
     fn save_global(&self, settings: &GlobalSettings) -> io::Result<()> {
-        fs::create_dir_all(&self.directory).map_err(at(&self.directory))?;
+        fs::create_dir_all(&self.folder).map_err(at(&self.folder))?;
         write_global(&self.global_path(), settings)
     }
 }

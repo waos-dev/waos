@@ -1,14 +1,16 @@
-//! The apps' days as files in WaOS's store directory ([`ActivityFiles`]): one file per app and
-//! day, `audit/<app>/<date>.postcard`, each written whole in place of the last.
+//! The apps' days as files in the activity record's own folder of WaOS's store directory,
+//! `activity/`, which nothing else writes in ([`ActivityFiles`]): one file per app and day,
+//! `<app>/<date>.postcard`, each written whole in place of the last.
 //!
 //! ```text
-//! audit/
-//!   dev.example.triangle/
-//!     2026-11-15.postcard
+//! <directory>/
+//!   activity/
+//!     dev.example.triangle/
+//!       2026-11-15.postcard
 //! ```
 //!
-//! The invariant a later editor will break: these are the files and the place WaOS has always kept
-//! the days in, which people have; a change of a name or of the format loses what was kept.
+//! The invariant a later editor will break: a change of a file's name or of its format loses what
+//! was kept.
 
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -22,22 +24,22 @@ use waos_package::ProgramId;
 use crate::services::activity::ActivityStore;
 use crate::services::files::write_whole;
 
-/// The folder of the days, in the directory.
-const AUDIT: &str = "audit";
+/// The activity record's own folder, in WaOS's store directory.
+const ACTIVITY: &str = "activity";
 
 /// What a day's file is named after its date.
 const EXTENSION: &str = "postcard";
 
-/// The apps' days as files in a directory, WaOS's own.
+/// The apps' days as files in the activity record's folder.
 pub struct ActivityFiles {
     folder: PathBuf,
 }
 
 impl ActivityFiles {
-    /// The days kept in `directory`.
+    /// The days kept in the activity record's folder of `directory`, WaOS's store directory.
     pub fn new(directory: &Path) -> ActivityFiles {
         ActivityFiles {
-            folder: directory.join(AUDIT),
+            folder: directory.join(ACTIVITY),
         }
     }
 
@@ -202,8 +204,8 @@ mod tests {
         files.keep(&notes, &day).unwrap();
         let kept = directory
             .path()
-            .join("audit/dev.waos.notes/2025-11-15.postcard");
-        assert!(kept.is_file(), "where WaOS always kept it");
+            .join("activity/dev.waos.notes/2025-11-15.postcard");
+        assert!(kept.is_file(), "in the activity record's folder");
         assert_eq!(files.days(&notes).unwrap(), [day.clone()]);
         assert_eq!(files.apps().unwrap(), std::slice::from_ref(&notes));
         files.remove(&notes, day.start).unwrap();
