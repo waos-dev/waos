@@ -43,11 +43,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use waos_capabilities::Machines;
 use waos_engine::{
-    AudioDevices, Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy,
-    Shell,
+    Compiler, Device, Engine, EngineConfig, EngineTime, FreezePolicy, HttpProxy, Shell,
 };
-use waos_local::LocalCapabilities;
 use waos_services::activity::ActivityRecord;
 use waos_services::app_storage::AppStorage;
 use waos_services::packages::{CodeCompiler, InstalledApps, PackageManager};
@@ -92,6 +91,8 @@ pub struct Config {
     /// Where WaOS's own tasks run: the app instances' answers to the package manager's stops and to
     /// app management, and their waits for each instance's end.
     pub runtime: tokio::runtime::Handle,
+    /// The providers of the machines each app's user may pick for it, each of one kind.
+    pub machines: Vec<Arc<dyn Machines>>,
 }
 
 /// WaOS, started: its services, the engine, and what runs. The one value whoever started it
@@ -116,14 +117,11 @@ pub struct WaOS {
 impl WaOS {
     /// Starts WaOS as `config` says: the services over `stores`, asking the user through
     /// `prompts`; the shell `shell` builds from app management, with what it keeps; the engine over
-    /// that shell and `device`; and the app instances, whose apps run with `capabilities`, `audio`
-    /// their sound devices. Answers WaOS, and what `shell` kept.
+    /// that shell and `device`; and the app instances. Answers WaOS, and what `shell` kept.
     pub fn start<S>(
         config: Config,
         stores: Stores,
         prompts: Arc<dyn Prompts>,
-        capabilities: LocalCapabilities,
-        audio: Option<Arc<dyn AudioDevices>>,
         shell: impl FnOnce(&Arc<dyn AppManagement>) -> Result<(Shell, S)>,
         device: Device,
     ) -> Result<(WaOS, S)> {
@@ -148,10 +146,11 @@ impl WaOS {
             temporary_folders: config.temporary_folders,
             audit: Some(Arc::new(domains.activity.clone())),
         };
+        let audio = device.audio.clone();
         let engine = Engine::new(engine_config, shell, device).context("starting the engine")?;
         let engine = Arc::new(engine);
         let environments = AppEnvironments::new(
-            capabilities,
+            config.machines,
             audio,
             domains.permissions.clone(),
             domains.storage.clone(),

@@ -236,19 +236,21 @@ pub(crate) fn start(
     let (prompts, prompted) = PromptsOnRequest::new();
     let prompts = Arc::new(prompts);
     let places = AppPlaces::new(usual_place(place));
-    let config = desktop_config(&folders, places.clone(), work.handle().clone())?;
-    let stores = Stores::files(&folders.store)?;
-    let facts = machine_facts::follow(app);
-    let device = device::device(app, &waft, &facts);
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let audio = capabilities.environment().audio;
+    let config = desktop_config(
+        &folders,
+        places.clone(),
+        work.handle().clone(),
+        &capabilities,
+    )?;
+    let stores = Stores::files(&folders.store)?;
+    let facts = machine_facts::follow(app);
+    let device = device::device(app, &waft, &facts, &capabilities);
     let (waos, made) = WaOS::start(
         config,
         stores,
         Arc::clone(&prompts) as Arc<dyn Prompts>,
-        capabilities,
-        audio,
         |app_management| {
             let parts = ShellParts {
                 folders: &folders,
@@ -423,6 +425,7 @@ fn desktop_config(
     folders: &AppFolders,
     places: AppPlaces,
     runtime: tokio::runtime::Handle,
+    capabilities: &LocalCapabilities,
 ) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
@@ -440,6 +443,7 @@ fn desktop_config(
         time: EngineTime::Real,
         places,
         runtime,
+        machines: vec![capabilities.machines()],
     })
 }
 

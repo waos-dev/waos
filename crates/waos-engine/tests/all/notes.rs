@@ -55,7 +55,7 @@ const PHONE_WIDTH: u32 = 750;
 fn an_empty_library_opens_one_window_kept_at_its_minimum_size_under_its_menus_and_closing_it_quits()
 {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, shown, window, output) = launch(&engine, &shell, &folders, &grants);
@@ -122,7 +122,7 @@ fn an_empty_library_opens_one_window_kept_at_its_minimum_size_under_its_menus_an
 #[test]
 fn a_new_note_is_kept_as_it_is_typed_and_found_by_its_text() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
@@ -144,7 +144,7 @@ fn a_new_note_is_kept_as_it_is_typed_and_found_by_its_text() {
 #[test]
 fn a_deleted_note_goes_to_recently_deleted_and_is_recovered_from_there() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
@@ -175,7 +175,7 @@ fn a_deleted_note_goes_to_recently_deleted_and_is_recovered_from_there() {
 #[test]
 fn at_a_phones_width_the_list_is_a_pane_over_the_note_that_search_opens() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, shown, window, _output) = launch(&engine, &shell, &folders, &grants);
@@ -198,7 +198,7 @@ fn at_a_phones_width_the_list_is_a_pane_over_the_note_that_search_opens() {
 #[test]
 fn the_notes_kept_are_there_at_the_next_launch() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
@@ -212,7 +212,7 @@ fn the_notes_kept_are_there_at_the_next_launch() {
     within(running.ended());
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let (running, shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     assert_eq!(shown.window().expect("in a window").config().title, "Notes");
     wait_for_title(&shell.changes, &window, SHOPPING_TITLE);
@@ -223,7 +223,7 @@ fn the_notes_kept_are_there_at_the_next_launch() {
 fn import_reads_a_picked_text_file_into_a_note_and_export_writes_the_note_where_waos_mounts_the_pick()
  {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let scratch = TempDir::new().unwrap();
@@ -263,7 +263,7 @@ fn import_reads_a_picked_text_file_into_a_note_and_export_writes_the_note_where_
 #[test]
 fn a_pick_the_system_denies_waos_is_asked_of_the_system_and_mounted_only_once_it_allows_it() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let scratch = TempDir::new().unwrap();
@@ -303,7 +303,7 @@ fn a_pick_the_system_denies_waos_is_asked_of_the_system_and_mounted_only_once_it
 #[test]
 fn a_reminder_is_scheduled_a_minute_later_with_the_notes_title_and_its_click_shows_the_note() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
@@ -354,7 +354,7 @@ fn a_reminder_is_scheduled_a_minute_later_with_the_notes_title_and_its_click_sho
 #[test]
 fn a_quit_while_a_note_cannot_be_saved_waits_for_the_users_answer() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let (running, _shown, window, output) = launch(&engine, &shell, &folders, &grants);
@@ -395,7 +395,7 @@ fn a_quit_while_a_note_cannot_be_saved_waits_for_the_users_answer() {
 #[test]
 fn a_text_file_opened_from_the_open_dialog_is_edited_where_it_is_and_closed_from_the_list() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let todo = TextFile::new("todo.txt", "milk");
@@ -424,7 +424,7 @@ fn a_text_file_opened_from_the_open_dialog_is_edited_where_it_is_and_closed_from
 #[test]
 fn a_text_file_the_system_opens_notes_with_arrives_through_an_open_request() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let letter = TextFile::new("letter.txt", "Dear Sam,");
@@ -451,7 +451,7 @@ fn a_text_file_the_system_opens_notes_with_arrives_through_an_open_request() {
 #[test]
 fn a_text_file_open_is_open_again_at_the_next_launch() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let folders = Folders::new();
     let grants = shell.permissions().of(&app());
     let todo = TextFile::new("todo.txt", "milk");
@@ -469,7 +469,7 @@ fn a_text_file_open_is_open_again_at_the_next_launch() {
     within(running.ended());
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let (running, _shown, window, _output) = launch(&engine, &shell, &folders, &grants);
     wait_for_title(&shell.changes, &window, "todo.txt");
     assert!(
@@ -507,7 +507,7 @@ fn launch(
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
         grants: Some(Arc::clone(grants)),
         folders: Some(folders.own()),
-        ..waos_local::LocalCapabilities::new().environment()
+        ..ProgramEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let shown = within(shell.headless.view(0)).expect("notes asks for its window");

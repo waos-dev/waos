@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use waos_engine::{
-    Answer, AppInstance, AudioDevices, Engine, EngineConfig, EngineTime, FreezePolicy, ManualTime,
-    Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
+    Answer, AppInstance, AudioDevices, Device, Engine, EngineConfig, EngineTime, FreezePolicy,
+    ManualTime, Presence, ProgramEnd, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
 use waos_capabilities::Setting;
@@ -47,8 +47,9 @@ const BEFORE_THE_MICROPHONE: [&str; 11] = [
 #[test]
 fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
-    let (output, devices, running) = run_sound(&engine, &shell);
+    let devices = Arc::new(TestDevices::default());
+    let engine = engine_on(&shell, &devices);
+    let (output, running) = run_sound(&engine, &shell);
     for line in BEFORE_THE_MICROPHONE {
         output.wait_for(line);
     }
@@ -83,9 +84,10 @@ fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed()
 #[test]
 fn a_dismissed_picker_and_a_refused_microphone_say_why_and_nothing_records() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let devices = Arc::new(TestDevices::default());
+    let engine = engine_on(&shell, &devices);
     shell.sound.set_pick(None);
-    let (output, devices, running) = run_sound(&engine, &shell);
+    let (output, running) = run_sound(&engine, &shell);
     output.wait_for("pick refused: not-allowed");
     shell
         .changes
@@ -102,9 +104,10 @@ fn a_dismissed_picker_and_a_refused_microphone_say_why_and_nothing_records() {
 #[test]
 fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is_not_found() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let devices = Arc::new(TestDevices::default());
+    let engine = engine_on(&shell, &devices);
     let grants = picking(&shell, HEADPHONES);
-    let (output, devices, running) = run_sound_with(&engine, TestDevices::default(), grants);
+    let (output, running) = run_sound_with(&engine, grants);
     output.wait_for("picked: Headphones");
     output.wait_for("moved: headphones");
     running.stop();
@@ -112,8 +115,10 @@ fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is
     assert!(shell.sound.shown().is_empty(), "no picker shown");
     assert_eq!(devices.moves(), [HEADPHONES]);
 
+    let devices = Arc::new(TestDevices::default());
+    let engine = engine_on(&shell, &devices);
     let grants = picking(&shell, "unplugged");
-    let (output, devices, running) = run_sound_with(&engine, TestDevices::default(), grants);
+    let (output, running) = run_sound_with(&engine, grants);
     output.wait_for("pick refused: not-found");
     running.stop();
     within(running.ended());
@@ -127,7 +132,7 @@ fn an_output_set_as_the_pickers_answer_is_given_unasked_and_one_not_connected_is
 #[test]
 fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_on(&shell, &Arc::new(TestDevices::default()));
     shell.sound.hold_picks();
     let permissions = shell.permissions();
     let program = engine
@@ -137,10 +142,8 @@ fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt()
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let devices = Arc::new(TestDevices::default());
     let environment = ProgramEnvironment {
         grants: Some(permissions.of(&app())),
-        audio: Some(Arc::clone(&devices) as Arc<dyn AudioDevices>),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
@@ -168,14 +171,13 @@ fn a_waiting_output_picker_is_answered_by_setting_its_row_and_drops_its_prompt()
 #[test]
 fn a_simulated_microphone_records_waoss_tone_unasked_on_devices_without_one_and_shows_simulated() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = engine_on(&shell, &Arc::new(TestDevices::without_microphone()));
     let simulated = permissions_with(&shell, |own| {
         own.answers
             .set(Question::Microphone, Setting::Own(Answer::Simulated));
     });
     let grants = simulated.of(&app());
-    let (output, _devices, running) =
-        run_sound_with(&engine, TestDevices::without_microphone(), grants);
+    let (output, running) = run_sound_with(&engine, grants);
     output.wait_for("microphone: heard");
     output.wait_for("microphone: let go");
     within(running.ended());
@@ -204,8 +206,12 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
     let mut parts = shell.shell();
     parts.audio_output_picker = None;
     parts.recording_indicator = None;
-    let engine = Engine::new(config(), parts, shell.device()).unwrap();
-    let (output, _devices, running) = run_sound(&engine, &shell);
+    let device = Device {
+        audio: Some(Arc::new(TestDevices::default())),
+        ..shell.device()
+    };
+    let engine = Engine::new(config(), parts, device).unwrap();
+    let (output, running) = run_sound(&engine, &shell);
     output.wait_for("pick refused: not-supported");
     output.wait_for("microphone refused: not-supported");
     within(running.ended());
@@ -218,9 +224,8 @@ fn a_shell_with_no_picker_and_no_indicator_offers_neither_and_asks_nothing() {
 #[test]
 fn devices_without_a_microphone_refuse_it_and_ask_nothing() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
-    let (output, _devices, running) =
-        run_sound_on(&engine, &shell, TestDevices::without_microphone());
+    let engine = engine_on(&shell, &Arc::new(TestDevices::without_microphone()));
+    let (output, running) = run_sound(&engine, &shell);
     output.wait_for("microphone refused: not-supported");
     within(running.ended());
     assert!(
@@ -277,7 +282,11 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
         freeze: policy,
         ..config()
     };
-    let engine = Engine::new(config, shell.shell(), shell.device()).unwrap();
+    let device = Device {
+        audio: Some(Arc::new(TestDevices::default())),
+        ..shell.device()
+    };
+    let engine = Engine::new(config, shell.shell(), device).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::TONE),
@@ -285,11 +294,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
-        audio: Some(Arc::new(TestDevices::default()) as Arc<dyn AudioDevices>),
-        ..printing_to(&output)
-    };
-    let running = engine.run(&program, environment).unwrap();
+    let running = engine.run(&program, printing_to(&output)).unwrap();
     let view = within(shell.headless.view(0))
         .and_then(|shown| shown.view())
         .expect("tone asks for a view");
@@ -322,22 +327,19 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
     assert!(!output.has("started twice"));
 }
 
-/// Runs `examples/sound` on `engine` with devices of its own and permissions that ask `shell`'s
-/// user about the microphone, and answers what it prints, the devices and the program.
-fn run_sound(
-    engine: &Engine,
-    shell: &TestShell,
-) -> (Arc<RecordedOutput>, Arc<TestDevices>, AppInstance) {
-    run_sound_on(engine, shell, TestDevices::default())
+/// An engine over `shell`, on a machine whose sound devices are `devices`.
+fn engine_on(shell: &TestShell, devices: &Arc<TestDevices>) -> Engine {
+    let device = Device {
+        audio: Some(Arc::clone(devices) as Arc<dyn AudioDevices>),
+        ..shell.device()
+    };
+    Engine::new(config(), shell.shell(), device).unwrap()
 }
 
-/// [`run_sound`], on `devices`.
-fn run_sound_on(
-    engine: &Engine,
-    shell: &TestShell,
-    devices: TestDevices,
-) -> (Arc<RecordedOutput>, Arc<TestDevices>, AppInstance) {
-    run_sound_with(engine, devices, shell.permissions().of(&app()))
+/// Runs `examples/sound` on `engine` with permissions that ask `shell`'s user about the
+/// microphone, and answers what it prints and the program.
+fn run_sound(engine: &Engine, shell: &TestShell) -> (Arc<RecordedOutput>, AppInstance) {
+    run_sound_with(engine, shell.permissions().of(&app()))
 }
 
 /// The grants of an app whose user set `output` as the answer to its picker of outputs.
@@ -348,12 +350,11 @@ fn picking(shell: &TestShell, output: &str) -> Arc<dyn ProgramGrants> {
     permissions.of(&app())
 }
 
-/// [`run_sound`], on `devices`, with `grants`.
+/// [`run_sound`], with `grants`.
 fn run_sound_with(
     engine: &Engine,
-    devices: TestDevices,
     grants: Arc<dyn ProgramGrants>,
-) -> (Arc<RecordedOutput>, Arc<TestDevices>, AppInstance) {
+) -> (Arc<RecordedOutput>, AppInstance) {
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
@@ -361,12 +362,10 @@ fn run_sound_with(
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let devices = Arc::new(devices);
     let environment = ProgramEnvironment {
         grants: Some(grants),
-        audio: Some(Arc::clone(&devices) as Arc<dyn AudioDevices>),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    (output, devices, running)
+    (output, running)
 }

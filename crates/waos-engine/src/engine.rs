@@ -299,6 +299,8 @@ impl Engine {
             gpus: self.device.gpus.clone(),
             cameras: self.device.cameras.clone(),
             simulated_cameras: self.device.simulated_cameras.clone(),
+            audio: self.device.audio.clone(),
+            fonts: self.device.fonts.clone(),
             machine_picker: self.shell.machine_picker.clone(),
             environment,
             temporary_folder: temporary.as_ref().map(|folder| folder.path().to_owned()),

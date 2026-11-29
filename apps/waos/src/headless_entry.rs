@@ -107,6 +107,7 @@ impl HeadlessDaemon {
     fn start(config: HeadlessConfig, runtime: tokio::runtime::Handle) -> Result<HeadlessDaemon> {
         let compiler =
             Compiler::new(native_unwind_info_asked()).context("starting the compiler")?;
+        let capabilities = LocalCapabilities::new();
         let waos_config = Config {
             app_folders: config.folders.store.clone(),
             temporary_folders: config.folders.temporary_folders.clone(),
@@ -118,20 +119,17 @@ impl HeadlessDaemon {
             time: EngineTime::Real,
             places: AppPlaces::new(AppPlace::Windows),
             runtime: runtime.clone(),
+            machines: vec![capabilities.machines()],
         };
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
         let headless = HeadlessShell::new(config.display, Refreshes::Every(REFRESH_INTERVAL));
-        let capabilities = LocalCapabilities::new();
-        let audio = capabilities.environment().audio;
         let (waos, asking) = WaOS::start(
             waos_config,
             Stores::files(&config.folders.store)?,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            capabilities,
-            audio,
             |_app_management| Ok(headless_shell(&headless, &prompts)),
-            headless_device(),
+            headless_device(&capabilities),
         )?;
         let served = ServedDomains::of(&waos);
 
@@ -165,10 +163,12 @@ impl HeadlessDaemon {
 }
 
 /// The machine a headless WaOS runs on: a clipboard of its own, the system's video decoders,
-/// light, in the system's locales and time zone as it starts.
-fn headless_device() -> Device {
+/// `local`'s sound devices and fonts, light, in the system's locales and time zone as it starts.
+fn headless_device(local: &LocalCapabilities) -> Device {
     Device {
         clipboard: Some(Arc::new(HeadlessClipboard::default())),
+        audio: Some(local.audio()),
+        fonts: Some(local.fonts()),
         gpus: video_decoder_thread::start(),
         locales: watch::channel(system_locales()).1,
         time_zone: watch::channel(os::time_zone()).1,

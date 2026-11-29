@@ -31,7 +31,8 @@ use anyhow::{Context as _, Result};
 use futures::FutureExt;
 use futures::channel::oneshot::{self, Canceled};
 use futures::future::{Map, Shared};
-use waos_capabilities::ProgramEnvironment;
+use waos_capabilities::valo_fontmgr::FontManager;
+use waos_capabilities::{AudioDevices, ProgramEnvironment};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
@@ -216,6 +217,10 @@ pub(crate) struct ProgramStart {
     pub(crate) simulated_cameras: Option<Arc<dyn ShellCameras>>,
     /// The picker of a machine, where the shell has one.
     pub(crate) machine_picker: Option<Arc<dyn ShellMachinePicker>>,
+    /// The machine's sound devices, where it has them.
+    pub(crate) audio: Option<Arc<dyn AudioDevices>>,
+    /// The machine's installed fonts, where it has them.
+    pub(crate) fonts: Option<Arc<Mutex<dyn FontManager>>>,
     pub(crate) environment: ProgramEnvironment,
     /// Where its `/tmp` is on the machine, where it has one.
     pub(crate) temporary_folder: Option<PathBuf>,

@@ -352,7 +352,7 @@ fn store_data(
         screens: instances.screens.clone(),
         settings: instances.settings.clone(),
         caption_settings: instances.caption_settings.clone(),
-        fonts: ProgramFonts::new(environment.fonts.clone()),
+        fonts: ProgramFonts::new(instances.fonts.clone()),
         files,
         http: ProgramHttp::new(network.clone(), instances.http_proxy),
         http_ctx: WasiHttpCtx::new(),

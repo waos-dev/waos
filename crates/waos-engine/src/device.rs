@@ -1,12 +1,15 @@
 //! What the embedding app supplies of the user's machine ([`Device`]): its hardware services
-//! (cameras, codecs, frame readers, video decoders, players, media assets, clipboard, opener) and
+//! (cameras, sound devices, codecs, frame readers, video decoders, players, media assets,
+//! clipboard, opener, fonts) and
 //! its settings (languages, time zone, light or dark, caption style), as a system's device services own them: on macOS CoreMediaIO,
 //! VideoToolbox and the pasteboard server; on Android CameraService, MediaCodec and
 //! ClipboardService. What shows apps to their user is the [`Shell`](crate::Shell)'s.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
+use waos_capabilities::AudioDevices;
+use waos_capabilities::valo_fontmgr::FontManager;
 
 use crate::bindings::wasdk::media::caption_settings::CaptionStyle;
 use crate::bindings::wasdk::platform::system::{Brightness, Locale};
@@ -38,6 +41,12 @@ pub struct Device {
     pub clipboard: Option<Arc<dyn ShellClipboard>>,
     /// The machine's opener, which hands a link or a file to another app.
     pub opener: Option<Arc<dyn ShellOpener>>,
+    /// The machine's sound devices, which a program's graph plays on and records from; none, and
+    /// then a program's `get-audio` answers none.
+    pub audio: Option<Arc<dyn AudioDevices>>,
+    /// The machine's installed fonts: the manager every program's `wasdk:platform/fonts` answers
+    /// from, behind a lock since it caches its lookups. With none, every answer is empty.
+    pub fonts: Option<Arc<Mutex<dyn FontManager>>>,
     /// The user's languages, most preferred first, and each change of them.
     pub locales: watch::Receiver<Vec<Locale>>,
     /// The IANA name of the user's time zone, none where the system has none, and each change of
@@ -63,6 +72,8 @@ impl Default for Device {
             media_assets: None,
             clipboard: None,
             opener: None,
+            audio: None,
+            fonts: None,
             locales: watch::channel(Vec::new()).1,
             time_zone: watch::channel(None).1,
             brightness: watch::channel(Brightness::Light).1,

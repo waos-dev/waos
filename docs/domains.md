@@ -69,7 +69,7 @@ WaOSActivity::days_of(&self, app) -> Vec<AuditDay>
 ```
 
 - **Opening an app is one call, whoever opens it.** An app not installed is an error; one that runs is told the user opened it again; any other starts.
-- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions, the machine's facts and the sound devices beside it. The outside reaches the services themselves (`packages()`, `permissions()`, `sources()`, `app_instances()`, `engine()`) and `AppManagement`; there are no groups, and an app is stopped three ways. An open says where the app shows (`OpenPlace`).
+- *Today:* `start` is handed the shell too, as a function that builds it from `AppManagement`, with the questions beside it. The outside reaches the services themselves (`packages()`, `permissions()`, `sources()`, `app_instances()`, `engine()`) and `AppManagement`; there are no groups, and an app is stopped three ways. An open says where the app shows (`OpenPlace`).
 
 ## The engine
 
@@ -158,7 +158,7 @@ Device {
 }
 ```
 
-- *Today:* each part is shared (`Arc`) and named with `Shell` before it, and its sound devices and fonts are handed to each run. The sound devices do not say when their list changes.
+- *Today:* each part is shared (`Arc`) and named with `Shell` before it. The sound devices do not say when their list changes.
 
 ## Inside WaOS
 

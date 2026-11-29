@@ -7,39 +7,33 @@
 //! On a machine with no fonts installed the first says so and passes.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use waos_capabilities::valo_fontmgr::Style;
-use waos_engine::{Engine, ProgramEnd, ProgramEnvironment, ProgramOutput};
-use waos_local::LocalCapabilities;
+use waos_capabilities::valo_fontmgr::{FontManager, Style};
+use waos_engine::{Device, Engine, ProgramEnd, ProgramEnvironment, ProgramOutput};
 
-use crate::test_shell::{RecordedOutput, TestShell, config, within};
+use crate::test_shell::{RecordedOutput, TestShell, config, this_computers_fonts, within};
 
 #[test]
 fn a_program_given_this_computers_fonts_draws_a_glyph_of_the_system_font() {
-    let environment = LocalCapabilities::new().environment();
-    let installed = environment
-        .fonts
-        .as_ref()
-        .map_or(0, |fonts| fonts.lock().unwrap().face_count());
+    let fonts = this_computers_fonts();
+    let installed = fonts.lock().unwrap().face_count();
     if installed == 0 {
         eprintln!("SKIP: no fonts installed on this machine");
         return;
     }
     // A system whose font manager names no face as its own, as Linux's does not, has none for
     // the program to draw, and every answer about it is empty: say so and pass.
-    let names_a_system_font = environment.fonts.as_ref().is_some_and(|fonts| {
-        fonts
-            .lock()
-            .unwrap()
-            .system_font(13.0, Style::default())
-            .is_some()
-    });
+    let names_a_system_font = fonts
+        .lock()
+        .unwrap()
+        .system_font(13.0, Style::default())
+        .is_some();
     if !names_a_system_font {
         eprintln!("SKIP: this system names no system font");
         return;
     }
-    let printed = run_fonts(environment);
+    let printed = run_fonts(Some(fonts));
 
     let families: usize = number_after(&printed, "families: ");
     assert!(families > 0, "{printed:#?}");
@@ -91,7 +85,7 @@ fn a_program_given_this_computers_fonts_draws_a_glyph_of_the_system_font() {
 
 #[test]
 fn a_program_given_no_fonts_gets_empty_answers() {
-    let printed = run_fonts(ProgramEnvironment::default());
+    let printed = run_fonts(None);
     assert_eq!(
         printed,
         [
@@ -104,10 +98,14 @@ fn a_program_given_no_fonts_gets_empty_answers() {
     );
 }
 
-/// What `examples/fonts` printed, run in `environment` to its end.
-fn run_fonts(environment: ProgramEnvironment) -> Vec<String> {
+/// What `examples/fonts` printed, run to its end on a machine whose installed fonts are `fonts`.
+fn run_fonts(fonts: Option<Arc<Mutex<dyn FontManager>>>) -> Vec<String> {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let device = Device {
+        fonts,
+        ..shell.device()
+    };
+    let engine = Engine::new(config(), shell.shell(), device).unwrap();
     let fonts = engine
         .load(
             Path::new(waos_test_programs::FONTS),
@@ -117,7 +115,7 @@ fn run_fonts(environment: ProgramEnvironment) -> Vec<String> {
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..environment
+        ..ProgramEnvironment::default()
     };
     let running = engine.run(&fonts, environment).unwrap();
     let end = within(running.ended());

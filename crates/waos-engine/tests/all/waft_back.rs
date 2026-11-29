@@ -15,7 +15,7 @@ use crate::test_shell::{RecordedOutput, TestShell, config, within};
 #[test]
 fn its_navigator_handles_back_while_it_can_pop() {
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_BACK),
@@ -25,7 +25,7 @@ fn its_navigator_handles_back_while_it_can_pop() {
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..waos_local::LocalCapabilities::new().environment()
+        ..ProgramEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let shown = within(shell.headless.view(0)).expect("waft-back asks for its window");

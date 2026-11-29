@@ -37,11 +37,12 @@ pub mod video_frames;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use tokio::sync::watch;
+use waos_capabilities::valo_fontmgr::FontManager;
 
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
@@ -192,6 +193,14 @@ impl TestShell {
         }
     }
 
+    /// [`device`](Self::device), with this computer's installed fonts.
+    pub fn device_with_fonts(&self) -> Device {
+        Device {
+            fonts: Some(this_computers_fonts()),
+            ..self.device()
+        }
+    }
+
     /// The permissions an app the test runs is handed, as WaOS hands them: the real ones, over
     /// settings in memory at WaOS's defaults, asking the user the test plays (`prompts`).
     pub fn permissions(&self) -> Permissions {
@@ -199,6 +208,11 @@ impl TestShell {
         let settings = Arc::new(SettingsInMemory::default());
         Permissions::open(settings, prompts, Arc::new(NothingInstalled))
     }
+}
+
+/// This computer's installed fonts, as an app gives them to its engine's device.
+pub fn this_computers_fonts() -> Arc<Mutex<dyn FontManager>> {
+    waos_local::LocalCapabilities::new().fonts()
 }
 
 /// How the tests' engines are set up unless a test says otherwise: freezing by the default policy, no native unwind information, as an app has it, HTTP

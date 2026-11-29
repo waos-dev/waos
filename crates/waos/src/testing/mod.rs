@@ -30,7 +30,8 @@ pub struct Setup {
 impl Setup {
     /// A test's WaOS over `stores`, the apps' own folders and their `/tmp` in `folder`: the tests'
     /// compiler, compiling each component once in a test run (`installs`), no proxy, the real
-    /// time, its apps in windows, and its tasks on `runtime`.
+    /// time, its apps in windows, this computer as the machine they may be given, and its tasks on
+    /// `runtime`.
     pub fn for_tests(folder: &Path, stores: Stores, runtime: tokio::runtime::Handle) -> Setup {
         let config = Config {
             app_folders: folder.join("store"),
@@ -43,6 +44,7 @@ impl Setup {
             time: EngineTime::Real,
             places: AppPlaces::new(AppPlace::Windows),
             runtime,
+            machines: vec![LocalCapabilities::new().machines()],
         };
         Setup { config, stores }
     }
@@ -66,20 +68,16 @@ impl Setup {
 }
 
 /// A test's WaOS started as `setup` says, with nobody to ask, over the shell `shell` makes from
-/// app management and `device`, its apps running with this computer's capabilities.
+/// app management and `device`.
 pub fn start_asking_nobody(
     setup: Setup,
     device: Device,
     shell: impl FnOnce(&Arc<dyn AppManagement>) -> Shell,
 ) -> WaOS {
-    let capabilities = LocalCapabilities::new();
-    let audio = capabilities.environment().audio;
     let (waos, ()) = WaOS::start(
         setup.config,
         setup.stores,
         Arc::new(NoPrompts) as Arc<dyn Prompts>,
-        capabilities,
-        audio,
         |app_management| Ok((shell(app_management), ())),
         device,
     )

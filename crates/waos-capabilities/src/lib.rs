@@ -17,7 +17,7 @@
 //! Fonts are the one capability whose trait is not here: its provider is valo's
 //! [`FontManager`](valo_fontmgr::FontManager), the platform's fonts in the shape of Skia's
 //! `SkFontMgr`, which the engine serves `wasdk:platform/fonts` from. The crate re-exports
-//! [`valo_fontmgr`], so whoever provides fonts names the version the field holds.
+//! [`valo_fontmgr`], so whoever provides fonts names the version the engine's device holds.
 //!
 //! Sound's trait, [`AudioDevices`], is the devices alone: Web Audio's graph is `web_audio_api`'s,
 //! which the engine serves node for node, and a provider makes its contexts on an output, lists
@@ -59,7 +59,7 @@ pub mod wit;
 
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 pub use audio::{AudioDeviceError, AudioDevices, AudioOutput};
@@ -79,7 +79,6 @@ pub use machines::{
     TerminalSize, WithPipes,
 };
 pub use valo_fontmgr;
-use valo_fontmgr::FontManager;
 pub use web_audio_api;
 
 /// The providers one program is served by, chosen when it starts: one field per capability,
@@ -93,19 +92,12 @@ pub struct ProgramEnvironment {
     /// Where what the program writes to its standard output and error goes, as it writes it; with
     /// none, the engine writes it to its log.
     pub output: Option<Arc<dyn ProgramOutput>>,
-    /// The fonts the program is given: the manager its `wasdk:platform/fonts` answers from, behind
-    /// a lock since one manager serves every program and caches its lookups. With none, every
-    /// answer is empty, as on a machine with no fonts installed.
-    pub fonts: Option<Arc<Mutex<dyn FontManager>>>,
     /// What the user lets the program use, read at each check. With none, nothing is granted:
     /// every switch is off, nothing is mounted, and every question is denied without asking.
     pub grants: Option<Arc<dyn ProgramGrants>>,
     /// The program's own folders, which it sees at `/data` and `/cache` whatever its grants.
     /// With none, it has neither.
     pub folders: Option<ProgramFolders>,
-    /// The sound devices the program's graph plays on and records from. With none, it has no
-    /// sound: its `get-audio` answers none.
-    pub audio: Option<Arc<dyn AudioDevices>>,
     /// The providers of the machines the program may be given, each of one kind, which its picker
     /// offers the user. With none, it has no machines: its `get-machines` answers none.
     pub machines: Vec<Arc<dyn Machines>>,
@@ -134,10 +126,8 @@ impl fmt::Debug for ProgramEnvironment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProgramEnvironment")
             .field("output", &self.output.as_ref().map(|_| "chosen"))
-            .field("fonts", &self.fonts.as_ref().map(|_| "given"))
             .field("grants", &self.grants.as_ref().map(|_| "given"))
             .field("folders", &self.folders)
-            .field("audio", &self.audio.as_ref().map(|_| "given"))
             .field("machines", &self.machines.len())
             .field("variables", &self.variables.len())
             .field("inspected", &self.inspected.as_ref().map(|_| "given"))
@@ -181,7 +171,7 @@ mod tests {
         }
         assert_eq!(
             format!("{:?}", ProgramEnvironment::default()),
-            "ProgramEnvironment { output: None, fonts: None, grants: None, folders: None, audio: None, machines: 0, variables: 0, inspected: None }"
+            "ProgramEnvironment { output: None, grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
         );
         let chosen = ProgramEnvironment {
             output: Some(Arc::new(Nowhere)),
@@ -189,61 +179,7 @@ mod tests {
         };
         assert_eq!(
             format!("{chosen:?}"),
-            "ProgramEnvironment { output: Some(\"chosen\"), fonts: None, grants: None, folders: None, audio: None, machines: 0, variables: 0, inspected: None }"
+            "ProgramEnvironment { output: Some(\"chosen\"), grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
         );
-    }
-
-    #[test]
-    fn an_environment_says_whether_fonts_were_given_without_listing_them() {
-        let given = ProgramEnvironment {
-            fonts: Some(Arc::new(Mutex::new(NoFonts))),
-            ..ProgramEnvironment::default()
-        };
-        assert_eq!(
-            format!("{given:?}"),
-            "ProgramEnvironment { output: None, fonts: Some(\"given\"), grants: None, folders: None, audio: None, machines: 0, variables: 0, inspected: None }"
-        );
-    }
-
-    /// A machine with no fonts installed.
-    struct NoFonts;
-
-    impl FontManager for NoFonts {
-        fn family(&mut self, _family: &str) -> Vec<valo_fontmgr::Typeface> {
-            Vec::new()
-        }
-
-        fn match_character(
-            &mut self,
-            _family: Option<&str>,
-            _style: valo_fontmgr::Style,
-            _locales: &[&str],
-            _character: char,
-        ) -> Option<valo_fontmgr::Typeface> {
-            None
-        }
-
-        fn system_font(
-            &mut self,
-            _size: f32,
-            _style: valo_fontmgr::Style,
-        ) -> Option<valo_fontmgr::Typeface> {
-            None
-        }
-
-        fn families(&self) -> Vec<String> {
-            Vec::new()
-        }
-
-        fn face_count(&self) -> usize {
-            0
-        }
-
-        fn watch(
-            &mut self,
-            _on_change: Box<dyn Fn() + Send + Sync>,
-        ) -> Option<valo_fontmgr::Watch> {
-            None
-        }
     }
 }

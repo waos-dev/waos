@@ -10,9 +10,10 @@
 //! without it does.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
+use waos_capabilities::valo_fontmgr::FontManager;
 use waos_capabilities::{AudioDevices, ProgramEnvironment};
 use wasmtime::Engine;
 use wasmtime::component::{Component, InstancePre};
@@ -56,6 +57,8 @@ pub(crate) struct ProgramInstances {
     /// The file its component was loaded from, which a worker's failure is located in.
     pub(super) file: ComponentFile,
     pub(super) system_permissions: Option<Arc<dyn ShellSystemPermissions>>,
+    /// The machine's installed fonts, which every instance reads.
+    pub(super) fonts: Option<Arc<Mutex<dyn FontManager>>>,
     pub(super) screens: Screens,
     pub(super) settings: SystemSettings,
     pub(super) caption_settings: Option<CaptionSettings>,
@@ -106,7 +109,7 @@ impl ProgramInstances {
             compositor: start.compositor,
             clipboard: start.clipboard,
             menus: start.menus,
-            audio: start.environment.audio.clone(),
+            audio: start.audio,
             audio_output_picker: start.audio_output_picker,
             recordings_shown: start.recording_indicator.is_some(),
             file_dialogs: start.file_dialogs,
@@ -129,6 +132,7 @@ impl ProgramInstances {
             name: start.name,
             file: start.file,
             system_permissions: start.system_permissions,
+            fonts: start.fonts,
             screens: start.screens,
             settings: start.settings,
             caption_settings: start.caption_settings,

@@ -680,16 +680,17 @@ pub(crate) mod tests {
             let mut setup = Setup::for_tests(&folder, stores, runtime.handle().clone());
             setup.config.install_compiler = Arc::clone(&compiler) as Arc<dyn CodeCompiler>;
             let shell = outside();
-            let capabilities = waos_local::LocalCapabilities::new();
-            let audio = capabilities.environment().audio;
+            let local = waos_local::LocalCapabilities::new();
             let (waos, asking) = WaOS::start(
                 setup.config,
                 setup.stores,
                 Arc::new(NoPrompts) as Arc<dyn Prompts>,
-                capabilities,
-                audio,
                 |_app_management| Ok((shell, AskingNow::new())),
-                Device::default(),
+                Device {
+                    audio: Some(local.audio()),
+                    fonts: Some(local.fonts()),
+                    ..Device::default()
+                },
             )
             .expect("WaOS starts");
             let served = ServedDomains::of(&waos);

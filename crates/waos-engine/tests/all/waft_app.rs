@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::{Engine, ExtensionError, ProgramEnd, ProgramEnvironment, ProgramOutput};
-use waos_local::LocalCapabilities;
 
-use crate::test_shell::{DISPLAY, RecordedOutput, TestShell, config, metrics, within};
+use crate::test_shell::{
+    DISPLAY, RecordedOutput, TestShell, config, metrics, this_computers_fonts, within,
+};
 
 /// The title Notes asks its window to have.
 const TITLE: &str = "Notes";
@@ -25,19 +26,16 @@ fn a_waft_app_draws_its_window_serves_its_extensions_follows_its_resize_and_quit
     let output = Arc::new(RecordedOutput::default());
     let environment = ProgramEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..LocalCapabilities::new().environment()
+        ..ProgramEnvironment::default()
     };
-    let installed = environment
-        .fonts
-        .as_ref()
-        .map_or(0, |fonts| fonts.lock().unwrap().face_count());
+    let installed = this_computers_fonts().lock().unwrap().face_count();
     if installed == 0 {
         eprintln!("SKIP: no fonts installed on this machine");
         return;
     }
 
     let shell = TestShell::new();
-    let engine = Engine::new(config(), shell.shell(), shell.device()).unwrap();
+    let engine = Engine::new(config(), shell.shell(), shell.device_with_fonts()).unwrap();
     let app = engine
         .load(
             Path::new(waos_test_programs::NOTES),

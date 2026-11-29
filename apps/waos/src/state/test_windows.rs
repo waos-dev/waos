@@ -108,14 +108,11 @@ impl Desktop {
         let setup = Setup::for_tests(folder.path(), stores, work.handle().clone());
         let (prompts, prompted) = PromptsOnRequest::new();
         let prompts = Arc::new(prompts);
-        let capabilities = waos_local::LocalCapabilities::new();
-        let audio = capabilities.environment().audio;
+        let local = waos_local::LocalCapabilities::new();
         let (waos, requests) = WaOS::start(
             setup.config,
             setup.stores,
             Arc::clone(&prompts) as Arc<dyn Prompts>,
-            capabilities,
-            audio,
             |app_management| {
                 let faces = ProgramFaces::new(Arc::clone(app_management), None);
                 let (placement, requests) = WindowsOnRequest::new(faces);
@@ -137,6 +134,8 @@ impl Desktop {
             },
             waos_engine::Device {
                 clipboard: Some(served.shell()),
+                audio: Some(local.audio()),
+                fonts: Some(local.fonts()),
                 locales: watch::channel(locales(platform.as_ref())).1,
                 time_zone: watch::channel(crate::os::time_zone()).1,
                 brightness: watch::channel(brightness(platform.as_ref())).1,
