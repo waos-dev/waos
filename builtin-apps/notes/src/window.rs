@@ -38,10 +38,10 @@ pub(crate) fn main_view(app: &App) -> Option<ViewRef> {
     app.platform().views().first().cloned()
 }
 
-/// Brings the window to the front, where it has arrived.
+/// Brings the window to the front with the focus, where it has arrived.
 pub(crate) fn bring_forward(app: &App) {
     if let Some(window) = main_view(app).and_then(|view| view.window()) {
-        window.show();
+        window.activate();
     }
 }
 
