@@ -154,13 +154,15 @@ fn windows_argument(argument: &str) -> String {
 
 /// Where this WaOS is, which a pin starts: the AppImage it runs from on Linux, as the AppImage's
 /// runtime names it, since the executable inside is mounted only while it runs; its executable
-/// otherwise, through any link it was started by.
+/// otherwise, through any link it was started by on Linux, and as Windows names it on Windows,
+/// a plain path: canonicalized, it is the `\\?\` form, which a shortcut's target refuses.
 #[cfg(any(windows, target_os = "linux"))]
 fn waos_executable() -> std::io::Result<PathBuf> {
     match std::env::var_os("APPIMAGE") {
         Some(app_image) if cfg!(target_os = "linux") && !app_image.is_empty() => {
             Ok(PathBuf::from(app_image))
         }
+        _ if cfg!(windows) => std::env::current_exe(),
         _ => std::env::current_exe().and_then(std::fs::canonicalize),
     }
 }
@@ -171,6 +173,19 @@ mod tests {
 
     fn id(text: &str) -> ProgramId {
         text.parse().unwrap()
+    }
+
+    /// A shortcut takes its target as a plain path, and refuses the `\\?\` form a canonical
+    /// path has on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn the_waos_a_pin_starts_is_a_plain_path() {
+        let waos = waos_executable().unwrap();
+        assert!(waos.is_absolute(), "{waos:?}");
+        assert!(
+            !waos.as_os_str().to_string_lossy().starts_with(r"\\?\"),
+            "{waos:?}"
+        );
     }
 
     #[test]

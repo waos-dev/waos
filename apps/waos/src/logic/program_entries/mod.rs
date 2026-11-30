@@ -12,12 +12,15 @@
 //! WaOS keeps the record of the entries it wrote in its data folder: each one's files and what it
 //! set in the registry, and what they were written from, its program's name, version and the WaOS
 //! it starts, so an entry is written again only when one of those changed or one of its files is
-//! gone, and deleted with every file it wrote and everything it set.
+//! gone, and deleted with every file it wrote and everything it set. A write that fails takes back
+//! what it made, as an icon written before its shortcut was refused, so nothing of it stays
+//! behind its program.
 //!
 //! The invariant a later editor will break: the record names only files WaOS wrote and registry
 //! settings it made, and every one it made for an entry; an entry is recorded once they are in
 //! place, one it no longer makes is taken back then, and an entry is taken out of the record only
-//! once they are all taken back.
+//! once they are all taken back; what a failed write made that no record names is taken back at
+//! once.
 
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(
@@ -106,13 +109,16 @@ impl ProgramEntry {
 /// program's entry.
 pub(crate) trait SystemEntries: Send + Sync {
     /// Writes `entry`'s entry, which starts the WaOS `identities` names, none of its files one of
-    /// `others`, the files of the other programs' entries, and answers what it wrote.
+    /// `others`, the files of the other programs' entries, adding each file it writes and each
+    /// registry setting it makes to `written` as it goes, before it is made, so what a write that
+    /// fails made is known.
     fn write(
         &self,
         entry: &ProgramEntry,
         identities: &Identities,
         others: &[PathBuf],
-    ) -> io::Result<Written>;
+        written: &mut Written,
+    ) -> io::Result<()>;
 
     /// Takes back `settings`, registry settings an entry made; nothing on a system whose entries
     /// make none.
@@ -265,11 +271,20 @@ impl ProgramEntries {
     }
 
     /// Writes `entry`'s entry, takes back what its earlier one made that it no longer makes, and
-    /// records it.
+    /// records it; a write that fails takes back what it made that its earlier entry does not
+    /// name.
     fn write(&self, entry: &ProgramEntry) -> io::Result<()> {
         let others = self.files_of_others(&entry.id);
-        let Written { files, settings } = self.system.write(entry, &self.identities, &others)?;
         let earlier = self.record().entries.get(entry.id.as_str()).cloned();
+        let mut written = Written::default();
+        if let Err(error) = self
+            .system
+            .write(entry, &self.identities, &others, &mut written)
+        {
+            self.take_back_unrecorded(&written, earlier.as_ref())?;
+            return Err(error);
+        }
+        let Written { files, settings } = written;
         if let Some(earlier) = earlier {
             let stale = earlier.files.iter().filter(|file| !files.contains(file));
             delete_files(stale)?;
@@ -306,6 +321,22 @@ impl ProgramEntries {
         self.change_record(|record| {
             record.entries.remove(id);
         })
+    }
+
+    /// Takes back what `written`, a failed write, made that `earlier`, the entry recorded before
+    /// it, does not name: that one's are recorded, and go with its entry.
+    fn take_back_unrecorded(
+        &self,
+        written: &Written,
+        earlier: Option<&KeptEntry>,
+    ) -> io::Result<()> {
+        let recorded = |file: &PathBuf| earlier.is_some_and(|kept| kept.files.contains(file));
+        delete_files(written.files.iter().filter(|file| !recorded(file)))?;
+        let made: Vec<RegistrySetting> = (written.settings.iter())
+            .filter(|setting| earlier.is_none_or(|kept| !kept.settings.contains(setting)))
+            .cloned()
+            .collect();
+        self.system.take_back(&made)
     }
 
     /// The files of every entry but the program `id`'s.

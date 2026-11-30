@@ -95,6 +95,7 @@ use crate::state::library::Library;
 use crate::state::recordings::Recordings;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::questions::cupertino::CupertinoAsked;
+use crate::ui::library::questions::{confirm, dismiss, said_now};
 use cards::CardMotions;
 use frames::PlacedTab;
 use grip::Grip;
@@ -834,9 +835,12 @@ impl State for DeckViewState {
         let toolbar = self.overview_toolbar(app, context);
         children.extend(toolbar.map(|toolbar| DeckPart::Toolbar.keyed(toolbar)));
         children.push(DeckPart::Bar.keyed(self.bottom_bar(app, context, &placed)));
-        let widget = self.widget(app);
+        let library = self.widget(app).library.clone();
+        let (yes, no) = (library.clone(), library.clone());
         CupertinoAsked {
-            library: widget.library.clone(),
+            said: said_now(library.read(app)),
+            on_dismiss: Listener::new(move |app| dismiss(&no, app)),
+            on_confirm: Listener::new(move |app| confirm(&yes, app)),
             child: Stack::new()
                 .fit(StackFit::Expand)
                 .clip_behavior(Clip::None)

@@ -10,9 +10,9 @@
 
 pub(crate) mod deck;
 pub(crate) mod every_window;
-#[cfg(test)]
-mod gallery;
 #[cfg(desktop)]
 pub(crate) mod launcher;
 pub(crate) mod library;
 pub(crate) mod question_sheet;
+#[cfg(test)]
+pub(crate) mod test_pages;

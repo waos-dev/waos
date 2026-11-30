@@ -73,9 +73,9 @@ pub struct ViewWindows<P: ProgramLink> {
     restored: Vec<RestoredWindow<P>>,
     /// Each window shown, in the order they arrived.
     shown: Vec<ShownWindow<P>>,
-    /// The activation token of a launch that asked for a program with no window, by the name it
-    /// runs as, which its next window shows with.
-    activation_tokens: HashMap<String, String>,
+    /// The activation tokens of the launches that asked for a program with no window, by the name
+    /// it runs as: the program's next window shows with the token.
+    launches: HashMap<String, String>,
 }
 
 /// A program's first window, which the system restored before the program asked for it, waiting
@@ -99,7 +99,6 @@ struct AwaitingWindow<P> {
     /// background.
     background: WindowBackground,
     visible: bool,
-    activating: bool,
 }
 
 /// A window shown, with the program and the view it shows, and what the program was last told
@@ -137,7 +136,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             awaiting: Vec::new(),
             restored: Vec::new(),
             shown: Vec::new(),
-            activation_tokens: HashMap::new(),
+            launches: HashMap::new(),
         });
         let reports = Rc::new(ViewReports {
             windows: windows.downgrade(),
@@ -211,7 +210,8 @@ impl<P: ProgramLink> ViewWindows<P> {
 
     /// Brings the program running as `program` forward for a launch that asked for it, as a pin of
     /// it does: its front window, which on Linux takes the focus with the launch's
-    /// `activation_token`; where it has no window yet, its next window shows with the token.
+    /// `activation_token`; where it has no window yet, its next window shows with the token, and
+    /// with none takes the focus as any new window does, as it first shows.
     pub fn bring_forward_for_launch(
         &mut self,
         program: &str,
@@ -227,7 +227,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             (Some(window), Some(token)) if activate_with_token(cx, &window.window, &token) => {}
             (Some(window), _) => window.window.activate(),
             (None, Some(token)) => {
-                self.activation_tokens.insert(program.to_owned(), token);
+                self.launches.insert(program.to_owned(), token);
             }
             (None, None) => {}
         }
@@ -366,19 +366,18 @@ impl<P: ProgramLink> ViewWindows<P> {
                 request: request.id,
                 background: request.config.background,
                 visible: platform.visible,
-                activating: platform.activating,
             };
             self.show(awaiting, restored.view, cx);
             return;
         }
-        let activation_token = self.activation_tokens.remove(program.name());
+        let activation_token = self.launches.remove(program.name());
         let config = window_config_of(&request.config, &face, activation_token);
         let restorable = WindowRestoration {
             program: program.name().to_owned(),
             role: self.role_of_next(&program),
         };
         let initial_data = Some(restorable.initial_data());
-        let (visible, activating) = (config.visible, config.activating);
+        let visible = config.visible;
         let asked = match cx.platform().request_view(config, initial_data) {
             Ok(asked) => asked,
             Err(error) => {
@@ -393,7 +392,6 @@ impl<P: ProgramLink> ViewWindows<P> {
             request: request.id,
             background: request.config.background,
             visible,
-            activating,
         });
     }
 
@@ -462,7 +460,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             }
         };
         let (calls, arriving) = view_call_queue();
-        let standing = WindowStanding::opened(awaiting.visible, awaiting.activating, &*window);
+        let standing = WindowStanding::opened(awaiting.visible, &*window);
         let metrics = view.metrics();
         let opened = OpenedView {
             canvas: Arc::clone(&canvas),

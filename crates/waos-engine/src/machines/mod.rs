@@ -181,11 +181,13 @@ impl ProgramMachines {
     ) -> Result<DecidedCommand, ExecError> {
         let machine = machine.name();
         decide_run(&self.access, &machine, command, in_terminal)?;
-        let run = DecidedCommand::of(&self.access, machine, command, in_terminal);
-        Ok(DecidedCommand {
-            commands: self.commands.clone(),
-            ..run
-        })
+        Ok(DecidedCommand::of(
+            &self.access,
+            self.commands.clone(),
+            machine,
+            command,
+            in_terminal,
+        ))
     }
 
     /// What every provider offers, in the providers' order.
@@ -221,10 +223,11 @@ fn decide_run(
 }
 
 impl DecidedCommand {
-    /// The run of `command` on the machine named `machine` for the program `access` is of, among
-    /// commands of its own.
+    /// The run of `command` on the machine named `machine` for the program `access` is of, to
+    /// join the program's `commands`.
     fn of(
         access: &ProgramAccess,
+        commands: StartedCommands,
         machine: String,
         command: &Command,
         in_terminal: bool,
@@ -236,7 +239,7 @@ impl DecidedCommand {
                 command: command.program.clone(),
                 in_terminal,
             },
-            commands: StartedCommands::default(),
+            commands,
         }
     }
 
@@ -321,11 +324,14 @@ impl Terminal {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use futures::StreamExt;
     use futures::future::BoxFuture;
     use waos_capabilities::ExitStatus;
 
     use super::*;
-    use crate::access::Told;
+    use crate::access::{ActiveUseChange, Told};
     use crate::permissions::NothingGranted;
 
     #[test]
@@ -376,22 +382,42 @@ mod tests {
         }
     }
 
-    /// Waits until `access` holds nothing, or fails the test.
-    fn until_nothing_held(access: &ProgramAccess, why: &str) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !access.uses_but_open_files().is_empty() {
-            assert!(std::time::Instant::now() < deadline, "{why}");
-            std::thread::yield_now();
+    /// Waits until `access` holds nothing, as its registry announces each use's start and end.
+    fn until_nothing_held(access: &ProgramAccess) {
+        let (now, mut changes) = access.subscribe_active_uses();
+        let mut held: BTreeSet<u64> = now.iter().map(|active| active.id).collect();
+        while !held.is_empty() {
+            match futures::executor::block_on(changes.next()) {
+                Some(ActiveUseChange::Started(started)) => {
+                    held.insert(started.id);
+                }
+                Some(ActiveUseChange::Ended(id)) => {
+                    held.remove(&id);
+                }
+                Some(ActiveUseChange::Resync(now)) => {
+                    held = now.iter().map(|active| active.id).collect();
+                }
+                Some(ActiveUseChange::Updated(_)) => {}
+                None => panic!("the access went with uses held"),
+            }
         }
     }
 
+    /// The program runs on throughout, holding its commands.
     #[test]
     fn a_run_is_held_until_its_command_ends_whatever_becomes_of_its_child() {
         let access = ProgramAccess::new(Arc::new(NothingGranted));
+        let commands = StartedCommands::default();
         let ending = Ending::child();
         let child: Child = ending.clone();
-        DecidedCommand::of(&access, "This Mac".to_owned(), &Command::new("git"), false)
-            .started(&child);
+        let run = DecidedCommand::of(
+            &access,
+            commands.clone(),
+            "This Mac".to_owned(),
+            &Command::new("git"),
+            false,
+        );
+        run.started(&child);
         drop(child);
         assert_eq!(
             access.uses_but_open_files().len(),
@@ -399,7 +425,7 @@ mod tests {
             "running after its child was let go"
         );
         ending.ends(ExitStatus::Exited(0));
-        until_nothing_held(&access, "ended with its command");
+        until_nothing_held(&access);
     }
 
     #[test]
@@ -409,15 +435,13 @@ mod tests {
         let worker = commands.clone();
         let (still_running, done) = (Ending::child(), Ending::child());
         for ending in [&still_running, &done] {
-            let run = DecidedCommand {
-                commands: worker.clone(),
-                ..DecidedCommand::of(
-                    &access,
-                    "This Mac".to_owned(),
-                    &Command::new("sleep"),
-                    false,
-                )
-            };
+            let run = DecidedCommand::of(
+                &access,
+                worker.clone(),
+                "This Mac".to_owned(),
+                &Command::new("sleep"),
+                false,
+            );
             run.started(&(Arc::clone(ending) as Child));
         }
         done.ends(ExitStatus::Exited(0));
@@ -432,6 +456,6 @@ mod tests {
             ExitStatus::Signaled("TERM".to_owned()),
             "ended with the program"
         );
-        until_nothing_held(&access, "its run ends as its command does");
+        until_nothing_held(&access);
     }
 }

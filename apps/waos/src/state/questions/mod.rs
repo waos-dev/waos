@@ -30,7 +30,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_name::name_of;
 use crate::logic::prompts::{Asked, Asking, Reply};
 use crate::state::ViewWindows;
-use crate::ui::question_sheet::QuestionSheet;
+use crate::ui::question_sheet::QuestionSheetReader;
 use waos_program_window::{AppEntity, serve_on_main_thread};
 
 pub(crate) struct Questions {
@@ -158,7 +158,7 @@ impl Questions {
     /// Shows `app`'s prompt, the question sheet, through the placement; the user dismissing it
     /// leaves the app's questions unanswered.
     fn show_prompt(&mut self, app: &ProgramId, cx: &mut Context<Questions>) {
-        let sheet = QuestionSheet {
+        let sheet = QuestionSheetReader {
             questions: cx.entity(),
             app: app.clone(),
         }

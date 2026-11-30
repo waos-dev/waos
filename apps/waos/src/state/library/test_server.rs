@@ -91,12 +91,6 @@ impl Server {
         );
     }
 
-    /// Serves `bytes` as the file `name` beside the index, as a source's picture is.
-    pub(crate) fn serve_beside_index(&self, name: &str, bytes: &[u8]) {
-        let mut files = self.files.lock().unwrap();
-        files.insert(format!("{SOURCE_FOLDER}{name}"), bytes.to_vec());
-    }
-
     /// The server as a source, as its user types it: a website's address, whose apps are listed
     /// where a website's are.
     pub(crate) fn source(&self) -> String {

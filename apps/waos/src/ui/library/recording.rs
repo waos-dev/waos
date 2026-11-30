@@ -1,10 +1,10 @@
 //! The quiet banner above the home's grid that says who is using the microphone or the camera
 //! (`state::recordings`), in each layout's colours: a sentence for each device on a faint rounded
-//! ground, a device of WaOS's own said simulated, nothing while no program records.
+//! ground, a device of WaOS's own said simulated, nothing while no program records. What it says
+//! is read from the recordings by whoever reads them for the home ([`recording_said`]).
 
 use waft::{
-    App, BuildContext, Container, EdgeInsetsGeometry, Entity, IntoWidget, Text, TextStyle,
-    WidgetRef,
+    App, BuildContext, Container, EdgeInsetsGeometry, IntoWidget, Text, TextStyle, WidgetRef,
 };
 use waft_cupertino::CupertinoColors;
 use waft_winui::{TextBlockStyle, ThemeResources};
@@ -21,8 +21,7 @@ const CUPERTINO_RADIUS: f64 = 10.0;
 const FLUENT_RADIUS: f64 = 8.0;
 
 /// What the library says of the programs recording now; none while none does.
-pub(crate) fn recording_said(recordings: &Entity<Recordings>, app: &App) -> Option<String> {
-    let recordings = recordings.read(app);
+pub(crate) fn recording_said(recordings: &Recordings) -> Option<String> {
     let using: Vec<(RecordingDevice, Vec<String>)> = [
         RecordingDevice::Microphone,
         RecordingDevice::Camera,
@@ -35,38 +34,24 @@ pub(crate) fn recording_said(recordings: &Entity<Recordings>, app: &App) -> Opti
     words::recording(&using)
 }
 
-/// The banner in Cupertino's colours, while a program records.
-pub(crate) fn cupertino_recording(
-    recordings: &Entity<Recordings>,
-    app: &mut App,
-    context: BuildContext,
-) -> Option<WidgetRef> {
-    let said = recording_said(recordings, app)?;
+/// The banner in Cupertino's colours, saying `said`.
+pub(crate) fn cupertino_recording(said: &str, app: &mut App, context: BuildContext) -> WidgetRef {
     let style = TextStyle::new()
         .color(resolved(CupertinoColors::SECONDARY_LABEL, app, context))
         .font_size(15.0);
     let ground = resolved(CupertinoColors::TERTIARY_SYSTEM_FILL, app, context);
-    Some(banner(
-        Text::new(said).style(style),
-        ground,
-        CUPERTINO_RADIUS,
-    ))
+    banner(Text::new(said).style(style), ground, CUPERTINO_RADIUS)
 }
 
-/// The banner in Fluent's colours, while a program records.
-pub(crate) fn fluent_recording(
-    recordings: &Entity<Recordings>,
-    app: &mut App,
-    context: BuildContext,
-) -> Option<WidgetRef> {
-    let said = recording_said(recordings, app)?;
+/// The banner in Fluent's colours, saying `said`.
+pub(crate) fn fluent_recording(said: &str, app: &mut App, context: BuildContext) -> WidgetRef {
     let resources = ThemeResources::of(app, context);
     let style = TextBlockStyle::Body.text_style(&resources, resources.text_fill_color_secondary);
-    Some(banner(
+    banner(
         Text::new(said).style(style),
         resources.card_background_fill_color_default,
         FLUENT_RADIUS,
-    ))
+    )
 }
 
 fn banner(said: Text, ground: waft::Color, radius: f64) -> WidgetRef {

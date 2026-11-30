@@ -198,7 +198,6 @@ pub(crate) fn window_config(config: &WindowConfig) -> windows::WindowConfig {
     window.set_decorations(config.decorations);
     window.set_resizable(config.resizable);
     window.set_level(window_level(config.level));
-    window.set_activating(config.activating);
     window.set_all_desktops(config.all_desktops);
     window.set_background(window_background(config.background));
     window.set_shadow(config.shadow);

@@ -39,10 +39,10 @@ aws-lc-rs = "1"
 tracing.workspace = true
 
 # The named pipe's security: the user's SID from the process's token, the descriptor that gives
-# that user alone the pipe, and the owner of a pipe opened; at the version tokio reaches Windows
-# with.
+# that user alone the pipe, and the owner of a pipe opened; and the process at the WaOS's end of a
+# pipe opened; at the version tokio reaches Windows with.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 # `os::windows` wraps Windows' security calls, which the named pipe needs; the rest of the crate has
 # no `unsafe`.

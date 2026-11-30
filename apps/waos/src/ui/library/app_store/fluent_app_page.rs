@@ -4,22 +4,23 @@
 //! screenshots, side by side in a strip that scrolls, what its source says of it at length, and
 //! what else is known of it, each under its label.
 //!
-//! What the page shows is the library's, read through the store's shared page (`app_page`).
+//! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
+use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
     App, Axis, Border, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration, BoxFit,
     BuildContext, ClipRRect, Column, CrossAxisAlignment, DecoratedBox, DecorationPosition,
-    EdgeInsetsGeometry, Entity, Expanded, Image, IntoWidget, ListView, Listener, Padding, Row,
-    SingleChildScrollView, SizedBox, StatelessWidget, Text, WidgetRef,
+    EdgeInsetsGeometry, Expanded, Image, IntoWidget, ListView, Listener, Padding, Row,
+    SingleChildScrollView, SizedBox, StatelessWidget, Text, ValueChanged, WidgetRef,
 };
 use waft_winui::{Button, ButtonStyle, FluentSymbol, FontIcon, TextBlockStyle, ThemeResources};
 use waos_package::ProgramId;
 
-use super::{AppPage, RowAction, StoreApp, app_page};
-use crate::state::library::Library;
+use super::{AppPage, RowAction, StoreApp};
+use crate::logic::app_store::CatalogApp;
 use crate::ui::library::home::fluent::MARGIN;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::words;
@@ -40,20 +41,31 @@ const LINE_GAP: f64 = 8.0;
 /// How wide the labels of what else is known of the app are, so their values line up.
 const LABEL_WIDTH: f64 = 96.0;
 
-/// The page of the app `id`, in Fluent's controls.
-#[derive(Debug)]
+/// An app's `page` in the store, in Fluent's controls; none for an app no source lists any
+/// more. Back tells `on_back`, Open `on_open` and Get or Update `on_install`.
 pub(crate) struct FluentAppPage {
-    pub(crate) library: Entity<Library>,
-    pub(crate) id: ProgramId,
+    pub(crate) page: Option<AppPage>,
+    pub(crate) on_back: Listener,
+    pub(crate) on_open: ValueChanged<ProgramId>,
+    pub(crate) on_install: ValueChanged<CatalogApp>,
+}
+
+impl fmt::Debug for FluentAppPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FluentAppPage")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatelessWidget for FluentAppPage {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let shown = Shown {
-            library: self.library.clone(),
+            on_open: Rc::clone(&self.on_open),
+            on_install: Rc::clone(&self.on_install),
             resources: ThemeResources::of(app, context),
         };
-        let parts = match app_page(self.library.read(app), &self.id) {
+        let parts = match self.page.clone() {
             Some(page) => shown.parts(page),
             None => vec![shown.said(words::NO_LONGER_LISTED)],
         };
@@ -62,27 +74,27 @@ impl StatelessWidget for FluentAppPage {
             .children(parts);
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .children([shown.back(), Expanded::new(list).into_widget()])
+            .children([shown.back(&self.on_back), Expanded::new(list).into_widget()])
             .into_widget()
     }
 }
 
 /// What one build of the page reads and writes.
 struct Shown {
-    library: Entity<Library>,
+    on_open: ValueChanged<ProgramId>,
+    on_install: ValueChanged<CatalogApp>,
     resources: Rc<ThemeResources>,
 }
 
 impl Shown {
-    /// Back to the app store.
-    fn back(&self) -> WidgetRef {
-        let library = self.library.clone();
-        let back = Listener::new(move |app| {
-            library.update(app, |library, cx| library.go_back(cx));
-        });
-        let button = Button::new(FontIcon::symbol(FluentSymbol::Back).font_size(16.0), back)
-            .style(ButtonStyle::Subtle)
-            .padding([8.0, 8.0, 8.0, 8.0]);
+    /// Back to the app store, which tells `back`.
+    fn back(&self, back: &Listener) -> WidgetRef {
+        let button = Button::new(
+            FontIcon::symbol(FluentSymbol::Back).font_size(16.0),
+            back.clone(),
+        )
+        .style(ButtonStyle::Subtle)
+        .padding([8.0, 8.0, 8.0, 8.0]);
         Padding::new(EdgeInsetsGeometry::from_ltrb(
             MARGIN - 8.0,
             16.0,
@@ -147,15 +159,14 @@ impl Shown {
     /// What can be done with the app: Get or Update, which install what its source lists;
     /// Installing… while that goes on; Open once it is installed.
     fn action(&self, app: &StoreApp) -> WidgetRef {
-        let (library, listed) = (self.library.clone(), app.app.clone());
+        let listed = app.app.clone();
+        let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
         let (label, style, does): (_, _, Listener) = match app.action {
             RowAction::Installing => return self.said(words::INSTALLING),
             RowAction::Installed => (
                 words::OPEN,
                 ButtonStyle::Default,
-                Listener::new(move |ui| {
-                    library.update(ui, |library, cx| library.open(&listed.listed.id, cx));
-                }),
+                Listener::new(move |ui| on_open(ui, listed.listed.id.clone())),
             ),
             RowAction::Get | RowAction::Update => (
                 if app.action == RowAction::Get {
@@ -164,11 +175,7 @@ impl Shown {
                     words::UPDATE
                 },
                 ButtonStyle::Accent,
-                Listener::new(move |ui| {
-                    library.update(ui, |library, cx| {
-                        library.install_from(&listed.source, &listed.listed, cx);
-                    });
-                }),
+                Listener::new(move |ui| on_install(ui, listed.clone())),
             ),
         };
         Button::text(label, does).style(style).into_widget()

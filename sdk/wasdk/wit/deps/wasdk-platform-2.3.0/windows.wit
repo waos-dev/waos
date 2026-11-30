@@ -100,8 +100,8 @@ interface windows {
   /// system's default.
   resource window-config {
     /// The platform's ordinary window: no title; the size and the place the platform chooses;
-    /// the system's decorations; resizable; at the normal level; activating; on one desktop;
-    /// a solid background; the system's shadow; visible; on macOS, the system's title bar.
+    /// the system's decorations; resizable; at the normal level; on one desktop; a solid
+    /// background; the system's shadow; visible; on macOS, the system's title bar.
     constructor();
 
     /// Empty unless set.
@@ -116,9 +116,6 @@ interface windows {
     set-resizable: func(resizable: bool);
     /// `normal` unless set.
     set-level: func(level: window-level);
-    /// Whether showing or clicking the window makes it the focused one. On unless set. A
-    /// platform may not be able to refuse activation.
-    set-activating: func(activating: bool);
     /// Whether the window is on every virtual desktop: macOS Spaces, X11 workspaces. Off
     /// unless set.
     set-all-desktops: func(all-desktops: bool);

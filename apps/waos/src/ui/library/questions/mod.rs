@@ -3,11 +3,12 @@
 //! two answers; or, while nothing is asked, what went wrong last, with OK. On a phone it is
 //! Cupertino's alert over the deck, the home or a program's tab alike (`cupertino`); on a desktop
 //! Fluent's content dialog over the panel (`fluent`). What is shared between them is here: what is
-//! said now, in words, read from the library.
+//! said now, in words, as whoever reads the library hands it to the dialog, and the library's
+//! answers its buttons are wired to.
 //!
-//! The invariant: a dialog shows exactly while the library has something to ask or say, and says
-//! what it has now, so answering one question shows the next in its place, and the dialog closes
-//! once nothing is left; its buttons only answer through the library and never close it
+//! The invariant: a dialog shows exactly while it is handed something to say, and says what it is
+//! handed now, so answering one question shows the next in its place, and the dialog closes once
+//! nothing is left; its buttons only answer through their callbacks and never close it
 //! themselves.
 
 pub(crate) mod cupertino;
@@ -21,6 +22,7 @@ use super::words;
 use crate::state::library::{Library, Question};
 
 /// What the library says now, as a dialog shows it.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Said {
     pub(crate) title: String,
     pub(crate) message: String,
@@ -33,6 +35,7 @@ pub(crate) struct Said {
 }
 
 /// The answer that does what the question asks.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Confirm {
     pub(crate) label: &'static str,
     /// Whether it destroys something, as removing a program does.
@@ -88,3 +91,6 @@ pub(crate) fn dismiss(library: &Entity<Library>, app: &mut App) {
 pub(crate) fn confirm(library: &Entity<Library>, app: &mut App) {
     library.update(app, |library, cx| library.answer(true, cx));
 }
+
+#[cfg(test)]
+mod tests;

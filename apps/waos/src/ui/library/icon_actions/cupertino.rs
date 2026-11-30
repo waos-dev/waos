@@ -4,11 +4,15 @@
 //! home screen shows a context menu over the held icon instead, which Waft has not ported
 //! (`CupertinoContextMenu`); the action sheet is the established pattern in its place.
 //!
-//! The invariant: the sheet reads what it offers from the library each time it builds, so a
-//! program that ends while it shows loses Close, and one removed meanwhile closes the sheet.
+//! The invariant: the sheet is built over what the library offers each time the library changes,
+//! so a program that ends while it shows loses Close, and one removed meanwhile closes the sheet.
+
+use std::fmt;
+use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, Entity, IntoWidget, Listener, Navigator, StatelessWidget, Text, WidgetRef,
+    App, BuildContext, Builder, Entity, IntoWidget, Listener, Navigator, StatelessWidget, Text,
+    ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoActionSheet, CupertinoActionSheetAction, K_CUPERTINO_MODAL_BARRIER_COLOR,
@@ -16,51 +20,80 @@ use waft_cupertino::{
 };
 use waos_package::ProgramId;
 
-use super::{IconAction, actions_offered, name_and_version};
+use super::IconAction;
 use crate::state::library::Library;
+use crate::ui::library::home::HomeApps;
 use crate::ui::library::words;
 
-/// Shows the actions of the program `id` over everything, from `context`.
+/// Shows the actions of the program `id` over everything, from `context`, as `library` offers
+/// them while the sheet shows: the sheet's reader, which builds it again at each change of the
+/// library.
 pub(crate) fn show_icon_actions(
     app: &mut App,
     context: BuildContext,
     library: &Entity<Library>,
     id: &ProgramId,
 ) {
-    let sheet = IconActionSheet {
-        library: library.clone(),
-        id: id.clone(),
-    };
-    // The sheet answers nothing: what it does, it does through the library.
-    let _closed = ShowCupertinoModalPopup::new(std::rc::Rc::new(move |_app, _context| {
-        sheet.clone().into_widget()
-    }))
-    .barrier_color(K_CUPERTINO_MODAL_BARRIER_COLOR)
-    .semantics_dismissible(true)
-    .show(app, context);
+    let (library, id) = (library.clone(), id.clone());
+    let reader = Rc::new(move |_app: &mut App, _context: BuildContext| {
+        let (library, id) = (library.clone(), id.clone());
+        Builder::new(move |app, _context| {
+            let shown = HomeApps::of(library.read(app));
+            let Some(entry) = shown.installed.into_iter().find(|app| app.id == id) else {
+                return CupertinoActionSheet::new().into_widget();
+            };
+            let (library, id) = (library.clone(), id.clone());
+            IconActionSheet {
+                name: entry.name,
+                version: entry.version,
+                actions: entry.actions,
+                on_action: Rc::new(move |app, action: IconAction| {
+                    action.carry_out(&library, &id, app);
+                }),
+            }
+            .into_widget()
+        })
+        .into_widget()
+    });
+    // The sheet answers nothing: what it does, it does through its callback.
+    let _closed = ShowCupertinoModalPopup::new(reader)
+        .barrier_color(K_CUPERTINO_MODAL_BARRIER_COLOR)
+        .semantics_dismissible(true)
+        .show(app, context);
 }
 
-/// The sheet of a program's actions.
-#[derive(Clone, Debug)]
+/// The sheet of a program's actions: titled with its `name` and `version`, a button for each of
+/// its `actions`, Remove in the destructive colour, and Cancel apart. A tap on an action closes
+/// the sheet and tells `on_action`.
+#[derive(Clone)]
 pub(crate) struct IconActionSheet {
-    library: Entity<Library>,
-    id: ProgramId,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) actions: Vec<IconAction>,
+    pub(crate) on_action: ValueChanged<IconAction>,
+}
+
+impl fmt::Debug for IconActionSheet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IconActionSheet")
+            .field("name", &self.name)
+            .field("version", &self.version)
+            .field("actions", &self.actions)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatelessWidget for IconActionSheet {
-    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let library = self.library.read(app);
-        let Some((name, version)) = name_and_version(library, &self.id) else {
-            return CupertinoActionSheet::new().into_widget();
-        };
-        let actions = actions_offered(library, &self.id)
-            .into_iter()
-            .map(|action| self.action(action, context))
+    fn build(&self, _app: &mut App, context: BuildContext) -> WidgetRef {
+        let actions = self
+            .actions
+            .iter()
+            .map(|&action| self.action(action, context))
             .collect::<Vec<_>>();
         let cancel = Listener::new(move |app| Navigator::pop(app, context, None));
         CupertinoActionSheet::new()
-            .title(Text::new(name))
-            .message(Text::new(words::version(&version)))
+            .title(Text::new(self.name.clone()))
+            .message(Text::new(words::version(&self.version)))
             .actions(actions)
             .cancel_button(CupertinoActionSheetAction::new(
                 cancel,
@@ -73,10 +106,10 @@ impl StatelessWidget for IconActionSheet {
 impl IconActionSheet {
     /// The button that closes the sheet and does `action`.
     fn action(&self, action: IconAction, context: BuildContext) -> WidgetRef {
-        let (library, id) = (self.library.clone(), self.id.clone());
+        let on_action = Rc::clone(&self.on_action);
         let pressed = Listener::new(move |app| {
             Navigator::pop(app, context, None);
-            action.carry_out(&library, &id, app);
+            on_action(app, action);
         });
         CupertinoActionSheetAction::new(pressed, Text::new(action.label()))
             .is_destructive_action(action == IconAction::Remove)

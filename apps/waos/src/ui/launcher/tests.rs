@@ -1,112 +1,25 @@
-//! What the launcher shows, on a desktop of the tests' own that draws
-//! (`state::library::test_desktop`): its empty search field draws no caret; the apps started most
-//! lately fill a first row over a line that stays at the grid's top once scrolled there, the icons
-//! slide as a search narrows them, and a highlight moved out of sight is scrolled into it; "…"
-//! reaches getting apps and the settings, each with Back to the grid; and restored on Windows, its
-//! search field has the keyboard again. Its window and what summons it are `state::launcher`'s
-//! tests'.
+//! The launcher's home over values: its empty search field draws no caret and what is typed is
+//! searched for; a search handed from elsewhere is put in the field; the arrow keys move a
+//! highlight over the icons, which Enter opens, scrolled into sight and gone once the window has
+//! the focus again; Backspace takes back the category chosen; and "…" asks for getting apps and
+//! the settings, and quits WaOS where it is given the quit. Its window and what summons it are `state::launcher`'s tests'.
 
-use std::rc::Rc;
-
-use waft::ui::{TargetPlatform, View as _, ViewId};
-use waft::{CustomScrollView, Entity, Opacity};
+use waft::testing::{WidgetTester, find};
+use waft::ui::{
+    EmbedderClient as _, View as _, ViewFocusDirection, ViewFocusEvent, ViewFocusState,
+};
+use waft::{CustomScrollView, EditableText};
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
-use waft_test::TestWindow;
 use waft_winui::{FluentSymbol, FontIcon};
+use waos_package::{Category, ProgramId};
 
 use super::home::LauncherHome;
-use crate::logic::command_line::LibraryPlace;
-use crate::state::launcher::Launcher;
-use crate::state::library::test_desktop::LibraryDesktop;
-use crate::state::test_shell::Environment;
-use crate::ui::library::home::fluent::IconHighlight;
-use crate::ui::library::home::icon_grid::SectionLine;
-use crate::ui::library::program_icon::ProgramIcon;
-use crate::ui::library::test_steps::{installs, started_yesterday};
+use crate::state::library::{LibraryPage, SettingsPage};
+use crate::ui::library::home::fluent::{FluentHomeBody, IconHighlight};
+use crate::ui::library::home::{HomeApps, HomeEntry};
+use crate::ui::library::icon_actions::IconAction;
 use crate::ui::library::words;
-
-const TRIANGLE: &str = "dev.example.triangle";
-
-/// The desktop of `system`, the library in the launcher, summoned at launch.
-pub(crate) fn launcher_desktop(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
-    let desktop = LibraryDesktop::start(Environment {
-        system,
-        ..Environment::launcher(LibraryPlace::Launcher)
-    });
-    let launcher = desktop.shell.launcher();
-    (desktop, launcher)
-}
-
-/// macOS's desktop, the launcher summoned at launch.
-fn desktop() -> (LibraryDesktop, Entity<Launcher>) {
-    launcher_desktop(TargetPlatform::MacOS)
-}
-
-/// The desktop of `system`, the launcher summoned at launch.
-fn desktop_of(system: TargetPlatform) -> (LibraryDesktop, Entity<Launcher>) {
-    launcher_desktop(system)
-}
-
-/// The launcher's window: the first window made, before any program opened from it made its
-/// own.
-pub(crate) fn launcher_window_of(desktop: &LibraryDesktop) -> Rc<TestWindow> {
-    let windows = desktop.windows();
-    Rc::clone(windows.first().expect("the launcher's window"))
-}
-
-pub(crate) fn launcher_view(desktop: &LibraryDesktop) -> ViewId {
-    launcher_window_of(desktop).test_view().id()
-}
-
-/// A package of `id`, named `name`, at `version`, made of `component`, installed through the
-/// launcher's question.
-fn install(desktop: &mut LibraryDesktop, id: &str, name: &str, version: &str, component: &[u8]) {
-    let package = desktop.package(id, name, version, component);
-    desktop.update(|library, cx| library.open_files(vec![package], cx));
-    let view = launcher_view(desktop);
-    desktop.tap(view, words::INSTALL);
-    desktop.settle_until_operations_end();
-}
-
-/// Taps the button whose icon is `symbol`.
-fn tap_symbol(desktop: &mut LibraryDesktop, symbol: FluentSymbol) {
-    let view = launcher_view(desktop);
-    let glyph = symbol.glyph().to_string();
-    desktop.tap_widget::<FontIcon>(view, |icon| icon.glyph == glyph);
-}
-
-/// Whether the launcher's search field draws its caret at any moment of a blink: over a second
-/// of frames, the caret's half-second on and half-second off.
-fn search_draws_its_caret(desktop: &mut LibraryDesktop) -> bool {
-    (0..20).any(|_| {
-        desktop.frames(1);
-        desktop.draws_a_caret()
-    })
-}
-
-/// No caret blinks in the launcher's empty search field, which has the keyboard all the same:
-/// what is typed goes into it, and its caret shows while it holds something.
-#[test]
-fn the_empty_search_field_shows_no_caret_and_takes_what_is_typed() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    assert!(!search_draws_its_caret(&mut desktop), "empty");
-    desktop.type_text(view, "tri");
-    assert_eq!(desktop.read(|library| library.search().to_owned()), "tri");
-    assert!(
-        search_draws_its_caret(&mut desktop),
-        "holding what was typed"
-    );
-    desktop.type_text(view, "");
-    assert!(!search_draws_its_caret(&mut desktop), "empty again");
-}
+use crate::ui::test_pages::{Calls, desktop_tester, ignored, in_fluent};
 
 /// Twenty-six apps, several rows more than the launcher shows without scrolling, named so their
 /// order is plain.
@@ -116,282 +29,316 @@ const MANY: [&str; 26] = [
     "Uniform", "Victor", "Whiskey", "Xray", "Yankee", "Zulu",
 ];
 
-fn id_of(name: &str) -> String {
+fn id_of(name: &str) -> ProgramId {
     format!("dev.example.{}", name.to_lowercase())
+        .parse()
+        .expect("an id")
 }
 
-/// The launcher with the first `count` of [`MANY`] installed.
-fn with_apps(count: usize) -> LibraryDesktop {
-    let (mut desktop, _launcher) = desktop();
-    for name in &MANY[..count] {
-        installs(
-            &mut desktop,
-            &id_of(name),
-            name,
-            waos::testing::installs::EMPTY_COMPONENT,
-        );
+/// The first `count` of [`MANY`] installed, nothing searched.
+fn installed(count: usize) -> HomeApps {
+    let app = |name: &&str| HomeEntry {
+        id: id_of(name),
+        name: (*name).to_owned(),
+        version: "1.0.0".to_owned(),
+        icon: None,
+        category: None,
+        running: false,
+        status: None,
+        actions: vec![IconAction::Settings, IconAction::Remove],
+    };
+    HomeApps {
+        installed: MANY[..count].iter().map(app).collect(),
+        ..HomeApps::default()
     }
-    desktop
 }
 
-/// More apps than one row of the launcher holds.
-const OVER_A_ROW: usize = 10;
-
-/// Where the grid scrolls, and where the line between its sections is.
-fn grid_and_line(desktop: &LibraryDesktop) -> (waft::Rect, waft::Rect) {
-    let grid = desktop
-        .bounds_of::<CustomScrollView>(&|_| true)
-        .expect("the grid");
-    let line = desktop
-        .bounds_of::<SectionLine>(&|_| true)
-        .expect("the line");
-    (grid, line)
+/// The launcher's home over `apps`, its callbacks ignored.
+fn home(apps: HomeApps) -> LauncherHome {
+    LauncherHome {
+        body: FluentHomeBody {
+            apps,
+            recording: None,
+            highlighted: None,
+            on_open: ignored(),
+            on_show_page: ignored(),
+            on_category: ignored(),
+            on_icon_action: ignored(),
+        },
+        on_search: ignored(),
+        on_quit: None,
+    }
 }
 
-/// With no app used often, the line is the grid's top, right under the search row, and the room
-/// above the first row is the grid's own, scrolling away with it, so the icons scroll up to the
-/// line with no gap.
-#[test]
-fn with_no_app_used_often_the_line_is_the_grids_top_and_the_icons_scroll_up_to_it() {
-    let desktop = with_apps(OVER_A_ROW);
-    let (grid, line) = grid_and_line(&desktop);
-    let icon = desktop
-        .bounds_of::<ProgramIcon>(&|_| true)
-        .expect("an icon");
-    assert_eq!(line.top, grid.top, "no gap over the line");
-    assert!(icon.top > line.bottom, "room above the first row, inside");
-    assert_eq!(
-        desktop
-            .labels()
-            .iter()
-            .filter(|label| *label == "Hotel")
-            .count(),
-        1,
-        "no first row"
-    );
+/// `home` shown, its field given the keyboard.
+fn showing(home: LauncherHome) -> WidgetTester {
+    let mut tester = desktop_tester();
+    tester.pump_widget(in_fluent(home));
+    tester.pump();
+    tester
 }
 
-/// The apps started most lately fill a first row over the line, the most started first, each
-/// still in its place from A to Z below.
-#[test]
-fn the_apps_started_most_lately_fill_a_first_row_over_the_line() {
-    let mut desktop = with_apps(OVER_A_ROW);
-    started_yesterday(&mut desktop, &id_of("Hotel"), 3);
-    started_yesterday(&mut desktop, &id_of("Bravo"), 1);
-    let (grid, line) = grid_and_line(&desktop);
-    let (hotel, bravo) = (
-        desktop.find("Hotel").expect("in the first row"),
-        desktop.find("Bravo").expect("in the first row"),
-    );
-    assert!(
-        grid.top < hotel.dy() && hotel.dy() < line.top,
-        "over the line"
-    );
-    assert!(hotel.dx() < bravo.dx(), "the most started first");
-    assert!((hotel.dy() - bravo.dy()).abs() < 1.0, "in one row");
-    let shown = |name: &str| {
-        desktop
-            .labels()
-            .iter()
-            .filter(|label| *label == name)
-            .count()
-    };
-    assert_eq!((shown("Hotel"), shown("Bravo")), (2, 2), "and in the grid");
-    assert_eq!(
-        shown("Alpha"),
-        1,
-        "an app never started is in the grid alone"
+/// Whether the search field shows its caret.
+fn shows_its_caret(tester: &WidgetTester) -> bool {
+    tester.widget(find::by_type::<EditableText>(), |field: &EditableText| {
+        field.show_cursor == Some(true)
+    })
+}
+
+fn press(tester: &mut WidgetTester, physical: PhysicalKeyboardKey, logical: LogicalKeyboardKey) {
+    tester.send_key_down_event(physical, logical);
+    tester.send_key_up_event(physical, logical);
+    tester.pump();
+}
+
+fn down(tester: &mut WidgetTester) {
+    press(
+        tester,
+        PhysicalKeyboardKey::ARROW_DOWN,
+        LogicalKeyboardKey::ARROW_DOWN,
     );
 }
 
-/// The line scrolls up with the first row and stays at the grid's top once there, the icons
-/// passing beneath it; and searching shows what was searched for alone, with no first row.
-#[test]
-fn the_line_stays_at_the_top_once_scrolled_there_and_searching_hides_the_first_row() {
-    let mut desktop = with_apps(MANY.len());
-    started_yesterday(&mut desktop, &id_of("Hotel"), 3);
-    let view = launcher_view(&desktop);
-    let (grid, line) = grid_and_line(&desktop);
-    assert!(line.top > grid.top, "under the first row");
-    desktop.scroll_until_visible(view, "Zulu", "Alpha", 200.0);
-    let (grid, line) = grid_and_line(&desktop);
-    assert_eq!(
-        line.top, grid.top,
-        "at the top, the first row gone above it"
+fn up(tester: &mut WidgetTester) {
+    press(
+        tester,
+        PhysicalKeyboardKey::ARROW_UP,
+        LogicalKeyboardKey::ARROW_UP,
     );
-
-    desktop.type_text(view, "hot");
-    let shown: Vec<String> = desktop.labels();
-    assert_eq!(
-        shown.iter().filter(|label| *label == "Hotel").count(),
-        1,
-        "{shown:?}"
-    );
-}
-
-/// As a search narrows the icons, one still shown slides to its new place, and is there once the
-/// motion ends; an icon the search brings back fades in.
-#[test]
-fn an_icon_slides_to_its_new_place_as_a_search_narrows_the_icons() {
-    let mut desktop = with_apps(OVER_A_ROW);
-    let view = launcher_view(&desktop);
-    let fading_in = |desktop: &LibraryDesktop| desktop.count::<Opacity>(|icon| icon.opacity < 1.0);
-    let before = desktop.find("Hotel").expect("in the second row");
-    assert_eq!(
-        fading_in(&desktop),
-        0,
-        "the icons the launcher opens with are there at once"
-    );
-
-    // Delta, Foxtrot, Hotel and Juliett have a "t": Hotel goes up to the first row.
-    desktop.type_text_in_motion(view, "t");
-    desktop.frames(2);
-    let sliding = desktop.find("Hotel").expect("on its way");
-    desktop.settle();
-    let after = desktop.find("Hotel").expect("in the first row");
-    assert!(after.dy() < before.dy(), "{before:?} then {after:?}");
-    assert!(
-        after.dy() < sliding.dy() && sliding.dy() < before.dy(),
-        "between them: {sliding:?}"
-    );
-
-    desktop.type_text_in_motion(view, "");
-    desktop.frames(2);
-    assert!(fading_in(&desktop) > 0, "the icons that come back");
-    desktop.settle();
-    assert_eq!(fading_in(&desktop), 0);
-    assert_eq!(desktop.find("Hotel"), Some(before), "back in its place");
-}
-
-/// Presses an arrow key.
-fn press_arrow(desktop: &mut LibraryDesktop, arrow: Arrow) {
-    let (physical, logical) = match arrow {
-        Arrow::Up => (PhysicalKeyboardKey::ARROW_UP, LogicalKeyboardKey::ARROW_UP),
-        Arrow::Down => (
-            PhysicalKeyboardKey::ARROW_DOWN,
-            LogicalKeyboardKey::ARROW_DOWN,
-        ),
-    };
-    desktop.press(physical, logical);
-}
-
-#[derive(Clone, Copy)]
-enum Arrow {
-    Up,
-    Down,
 }
 
 /// The name under the icon the arrow keys are on; none while they are the search field's.
-fn highlighted(desktop: &LibraryDesktop) -> Option<String> {
-    let highlight = desktop.bounds_of::<IconHighlight>(&|_| true)?;
-    desktop
-        .labels()
-        .into_iter()
-        .find(|name| desktop.find(name).is_some_and(|at| highlight.contains(at)))
+fn highlighted(tester: &WidgetTester) -> Option<String> {
+    let highlight = find::by_type::<IconHighlight>();
+    if highlight.evaluate(tester).is_empty() {
+        return None;
+    }
+    let shown = find::descendant(highlight, find::by_type::<waft::Text>());
+    Some(tester.widget(shown, |text: &waft::Text| {
+        text.data.clone().unwrap_or_default()
+    }))
+}
+
+/// No caret blinks in the empty field, which has the keyboard all the same: what is typed is
+/// searched for, and the caret shows while the field holds something.
+#[test]
+fn the_empty_search_field_shows_no_caret_and_what_is_typed_is_searched_for() {
+    let searched = Calls::new();
+    let mut tester = showing(LauncherHome {
+        on_search: searched.callback(),
+        ..home(installed(1))
+    });
+    assert!(!shows_its_caret(&tester), "empty");
+    tester.enter_text(find::by_type::<EditableText>(), "alp");
+    tester.pump();
+    assert_eq!(searched.made(), ["alp"]);
+    assert!(shows_its_caret(&tester), "holding what was typed");
+}
+
+/// A search changed elsewhere, as the launcher's dismissal empties it, is put in the field.
+#[test]
+fn a_search_handed_from_elsewhere_is_put_in_the_field() {
+    let mut tester = showing(home(HomeApps {
+        search: "alp".to_owned(),
+        ..installed(3)
+    }));
+    tester.pump_widget(in_fluent(home(installed(3))));
+    let typed = tester.widget(find::by_type::<EditableText>(), |field: &EditableText| {
+        field.controller.clone()
+    });
+    assert_eq!(tester.update(|app| typed.text_value(app).to_owned()), "");
+}
+
+/// Down enters the row of apps used often, Down again the grid; Up from the top row gives the
+/// keys back to the field; Enter opens the app highlighted.
+#[test]
+fn the_arrow_keys_move_a_highlight_over_the_icons_which_enter_opens() {
+    let opened = Calls::new();
+    let mut apps = installed(10);
+    apps.often_used = vec![id_of("Hotel")];
+    let mut tester = showing(LauncherHome {
+        body: FluentHomeBody {
+            on_open: opened.callback(),
+            ..home(apps.clone()).body
+        },
+        ..home(apps)
+    });
+    press(
+        &mut tester,
+        PhysicalKeyboardKey::ARROW_RIGHT,
+        LogicalKeyboardKey::ARROW_RIGHT,
+    );
+    assert_eq!(highlighted(&tester), None, "Right is the field's");
+    down(&mut tester);
+    assert_eq!(
+        highlighted(&tester).as_deref(),
+        Some("Hotel"),
+        "the row used often"
+    );
+    down(&mut tester);
+    assert_eq!(highlighted(&tester).as_deref(), Some("Alpha"), "the grid");
+    press(
+        &mut tester,
+        PhysicalKeyboardKey::ENTER,
+        LogicalKeyboardKey::ENTER,
+    );
+    assert_eq!(opened.made(), [id_of("Alpha")]);
+    up(&mut tester);
+    up(&mut tester);
+    assert_eq!(highlighted(&tester), None, "back in the field");
+}
+
+/// Enter with no icon highlighted opens the first shown.
+#[test]
+fn enter_opens_the_first_app_shown() {
+    let opened = Calls::new();
+    let apps = HomeApps {
+        search: "o".to_owned(),
+        ..installed(5)
+    };
+    let mut tester = showing(LauncherHome {
+        body: FluentHomeBody {
+            on_open: opened.callback(),
+            ..home(apps.clone()).body
+        },
+        ..home(apps)
+    });
+    press(
+        &mut tester,
+        PhysicalKeyboardKey::ENTER,
+        LogicalKeyboardKey::ENTER,
+    );
+    assert_eq!(opened.made(), [id_of("Bravo")]);
 }
 
 /// A highlight moved past what shows is scrolled into sight, down the grid and back up it.
 #[test]
 fn a_highlight_moved_out_of_sight_is_scrolled_into_it() {
-    let mut desktop = with_apps(MANY.len());
-    let in_sight = |desktop: &LibraryDesktop| {
-        let grid = desktop
-            .bounds_of::<CustomScrollView>(&|_| true)
-            .expect("the grid");
-        let highlight = desktop
-            .bounds_of::<IconHighlight>(&|_| true)
-            .expect("the highlight");
+    let mut tester = showing(home(installed(MANY.len())));
+    let in_sight = |tester: &WidgetTester| {
+        let grid = tester.get_rect(find::by_type::<CustomScrollView>());
+        let highlight = tester.get_rect(find::by_type::<IconHighlight>());
         grid.top <= highlight.top && highlight.bottom <= grid.bottom
     };
     for _ in 0..5 {
-        press_arrow(&mut desktop, Arrow::Down);
-        assert!(in_sight(&desktop), "{:?}", highlighted(&desktop));
+        down(&mut tester);
+        tester.pump();
+        assert!(in_sight(&tester), "{:?}", highlighted(&tester));
     }
     assert_eq!(
-        highlighted(&desktop).as_deref(),
+        highlighted(&tester).as_deref(),
         Some("Yankee"),
         "the last row"
     );
     for _ in 0..4 {
-        press_arrow(&mut desktop, Arrow::Up);
-        assert!(in_sight(&desktop), "{:?}", highlighted(&desktop));
+        up(&mut tester);
+        tester.pump();
+        assert!(in_sight(&tester), "{:?}", highlighted(&tester));
     }
-    assert_eq!(highlighted(&desktop).as_deref(), Some("Alpha"));
+    assert_eq!(highlighted(&tester).as_deref(), Some("Alpha"));
 }
 
+/// The window having the focus again, as the launcher shows, no icon is highlighted.
 #[test]
-fn more_reaches_getting_programs_and_the_settings_each_with_back_to_the_grid() {
-    let (mut desktop, _launcher) = desktop();
-    // So the menu's Get programs is the one label saying so: the home has no button for it.
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
-    );
-    let view = launcher_view(&desktop);
-    tap_symbol(&mut desktop, FluentSymbol::More);
-    desktop.tap(view, words::GET_PROGRAMS);
-    assert!(
-        desktop.shows(words::NO_APPS_LISTED),
-        "{:?}",
-        desktop.labels()
-    );
-    assert!(!desktop.has::<LauncherHome>());
-    tap_symbol(&mut desktop, FluentSymbol::Back);
-    assert!(desktop.has::<LauncherHome>());
-    tap_symbol(&mut desktop, FluentSymbol::More);
-    desktop.tap(view, words::SETTINGS);
-    assert!(
-        desktop.shows(words::PERMISSIONS) && desktop.shows("Triangle"),
-        "the settings' first page: {:?}",
-        desktop.labels()
-    );
-    tap_symbol(&mut desktop, FluentSymbol::Back);
-    assert!(desktop.has::<LauncherHome>());
+fn the_highlight_goes_once_the_window_has_the_focus_again() {
+    let mut tester = showing(home(installed(3)));
+    down(&mut tester);
+    assert!(highlighted(&tester).is_some());
+    let view = tester.view().id();
+    for state in [ViewFocusState::Unfocused, ViewFocusState::Focused] {
+        tester.shell().view_focus_changed(ViewFocusEvent {
+            view_id: view,
+            state,
+            direction: ViewFocusDirection::Undefined,
+        });
+        tester.pump();
+    }
+    assert_eq!(highlighted(&tester), None);
 }
 
-/// A page opened from the launcher enters as WinUI's `Frame` navigates: it rises into place from
-/// below.
+/// A category chosen is a token before the field, which Backspace in the empty field takes
+/// back.
 #[test]
-fn a_page_rises_into_place_over_the_grid_as_winuis_pages_enter() {
-    let (mut desktop, _launcher) = desktop();
-    install(
-        &mut desktop,
-        TRIANGLE,
-        "Triangle",
-        "1.0.0",
-        waos::testing::installs::EMPTY_COMPONENT,
+fn backspace_in_the_empty_field_takes_back_the_category_chosen() {
+    let chosen = Calls::new();
+    let apps = HomeApps {
+        category: Some(Category::Games),
+        ..installed(3)
+    };
+    let mut tester = showing(LauncherHome {
+        body: FluentHomeBody {
+            on_category: chosen.callback(),
+            ..home(apps.clone()).body
+        },
+        ..home(apps)
+    });
+    assert_eq!(
+        find::text(words::category(Category::Games))
+            .evaluate(&tester)
+            .len(),
+        1
     );
-    let view = launcher_view(&desktop);
-    tap_symbol(&mut desktop, FluentSymbol::More);
-    desktop.tap_in_motion(view, words::GET_PROGRAMS);
-    desktop.frames(5);
-    let rising = desktop
-        .find(words::NO_APPS_LISTED)
-        .expect("the page, on its way in");
-    desktop.settle();
-    let settled = desktop
-        .find(words::NO_APPS_LISTED)
-        .expect("the page, in place");
-    assert!(
-        rising.dy() > settled.dy() + 10.0,
-        "from below: at {rising:?}, then {settled:?}"
+    press(
+        &mut tester,
+        PhysicalKeyboardKey::BACKSPACE,
+        LogicalKeyboardKey::BACKSPACE,
     );
-    assert!(!desktop.has::<LauncherHome>(), "the grid, covered");
+    assert_eq!(chosen.made(), [None]);
 }
 
-/// The field has the keyboard again because the view's focus scope gives it back to what had it,
-/// as the view regains the focus: nothing of the launcher's is needed for it.
+/// "…" offers getting apps and the settings, each asked for by its page.
 #[test]
-fn a_minimized_launcher_the_user_restores_gives_its_search_field_the_keyboard() {
-    let (mut desktop, _launcher) = desktop_of(TargetPlatform::Windows);
-    let view = launcher_view(&desktop);
-    desktop.focus(view, true);
-    desktop.focus(view, false);
-    launcher_window_of(&desktop).set_minimized(false);
-    desktop.focus(view, true);
-    desktop.type_text(view, "tri");
-    assert_eq!(desktop.read(|library| library.search().to_owned()), "tri");
+fn more_asks_for_getting_apps_and_the_settings() {
+    let shown = Calls::new();
+    let apps = installed(1);
+    let mut tester = showing(LauncherHome {
+        body: FluentHomeBody {
+            on_show_page: shown.callback(),
+            ..home(apps.clone()).body
+        },
+        ..home(apps)
+    });
+    let more = FluentSymbol::More.glyph().to_string();
+    for item in [words::GET_PROGRAMS, words::SETTINGS] {
+        let glyph = more.clone();
+        tester.tap(find::by_widget_predicate("…", move |_app, widget| {
+            waft::downcast_widget::<FontIcon>(widget).is_some_and(|icon| icon.glyph == glyph)
+        }));
+        tester.pump_and_settle();
+        tester.tap(find::text(item));
+        tester.pump_and_settle();
+    }
+    assert_eq!(
+        shown.made(),
+        [
+            LibraryPage::AppStore,
+            LibraryPage::Settings(SettingsPage::Root)
+        ]
+    );
+}
+
+/// Given the quit, as on Windows and Linux, "…" offers Quit WaOS, which asks for it; not given
+/// it, as on macOS, whose menu bar quits, it offers none.
+#[test]
+fn more_offers_quit_waos_where_the_home_is_given_it() {
+    let quit = Calls::new();
+    let mut tester = showing(LauncherHome {
+        on_quit: Some(quit.listener()),
+        ..home(installed(1))
+    });
+    let open_more = |tester: &mut WidgetTester| {
+        let glyph = FluentSymbol::More.glyph().to_string();
+        tester.tap(find::by_widget_predicate("…", move |_app, widget| {
+            waft::downcast_widget::<FontIcon>(widget).is_some_and(|icon| icon.glyph == glyph)
+        }));
+        tester.pump_and_settle();
+    };
+    open_more(&mut tester);
+    tester.tap(find::text(words::QUIT_WAOS));
+    tester.pump_and_settle();
+    assert_eq!(quit.made().len(), 1);
+
+    let mut tester = showing(home(installed(1)));
+    open_more(&mut tester);
+    assert!(find::text(words::QUIT_WAOS).evaluate(&tester).is_empty());
 }

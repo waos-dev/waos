@@ -1,8 +1,9 @@
 //! The library's settings, in each layout's controls: the first page, which leads to WaOS's own
-//! settings, to the permissions apps follow by default, and to each app's; and those pages. What they show is
-//! the library's (`state::library::settings`), and what they keep of their own is only what is
-//! being typed. What the layouts share is here: what the first page, the list of permissions
-//! and a permission's page list.
+//! settings, to the permissions apps follow by default, and to each app's; and those pages. What
+//! they show is what they are handed, read from the library (`state::library::settings`) by
+//! whoever reads it for them, and what they keep of their own is only what is being typed. What
+//! the layouts share is here: what each page shows ([`SettingsRoot`], [`GeneralSettings`],
+//! [`PageSettings`]), and what their controls do ([`SettingsCallbacks`]).
 
 pub(crate) mod cupertino;
 pub(crate) mod cupertino_general;
@@ -12,9 +13,14 @@ pub(crate) mod fluent_general;
 pub(crate) mod fluent_page;
 pub(crate) mod fluent_root;
 
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use waft::{App, Entity};
+use waft::{App, Entity, Listener, ValueChanged};
 use waos::permissions::Question;
 use waos_package::ProgramId;
 
@@ -26,11 +32,204 @@ use crate::logic::network_addresses::network_addresses;
 use crate::logic::offers::Offer;
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{SettingChange, SettingsOf, ShownSettings};
-use crate::state::library::{AppDetail, Library};
+use crate::logic::window_manager::LaunchContainer;
+use crate::state::library::{AppDetail, DeniedBySystem, Library, SettingsPage};
 use crate::state::shells::this_system::SIMULATED_CAMERA;
 use crate::ui::library::app_store::source_name;
 use crate::ui::library::words;
+use waos_activity::Activity;
 use waos_engine::FileDialog;
+
+/// What the settings' first page shows: whether WaOS has settings of its own here, and the apps
+/// installed, each leading to its page.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SettingsRoot {
+    pub(crate) waos_has_settings: bool,
+    pub(crate) apps: Vec<ListedApp>,
+}
+
+impl SettingsRoot {
+    /// What `library` has the first page show.
+    pub(crate) fn of(library: &Library, app: &App) -> SettingsRoot {
+        SettingsRoot {
+            waos_has_settings: waos_has_settings(library, app),
+            apps: listed_apps(library),
+        }
+    }
+}
+
+/// What WaOS's own settings page shows: each setting this system offers the choice of, none for
+/// one it does not.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GeneralSettings {
+    /// Whether apps show inside WaOS, in the deck's tabs.
+    pub(crate) in_tabs: Option<bool>,
+    /// Whether WaOS is kept in the Dock or the taskbar.
+    pub(crate) kept_in_dock: Option<bool>,
+    /// Whether WaOS may reach the phone's files.
+    pub(crate) phone_files_reachable: Option<bool>,
+    /// Whether computers on the network may reach WaOS's dev server.
+    #[cfg(desktop)]
+    pub(crate) developer_access: Option<bool>,
+    /// What developer access says it does, and whether WaOS listens.
+    #[cfg(desktop)]
+    pub(crate) developer_access_said: String,
+    /// The code shown for a computer to pair with, while one is.
+    #[cfg(desktop)]
+    pub(crate) pairing_code: Option<String>,
+    /// The names of the computers paired.
+    #[cfg(desktop)]
+    pub(crate) paired_computers: Vec<String>,
+}
+
+impl GeneralSettings {
+    /// What `library` has WaOS's own settings page show.
+    pub(crate) fn of(library: &Library, app: &App) -> GeneralSettings {
+        GeneralSettings {
+            in_tabs: (library.chosen_container()).map(|chosen| chosen == LaunchContainer::Tab),
+            kept_in_dock: library.kept_in_dock(),
+            phone_files_reachable: library.phone_files_reachable(app),
+            #[cfg(desktop)]
+            developer_access: library.developer_access_on(),
+            #[cfg(desktop)]
+            developer_access_said: developer_access_said(library.developer_listening()),
+            #[cfg(desktop)]
+            pairing_code: (library.pairing_code()).map(|code| code.as_str().to_owned()),
+            #[cfg(desktop)]
+            paired_computers: (library.paired_computers().unwrap_or_default().into_iter())
+                .map(|computer| computer.name)
+                .collect(),
+        }
+    }
+}
+
+/// What a settings page of the global settings or an app's shows: which settings it is of, and
+/// those settings as WaOS has them, with what the page says beside them.
+#[derive(Clone, Debug)]
+pub(crate) struct PageSettings {
+    pub(crate) of: SettingsOf,
+    /// The app's name as its user knows it, or none on the global pages.
+    pub(crate) app_name: Option<String>,
+    /// The kind of permission whose settings alone the page shows, with the apps that set it
+    /// otherwise: a kind's page, showing its default; none for an app's page, which shows all.
+    pub(crate) only: Option<Permission>,
+    /// What of the app's alone the page shows, on its page of it; none elsewhere.
+    pub(crate) detail: Option<AppDetail>,
+    /// The settings, or why they cannot be read.
+    pub(crate) settings: Result<ShownSettings, String>,
+    /// The defaults, which an app's choice among answers names as its first: "Ask (default)".
+    pub(crate) defaults: Option<ShownSettings>,
+    /// What the app did over the days kept, on an app's pages.
+    pub(crate) activity: Option<Activity>,
+    /// What the system keeps from the app, or from WaOS, whatever its answer in WaOS.
+    pub(crate) denied: DeniedBySystem,
+    /// What an app asked for, when it asked its user to change one of its switches here.
+    pub(crate) switch_asked: Option<String>,
+    /// On an app's own page, the app and what its page says of it; none on the pages under it.
+    pub(crate) app: Option<AppInfo>,
+    /// On a kind's page, the apps that set it otherwise than its default, each with what it set.
+    pub(crate) set_otherwise: Vec<(ListedApp, String)>,
+}
+
+impl PageSettings {
+    /// What `library` has the page of `of` show, `only` one kind of permission's or what of the
+    /// app's alone is `detail`, where given.
+    pub(crate) fn of(
+        library: &Library,
+        app: &App,
+        of: SettingsOf,
+        only: Option<Permission>,
+        detail: Option<AppDetail>,
+    ) -> PageSettings {
+        let settings = library.settings(&of);
+        let denied = (settings.as_ref())
+            .map(|shown| library.denied_by_system(&of, shown, app))
+            .unwrap_or_default();
+        let app_name = match &of {
+            SettingsOf::Program(id) => Some(
+                (library.installed().iter())
+                    .find(|program| program.manifest.id() == id)
+                    .map_or_else(|| id.to_string(), |program| program.name()),
+            ),
+            SettingsOf::Global => None,
+        };
+        let app_info = match &of {
+            SettingsOf::Program(id) if only.is_none() && detail.is_none() => app_info(library, id),
+            _ => None,
+        };
+        let kind_page = only.filter(|_| of == SettingsOf::Global);
+        PageSettings {
+            activity: library.activity(&of),
+            switch_asked: (library.switch_asked())
+                .map(|asked| words::switch_asked(&asked.name, asked.switch)),
+            set_otherwise: kind_page
+                .map(|kind| set_otherwise(library, kind))
+                .unwrap_or_default(),
+            app: app_info,
+            defaults: library.settings(&SettingsOf::Global).ok(),
+            settings,
+            denied,
+            app_name,
+            of,
+            only,
+            detail,
+        }
+    }
+
+    /// What `library` has the settings page `page` show: a page of the global settings or of an
+    /// app's, as `page` names it.
+    pub(crate) fn on(library: &Library, app: &App, page: SettingsPage) -> PageSettings {
+        let (of, only, detail) = match page {
+            SettingsPage::Permission(only) => (SettingsOf::Global, Some(only), None),
+            SettingsPage::AppPermission(id, only) => (SettingsOf::Program(id), Some(only), None),
+            SettingsPage::AppDetail(id, detail) => (SettingsOf::Program(id), None, Some(detail)),
+            SettingsPage::App(id) => (SettingsOf::Program(id), None, None),
+            SettingsPage::Root | SettingsPage::General | SettingsPage::Permissions => {
+                (SettingsOf::Global, None, None)
+            }
+        };
+        PageSettings::of(library, app, of, only, detail)
+    }
+}
+
+/// What a change to a page's settings calls, answering whether it was made, which empties a
+/// field it was typed in, as Flutter's `ConfirmDismissCallback` answers whether to go on.
+pub(crate) type ChangeSettingsCallback = Rc<dyn Fn(&mut App, SettingChange) -> bool>;
+
+/// What the settings' controls do, on whichever of their pages.
+#[derive(Clone)]
+pub(crate) struct SettingsCallbacks {
+    /// Back, to the page beneath.
+    pub(crate) on_back: Listener,
+    /// A row or a card that leads to another settings page.
+    pub(crate) on_show_page: ValueChanged<SettingsPage>,
+    /// A change to the settings of the page shown.
+    pub(crate) on_change: ChangeSettingsCallback,
+    /// What is done to the app of the page shown.
+    pub(crate) on_app_action: ValueChanged<AppAction>,
+    /// The button that opens the system's settings at the app's notifications.
+    pub(crate) on_open_notification_settings: Listener,
+    /// The button that opens the system's page where the user lets WaOS reach the phone's files.
+    pub(crate) on_open_phone_files_page: Listener,
+    /// Whether apps show inside WaOS.
+    pub(crate) on_show_inside_waos: ValueChanged<bool>,
+    /// Whether WaOS is kept in the Dock or the taskbar.
+    pub(crate) on_keep_in_dock: ValueChanged<bool>,
+    /// Whether computers on the network may reach WaOS's dev server.
+    #[cfg(desktop)]
+    pub(crate) on_developer_access: ValueChanged<bool>,
+    #[cfg(desktop)]
+    pub(crate) on_show_pairing_code: Listener,
+    /// The paired computer named, removed.
+    #[cfg(desktop)]
+    pub(crate) on_remove_paired_computer: ValueChanged<String>,
+}
+
+impl fmt::Debug for SettingsCallbacks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SettingsCallbacks").finish_non_exhaustive()
+    }
+}
 
 /// An installed app as the settings' first page lists it.
 #[derive(Clone, Debug)]
@@ -43,7 +242,7 @@ pub(crate) struct ListedApp {
 
 /// The apps `library` has installed, as the settings' first page lists them: in the order of
 /// their names, whatever their case, as the home shows them.
-pub(crate) fn listed_apps(library: &Library) -> Vec<ListedApp> {
+fn listed_apps(library: &Library) -> Vec<ListedApp> {
     let mut apps: Vec<ListedApp> = library
         .installed()
         .iter()
@@ -123,7 +322,7 @@ impl AppAction {
 }
 
 /// The installed app `id` as its settings page says it; none once it is no longer installed.
-pub(crate) fn app_info(library: &Library, id: &ProgramId) -> Option<AppInfo> {
+fn app_info(library: &Library, id: &ProgramId) -> Option<AppInfo> {
     let program = library
         .installed()
         .iter()
@@ -179,7 +378,7 @@ pub(crate) fn permission_defaults(library: &Library) -> Vec<(Permission, String)
 
 /// The apps that set `permission` otherwise than its default, each with what it set, as the
 /// kind's page lists them.
-pub(crate) fn set_otherwise(library: &Library, permission: Permission) -> Vec<(ListedApp, String)> {
+fn set_otherwise(library: &Library, permission: Permission) -> Vec<(ListedApp, String)> {
     listed_apps(library)
         .into_iter()
         .filter_map(|listed| {
@@ -266,7 +465,7 @@ pub(crate) fn reset_permissions() -> Vec<SettingChange> {
 
 /// Whether WaOS has settings of its own to show here: where apps open, where WaOS stays, the
 /// phone's files, or developer access, each only where this system offers the choice.
-pub(crate) fn waos_has_settings(library: &Library, app: &App) -> bool {
+fn waos_has_settings(library: &Library, app: &App) -> bool {
     library.chosen_container().is_some()
         || library.kept_in_dock().is_some()
         || library.phone_files_reachable(app).is_some()
@@ -285,7 +484,7 @@ fn developer_access_offered(_library: &Library) -> bool {
 
 /// What developer access says: what it does, then whether WaOS listens, as `listening` says.
 #[cfg(desktop)]
-pub(crate) fn developer_access_said(listening: Option<Listening>) -> String {
+fn developer_access_said(listening: Option<Listening>) -> String {
     match listening {
         Some(Listening::On { port }) => {
             words::developer_access_listening(port, &network_addresses())

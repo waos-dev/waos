@@ -1,6 +1,6 @@
 //! Windows' security, as the named pipe needs it: the user this process runs as, by their SID; a
-//! security descriptor that gives that user alone access to a pipe, as its owner; and who owns a
-//! pipe `waos` opened.
+//! security descriptor that gives that user alone access to a pipe, as its owner; who owns a pipe
+//! `waos` opened; and the process at the other end of it.
 //!
 //! The invariant: this module wraps the system's security calls and is the one place in the crate
 //! where `unsafe` is written; every buffer the system allocates for an answer is freed here, once.
@@ -22,6 +22,7 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
     SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// The SID of the user this process runs as, in its text form, `S-1-5-21-…`.
@@ -126,6 +127,17 @@ pub(crate) fn owner_sid(handle: BorrowedHandle<'_>) -> io::Result<String> {
     // SAFETY: the descriptor the call allocated with `LocalAlloc`, freed once.
     unsafe { LocalFree(descriptor) };
     sid
+}
+
+/// The id of the process at the server's end of `pipe`, a pipe this process opened as its client
+/// (`GetNamedPipeServerProcessId`).
+pub(crate) fn pipe_server_process_id(pipe: BorrowedHandle<'_>) -> io::Result<u32> {
+    let mut process = 0;
+    // SAFETY: an open pipe handle, and an out-pointer of the call's own.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut process) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(process)
 }
 
 /// A security descriptor that makes one user a pipe's owner and gives that user alone access to

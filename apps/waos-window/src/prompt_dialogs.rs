@@ -261,7 +261,8 @@ impl PromptDialogs {
         }
     }
 
-    /// The window of the dialog at `index` arrived as `view`'s: it is centred and shown, the
+    /// The window of the dialog at `index` arrived as `view`'s: it is centred and activated, in
+    /// front with the focus so the user answers it where macOS lets the app come forward, the
     /// user's attention asked for while the app is in the background, and WaOS hears it is shown.
     fn open(&mut self, index: usize, view: &ViewRef, cx: &mut Context<PromptDialogs>) {
         let Some(window) = view.window() else {
@@ -270,7 +271,7 @@ impl PromptDialogs {
             return;
         };
         self.centre(&window, cx);
-        window.show();
+        window.activate();
         let dialog = &mut self.dialogs[index];
         dialog.shown = true;
         dialog._attention = Attention::ask();

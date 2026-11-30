@@ -1,9 +1,9 @@
 //! The app store, a page of its own behind the home's plus, with a way back. What the layouts
-//! share is here, read from the library: Discover's apps, those the sources put forward and
-//! those a search or a category narrows them to ([`discover`]); the apps with a newer version
-//! ([`updates`]); an app's own page ([`app_page`]); each source as its row shows it
-//! ([`source_rows`]); and what installs a package from a file the user picks, where the system
-//! has a file picker ([`PackagePicker`]). The controls are each layout's.
+//! share is here: what the store shows ([`StorePlaces`]), Discover's apps, those the sources put
+//! forward and those a search or a category narrows them to ([`Discover`]), an app's own page
+//! ([`AppPage`]), each source as its row shows it ([`SourceRow`]), each read from the library by
+//! whoever reads it for the store; and what the store's controls do ([`StoreCallbacks`]). The
+//! controls are each layout's.
 //!
 //! The invariant: an app's row offers exactly what the library offers for it (`logic::offers`),
 //! and Installing… while the library installs it, whatever the offer, until its code is ready, as
@@ -14,47 +14,102 @@ pub(crate) mod cupertino_app_page;
 pub(crate) mod fluent;
 pub(crate) mod fluent_app_page;
 
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use waft::ui::ViewId;
-use waft::{App, BuildContext, Entity, View};
+use waft::{App, Listener, ValueChanged};
 use waos::sources::Source;
 use waos_package::{Category, ProgramId};
 
 use super::words;
-use crate::logic::app_store::{CatalogApp, categories, looked_for};
+use crate::logic::app_store::{AppStorePlace, CatalogApp, categories, looked_for};
 use crate::logic::offers::Offer;
 use crate::state::library::PackageOperation;
-use crate::state::library::{Library, Listing, SourceListing, picks_packages};
+use crate::state::library::{Library, LibraryPage, Listing, SourceListing};
 
-/// What the page's Install from file shows the system's file picker for a package with: the
-/// library, which takes what is picked, and the view the page is in, whose window the picker
-/// shows on.
-#[derive(Clone)]
-pub(crate) struct PackagePicker {
-    library: Entity<Library>,
-    parent: Option<ViewId>,
+/// What the store shows: the place it is on, and what each of its three places shows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StorePlaces {
+    pub(crate) shown: AppStorePlace,
+    pub(crate) discover: Discover,
+    /// Whether any source lists an app: while none does, Discover says so, and else that none is
+    /// what was asked for.
+    pub(crate) lists_apps: bool,
+    /// The apps with a newer version.
+    pub(crate) updates: Vec<StoreApp>,
+    pub(crate) sources: Vec<SourceRow>,
+    /// What the user searches the apps for, as typed; empty for nothing.
+    pub(crate) search: String,
+    /// The category whose apps alone the store shows; none for every app.
+    pub(crate) category: Option<Category>,
+    /// The name of the source whose apps alone the store shows; none for every source's.
+    pub(crate) source: Option<String>,
 }
 
-impl PackagePicker {
-    /// The picker for the page `context` builds, over `library`; none where the system has no
-    /// file picker, and the page offers no Install from file.
-    pub(crate) fn of(
-        library: &Entity<Library>,
-        app: &App,
-        context: BuildContext,
-    ) -> Option<PackagePicker> {
-        picks_packages(app).then(|| PackagePicker {
-            library: library.clone(),
-            parent: View::maybe_id_of(app, context),
-        })
+impl StorePlaces {
+    /// What `library` has the store show.
+    pub(crate) fn of(library: &Library) -> StorePlaces {
+        StorePlaces {
+            shown: library.app_store_place(),
+            discover: discover(library),
+            lists_apps: !library.catalog().is_empty(),
+            updates: updates(library),
+            sources: source_rows(library),
+            search: library.app_store_search().to_owned(),
+            category: library.app_store_category(),
+            source: library.app_store_source().map(source_name),
+        }
     }
 
-    /// Shows the picker; the package picked is asked about as one opened with WaOS.
-    pub(crate) fn show(&self, app: &mut App) {
-        let parent = self.parent;
-        self.library
-            .update(app, |library, cx| library.pick_package(parent, cx));
+    /// The names of what narrows the apps, each a token before the search: the source shown
+    /// alone, then the category chosen.
+    pub(crate) fn narrowed_to(&self) -> Vec<String> {
+        let category = self
+            .category
+            .map(|category| words::category(category).to_owned());
+        self.source.iter().cloned().chain(category).collect()
+    }
+}
+
+/// What Add calls with the source typed, answering whether it was added, which empties the field,
+/// as Flutter's `ConfirmDismissCallback` answers whether to go on.
+pub(crate) type AddSourceCallback = Rc<dyn Fn(&mut App, String) -> bool>;
+
+/// What the store's controls do. Each layout's controls call these.
+#[derive(Clone)]
+pub(crate) struct StoreCallbacks {
+    /// Back, to the home.
+    pub(crate) on_back: Listener,
+    /// An app's row, to its page.
+    pub(crate) on_show_page: ValueChanged<LibraryPage>,
+    pub(crate) on_place: ValueChanged<AppStorePlace>,
+    pub(crate) on_search: ValueChanged<String>,
+    /// A category's chip, or its token taken back.
+    pub(crate) on_category: ValueChanged<Option<Category>>,
+    /// A source's Show apps, or its token taken back.
+    pub(crate) on_source: ValueChanged<Option<Source>>,
+    /// Backspace in the empty search, which takes back the last token.
+    pub(crate) on_widen: Listener,
+    /// Get or Update.
+    pub(crate) on_install: ValueChanged<CatalogApp>,
+    pub(crate) on_update_all: Listener,
+    /// Add, with the source typed.
+    pub(crate) on_add_source: AddSourceCallback,
+    pub(crate) on_remove_source: ValueChanged<Source>,
+    /// Install from file, which shows the system's file picker for a package; none where the
+    /// system has no file picker, and the store offers no Install from file.
+    pub(crate) on_install_from_file: Option<Listener>,
+}
+
+impl fmt::Debug for StoreCallbacks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoreCallbacks")
+            .field("install_from_file", &self.on_install_from_file.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -84,7 +139,7 @@ pub(crate) struct StoreApp {
 /// What the store's first place shows: the apps the sources put forward, the categories to
 /// narrow by, and the apps listed, those the user looks for where they search or chose a
 /// category.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Discover {
     /// None while the user searches or chose a category, where the place shows what was asked
     /// for alone.
@@ -94,7 +149,7 @@ pub(crate) struct Discover {
 }
 
 /// What `library`'s app store shows on its first place.
-pub(crate) fn discover(library: &Library) -> Discover {
+fn discover(library: &Library) -> Discover {
     let catalog = library.catalog();
     let (search, category) = (library.app_store_search(), library.app_store_category());
     let asked = !search.trim().is_empty() || category.is_some();
@@ -114,7 +169,7 @@ pub(crate) fn discover(library: &Library) -> Discover {
 }
 
 /// The apps `library`'s app store offers an update of.
-pub(crate) fn updates(library: &Library) -> Vec<StoreApp> {
+fn updates(library: &Library) -> Vec<StoreApp> {
     library
         .updates()
         .iter()
@@ -241,7 +296,7 @@ pub(crate) struct SourceRow {
 }
 
 /// The sources `library` holds, as the store's third place shows them.
-pub(crate) fn source_rows(library: &Library) -> Vec<SourceRow> {
+fn source_rows(library: &Library) -> Vec<SourceRow> {
     let row = |read: &SourceListing| SourceRow {
         source: read.source.clone(),
         logo: library.source_logo(read).cloned(),

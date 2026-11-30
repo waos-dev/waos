@@ -44,24 +44,24 @@ impl SystemEntries for StartMenu {
         entry: &ProgramEntry,
         identities: &Identities,
         others: &[PathBuf],
-    ) -> io::Result<Written> {
-        let mut files = Vec::new();
+        written: &mut Written,
+    ) -> io::Result<()> {
         let icon = match &entry.icon {
             Some(png) => {
                 let ico = identities.ico_of(&entry.app_id);
-                let written = super::ico::ico_of(png).map_err(io::Error::other)?;
-                write_file(&ico, &written)?;
-                files.push(ico.clone());
+                let bytes = super::ico::ico_of(png).map_err(io::Error::other)?;
+                written.files.push(ico.clone());
+                write_file(&ico, &bytes)?;
                 Some(ico)
             }
             None => None,
         };
         let (values, settings) = registry_of(entry, identities, icon.as_deref());
         let shortcut = shortcut_of(entry, identities, &self.folder, others, icon);
+        written.files.push(shortcut.path.clone());
         write_shortcut(&shortcut)?;
-        files.push(shortcut.path);
-        set_registry_values(&values)?;
-        Ok(Written { files, settings })
+        written.settings.extend(settings);
+        set_registry_values(&values)
     }
 
     fn take_back(&self, settings: &[RegistrySetting]) -> io::Result<()> {

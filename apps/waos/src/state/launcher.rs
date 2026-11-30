@@ -10,7 +10,8 @@
 //! sight. What is the app's and not the window's is done here as well: WaOS hidden to hand the
 //! focus back on macOS, unless a program's window is on screen to take it, and the library put
 //! away, back on its grid with nothing searched, a program waiting for the user to leave its
-//! settings page counting it as left.
+//! settings page counting it as left; and as it shows, the library reading again which apps are
+//! used often.
 //!
 //! It is summoned at a click on WaOS's Dock icon (macOS reports it as a reopen), at a click on its
 //! icon in the menu bar or the tray (`state::waos_tray`), whenever the library asks to be seen, a
@@ -48,7 +49,7 @@ pub(crate) const LAUNCHER_VIEW: &str = "waos-launcher";
 /// The launcher's card, and so its window, in logical points.
 const LAUNCHER_SIZE: Size = Size::new(680.0, 460.0);
 
-/// The launcher came on screen: what shows in it takes the keyboard.
+/// The launcher came on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LauncherShown;
 
@@ -325,7 +326,8 @@ fn when_dismissed_on(platform: TargetPlatform, kept_in_dock: Option<bool>) -> Wh
 }
 
 /// The launcher is summoned whenever `library` asks to be seen, dismissed when a program is
-/// opened from it, and goes as the user chose WaOS to stay on the desktop.
+/// opened from it, and goes as the user chose WaOS to stay on the desktop; `library` reads again
+/// which apps are used often as the launcher shows.
 fn follow_library(app: &mut App, library: &Entity<Library>, launcher: &Entity<Launcher>) {
     let (read, choosing) = (library.downgrade(), launcher.downgrade());
     app.subscribe(library, move |app, _: &PreferencesChosen| {
@@ -351,6 +353,15 @@ fn follow_library(app: &mut App, library: &Entity<Library>, launcher: &Entity<La
     app.subscribe(library, move |app, _: &ProgramOpened| {
         if let Some(launcher) = dismissed.upgrade() {
             launcher.update(app, Launcher::program_opened);
+        }
+    })
+    .detach();
+    // The home comes into sight with the launcher: the apps used often are read again, so their
+    // row is current as it shows and stays still while it is looked at, as the deck's home's is.
+    let shown = library.downgrade();
+    app.subscribe(launcher, move |app, _: &LauncherShown| {
+        if let Some(library) = shown.upgrade() {
+            library.update(app, |library, cx| library.read_often_used(cx));
         }
     })
     .detach();

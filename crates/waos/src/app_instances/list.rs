@@ -47,6 +47,8 @@ struct Listed {
     sequence: SequenceNumber,
     /// Set before the instance is stopped for a later one of its app, or a new build of it.
     replaced: Arc<AtomicBool>,
+    /// Whether the freeze policy froze it, as it decided last.
+    frozen: AtomicBool,
 }
 
 /// One instance, as whoever opened it holds it.
@@ -182,6 +184,7 @@ impl InstanceList {
                 instance: instance.clone(),
                 sequence,
                 replaced: Arc::clone(&replaced),
+                frozen: AtomicBool::new(false),
             },
         );
         self.tell(&running);
@@ -223,6 +226,16 @@ impl InstanceList {
         (self.listed().values())
             .map(|current| current.instance.clone())
             .collect()
+    }
+
+    /// The freeze policy froze `instance`, where `frozen`, or lets it run: answers whether that is
+    /// another decision than the last it came to for it; no for an instance not listed.
+    pub(super) fn freeze_decided(&self, instance: &AppInstance, frozen: bool) -> bool {
+        let listed = self.listed();
+        let Some(listed) = listed.values().find(|listed| listed.instance == *instance) else {
+            return false;
+        };
+        listed.frozen.swap(frozen, Ordering::SeqCst) != frozen
     }
 
     /// Tells the watch the instances in `running`, the list as it is now, under its lock.

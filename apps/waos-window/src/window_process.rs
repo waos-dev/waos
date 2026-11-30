@@ -1,13 +1,13 @@
 //! The window process: one program's windows, an Waft app of its own. It shows
 //! `waos-program-window`'s windows for the program, linked to the program through WaOS
-//! (`program_link`), a window that takes the focus bringing the app forward as it opens
-//! (`os::come_forward`), the program's menu bar and its context menus (`program_menus`), its file
-//! dialogs (`program_file_dialogs`), its notifications (`program_notifications`), and WaOS's
-//! prompts for the program in dialogs of their own (`prompt_dialogs`); finds WaOS (`finding_waos`)
-//! on a thread of its own; says hello with which program it is, why it was launched, a click on
-//! one of its notifications among the reasons, and what the system opened it with so far; and once
-//! WaOS welcomes it, carries out on the main thread what WaOS sends (`connection`), until the
-//! program ends or WaOS goes, when it quits.
+//! (`program_link`), a window shown as it opens bringing the app forward (`os::come_forward`), the
+//! program's menu bar and its context menus (`program_menus`), its file dialogs
+//! (`program_file_dialogs`), its notifications (`program_notifications`), and WaOS's prompts for
+//! the program in dialogs of their own (`prompt_dialogs`); finds WaOS (`finding_waos`) on a thread
+//! of its own; says hello with which program it is, why it was launched, a click on one of its
+//! notifications among the reasons, and what the system opened it with so far; and once WaOS
+//! welcomes it, carries out on the main thread what WaOS sends (`connection`), until the program
+//! ends or WaOS goes, when it quits.
 //!
 //! The invariant: the main thread waits on WaOS only in a window's resize, for the program's
 //! picture at the new size (`resize_waits`). Finding WaOS and receiving every message happen on
@@ -347,7 +347,7 @@ impl WindowProcess {
         match connection.received(message) {
             Carried::Done => true,
             Carried::WindowAsked(request) => {
-                if request.config.visible && request.config.activating {
+                if request.config.visible {
                     come_forward();
                 }
                 let program = WaosProgram::new(Rc::clone(connection), Rc::clone(&self.platform));

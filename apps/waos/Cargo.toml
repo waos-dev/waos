@@ -132,7 +132,7 @@ objc2-core-video = { version = "0.3", default-features = false, features = ["std
 # not carry, with its property store, where a program's shortcut carries its AppUserModelID, at
 # the version Waft's host builds; and DNS-SD's registration, which announces the dev server.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_System_Com", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
 
 # The dev server announced on the local network: through Avahi, over D-Bus at the zbus Waft's host

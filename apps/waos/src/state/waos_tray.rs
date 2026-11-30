@@ -1,7 +1,8 @@
 //! WaOS's own icon in the menu bar or the tray, while the user chose not to keep WaOS in the Dock
 //! or the taskbar ("Keep WaOS in the Dock", in WaOS's preferences): a click on it summons the
-//! launcher, which then goes hidden rather than minimized. Where Waft's platform has no tray, there
-//! is no icon, which is said. On macOS WaOS keeps its Dock icon meanwhile: the design has it go,
+//! launcher, which then goes hidden rather than minimized. On Windows and Linux its menu has Quit
+//! WaOS (`state::quitting`): the menu the desktop opens by itself on Linux, the one WaOS opens at
+//! a right click on Windows. Where Waft's platform has no tray, there is no icon, which is said. On macOS WaOS keeps its Dock icon meanwhile: the design has it go,
 //! WaOS becoming an accessory app, which Waft's host offers no way to make it yet.
 //!
 //! The invariant: the icon is in the tray exactly while the library says WaOS is not kept in the
@@ -9,15 +10,20 @@
 
 use std::rc::Rc;
 
-use waft::ui::{TrayIcon, TrayIconError, TrayIconEvent};
+use waft::ui::{MenuEntry, MenuId, MenuItem, TrayIcon, TrayIconError, TrayIconEvent};
 use waft::{App, Context, Entity, WeakEntity, WidgetsBinding};
 
 use crate::logic::tray_image::waos_tray_image;
 use crate::state::launcher::Launcher;
 use crate::state::library::{Library, PreferencesChosen};
+use crate::state::quitting::{ask_to_quit, offers_quit};
+use crate::ui::library::words;
 
 /// What the system shows when the pointer rests on the icon.
 const TOOLTIP: &str = "WaOS";
+
+/// The id of the menu's Quit WaOS.
+const QUIT: MenuId = 1;
 
 pub(crate) struct WaosTray {
     /// The icon, while Waft holds it.
@@ -110,11 +116,21 @@ impl WaosTray {
         if asked != self.asked {
             return;
         }
-        let launcher = self.launcher.clone();
+        let quits = offers_quit(cx.platform().target_platform());
+        if let Some(attached) = icon.attached_menu().filter(|_| quits) {
+            attached.set_menu(&menu());
+        }
+        let (launcher, tray) = (self.launcher.clone(), cx.entity().downgrade());
         WidgetsBinding::instance(cx).add_tray_icon_listener(
             cx,
             icon.id(),
-            Rc::new(move |app, event| summon_at_a_click(app, &launcher, event)),
+            Rc::new(move |app, event| match event {
+                TrayIconEvent::ContextMenuRequested { .. } if quits => {
+                    open_the_menu_at_the_icon(app, &tray);
+                }
+                TrayIconEvent::MenuSelected(QUIT) => ask_to_quit(app),
+                event => summon_at_a_click(app, &launcher, event),
+            }),
         );
         self.icon = Some(icon);
     }
@@ -125,6 +141,34 @@ impl WaosTray {
             WidgetsBinding::instance(cx).remove_tray_icon_listener(cx, icon.id());
         }
     }
+}
+
+/// The icon's menu: Quit WaOS.
+fn menu() -> Vec<MenuEntry> {
+    vec![MenuEntry::Item {
+        id: QUIT,
+        item: MenuItem::new(words::QUIT_WAOS),
+    }]
+}
+
+/// Opens the menu at `tray`'s icon, where the system lets WaOS open one, as Windows' right click
+/// asks; Quit WaOS chosen asks WaOS to quit.
+fn open_the_menu_at_the_icon(app: &mut App, tray: &WeakEntity<WaosTray>) {
+    let Some(tray) = tray.upgrade() else {
+        return;
+    };
+    let chosen = (tray.read(app).icon.as_ref())
+        .and_then(|icon| icon.menu_at_icon())
+        .map(|at_icon| at_icon.show(&menu()));
+    let Some(chosen) = chosen else {
+        return;
+    };
+    // The task runs to its end whether or not its handle is kept.
+    let _choosing = app.spawn(async move |cx| {
+        if chosen.await == Some(QUIT) {
+            cx.update(ask_to_quit);
+        }
+    });
 }
 
 /// A click on the icon, or a double click, summons `launcher`.

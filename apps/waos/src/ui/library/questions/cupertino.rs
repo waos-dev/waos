@@ -5,31 +5,42 @@
 //! OK. Neither the barrier nor the system's Back dismisses it: a question is answered.
 //!
 //! The invariant: the dialog's route is pushed once something is said and removed once nothing
-//! is, by `CupertinoAsked` after the frame that saw the change; the dialog itself reads what is
-//! said each time it builds.
+//! is, by `CupertinoAsked` after the frame that saw the change; the dialog itself is built again
+//! over what is said each time `CupertinoAsked` is handed something else, as a route's own state
+//! changing rebuilds it.
 
+use std::fmt;
 use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, Column, Entity, FrameCallback, Handle, IntoWidget, Listener, MainAxisSize,
+    App, BuildContext, Column, FrameCallback, Handle, IntoWidget, Listener, MainAxisSize,
     Navigator, OptionRetained, PopScope, Ref, Route, SchedulerBinding, SizedBox, State, StateData,
     StatefulWidget, StatelessWidget, Text, WidgetRef,
 };
 use waft_cupertino::{CupertinoAlertDialog, CupertinoDialogAction, CupertinoDialogRoute};
 
-use super::{Said, confirm, dismiss, said_now};
-use crate::state::library::Library;
+use super::Said;
 use crate::ui::library::program_icon::ProgramIcon;
 
 /// The side of the program's icon over an install question.
 const ICON_SIDE: f64 = 60.0;
 
-/// `child`, with what the library asks or says shown as an alert over it, and over all else under
-/// the root navigator.
-#[derive(Debug)]
+/// `child`, with what is `said` shown as an alert over it, and over all else under the root
+/// navigator: its dismissing button tells `on_dismiss`, and the one that does what it asks
+/// `on_confirm`.
 pub(crate) struct CupertinoAsked {
-    pub(crate) library: Entity<Library>,
+    pub(crate) said: Option<Said>,
+    pub(crate) on_dismiss: Listener,
+    pub(crate) on_confirm: Listener,
     pub(crate) child: WidgetRef,
+}
+
+impl fmt::Debug for CupertinoAsked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CupertinoAsked")
+            .field("said", &self.said)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatefulWidget for CupertinoAsked {
@@ -53,10 +64,18 @@ impl State for CupertinoAskedState {
     type Widget = CupertinoAsked;
     waft_widgets::state_accessors!();
 
-    /// Reads the library, so a change of what is said rebuilds, and the alert follows after the
-    /// frame.
+    /// What is said changed: the alert shown is built again over it.
+    fn did_update_widget(self: Handle<Self>, app: &mut App, old: &CupertinoAsked) {
+        if old.said != self.widget(app).said
+            && let Some(route) = app.get(self).route.handle()
+        {
+            route.as_route().changed_internal_state(app);
+        }
+    }
+
+    /// The alert follows what is said after the frame.
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
-        let says = said_now(self.widget(app).library.read(app)).is_some();
+        let says = self.widget(app).said.is_some();
         if says != app.get(self).route.is_some() {
             SchedulerBinding::add_post_frame_callback(
                 app,
@@ -69,15 +88,14 @@ impl State for CupertinoAskedState {
 }
 
 impl CupertinoAskedState {
-    /// Shows the alert while the library says something, and takes it away once it says nothing.
+    /// Shows the alert while something is said, and takes it away once nothing is.
     fn follow(self: Handle<Self>, app: &mut App, context: BuildContext) {
         if !self.mounted(app) {
             return;
         }
-        let library = self.widget(app).library.clone();
-        let says = said_now(library.read(app)).is_some();
+        let says = self.widget(app).said.is_some();
         match (says, app.get(self).route.is_some()) {
-            (true, false) => self.show(app, context, library),
+            (true, false) => self.show(app, context),
             (false, true) => {
                 let route = app.get_mut(self).route.take().expect("on the navigator");
                 let navigator = Navigator::of(app, context, true);
@@ -87,11 +105,19 @@ impl CupertinoAskedState {
         }
     }
 
-    fn show(self: Handle<Self>, app: &mut App, context: BuildContext, library: Entity<Library>) {
-        let alert = AskedAlert { library };
+    /// Pushes the alert's route, which builds the alert over what is said when it builds.
+    fn show(self: Handle<Self>, app: &mut App, context: BuildContext) {
         let route = CupertinoDialogRoute::new(
             app,
-            Rc::new(move |_app, _context| alert.clone().into_widget()),
+            Rc::new(move |app, _context| {
+                let widget = self.widget(app);
+                AskedAlert {
+                    said: widget.said.clone(),
+                    on_dismiss: widget.on_dismiss.clone(),
+                    on_confirm: widget.on_confirm.clone(),
+                }
+                .into_widget()
+            }),
             context,
         )
         .barrier_dismissible(app, false);
@@ -107,27 +133,36 @@ impl CupertinoAskedState {
     }
 }
 
-/// The alert, saying what the library says now.
-#[derive(Clone, Debug)]
+/// The alert, saying what is said now.
 struct AskedAlert {
-    library: Entity<Library>,
+    said: Option<Said>,
+    on_dismiss: Listener,
+    on_confirm: Listener,
+}
+
+impl fmt::Debug for AskedAlert {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AskedAlert")
+            .field("said", &self.said)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StatelessWidget for AskedAlert {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
-        let Some(said) = said_now(self.library.read(app)) else {
+    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
+        let Some(said) = self.said.clone() else {
             return SizedBox::shrink().into_widget();
         };
         let title = title(&said);
         let mut actions = vec![
             CupertinoDialogAction::new(Text::new(said.dismiss))
-                .on_pressed(self.answer(dismiss))
+                .on_pressed(self.on_dismiss.clone())
                 .into_widget(),
         ];
         if let Some(yes) = &said.confirm {
             actions.push(
                 CupertinoDialogAction::new(Text::new(yes.label))
-                    .on_pressed(self.answer(confirm))
+                    .on_pressed(self.on_confirm.clone())
                     .is_default_action(!yes.destructive)
                     .is_destructive_action(yes.destructive)
                     .into_widget(),
@@ -138,13 +173,6 @@ impl StatelessWidget for AskedAlert {
             .content(Text::new(said.message))
             .actions(actions);
         PopScope::new(alert).can_pop(false).into_widget()
-    }
-}
-
-impl AskedAlert {
-    fn answer(&self, answer: fn(&Entity<Library>, &mut App)) -> Listener {
-        let library = self.library.clone();
-        Listener::new(move |app| answer(&library, app))
     }
 }
 

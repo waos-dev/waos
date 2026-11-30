@@ -4,14 +4,14 @@
 //! each installed app with its icon; Permissions leads to each kind, its default at the row's
 //! end.
 //!
-//! What they show is the library's, read as they build; they keep nothing of their own.
+//! They show what they are handed and keep nothing of their own.
 
 use std::rc::Rc;
 
 use waft::{
     AnyColor, App, BorderRadiusGeometry, BoxDecoration, BuildContext, Builder, Center,
-    DecoratedBox, EdgeInsetsGeometry, Entity, Icon, IconData, IntoWidget, ListView, SizedBox,
-    StatelessWidget, Task, Text, TextStyle, WidgetRef,
+    DecoratedBox, EdgeInsetsGeometry, Icon, IconData, IntoWidget, ListView, SizedBox,
+    StatelessWidget, Task, Text, TextStyle, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoColors, CupertinoIcons, CupertinoListSection, CupertinoListTile,
@@ -19,9 +19,9 @@ use waft_cupertino::{
     ObstructingPreferredSizeWidgetRef,
 };
 
-use super::{listed_apps, permission_defaults, waos_has_settings};
+use super::{SettingsCallbacks, SettingsRoot};
 use crate::logic::permissions::Permission;
-use crate::state::library::{AppDetail, Library, LibraryPage, SettingsPage};
+use crate::state::library::{AppDetail, SettingsPage};
 use crate::ui::library::cupertino::{back_to_home, back_to_page_beneath, under_bar};
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -34,34 +34,34 @@ pub(crate) const PERMISSION_ICON_SIDE: f64 = 29.0;
 /// The settings' first page, in Cupertino's widgets.
 #[derive(Debug)]
 pub(crate) struct CupertinoSettingsRoot {
-    pub(crate) library: Entity<Library>,
+    pub(crate) root: SettingsRoot,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatelessWidget for CupertinoSettingsRoot {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
-        let library = self.library.read(app);
+    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
+        let on_show_page = &self.callbacks.on_show_page;
         let mut first = Vec::new();
-        if waos_has_settings(library, app) {
+        if self.root.waos_has_settings {
             first.push(
-                link_row(&self.library, words::WAOS_SETTINGS, SettingsPage::General).into_widget(),
+                link_row(on_show_page, words::WAOS_SETTINGS, SettingsPage::General).into_widget(),
             );
         }
         first.push(
-            link_row(&self.library, words::PERMISSIONS, SettingsPage::Permissions).into_widget(),
+            link_row(on_show_page, words::PERMISSIONS, SettingsPage::Permissions).into_widget(),
         );
         let mut sections = vec![
             CupertinoListSection::inset_grouped()
                 .children(first)
                 .into_widget(),
         ];
-        let apps: Vec<WidgetRef> = listed_apps(library)
-            .into_iter()
+        let apps: Vec<WidgetRef> = (self.root.apps.iter().cloned())
             .map(|listed| {
                 let icon = ProgramIcon {
                     png: listed.icon,
                     side: ICON_SIDE,
                 };
-                link_row(&self.library, &listed.name, SettingsPage::App(listed.id))
+                link_row(on_show_page, &listed.name, SettingsPage::App(listed.id))
                     .leading(icon)
                     .leading_size(ICON_SIDE)
                     .into_widget()
@@ -75,7 +75,11 @@ impl StatelessWidget for CupertinoSettingsRoot {
                     .into_widget(),
             );
         }
-        page(back_to_home(&self.library), words::SETTINGS, sections)
+        page(
+            back_to_home(&self.callbacks.on_back),
+            words::SETTINGS,
+            sections,
+        )
     }
 }
 
@@ -83,16 +87,16 @@ impl StatelessWidget for CupertinoSettingsRoot {
 /// Cupertino's widgets.
 #[derive(Debug)]
 pub(crate) struct CupertinoPermissions {
-    pub(crate) library: Entity<Library>,
+    pub(crate) defaults: Vec<(Permission, String)>,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatelessWidget for CupertinoPermissions {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
-        let rows: Vec<WidgetRef> = permission_defaults(self.library.read(app))
-            .into_iter()
+    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
+        let rows: Vec<WidgetRef> = (self.defaults.iter().cloned())
             .map(|(permission, default)| {
                 link_row(
-                    &self.library,
+                    &self.callbacks.on_show_page,
                     words::permission_name(permission),
                     SettingsPage::Permission(permission),
                 )
@@ -108,7 +112,7 @@ impl StatelessWidget for CupertinoPermissions {
                 .footer(footnote(words::PERMISSIONS_DETAIL))
                 .into_widget(),
         ];
-        let back = back_to_page_beneath(&self.library, words::SETTINGS);
+        let back = back_to_page_beneath(&self.callbacks.on_back, words::SETTINGS);
         page(back, words::PERMISSIONS, sections)
     }
 }
@@ -196,16 +200,15 @@ fn row_icon(symbol: IconData, color: AnyColor) -> WidgetRef {
     .into_widget()
 }
 
-/// A row that leads to `page`: `name`, and a chevron; a tap on it opens the page.
+/// A row that leads to `page`: `name`, and a chevron; a tap on it tells `on_show_page`.
 pub(crate) fn link_row(
-    library: &Entity<Library>,
+    on_show_page: &ValueChanged<SettingsPage>,
     name: &str,
     page: SettingsPage,
 ) -> CupertinoListTile {
-    let library = library.clone();
+    let on_show_page = Rc::clone(on_show_page);
     let open = Rc::new(move |app: &mut App| {
-        let page = LibraryPage::Settings(page.clone());
-        library.update(app, |library, cx| library.show_page(page, cx));
+        on_show_page(app, page.clone());
         Task::ready(())
     });
     CupertinoListTile::new(Text::new(name))

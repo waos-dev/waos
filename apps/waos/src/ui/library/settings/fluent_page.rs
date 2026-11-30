@@ -9,15 +9,14 @@
 //! edge ([`Start`]), and one page uses the first two together or the last alone, so its words
 //! share one edge.
 
+use std::rc::Rc;
 use std::sync::Arc;
-
-use waos_package::ProgramId;
 
 use waft::{
     App, Border, BorderRadiusGeometry, BorderSide, BorderStyle, BoxConstraints, BoxDecoration,
-    Color, Column, ConstrainedBox, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Entity,
-    Expanded, FontWeight, IntoWidget, ListView, Listener, OverflowBox, Padding, Row, SizedBox,
-    Text, TextOverflow, TextStyle, WidgetRef,
+    Color, Column, ConstrainedBox, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded,
+    FontWeight, IntoWidget, ListView, Listener, OverflowBox, Padding, Row, SizedBox, Text,
+    TextOverflow, TextStyle, ValueChanged, WidgetRef,
 };
 use waft_winui::{
     BreadcrumbBar, BreadcrumbBarItem, Button, ButtonStyle,
@@ -27,9 +26,9 @@ use waft_winui::{
     ThemeResources, ThemeScope, ToggleSwitch, right_aligned_compact_toggle_switch_style,
 };
 
-use super::{AppAction, AppInfo};
+use super::{AppAction, AppInfo, SettingsCallbacks};
 use crate::logic::permissions::Permission;
-use crate::state::library::{AppDetail, Library, LibraryPage, SettingsPage};
+use crate::state::library::{AppDetail, SettingsPage};
 use crate::ui::library::app_store::fluent_app_page::ICON_SIDE as APP_ICON_SIDE;
 use crate::ui::library::home::fluent::MARGIN;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -122,7 +121,7 @@ impl Start {
 /// A settings page: Back, the title naming `trail`, the pages down to this one, and `rows` under
 /// it, which scroll.
 pub(crate) fn page(
-    library: &Entity<Library>,
+    callbacks: &SettingsCallbacks,
     resources: &ThemeResources,
     trail: &[&str],
     rows: Vec<WidgetRef>,
@@ -133,8 +132,8 @@ pub(crate) fn page(
     Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .children([
-            back(library),
-            title(library, resources, trail),
+            back(&callbacks.on_back),
+            title(&callbacks.on_back, resources, trail),
             Expanded::new(list).into_widget(),
         ])
         .into_widget()
@@ -143,7 +142,7 @@ pub(crate) fn page(
 /// An app's own settings page: Back, and under it what scrolls, `header`, which says what the
 /// app is, over `rows`.
 pub(crate) fn app_page(
-    library: &Entity<Library>,
+    callbacks: &SettingsCallbacks,
     header: WidgetRef,
     rows: Vec<WidgetRef>,
 ) -> WidgetRef {
@@ -152,17 +151,16 @@ pub(crate) fn app_page(
         .children([header].into_iter().chain(rows));
     Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .children([back(library), Expanded::new(list).into_widget()])
+        .children([back(&callbacks.on_back), Expanded::new(list).into_widget()])
         .into_widget()
 }
 
-/// What the app `id` is, over its settings, as the app store's page says an app: its icon, and
+/// What the app is, over its settings, as the app store's page says an app: its icon, and
 /// beside it its name over its version and what it is doing now, then a button for each thing
-/// that can be done with it.
+/// that can be done with it, which tells `on_app_action`.
 pub(crate) fn app_header(
-    library: &Entity<Library>,
+    on_app_action: &ValueChanged<AppAction>,
     resources: &ThemeResources,
-    id: &ProgramId,
     info: &AppInfo,
 ) -> WidgetRef {
     let icon = ProgramIcon {
@@ -192,8 +190,8 @@ pub(crate) fn app_header(
     }
     let heads_the_page = info.actions.iter().filter(|action| !action.ends_the_page());
     let buttons = heads_the_page.map(|action| {
-        let (library, id, does) = (library.clone(), id.clone(), action.clone());
-        let click = Listener::new(move |app| does.carry_out(&library, &id, app));
+        let (on_app_action, does) = (Rc::clone(on_app_action), action.clone());
+        let click = Listener::new(move |app| on_app_action(app, does.clone()));
         let style = match action {
             AppAction::Update(_) => ButtonStyle::Accent,
             AppAction::Open
@@ -220,13 +218,12 @@ pub(crate) fn app_header(
         .into_widget()
 }
 
-/// What is done to the app `id` as a whole, rarely and not to be undone, at the end of its page
-/// and apart from the rest: one card that unfolds, while `shown`, to a row for resetting its
-/// permissions, its button dimmed while none is set otherwise, and a row for removing it.
-/// `changed` hears the user fold or unfold it.
+/// What is done to the app as a whole, rarely and not to be undone, at the end of its page and
+/// apart from the rest: one card that unfolds, while `shown`, to a row for resetting its
+/// permissions, its button dimmed while none is set otherwise, and a row for removing it, each
+/// telling `on_app_action`. `changed` hears the user fold or unfold it.
 pub(crate) fn app_endings(
-    library: &Entity<Library>,
-    id: &ProgramId,
+    on_app_action: &ValueChanged<AppAction>,
     info: &AppInfo,
     shown: bool,
     changed: impl Fn(&mut App, bool) + 'static,
@@ -250,8 +247,8 @@ pub(crate) fn app_endings(
         ),
     ];
     let rows = endings.into_iter().map(|(action, name, button, enabled)| {
-        let (library, id) = (library.clone(), id.clone());
-        let click = Listener::new(move |app| action.carry_out(&library, &id, app));
+        let on_app_action = Rc::clone(on_app_action);
+        let click = Listener::new(move |app| on_app_action(app, action.clone()));
         let button = ConstrainedBox::new(BoxConstraints::new().min_width(BUTTON_MIN_WIDTH))
             .child(Button::text(button, click).is_enabled(enabled));
         SettingsCard::new()
@@ -267,15 +264,15 @@ pub(crate) fn app_endings(
     vec![apart, spaced(card)]
 }
 
-/// Back to the page beneath, in a row of its own, its arrow over the cards' edge.
-fn back(library: &Entity<Library>) -> WidgetRef {
-    let library = library.clone();
-    let back = Listener::new(move |app| {
-        library.update(app, |library, cx| library.go_back(cx));
-    });
-    let button = Button::new(FontIcon::symbol(FluentSymbol::Back).font_size(16.0), back)
-        .style(ButtonStyle::Subtle)
-        .padding([8.0, 8.0, 8.0, 8.0]);
+/// Back to the page beneath, in a row of its own, its arrow over the cards' edge, which tells
+/// `back`.
+fn back(back: &Listener) -> WidgetRef {
+    let button = Button::new(
+        FontIcon::symbol(FluentSymbol::Back).font_size(16.0),
+        back.clone(),
+    )
+    .style(ButtonStyle::Subtle)
+    .padding([8.0, 8.0, 8.0, 8.0]);
     Padding::new(EdgeInsetsGeometry::from_ltrb(
         MARGIN - 8.0,
         8.0,
@@ -287,8 +284,9 @@ fn back(library: &Entity<Library>) -> WidgetRef {
 }
 
 /// The page's title, starting where the cards do: the names of `trail`, the last the page's
-/// own, each before it leading back to its page, as Windows's Settings titles a page.
-fn title(library: &Entity<Library>, resources: &ThemeResources, trail: &[&str]) -> WidgetRef {
+/// own, each before it leading back to its page, as Windows's Settings titles a page, by as
+/// many times `back`.
+fn title(back: &Listener, resources: &ThemeResources, trail: &[&str]) -> WidgetRef {
     let named = TextStyle::new()
         .font_size(TITLE_FONT_SIZE)
         .font_weight(FontWeight::W600)
@@ -300,14 +298,12 @@ fn title(library: &Entity<Library>, resources: &ThemeResources, trail: &[&str]) 
             BreadcrumbBarItem::new(index.to_string(), Text::new(*name).style(named.clone()))
         })
         .collect();
-    let (library, pages) = (library.clone(), trail.len());
+    let (back, pages) = (back.clone(), trail.len());
     let names = BreadcrumbBar::new(items, move |app, clicked| {
         let back_by = pages.saturating_sub(clicked.index + 1);
-        library.update(app, |library, cx| {
-            for _ in 0..back_by {
-                library.go_back(cx);
-            }
-        });
+        for _ in 0..back_by {
+            back.call(app);
+        }
     });
     // WinUI's way to restyle one control: the resources its template reads. A page before this
     // one is said more quietly than this one, as Windows's Settings says it.
@@ -379,17 +375,14 @@ pub(crate) fn setting_card(
 /// A settings card to click that leads to `page`: `name` over what it holds where that is said,
 /// and the chevron a card to click ends with.
 pub(crate) fn link_card(
-    library: &Entity<Library>,
+    on_show_page: &ValueChanged<SettingsPage>,
     start: Start,
     name: &str,
     detail: Option<&str>,
     page: SettingsPage,
 ) -> WidgetRef {
-    let library = library.clone();
-    let open = Listener::new(move |app| {
-        let page = LibraryPage::Settings(page.clone());
-        library.update(app, |library, cx| library.show_page(page, cx));
-    });
+    let on_show_page = Rc::clone(on_show_page);
+    let open = Listener::new(move |app| on_show_page(app, page.clone()));
     spaced(
         card(start, name, detail, None)
             .is_click_enabled(true)

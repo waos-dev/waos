@@ -1,10 +1,11 @@
 //! WaOS's shell on Windows: an app's windows are WaOS's own, `waos-program-window`'s in WaOS's
 //! process, each under the app's identity, its AppUserModelID, so the taskbar groups them as the
 //! app (`logic::program_identities`); its context menus and file dialogs open in them, and so do
-//! WaOS's prompts for it; its notifications are posted under WaOS's name, and it has no menu bar,
-//! Windows having none. Each installed app, not a tool, has its shortcut in the Start menu, which
-//! starts `waos open --program <id>` (`logic::program_entries`), a later launch of WaOS that the
-//! library opens through WaOS, for as long as WaOS runs.
+//! WaOS's prompts for it; an installed app's notifications are posted as the app, under the same
+//! identity, which its Start menu shortcut makes known to the system (`state::notifications`),
+//! and it has no menu bar, Windows having none. Each installed app, not a tool, has its shortcut
+//! in the Start menu, which starts `waos open --program <id>` (`logic::program_entries`), a later
+//! launch of WaOS that the library opens through WaOS, for as long as WaOS runs.
 //!
 //! The invariant an editor could break: the engine's shell here is the parts every system takes
 //! from Waft, unchanged; what Windows does differently is said here, and nowhere else.

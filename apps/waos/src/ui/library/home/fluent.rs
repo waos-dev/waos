@@ -7,27 +7,30 @@
 //! a right click offers its actions (`icon_actions::fluent`). With nothing installed, one line and
 //! a button that gets programs; with nothing found, one line.
 //!
-//! What it shows is the library's, read as it builds; it keeps nothing of its own.
+//! It shows what it is handed and keeps nothing of its own.
+
+use std::fmt;
+use std::rc::Rc;
 
 use waft::{
     App, BorderRadiusGeometry, BoxDecoration, BuildContext, Center, Column, CrossAxisAlignment,
-    DecoratedBox, EdgeInsetsGeometry, Entity, Expanded, IntoWidget, Listener, MainAxisSize,
-    Padding, Row, SizedBox, StatelessWidget, Text, TextAlign, WidgetRef,
+    DecoratedBox, EdgeInsetsGeometry, Expanded, IntoWidget, Listener, MainAxisSize, Padding, Row,
+    SizedBox, StatelessWidget, Text, TextAlign, ValueChanged, WidgetRef,
 };
 use waft_winui::{
     Button, ButtonStyle, FluentSymbol, FontIcon, TextBlockStyle, ThemeResources, ThemeScope,
 };
+use waos_package::{Category, ProgramId};
 
 use super::icon_grid::{GridLook, Highlighted, IconGrid, SectionLineKind};
-use super::{HomeEntry, IconTile, TileLook, home_entries, often_used_entries};
-use crate::state::library::{Library, LibraryPage, SettingsPage};
-use crate::state::recordings::Recordings;
+use super::{HomeApps, HomeEntry, IconTile, TileLook};
+use crate::state::library::{LibraryPage, SettingsPage};
 use crate::ui::library::category_chips::category_chips;
+use crate::ui::library::icon_actions::IconAction;
 use crate::ui::library::icon_actions::fluent::IconMenu;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::recording::fluent_recording;
 use crate::ui::library::words;
-use waos_package::ProgramId;
 
 /// The home's margins, as the Start menu's.
 pub(crate) const MARGIN: f64 = 24.0;
@@ -50,26 +53,21 @@ const TILE_PADDING: [f64; 4] = [4.0, 8.0, 4.0, 6.0];
 /// The size of the title bar's icons.
 const BAR_ICON_SIZE: f64 = 16.0;
 
-/// The home, in Fluent's controls.
+/// The home, in Fluent's controls: the title bar over `body`, its plus and its gear telling the
+/// body's `on_show_page`.
 #[derive(Debug)]
 pub(crate) struct FluentHome {
-    pub(crate) library: Entity<Library>,
-    pub(crate) recordings: Entity<Recordings>,
+    pub(crate) body: FluentHomeBody,
 }
 
 impl StatelessWidget for FluentHome {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
-        let body = FluentHomeBody {
-            library: self.library.clone(),
-            recordings: self.recordings.clone(),
-            highlighted: None,
-        };
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .children([
                 self.title_bar(&resources),
-                Expanded::new(body).into_widget(),
+                Expanded::new(self.body.clone()).into_widget(),
             ])
             .into_widget()
     }
@@ -78,6 +76,7 @@ impl StatelessWidget for FluentHome {
 impl FluentHome {
     /// WaOS, and the plus and the gear at the trailing end.
     fn title_bar(&self, resources: &ThemeResources) -> WidgetRef {
+        let on_show_page = &self.body.on_show_page;
         let title = Text::new(words::HOME_TITLE).style(
             TextBlockStyle::Subtitle.text_style(resources, resources.text_fill_color_primary),
         );
@@ -89,13 +88,10 @@ impl FluentHome {
         ))
         .child(Row::new().spacing(4.0).children([
             Expanded::new(title).into_widget(),
-            bar_button(
-                FluentSymbol::Add,
-                show(&self.library, LibraryPage::AppStore),
-            ),
+            bar_button(FluentSymbol::Add, show(on_show_page, LibraryPage::AppStore)),
             bar_button(
                 FluentSymbol::Settings,
-                show(&self.library, LibraryPage::Settings(SettingsPage::Root)),
+                show(on_show_page, LibraryPage::Settings(SettingsPage::Root)),
             ),
         ]))
         .into_widget()
@@ -103,13 +99,30 @@ impl FluentHome {
 }
 
 /// The home under its top row: who records, then the installed programs' icons, or one line where
-/// there are none to show.
-#[derive(Debug)]
+/// there are none to show. A click on an icon tells `on_open` its app, a chip `on_category` its
+/// category, the button that gets programs `on_show_page` the store, and an item of an icon's
+/// menu `on_icon_action` the action and the app.
+#[derive(Clone)]
 pub(crate) struct FluentHomeBody {
-    pub(crate) library: Entity<Library>,
-    pub(crate) recordings: Entity<Recordings>,
+    pub(crate) apps: HomeApps,
+    /// What the banner over the icons says of who records; none while nobody does.
+    pub(crate) recording: Option<String>,
     /// The icon the arrow keys are on, where whoever shows the body moves a highlight by them.
     pub(crate) highlighted: Option<Highlighted>,
+    pub(crate) on_open: ValueChanged<ProgramId>,
+    pub(crate) on_show_page: ValueChanged<LibraryPage>,
+    pub(crate) on_category: ValueChanged<Option<Category>>,
+    pub(crate) on_icon_action: ValueChanged<(ProgramId, IconAction)>,
+}
+
+impl fmt::Debug for FluentHomeBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FluentHomeBody")
+            .field("apps", &self.apps)
+            .field("recording", &self.recording)
+            .field("highlighted", &self.highlighted)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What shows that the arrow keys are on an icon: Fluent's subtle fill behind it, as the item
@@ -142,29 +155,26 @@ impl StatelessWidget for FluentHomeBody {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
         let mut children = Vec::new();
-        if let Some(banner) = fluent_recording(&self.recordings, app, context) {
+        if let Some(said) = &self.recording {
             children.push(
                 Padding::new(EdgeInsetsGeometry::from_ltrb(MARGIN, 0.0, MARGIN, 8.0))
-                    .child(banner)
+                    .child(fluent_recording(said, app, context))
                     .into_widget(),
             );
         }
-        let library = self.library.read(app);
         // A category chosen is a token in the search field, which says what shows; the chips
         // are what chooses one.
-        let categories = library.categories();
-        if !categories.is_empty() && library.category().is_none() {
-            let chosen = self.library.clone();
+        let categories = self.apps.categories();
+        if !categories.is_empty() && self.apps.category.is_none() {
+            let on_category = Rc::clone(&self.on_category);
             children.push(category_chips(&categories, MARGIN, move |app, category| {
-                chosen.update(app, |library, cx| {
-                    library.show_category(Some(category), cx);
-                });
+                on_category(app, Some(category));
             }));
         }
-        let entries = home_entries(library);
+        let entries = self.apps.shown();
         let content = if !entries.is_empty() {
-            self.grid(entries, often_used_entries(library), &resources)
-        } else if library.search().trim().is_empty() {
+            self.grid(entries, self.apps.often_used_shown(), &resources)
+        } else if !self.apps.is_searched() {
             self.nothing_installed(&resources)
         } else {
             nothing_found(&resources)
@@ -241,15 +251,15 @@ impl FluentHomeBody {
             status: entry.status,
             look: look.clone(),
         };
-        let (library, id) = (self.library.clone(), entry.id.clone());
-        let open =
-            Listener::new(move |app| library.update(app, |library, cx| library.open(&id, cx)));
+        let (on_open, id) = (Rc::clone(&self.on_open), entry.id.clone());
+        let open = Listener::new(move |app| on_open(app, id.clone()));
         let button = Button::new(tile, open)
             .style(ButtonStyle::Subtle)
             .padding(TILE_PADDING);
+        let (on_icon_action, id) = (Rc::clone(&self.on_icon_action), entry.id);
         IconMenu {
-            library: self.library.clone(),
-            id: entry.id,
+            actions: entry.actions,
+            on_action: Rc::new(move |app, action| on_icon_action(app, (id.clone(), action))),
             child: button.into_widget(),
         }
         .into_widget()
@@ -272,7 +282,7 @@ impl FluentHomeBody {
             .style(TextBlockStyle::Body.text_style(resources, resources.text_fill_color_secondary));
         let get = Button::text(
             words::GET_PROGRAMS,
-            show(&self.library, LibraryPage::AppStore),
+            show(&self.on_show_page, LibraryPage::AppStore),
         )
         .style(ButtonStyle::Accent);
         Center::new()
@@ -307,13 +317,10 @@ fn nothing_found(resources: &ThemeResources) -> WidgetRef {
     Center::new().child(said).into_widget()
 }
 
-/// A click that takes `library` to `page`.
-pub(crate) fn show(library: &Entity<Library>, page: LibraryPage) -> Listener {
-    let library = library.clone();
-    Listener::new(move |app| {
-        let page = page.clone();
-        library.update(app, |library, cx| library.show_page(page, cx));
-    })
+/// A click that tells `on_show_page` of `page`.
+pub(crate) fn show(on_show_page: &ValueChanged<LibraryPage>, page: LibraryPage) -> Listener {
+    let on_show_page = Rc::clone(on_show_page);
+    Listener::new(move |app| on_show_page(app, page.clone()))
 }
 
 /// How many columns of icons fit in `width`: as many cells as fit, up to seven.

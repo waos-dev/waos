@@ -875,7 +875,7 @@ fn the_handshake_is_as_this_protocol_says_it() {
         hex::encode(encode(&welcome)),
     );
     let pinned = (
-        7,
+        8,
         "00116465762e6578616d706c652e6e6f746573010000".to_owned(),
         "00054e6f746573".to_owned(),
     );

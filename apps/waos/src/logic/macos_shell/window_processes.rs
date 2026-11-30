@@ -20,7 +20,7 @@
 //! a permission question goes once it is answered, unless the app started meanwhile: the app's
 //! first window then opens in it. What the user must see brings the window process forward as
 //! it shows, by macOS's cooperative activation: WaOS yields its activation as it asks for a window
-//! that takes the focus, or a file dialog, so a launch for anything else stays in the background.
+//! shown as it opens, or a file dialog, so a launch for anything else stays in the background.
 //!
 //! A launch that fails, or a window process that ends before its hello, is launched once more, its
 //! bundle written again, as Chrome does; a second failure fails everything that waited, and puts
@@ -753,11 +753,11 @@ impl ProcessTable {
     }
 }
 
-/// The engine's placement on macOS: an app's windows open in its window process, a window that
-/// takes the focus bringing it forward as it opens.
+/// The engine's placement on macOS: an app's windows open in its window process, a window shown as
+/// it opens bringing it forward.
 impl ViewPlacement for WindowProcesses {
     fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
-        if request.config.visible && request.config.activating {
+        if request.config.visible {
             let_come_forward(program);
         }
         let asking = program.clone();

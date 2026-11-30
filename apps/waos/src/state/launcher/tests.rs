@@ -5,20 +5,23 @@
 //! or on Linux is minimized from the start; the system's close command hides it and keeps its
 //! window; dismissed, it comes back on the library's grid with nothing searched; a package opened with WaOS summons it
 //! with the question; and WaOS kept in the Dock has no icon in the menu bar, and not kept there it
-//! has one, whose click summons the launcher.
+//! has one, whose click summons the launcher, and whose menu has Quit WaOS on Windows and Linux.
 //!
 //! What the launcher shows and does at a key is `ui::launcher`'s tests'.
 
 use std::rc::Rc;
 
-use waft::ui::{HostWindow as _, Offset, TargetPlatform, View as _, WindowBackground, WindowLevel};
-use waft_test::TestWindow;
+use waft::ui::{
+    HostWindow as _, MenuEntry, Offset, TargetPlatform, View as _, WindowBackground, WindowLevel,
+};
+use waft_test::{MockTrayIcons, TestWindow};
 
 use waos_package::Category;
 
 use crate::logic::command_line::LibraryPlace;
 use crate::state::library::{LibraryPage, Question};
 use crate::state::test_shell::{Environment, TestShell};
+use crate::ui::library::words;
 
 const TRIANGLE: &str = "dev.example.triangle";
 
@@ -166,4 +169,58 @@ fn not_kept_in_the_dock_waos_has_a_tray_icon_whose_click_summons_the_launcher() 
         desktop.platform.tray.icons().is_empty(),
         "gone with the choice"
     );
+}
+
+/// The labels of the items of `menu`.
+fn labels(menu: &[MenuEntry]) -> Vec<String> {
+    menu.iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item { item, .. } => Some(item.label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The desktop of `system`, the launcher summoned at launch, WaOS not kept in the taskbar, so its
+/// icon is in the tray, whose icons offer the menus `tray` leaves them.
+fn in_the_tray(system: TargetPlatform, tray: fn(MockTrayIcons) -> MockTrayIcons) -> TestShell {
+    let mut desktop = TestShell::start(Environment {
+        system,
+        tray,
+        ..Environment::launcher(LibraryPlace::Launcher)
+    });
+    desktop.update_library(|library, cx| library.keep_in_dock(false, cx));
+    desktop
+}
+
+/// On Linux the menu the desktop opens by itself at WaOS's tray icon has Quit WaOS.
+#[test]
+fn on_linux_waos_tray_icon_menu_has_quit_waos() {
+    let desktop = in_the_tray(TargetPlatform::Linux, MockTrayIcons::without_menus_at_icon);
+    let icons = desktop.platform.tray.icons();
+    assert_eq!(labels(&icons[0].attached_menu), [words::QUIT_WAOS]);
+}
+
+/// On Windows a right click on WaOS's tray icon opens its menu at the icon, with Quit WaOS.
+#[test]
+fn on_windows_a_right_click_on_waos_tray_icon_opens_a_menu_with_quit_waos() {
+    let mut desktop = in_the_tray(
+        TargetPlatform::Windows,
+        MockTrayIcons::without_attached_menus,
+    );
+    let icon = desktop.platform.tray.icons()[0].id;
+    desktop.request_tray_icon_menu(icon);
+    let opened = desktop.platform.tray.icons()[0].menus_opened.clone();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(labels(&opened[0]), [words::QUIT_WAOS]);
+}
+
+/// On macOS WaOS's icon in the menu bar has no menu: its menu bar quits it.
+#[test]
+fn on_macos_waos_icon_in_the_menu_bar_has_no_menu() {
+    let mut desktop = in_the_tray(TargetPlatform::MacOS, |tray| tray);
+    let icon = desktop.platform.tray.icons()[0].id;
+    desktop.request_tray_icon_menu(icon);
+    let shown = &desktop.platform.tray.icons()[0];
+    assert!(shown.attached_menu.is_empty() && shown.menus_opened.is_empty());
 }

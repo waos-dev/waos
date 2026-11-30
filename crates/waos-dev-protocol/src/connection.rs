@@ -211,6 +211,18 @@ impl<F> Connection<F> {
     }
 }
 
+#[cfg(windows)]
+impl<L, N> Connection<TransportFrames<StreamFrames<L>, N>> {
+    /// The stream on this machine the connection is carried over, a named pipe; none across the
+    /// network.
+    pub(crate) fn local_stream(&self) -> Option<&L> {
+        match &self.frames {
+            TransportFrames::Local(StreamFrames(stream)) => Some(stream),
+            TransportFrames::Network(_) => None,
+        }
+    }
+}
+
 impl<F: Frames> Connection<F> {
     /// The two halves, to receive on one task while another sends.
     pub fn into_split(self) -> (Connection<F::Receiving>, Connection<F::Sending>) {

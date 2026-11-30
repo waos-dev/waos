@@ -27,7 +27,6 @@ use waft_winui::{
 use waos::permissions::{Answer, DomainRule, Question, Role};
 use waos_activity::Activity;
 use waos_engine::{FileDialog, SimulatedSound};
-use waos_package::ProgramId;
 
 use super::fluent_page::{
     ListRow, Start, app_endings, app_header, app_page, card_button, card_switch, detail_glyph,
@@ -35,35 +34,28 @@ use super::fluent_page::{
     setting_card, spaced,
 };
 use super::{
-    AppInfo, app_details, app_info, app_permissions, said_with, set_otherwise, simulated_detail,
+    AppInfo, ListedApp, PageSettings, SettingsCallbacks, app_details, app_permissions, said_with,
+    simulated_detail,
 };
 use crate::logic::permissions::Permission;
 use crate::logic::setting_changes::{
     DomainsKind, SettingChange, SettingsOf, Shown, ShownAnswerWith, ShownSettings, Which,
     domains_kind, simulatable,
 };
-use crate::state::library::{AppDetail, DeniedBySystem, Library, SettingsPage};
+use crate::state::library::{AppDetail, DeniedBySystem, SettingsPage};
 use crate::ui::library::words;
 use std::rc::Rc;
-use waft::Entity;
 
 const GAP: f64 = 8.0;
 
 /// How wide the dialog's fields are.
 const DIALOG_FIELD_WIDTH: f64 = 400.0;
 
-/// The settings `of` shows.
+/// The settings `page` shows, its controls telling `callbacks`.
 #[derive(Debug)]
 pub(crate) struct FluentSettings {
-    pub(crate) library: Entity<Library>,
-    pub(crate) of: SettingsOf,
-    /// The app's name, on an app's pages; none on a permission's page.
-    pub(crate) program_name: Option<String>,
-    /// The permission whose settings alone the page shows: on its own page with the apps that
-    /// set it otherwise, or on an app's page for it; none for an app's page, which lists all.
-    pub(crate) only: Option<Permission>,
-    /// What of the app's alone the page shows, on its page of it; none elsewhere.
-    pub(crate) detail: Option<AppDetail>,
+    pub(crate) page: PageSettings,
+    pub(crate) callbacks: SettingsCallbacks,
 }
 
 impl StatefulWidget for FluentSettings {
@@ -145,44 +137,49 @@ impl State for FluentSettingsState {
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
         let resources = ThemeResources::of(app, context);
         let widget = self.widget(app);
+        let page_settings = widget.page.clone();
         let shown = Page {
-            library: widget.library.clone(),
-            of: widget.of.clone(),
-            only: widget.only,
-            detail: widget.detail,
-            defaults: widget.library.read(app).settings(&SettingsOf::Global).ok(),
+            callbacks: widget.callbacks.clone(),
+            of: page_settings.of.clone(),
+            only: page_settings.only,
+            detail: page_settings.detail,
+            defaults: page_settings.defaults.clone(),
+            app: page_settings.app.clone(),
+            set_otherwise: page_settings.set_otherwise.clone(),
             resources,
             typed: app.get(self).typed.clone().expect("an initialized page"),
             simulating: app.get(self).simulating.clone(),
             state: self,
         };
-        let trail = shown.trail(widget.program_name.as_deref());
-        let mut rows: Vec<WidgetRef> = shown.switch_asked(app).into_iter().collect();
+        let trail = shown.trail(page_settings.app_name.as_deref());
+        let mut rows: Vec<WidgetRef> = (page_settings.switch_asked.as_deref())
+            .map(switch_asked)
+            .into_iter()
+            .collect();
         rows.extend(shown.over_the_default());
-        let set_otherwise = shown.kind_page().map(|only| shown.set_otherwise(app, only));
-        match shown.library.read(app).settings(&shown.of) {
+        let set_otherwise = shown.kind_page().map(|_| shown.set_otherwise());
+        match &page_settings.settings {
             Ok(settings) => {
-                let activity = shown.library.read(app).activity(&shown.of);
-                let denied = (shown.library.read(app)).denied_by_system(&shown.of, &settings, app);
-                rows.extend(shown.sections(&settings, activity.as_ref(), denied));
+                let (activity, denied) = (page_settings.activity.as_ref(), page_settings.denied);
+                rows.extend(shown.sections(settings, activity, denied));
             }
-            Err(why) => rows.push(note(&shown.resources, &why)),
+            Err(why) => rows.push(note(&shown.resources, why)),
         }
         rows.extend(set_otherwise.into_iter().flatten());
-        match shown.app_info(app) {
-            Some((id, info)) => {
-                let header = app_header(&shown.library, &shown.resources, &id, &info);
+        let on_app_action = &shown.callbacks.on_app_action;
+        match &shown.app {
+            Some(info) if matches!(shown.of, SettingsOf::Program(_)) => {
+                let header = app_header(on_app_action, &shown.resources, info);
                 let endings_shown = app.get(self).endings_shown;
                 rows.extend(app_endings(
-                    &shown.library,
-                    &id,
-                    &info,
+                    on_app_action,
+                    info,
                     endings_shown,
                     move |app, shown| self.set_state(app, |state| state.endings_shown = shown),
                 ));
-                app_page(&shown.library, header, rows)
+                app_page(&shown.callbacks, header, rows)
             }
-            None => page(&shown.library, &shown.resources, &trail, rows),
+            _ => page(&shown.callbacks, &shown.resources, &trail, rows),
         }
     }
 }
@@ -234,12 +231,16 @@ impl FluentSettingsState {
 
 /// What one build of the page reads and writes.
 struct Page {
-    library: Entity<Library>,
+    callbacks: SettingsCallbacks,
     of: SettingsOf,
     only: Option<Permission>,
     detail: Option<AppDetail>,
     /// The defaults, which an app's choice names as its first: "Ask (default)".
     defaults: Option<ShownSettings>,
+    /// On an app's own page, the app; none on the others.
+    app: Option<AppInfo>,
+    /// On a kind's page, the apps that set it otherwise.
+    set_otherwise: Vec<(ListedApp, String)>,
     resources: Rc<ThemeResources>,
     typed: Typed,
     simulating: Vec<FileDialog>,
@@ -257,19 +258,6 @@ impl Page {
         };
         let over = program_name.unwrap_or(words::PERMISSIONS);
         [Some(over), own].into_iter().flatten().collect()
-    }
-
-    /// On an app's own page, the app and what its page says of it, which heads the page in
-    /// place of a title; none on the pages under it, and on a permission's.
-    fn app_info(&self, app: &App) -> Option<(ProgramId, AppInfo)> {
-        let SettingsOf::Program(id) = &self.of else {
-            return None;
-        };
-        if self.only.is_some() || self.detail.is_some() {
-            return None;
-        }
-        let info = app_info(self.library.read(app), id)?;
-        Some((id.clone(), info))
     }
 
     /// On a permission's page, what is over its default: that it is the default, and what a
@@ -308,7 +296,7 @@ impl Page {
         let mut rows = vec![heading(words::PERMISSIONS, &self.resources)];
         for (permission, said) in app_permissions(shown) {
             rows.push(link_card(
-                &self.library,
+                &self.callbacks.on_show_page,
                 Start::symbol(permission_symbol(permission)),
                 words::permission_name(permission),
                 Some(&said),
@@ -327,7 +315,7 @@ impl Page {
         let mut rows = Vec::new();
         for (detail, said) in app_details(shown) {
             rows.push(link_card(
-                &self.library,
+                &self.callbacks.on_show_page,
                 Start::glyph(detail_glyph(detail)),
                 words::app_detail_name(detail),
                 Some(&said),
@@ -339,18 +327,18 @@ impl Page {
 
     /// On a permission's page, the apps that set it otherwise than its default, each with what
     /// it set and leading to its page; one line where every app follows the default.
-    fn set_otherwise(&self, app: &App, permission: Permission) -> Vec<WidgetRef> {
+    fn set_otherwise(&self) -> Vec<WidgetRef> {
         let mut rows = vec![
             heading(words::SET_OTHERWISE, &self.resources),
             note(&self.resources, words::SET_OTHERWISE_DETAIL),
         ];
-        let apps = set_otherwise(self.library.read(app), permission);
+        let apps = self.set_otherwise.clone();
         if apps.is_empty() {
             rows.push(note(&self.resources, words::NONE_SET_OTHERWISE));
         }
         for (listed, value) in apps {
             rows.push(link_card(
-                &self.library,
+                &self.callbacks.on_show_page,
                 Start::app_icon(listed.icon),
                 &listed.name,
                 Some(&value),
@@ -358,17 +346,6 @@ impl Page {
             ));
         }
         rows
-    }
-
-    /// What a program asked for, when it asked for one of its switches here.
-    fn switch_asked(&self, app: &App) -> Option<WidgetRef> {
-        let asked = self.library.read(app).switch_asked()?;
-        let message = words::switch_asked(&asked.name, asked.switch);
-        let bar = InfoBar::new(true, |_, _| {})
-            .severity(InfoBarSeverity::Informational)
-            .message(message)
-            .is_closable(false);
-        Some(spaced(bar))
     }
 
     fn sections(
@@ -955,15 +932,10 @@ impl Page {
     /// The warning that the system refuses the program its notifications, with a button that
     /// opens the system's settings at them.
     fn refused_by_system(&self) -> Vec<WidgetRef> {
-        let SettingsOf::Program(id) = &self.of else {
+        let SettingsOf::Program(_) = &self.of else {
             return Vec::new();
         };
-        let (library, id) = (self.library.clone(), id.clone());
-        let open = Listener::new(move |app| {
-            library.update(app, |library, cx| {
-                library.open_notification_settings(&id, cx)
-            });
-        });
+        let open = self.callbacks.on_open_notification_settings.clone();
         let warning = InfoBar::new(true, |_, _| {})
             .severity(InfoBarSeverity::Warning)
             .message(words::NOTIFICATIONS_REFUSED)
@@ -975,10 +947,7 @@ impl Page {
     /// The warning that the system keeps WaOS from the folders on the phone, with a button that
     /// opens the system's settings where the user lets it reach them.
     fn folders_denied_by_system(&self) -> WidgetRef {
-        let library = self.library.clone();
-        let open = Listener::new(move |app| {
-            library.update(app, |library, cx| library.open_phone_files_page(cx));
-        });
+        let open = self.callbacks.on_open_phone_files_page.clone();
         let warning = InfoBar::new(true, |_, _| {})
             .severity(InfoBarSeverity::Warning)
             .message(words::FOLDERS_DENIED)
@@ -989,11 +958,9 @@ impl Page {
 
     /// A card's switch that is `on` or off, changing the page's settings as `change` makes it.
     fn toggle(&self, on: bool, change: fn(bool) -> SettingChange) -> WidgetRef {
-        let (library, of) = (self.library.clone(), self.of.clone());
+        let on_change = Rc::clone(&self.callbacks.on_change);
         card_switch(on, move |app, on| {
-            library.update(app, |library, cx| {
-                library.change_settings(&of, change(on), cx)
-            });
+            on_change(app, change(on));
         })
     }
 
@@ -1031,22 +998,15 @@ impl Page {
         confirm: &'static str,
         change: impl Fn(String) -> SettingChange + 'static,
     ) -> Listener {
-        let (library, of, state) = (self.library.clone(), self.of.clone(), self.state);
+        let (on_change, state) = (Rc::clone(&self.callbacks.on_change), self.state);
         let change = Rc::new(change);
         Listener::new(move |app| {
             let field = TextBox::new(typed.erase()).placeholder_text(placeholder);
-            let (library, of, typed, change) = (
-                library.clone(),
-                of.clone(),
-                typed.clone(),
-                Rc::clone(&change),
-            );
+            let (on_change, typed, change) =
+                (Rc::clone(&on_change), typed.clone(), Rc::clone(&change));
             let confirmed = Listener::new(move |app| {
                 let text = typed.text_value(app).to_owned();
-                library.update(app, |library, cx| {
-                    library.change_settings(&of, change(text), cx)
-                });
-                if library.read(app).problem().is_none() {
+                if on_change(app, change(text)) {
                     typed.clear(app);
                 }
             });
@@ -1058,9 +1018,8 @@ impl Page {
     /// and whether it is writable; confirmed, it adds the folder and clears the fields once it
     /// is added.
     fn asking_folder(&self) -> Listener {
-        let (library, of, typed, state) = (
-            self.library.clone(),
-            self.of.clone(),
+        let (on_change, typed, state) = (
+            Rc::clone(&self.callbacks.on_change),
             self.typed.clone(),
             self.state,
         );
@@ -1082,15 +1041,14 @@ impl Page {
                     }
                     .into_widget(),
                 ]);
-            let (library, of, typed) = (library.clone(), of.clone(), typed.clone());
+            let (on_change, typed) = (Rc::clone(&on_change), typed.clone());
             let confirmed = Listener::new(move |app| {
                 let change = SettingChange::AddMount {
                     host: typed.folder.text_value(app).to_owned(),
                     at: typed.folder_at.text_value(app).to_owned(),
                     writable: app.get(state).writable,
                 };
-                library.update(app, |library, cx| library.change_settings(&of, change, cx));
-                if library.read(app).problem().is_none() {
+                if on_change(app, change) {
                     typed.folder.clear(app);
                     typed.folder_at.clear(app);
                 }
@@ -1107,12 +1065,21 @@ impl Page {
 
     /// A click that makes `change` to the page's settings.
     fn on(&self, change: SettingChange) -> Listener {
-        let (library, of) = (self.library.clone(), self.of.clone());
+        let on_change = Rc::clone(&self.callbacks.on_change);
         Listener::new(move |app| {
-            let change = change.clone();
-            library.update(app, |library, cx| library.change_settings(&of, change, cx));
+            on_change(app, change.clone());
         })
     }
+}
+
+/// What an app asked for, when it asked for one of its switches here: `message`, as an
+/// informational bar.
+fn switch_asked(message: &str) -> WidgetRef {
+    let bar = InfoBar::new(true, |_, _| {})
+        .severity(InfoBarSeverity::Informational)
+        .message(message)
+        .is_closable(false);
+    spaced(bar)
 }
 
 /// Whether the setting `which` names is on in `settings`; no for one that is not on or off.
