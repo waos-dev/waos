@@ -31,6 +31,7 @@ pub(crate) const CLOSE: &str = "Close";
 pub(crate) const FORCE_QUIT: &str = "Force Quit";
 /// WaOS's own menus' item that quits it, asking every app running first: the same word on
 /// Windows as Force Quit beside it, and as Microsoft's own tray apps say it ("Quit OneDrive").
+#[cfg(desktop)]
 pub(crate) const QUIT_WAOS: &str = "Quit WaOS";
 pub(crate) const CANCEL: &str = "Cancel";
 /// Remove, on a program, which asks first.
