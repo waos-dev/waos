@@ -381,32 +381,33 @@ opt-level = 3
 opt-level = 3
 
 # Waft's main with #184 (a window's show is visible only, a new window's first show activates it),
-# #185 (a view the app adds is held by a handle that removes it as it goes) and #187 (a view lays
-# out within a range of sizes, and the app that embedded it hears the size it took), until Waft
-# releases them: every Waft crate the workspace builds, so none comes twice.
+# #185 (a view the app adds is held by a handle that removes it as it goes), #187 (a view lays out
+# within a range of sizes, and the app that embedded it hears the size it took) and #188 (an iOS
+# app's icon of its own), until Waft releases them: every Waft crate the workspace builds, so none
+# comes twice.
 [patch.crates-io]
-waft = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-animation = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-default = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-ios = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-web = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-gestures = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-macros = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-painting = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-physics = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-rendering = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-service-protocol = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-services = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-shell = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-single-instance = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-test = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-video-codecs = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
-waft-winui = { git = "https://github.com/waos-dev/waft", rev = "326fa841190faf3fa39c0d00c323611d12593e7f" }
+waft = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-animation = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-default = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-ios = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-web = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-gestures = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-macros = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-painting = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-physics = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-rendering = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-service-protocol = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-services = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-shell = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-single-instance = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-test = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-video-codecs = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
+waft-winui = { git = "https://github.com/waos-dev/waft", rev = "81b98442855ce4359f0ca2e11c1f3d4aa6c8e50d" }
