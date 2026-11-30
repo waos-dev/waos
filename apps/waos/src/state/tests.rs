@@ -5,8 +5,7 @@
 //! Survey asks for a view, sees it arrive with what it starts with, keeps its window between the
 //! size limits it sets, hears a resize, closes its window when asked to and ends once the view is
 //! gone, and its state follows its window's focus and whether the window is minimized or occluded;
-//! a launch's activation token goes to its next window, and a launch with none has that window
-//! take the focus; triangle draws on its surface, and its
+//! a launch's activation token goes to its next window; triangle draws on its surface, and its
 //! window closes when it is stopped; and the clipboard program reads, through Waft's clipboard,
 //! what another app copied, puts its own copy there, whose promised forms and file a paste from
 //! Waft's clipboard has it produce, hears another app's copy replace it, and ends as its window is
@@ -102,24 +101,6 @@ fn a_launch_for_a_program_with_no_window_yet_gives_its_next_window_the_launchs_t
         None,
         "a program never installed has no identity"
     );
-}
-
-/// A launch with no activation token, as an open by the user on Windows and macOS, has its
-/// program's first window take the focus as it shows: on Windows the launcher, gone first, handed
-/// the foreground to another app's window.
-#[test]
-fn a_launch_with_no_token_for_a_program_with_no_window_yet_has_its_next_window_take_the_focus() {
-    let mut desktop = TestShell::start(Environment::desktop());
-    let output = Arc::new(Lines::default());
-    let survey = desktop.run(waos_test_programs::SURVEY, &output);
-    let windows = desktop.view_windows.clone();
-    windows.update(&mut desktop.shell.app(), |windows, cx| {
-        windows.bring_forward_for_launch(survey.name(), None, cx);
-    });
-    desktop.run_until("survey's window taking the focus", |desktop| {
-        (desktop.platform.windows.made().first()).is_some_and(|window| window.activations() == 1)
-    });
-    survey.stop();
 }
 
 #[test]

@@ -49,7 +49,6 @@ pub(crate) fn window_config_of(
                 .map(|identity| identity.app_id.clone()),
             activation_token,
         },
-        ..platform
     }
 }
 
