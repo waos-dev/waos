@@ -2,6 +2,12 @@
 //! over `waos-dev-protocol`'s socket, as `waos run` reaches it, to be opened with the program the id
 //! names (`opening` answers there), and its answer waited for.
 //!
+//! On Windows the right to bring a window to the front is this process's, which the user started
+//! (from Explorer, opening a file), and not the WaOS's it hands the files to: it lets that WaOS
+//! have it before it sends them (`AllowSetForegroundWindow`), as Chromium's process singleton does,
+//! so the program's window comes to the front. A launch with no files, as a Start menu entry's,
+//! goes to the running WaOS through `waft-single-instance`, which passes its right on the same way.
+//!
 //! The invariant: the command ends only once a WaOS has answered, or once it knows none listens,
 //! so whoever ran it hears whether the files reached the program.
 
@@ -50,6 +56,8 @@ pub(crate) async fn send_to(socket: &Path, id: &ProgramId, files: Vec<PathBuf>) 
     theirs
         .accepts(&ours, &open)
         .map_err(|mismatch: Mismatch| anyhow::anyhow!("{mismatch}"))?;
+    #[cfg(windows)]
+    allow_waos_to_the_front(&connection);
     connection.send(&open).await.context("sending to WaOS")?;
     match connection
         .receive::<OpenAnswer>()
@@ -62,6 +70,15 @@ pub(crate) async fn send_to(socket: &Path, id: &ProgramId, files: Vec<PathBuf>) 
             bail!("WaOS answered an opening in a way this build does not know")
         }
         None => bail!("WaOS closed the connection without an answer"),
+    }
+}
+
+/// Lets the WaOS at the other end of `connection` bring a window to the front, as this process,
+/// which the user started, may.
+#[cfg(windows)]
+fn allow_waos_to_the_front(connection: &waos_dev_protocol::ClientConnection) {
+    if let Some(waos) = connection.server_process_id() {
+        crate::os::allow_set_foreground_window(waos);
     }
 }
 

@@ -1,10 +1,10 @@
-//! The named pipe a WaOS listens on, on Windows: where it is, connecting to it, and listening on
-//! it. Windows has no folder of the user's own for it, so the pipe is named after the user and
-//! guarded as the Unix socket's folder guards it: the pipe's security descriptor makes the user its
-//! owner and gives the user alone access, so no other user may connect, or read what WaOS writes,
-//! as the default descriptor lets everyone; and `waos` talks only to a pipe the user owns, since
-//! any user may make a pipe of any free name, and one made before WaOS starts would otherwise
-//! receive the program.
+//! The named pipe a WaOS listens on, on Windows: where it is, connecting to it, which process is at
+//! its other end, and listening on it. Windows has no folder of the user's own for it, so the pipe
+//! is named after the user and guarded as the Unix socket's folder guards it: the pipe's security
+//! descriptor makes the user its owner and gives the user alone access, so no other user may
+//! connect, or read what WaOS writes, as the default descriptor lets everyone; and `waos` talks
+//! only to a pipe the user owns, since any user may make a pipe of any free name, and one made
+//! before WaOS starts would otherwise receive the program.
 //!
 //! The invariants a later editor will break:
 //! - A WaOS makes the pipe's first instance as the first (`FILE_FLAG_FIRST_PIPE_INSTANCE`), so it
@@ -28,7 +28,7 @@ use tokio::net::windows::named_pipe::{
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use crate::connection::{Connection, Locality, StreamFrames, TransportFrames};
-use crate::os::windows::{UserOnly, owner_sid, user_sid};
+use crate::os::windows::{UserOnly, owner_sid, pipe_server_process_id, user_sid};
 use crate::{ClientConnection, ServerConnection};
 
 /// The stream of a connection `waos` made: a named pipe's client end.
@@ -58,6 +58,13 @@ impl ClientConnection {
         let pipe = open_when_free(path.as_os_str()).await?;
         refuse_another_users(&pipe, path)?;
         Ok(local(pipe))
+    }
+
+    /// The process of the WaOS at the other end of the pipe, as Windows says; none across the
+    /// network, or where Windows does not say.
+    pub fn server_process_id(&self) -> Option<u32> {
+        let pipe = self.local_stream()?;
+        pipe_server_process_id(pipe.as_handle()).ok()
     }
 }
 

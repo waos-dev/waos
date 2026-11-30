@@ -9,7 +9,8 @@
 //! activity calls, the app's folders, the system's log, the simulated camera's frames and the
 //! programs' shortcuts, through Waft's Android host; on
 //! Windows, the user's local application data folder and the Start menu's folder of programs, as
-//! the shell names them, and a program's Start menu shortcut; and on each desktop the dev server
+//! the shell names them, a program's Start menu shortcut, and the right to bring a window to the
+//! front handed to the WaOS a launch hands its open to; and on each desktop the dev server
 //! announced on the local network, as the system announces its services. Each system has a module with the same
 //! names for what every system answers, and the target picks the module; a system other than macOS
 //! gets the generic answers.
@@ -19,7 +20,8 @@
 //! changes, which wrap Security's, the system's, Core Animation's, IOSurface's and Foundation's
 //! APIs, and in `android`'s entry,
 //! folders, log and pattern frames, which wrap the activity's glue, JNI, liblog and hardware buffers, and in `windows`' known folders,
-//! shortcuts and dev announcement, which wrap the shell's calls, its COM objects and DNS-SD's.
+//! shortcuts, dev announcement and foreground, which wrap the shell's calls, its COM objects,
+//! DNS-SD's and the window manager's.
 
 #[cfg(target_os = "android")]
 mod android;
