@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Inspector: an app's last seven days, a bar each with what it used stacked in it, and a lens over the last. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6170ff"/><stop offset="1" stop-color="#2a2c9c"/></linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e4e6f1"/></linearGradient>
+    <linearGradient id="files" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5cc8ff"/><stop offset="1" stop-color="#1f7fe0"/></linearGradient>
+    <linearGradient id="network" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ee59a"/><stop offset="1" stop-color="#22a85e"/></linearGradient>
+    <linearGradient id="devices" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc061"/><stop offset="1" stop-color="#ff8a1f"/></linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfdff"/><stop offset="0.5" stop-color="#a7a9b3"/><stop offset="1" stop-color="#5d5f69"/></linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a3b44"/><stop offset="0.5" stop-color="#6c6e79"/><stop offset="1" stop-color="#26272e"/></linearGradient>
+    <radialGradient id="glass" cx="0.38" cy="0.3" r="0.85"><stop offset="0" stop-color="#ffffff" stop-opacity="0.4"/><stop offset="0.6" stop-color="#dfe6ff" stop-opacity="0.12"/><stop offset="1" stop-color="#8ea2ff" stop-opacity="0.3"/></radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur in="SourceAlpha" stdDeviation="18"/><feOffset dy="18"/><feComponentTransfer><feFuncA type="linear" slope="0.35"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <clipPath id="bars">
+      <rect x="212" y="476" width="60" height="180" rx="14"/>
+      <rect x="302" y="396" width="60" height="260" rx="14"/>
+      <rect x="392" y="516" width="60" height="140" rx="14"/>
+      <rect x="482" y="356" width="60" height="300" rx="14"/>
+      <rect x="572" y="436" width="60" height="220" rx="14"/>
+      <rect x="662" y="316" width="60" height="340" rx="14"/>
+      <rect x="752" y="396" width="60" height="260" rx="14"/>
+    </clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#tile)"/>
+  <rect x="152" y="236" width="720" height="560" rx="56" fill="url(#card)" filter="url(#shadow)"/>
+  <g clip-path="url(#bars)">
+    <rect x="212" y="316" width="600" height="340" fill="url(#files)"/>
+    <rect x="212" y="476" width="60" height="70" fill="url(#network)"/>
+    <rect x="302" y="396" width="60" height="120" fill="url(#network)"/>
+    <rect x="392" y="516" width="60" height="50" fill="url(#network)"/>
+    <rect x="482" y="356" width="60" height="110" fill="url(#network)"/>
+    <rect x="572" y="436" width="60" height="90" fill="url(#network)"/>
+    <rect x="662" y="316" width="60" height="130" fill="url(#network)"/>
+    <rect x="752" y="396" width="60" height="100" fill="url(#network)"/>
+    <rect x="302" y="396" width="60" height="44" fill="url(#devices)"/>
+    <rect x="662" y="316" width="60" height="56" fill="url(#devices)"/>
+    <rect x="752" y="396" width="60" height="40" fill="url(#devices)"/>
+  </g>
+  <g fill="#b4b8cc">
+    <circle cx="242" cy="712" r="10"/><circle cx="332" cy="712" r="10"/><circle cx="422" cy="712" r="10"/><circle cx="512" cy="712" r="10"/><circle cx="602" cy="712" r="10"/><circle cx="692" cy="712" r="10"/>
+  </g>
+  <circle cx="782" cy="712" r="12" fill="#3d46e0"/>
+  <g filter="url(#shadow)">
+    <path d="M846 578 L916 648" stroke="url(#handle)" stroke-width="54" stroke-linecap="round"/>
+    <circle cx="770" cy="502" r="112" fill="url(#glass)"/>
+    <circle cx="770" cy="502" r="112" fill="none" stroke="url(#metal)" stroke-width="28"/>
+  </g>
+  <path d="M692 470 A84 84 0 0 1 782 418" fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="14" stroke-linecap="round"/>
+</svg>
