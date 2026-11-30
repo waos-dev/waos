@@ -7,7 +7,9 @@
 //! device opener) and which is handed between that device and the compositor, and Windows a D3D12
 //! texture shared by NT handle, which the shell copies into what the compositor shows; elsewhere
 //! there is none yet, asking for one fails, and drawing is refused with that message. And the
-//! proxy settings the system's own apps follow, which a program's HTTP follows too (`proxies`).
+//! proxy settings the system's own apps follow, which a program's HTTP follows too (`proxies`),
+//! and on iOS whether a debugger is attached, which lets programs run as native code
+//! (`code_signing`).
 //!
 //! The invariant: wrapping the system's APIs is what this module is for, and it is the one place
 //! in the crate, with the code folder's mapping and the Windows file calls of `files`, where `unsafe`
@@ -17,6 +19,8 @@
 mod android;
 #[cfg(target_vendor = "apple")]
 mod apple;
+#[cfg(target_os = "ios")]
+mod code_signing;
 #[cfg(not(any(
     target_vendor = "apple",
     target_os = "android",
@@ -35,6 +39,9 @@ mod vulkan;
 mod windows;
 
 pub(crate) use proxies::{SystemProxies, system_proxies};
+
+#[cfg(target_os = "ios")]
+pub(crate) use code_signing::is_debugged;
 
 #[cfg(not(target_vendor = "apple"))]
 pub(crate) use one_plane::{plane_texture, planes, read_planes};

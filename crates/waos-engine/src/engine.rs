@@ -401,35 +401,101 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
     config
 }
 
-/// iOS gives an app no executable memory, so programs are compiled to Pulley's bytecode, which
-/// wasmtime's interpreter runs, and which a code folder keeps as it keeps native code. The
-/// simulator is held to the same rule, though it would map Cranelift's code, so that it fails
-/// where an iPhone would.
+/// iOS maps code an app did not sign only while a debugger is attached to it (`CS_DEBUGGED`, what
+/// UTM and emulators read as "JIT available"). With one, programs are compiled to this machine's
+/// own code, as elsewhere; without, to Pulley's bytecode, which wasmtime's interpreter runs, many
+/// times slower. A code folder keeps a file of each, so a start with a debugger and one without
+/// each find their own. The simulator always runs Pulley, though it would map Cranelift's code, so
+/// that it fails where an iPhone would.
 ///
-/// A program's memory reserves only what it holds and room to grow, not wasmtime's 64-bit 4 GiB:
-/// iOS gives an app a few gigabytes of address space in all, so the second program's 4 GiB failed
-/// to map. Pulley checks every access itself, without guard pages or signals (wasmtime's
-/// `Tunables::default_for_target`), so the large reservation buys it nothing.
+/// Either way a program's traps are checked in its code, never caught as signals: Pulley checks
+/// every access itself, and native code is compiled to check them too, since an attached debugger
+/// stops at a fault signal before wasmtime's handler sees it. So a program's memory reserves only what it
+/// holds and room to grow, not wasmtime's 64-bit 4 GiB, which only spares those checks: iOS gives
+/// an app a few gigabytes of address space in all, so the second program's 4 GiB failed to map.
 #[cfg(target_os = "ios")]
 fn compile_for_this_system(config: &mut Config) {
-    config
-        .target("pulley64")
-        .expect("`pulley64` is a target wasmtime names");
-    config.memory_reservation(0);
-    // Room for a memory to grow before it is moved and copied; a move per 256 MiB grown keeps
-    // copies rare, and a dozen programs still fit in iOS's address space.
-    config.memory_reservation_for_growth(256 << 20);
+    let debugged = cfg!(not(target_abi = "sim")) && crate::os::is_debugged();
+    compile_for_ios(config, debugged);
 }
 
 /// Elsewhere programs are compiled to this machine's own code, Cranelift's default.
 #[cfg(not(target_os = "ios"))]
 fn compile_for_this_system(_config: &mut Config) {}
 
+/// [`compile_for_this_system`] on iOS, `debugged` or not.
+#[cfg(any(target_os = "ios", test))]
+fn compile_for_ios(config: &mut Config, debugged: bool) {
+    match ios_target(debugged) {
+        Some(target) => {
+            config
+                .target(target)
+                .expect("the iOS target is one wasmtime names");
+            tracing::info!(
+                "programs run on Pulley, wasmtime's interpreter: no debugger is attached"
+            );
+        }
+        None => tracing::info!("programs run as native code: a debugger is attached"),
+    }
+    config.signals_based_traps(false);
+    config.memory_reservation(0);
+    // Room for a memory to grow before it is moved and copied; a move per 256 MiB grown keeps
+    // copies rare, and a dozen programs still fit in iOS's address space.
+    config.memory_reservation_for_growth(256 << 20);
+}
+
+/// The target iOS's programs are compiled to: Pulley's, unless a debugger is attached, when it is
+/// this machine's own (`None`, Cranelift's default).
+#[cfg(any(target_os = "ios", test))]
+fn ios_target(debugged: bool) -> Option<&'static str> {
+    (!debugged).then_some("pulley64")
+}
+
 /// What names the component at `path`: its file's name without the extension.
 fn name_of(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The choice of what iOS's programs are compiled to, and the native code a debugged iPad runs,
+/// compiled here for this machine.
+#[cfg(test)]
+mod ios_compile_tests {
+    use wasmtime::{Engine, Instance, Module, Store, Trap};
+
+    use super::*;
+
+    #[test]
+    fn ios_compiles_to_pulley_unless_a_debugger_is_attached() {
+        assert_eq!(ios_target(false), Some("pulley64"));
+        assert_eq!(ios_target(true), None);
+    }
+
+    #[test]
+    fn a_debugged_ios_runs_native_code_that_checks_its_own_bounds() {
+        let mut config = Config::new();
+        compile_for_ios(&mut config, true);
+        let engine = Engine::new(&config).unwrap();
+        let module = Module::new(
+            &engine,
+            r#"(module
+                (memory 1)
+                (func (export "read_past_the_end") (result i32)
+                    (i32.load (i32.const 65536))))"#,
+        )
+        .unwrap();
+        let mut store = Store::new(&engine, ());
+        let instance = Instance::new(&mut store, &module, &[]).unwrap();
+        let read_past_the_end = instance
+            .get_typed_func::<(), i32>(&mut store, "read_past_the_end")
+            .unwrap();
+
+        let error = read_past_the_end.call(&mut store, ()).unwrap_err();
+
+        assert!(!engine.is_pulley());
+        assert_eq!(error.downcast_ref::<Trap>(), Some(&Trap::MemoryOutOfBounds));
+    }
 }
 
 /// A program stopped gives every GPU object it held back, measured on macOS as the experiment

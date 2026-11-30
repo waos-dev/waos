@@ -11,10 +11,13 @@
 //!   so an engine of another wasmtime or other settings finds no file of its own and compiles. The
 //!   name carries native unwind information too, which wasmtime maps whether the engine asked for
 //!   it or not.
+//! - Pulley's bytecode and this machine's own code each keep a file, its name marked `.pulley`
+//!   for Pulley's, since iOS runs one or the other by whether a debugger is attached (`engine`'s
+//!   `compile_for_this_system`), and a start of either finds its code compiled.
 //! - A file is never changed where it is, since a running program may map it: it is written whole
-//!   beside its name and renamed to it. Other engines' files are removed when this one's is
-//!   written; one a program maps (Windows refuses to remove it) stays, never mapped again, and
-//!   goes at a later compile or with the folder.
+//!   beside its name and renamed to it. Other engines' files of its kind, native or Pulley's, are
+//!   removed when this one's is written; one a program maps (Windows refuses to remove it) stays,
+//!   never mapped again, and goes at a later compile or with the folder.
 //! - One compile of a folder at a time in a process, and a load compiles only where no file is
 //!   there once its turn comes, so it never replaces a file another load may be opening: Windows
 //!   refuses to open a file while a rename replaces it ("used by another process"), and loads of
@@ -39,13 +42,17 @@ use wasmtime::component::Component;
 /// What a code file's name ends with.
 const EXTENSION: &str = "cwasm";
 
+/// What marks a code file's name, before its [`EXTENSION`], as holding Pulley's bytecode rather
+/// than this machine's own code.
+const PULLEY: &str = "pulley";
+
 /// Whether `code` holds the code `engine` compiles.
 pub(crate) fn is_compiled(engine: &Engine, code: &Path) -> bool {
     file_of(engine, code).is_file()
 }
 
 /// Compiles the component at `component` with `engine` into `code`, in place of this engine's
-/// code there if any, and removes the code other engines compiled there.
+/// code there if any, and removes the code other engines of its kind compiled there.
 pub(crate) fn compile(engine: &Engine, component: &Path, code: &Path) -> Result<()> {
     in_turn(code, || compile_now(engine, component, code))
 }
@@ -104,10 +111,24 @@ fn in_turn<T>(code: &Path, compile: impl FnOnce() -> T) -> T {
 fn file_of(engine: &Engine, code: &Path) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     engine.precompile_compatibility_hash().hash(&mut hasher);
-    code.join(format!("{:016x}.{EXTENSION}", hasher.finish()))
+    let hash = hasher.finish();
+    if engine.is_pulley() {
+        code.join(format!("{hash:016x}.{PULLEY}.{EXTENSION}"))
+    } else {
+        code.join(format!("{hash:016x}.{EXTENSION}"))
+    }
 }
 
-/// Removes every code file of `code` but `kept`; one a program maps stays, said so.
+/// Whether the code file at `file` holds Pulley's bytecode.
+fn is_pulley_file(file: &Path) -> bool {
+    file.file_stem()
+        .map(Path::new)
+        .and_then(Path::extension)
+        .is_some_and(|marker| marker == PULLEY)
+}
+
+/// Removes every code file of `code` of `kept`'s kind but `kept`; one a program maps stays, said
+/// so.
 fn remove_others(code: &Path, kept: &Path) {
     let Ok(entries) = fs::read_dir(code) else {
         return;
@@ -120,6 +141,7 @@ fn remove_others(code: &Path, kept: &Path) {
             && other
                 .extension()
                 .is_some_and(|extension| extension == EXTENSION)
+            && is_pulley_file(&other) == is_pulley_file(kept)
             && let Err(error) = fs::remove_file(&other)
         {
             tracing::info!(file = %other.display(), %error, "another engine's code stays");
@@ -167,4 +189,24 @@ fn write_synced(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(contents)?;
     file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compile_removes_only_the_code_of_its_own_kind() {
+        let code = tempfile::tempdir().unwrap();
+        let file = |name: &str| code.path().join(name);
+        for name in ["old.cwasm", "old.pulley.cwasm", "new.cwasm"] {
+            fs::write(file(name), b"code").unwrap();
+        }
+
+        remove_others(code.path(), &file("new.cwasm"));
+
+        assert!(!file("old.cwasm").exists(), "the old native code went");
+        assert!(file("old.pulley.cwasm").exists(), "Pulley's code stayed");
+        assert!(file("new.cwasm").exists());
+    }
 }
