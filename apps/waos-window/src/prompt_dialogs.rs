@@ -8,7 +8,8 @@
 //! prompt's reports: its metrics as it is shown and each time they change, whether it is in sight,
 //! and its focus; its canvas sends its pointers and keys (`prompt_canvas`). What WaOS's view asks
 //! of it, a cursor or the keyboard's focus, goes to the dialog's view's host, as Waft's own views
-//! ask theirs. The dialog's window arrives as every view does, and is built by whoever builds the
+//! ask theirs; its content's size, as WaOS's view laid out, the dialog's window takes, staying
+//! centred where it is. The dialog's window arrives as every view does, and is built by whoever builds the
 //! process's views from the dialogs' content for it (`PromptDialogs::content_of`), which reports
 //! each change of the window back here.
 //!
@@ -27,7 +28,7 @@ use waft::ui::{
     ViewRef,
 };
 use waft::{
-    App, Context, Entity, IntoWidget, Listener, WeakEntity, WidgetRef, WidgetsBinding,
+    App, Context, Entity, IntoWidget, Listener, Rect, WeakEntity, WidgetRef, WidgetsBinding,
     WidgetsBindingObserver, WindowConfig, WindowRef,
 };
 use waos_program_window::{ViewWindows, WindowChanges};
@@ -195,6 +196,12 @@ impl PromptDialogs {
             PromptCall::SetCursor(kind) => view.host().activate_system_cursor(0, kind),
             PromptCall::ChangeFocus { state, direction } => {
                 view.host().request_focus_change(state, direction);
+            }
+            PromptCall::ResizeDueToAutoResize([width, height]) => {
+                if let Some(window) = view.window() {
+                    let centre = window.frame().center();
+                    window.set_frame(Rect::from_center(centre, width, height), None);
+                }
             }
         }
     }

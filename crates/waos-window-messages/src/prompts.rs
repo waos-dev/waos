@@ -4,7 +4,7 @@
 //! Waft's host in the window process reports of the view it is: its metrics, whether it is in
 //! sight, its pointers, its keys and its focus ([`PromptReport`]), as Waft's own values, which its
 //! `serde` feature lets cross. WaOS's view asks the dialog for a cursor and for the keyboard's
-//! focus ([`PromptCall`]).
+//! focus, and asks it to take its content's size ([`PromptCall`]).
 //!
 //! The invariant a later editor will break: a dialog's reports are what Waft's host in the window
 //! process reported of the dialog's view, naming that view and each pointing device by the window
@@ -33,6 +33,10 @@ pub enum PromptCall {
         state: ViewFocusState,
         direction: ViewFocusDirection,
     },
+    /// Take `size`, its width and height in logical points: the size the dialog's view laid out
+    /// at within the room WaOS gave it, its content's, as Chromium resizes a widget whose
+    /// renderer lays out in auto-resize mode (`RenderWidgetHostDelegate::ResizeDueToAutoResize`).
+    ResizeDueToAutoResize([f64; 2]),
 }
 
 /// What happened to a prompt's dialog.

@@ -12,10 +12,14 @@
 //! `logic::forwarded_pointers`), its keys (the framework's own entry,
 //! `KeyEventManager::handle_key_data`, as Waft's shell hands it its host's keys, so they go where
 //! the framework's focus is) and its focus (`send_view_focus_event`). The view's cursor and focus
-//! requests go to the dialog ([`DialogHost`]); it takes no text. An app whose window process does
-//! not run has it launched for the prompt, with no window and in the background, whether or not an
-//! instance of the app runs, and its dialog is shown there once it said hello; a prompt whose
-//! window process never comes is put away unanswered, as one whose dialog went.
+//! requests go to the dialog ([`DialogHost`]); it takes no text. It lays out at the dialog's width
+//! and at its content's height between the dialog's bounds; the size it laid out at, which it says
+//! as it draws a frame of it, it takes as its size from then on, and the dialog's window is asked
+//! to take it (`PromptCall::ResizeDueToAutoResize`), as Chromium resizes a widget in auto-resize
+//! mode. An app whose window process does not run has it launched for the prompt, with no window
+//! and in the background, whether or not an instance of the app runs, and its dialog is shown there
+//! once it said hello; a prompt whose window process never comes is put away unanswered, as one
+//! whose dialog went.
 //!
 //! The invariant a later editor will break: a prompt's layer, context and view are kept from the
 //! moment it is shown until its answer is dropped, when the view is removed with its handle, the
@@ -33,7 +37,9 @@ use waft::ui::{
     SystemMouseCursorKind, TextInputHost, ViewConstraints, ViewError, ViewFocusDirection,
     ViewFocusEvent, ViewFocusState, ViewHost, ViewId, ViewMetrics, ViewRef,
 };
-use waft::{App, Context, Entity, WeakEntity, WidgetRef, WidgetsBinding, WidgetsBindingObserver};
+use waft::{
+    App, Context, Entity, Size, WeakEntity, WidgetRef, WidgetsBinding, WidgetsBindingObserver,
+};
 use waft_services::KeyEventManager;
 use waos_package::ProgramId;
 use waos_program_window::{PROMPT_WIDTH, PromptPlacement, ShownPrompt};
@@ -71,6 +77,15 @@ pub(crate) struct ShownDialogs {
     window_processes: Arc<WindowProcesses>,
     dialogs: Vec<Dialog>,
     last_prompt: PromptId,
+    /// Where each prompt's view says the size it laid out at, on its way to the main thread.
+    view_sizes: UnboundedSender<ViewSize>,
+}
+
+/// The size a prompt's view laid out at within its constraints, its content's, in physical
+/// pixels, as it said it (`ViewHost::view_size_changed`).
+struct ViewSize {
+    prompt: PromptId,
+    size: Size,
 }
 
 /// A prompt shown in a dialog of its app's window process, or to be once that is there.
@@ -89,6 +104,10 @@ struct Dialog {
     /// What the dialog reported last: its metrics, which the view is asked for at, and whether it
     /// is in sight, which the view is told as it is asked for.
     metrics: Option<ViewMetrics>,
+    /// The size the view laid out at within the dialog's width and heights, its content's, in
+    /// physical pixels, as it last said; none before it said one, and since the dialog's scale
+    /// changed.
+    content_size: Option<Size>,
     in_sight: bool,
     /// The dialog's focus, which the view is given as it arrives.
     focus: Option<ViewFocusEvent>,
@@ -113,12 +132,15 @@ impl PromptDialogs {
         compositor: Arc<dyn Compositor>,
         reports: UnboundedReceiver<DialogReport>,
     ) -> PromptDialogs {
+        let (view_sizes, sized) = mpsc::unbounded();
         let shown = app.new_entity(|_| ShownDialogs {
             window_processes,
             dialogs: Vec::new(),
             last_prompt: 0,
+            view_sizes,
         });
         take_reports(app, &shown, reports);
+        take_view_sizes(app, &shown, sized);
         let arrivals = Rc::new(DialogViews {
             shown: shown.downgrade(),
         });
@@ -214,6 +236,7 @@ impl ShownDialogs {
             embedded: None,
             view: None,
             metrics: None,
+            content_size: None,
             in_sight: true,
             focus: None,
             devices: ForwardedDevices::default(),
@@ -273,6 +296,7 @@ impl ShownDialogs {
             window_processes: Arc::clone(&self.window_processes),
             app: dialog.app.clone(),
             prompt: dialog.prompt,
+            view_sizes: self.view_sizes.clone(),
         });
         let platform = cx.platform();
         let Some(embedder) = platform.view_embedder() else {
@@ -322,6 +346,21 @@ impl ShownDialogs {
         }
     }
 
+    /// The view of `prompt` laid out at `size`, its content's: the view takes it as its size, and
+    /// the dialog's window is asked to take it too.
+    fn view_sized(&mut self, prompt: PromptId, size: Size, app: &App) {
+        let Some(index) = self.index_of(prompt) else {
+            return;
+        };
+        let dialog = &mut self.dialogs[index];
+        let Some(ratio) = dialog.content_sized(size, app) else {
+            return;
+        };
+        let logical = [size.width() / ratio, size.height() / ratio];
+        let call = PromptCall::ResizeDueToAutoResize(logical);
+        self.window_processes.call_prompt(&dialog.app, prompt, call);
+    }
+
     /// Waft made no view for `asked`: where it was a prompt's, the prompt is put away unanswered.
     fn view_request_failed(&self, asked: RequestId, error: &ViewError) -> Afterwards {
         let Some(dialog) = self.dialogs.iter().find(|dialog| {
@@ -341,25 +380,52 @@ impl ShownDialogs {
 }
 
 impl Dialog {
-    /// The dialog is `metrics` now: the layer is placed at them, and the view takes them, within
-    /// the dialog's width and heights.
+    /// The dialog is `metrics` now: the view takes them, within the dialog's width and heights,
+    /// at the size it laid out at while it is at the same scale.
     fn resized(&mut self, metrics: ViewMetrics, app: &App) {
+        let rescaled = (self.metrics)
+            .is_some_and(|before| before.device_pixel_ratio != metrics.device_pixel_ratio);
+        if rescaled {
+            self.content_size = None;
+        }
         self.metrics = Some(metrics);
+        self.give_metrics(app);
+    }
+
+    /// The view laid out at `size`, its content's: it takes that size from now on, as Waft asks
+    /// of whoever sets a view's size, so its surface is not drawn at another until its next
+    /// frame. Answers the dialog's pixels per point; none before the dialog said its metrics.
+    fn content_sized(&mut self, size: Size, app: &App) -> Option<f64> {
+        let ratio = self.metrics?.device_pixel_ratio;
+        self.content_size = Some(size);
+        self.give_metrics(app);
+        Some(ratio)
+    }
+
+    /// Places the layer at the view's size, and gives the view its metrics.
+    fn give_metrics(&self, app: &App) {
+        let Some(metrics) = self.view_metrics() else {
+            return;
+        };
         let place = CanvasPlace::filling(metrics.physical_size, metrics.device_pixel_ratio);
         place_in_context(app, &self.context, &self.layer, &place, None, || {});
-        if let (Some(embedded), Some(metrics)) = (&self.embedded, self.view_metrics()) {
+        if let Some(embedded) = &self.embedded {
             embedded.set_metrics(metrics);
         }
     }
 
     /// The metrics the view takes: the dialog's, the view laying out at the dialog's width and at
-    /// its content's height between the dialog's bounds, as Flutter's view takes constraints.
+    /// its content's height between the dialog's bounds, as Flutter's view takes constraints, and
+    /// at the size it laid out at once it said one.
     fn view_metrics(&self) -> Option<ViewMetrics> {
         let metrics = self.metrics?;
         let ratio = metrics.device_pixel_ratio;
         let width = PROMPT_WIDTH * ratio;
         let (min_height, max_height) = (DIALOG_MIN_HEIGHT * ratio, DIALOG_MAX_HEIGHT * ratio);
+        let physical_size =
+            (self.content_size).map_or(metrics.physical_size, |size| [size.width(), size.height()]);
         Some(ViewMetrics {
+            physical_size,
             physical_constraints: ViewConstraints::new(width, width, min_height, max_height),
             ..metrics
         })
@@ -422,6 +488,8 @@ struct DialogHost {
     window_processes: Arc<WindowProcesses>,
     app: ProgramId,
     prompt: PromptId,
+    /// Where the size the view laid out at goes, for the dialog to take.
+    view_sizes: UnboundedSender<ViewSize>,
 }
 
 impl DialogHost {
@@ -447,6 +515,17 @@ impl ViewHost for DialogHost {
 
     fn system_bars(&self) -> Option<&dyn waft::ui::SystemBars> {
         None
+    }
+
+    /// The view laid out at `size` within the dialog's width and heights: the dialog takes it,
+    /// on the main thread.
+    fn view_size_changed(&self, size: Size) {
+        let said = ViewSize {
+            prompt: self.prompt,
+            size,
+        };
+        // The dialogs gone, nothing takes it.
+        let _ = self.view_sizes.unbounded_send(said);
     }
 }
 
@@ -504,6 +583,24 @@ fn take_reports(
                 let afterwards = shown.update(app, |shown, cx| shown.reported(prompt, report, cx));
                 afterwards.carry_out(app);
             });
+        }
+    });
+}
+
+/// One task takes the size each prompt's view said it laid out at, on the main thread, for as
+/// long as the dialogs are there.
+fn take_view_sizes(
+    app: &mut App,
+    shown: &Entity<ShownDialogs>,
+    mut view_sizes: UnboundedReceiver<ViewSize>,
+) {
+    let shown = shown.downgrade();
+    app.spawn(async move |cx| {
+        while let Some(ViewSize { prompt, size }) = view_sizes.next().await {
+            let Some(shown) = shown.upgrade() else {
+                break;
+            };
+            cx.update(|app| shown.update(app, |shown, cx| shown.view_sized(prompt, size, cx)));
         }
     });
 }

@@ -383,6 +383,21 @@ fn a_prompt_asked_for_crosses_with_its_size_and_where_its_layers_are() {
 }
 
 #[test]
+fn a_dialogs_resize_to_its_contents_size_crosses_with_the_size() {
+    let call = crosses(&ToWindow::Prompt {
+        prompt: 3,
+        call: PromptCall::ResizeDueToAutoResize([440.0, 212.5]),
+    });
+    assert!(matches!(
+        call,
+        ToWindow::Prompt {
+            prompt: 3,
+            call: PromptCall::ResizeDueToAutoResize([440.0, 212.5]),
+        }
+    ));
+}
+
+#[test]
 fn what_a_prompts_dialog_reports_crosses_as_waft_reported_it() {
     let pointer = waft_embedder::PointerReport {
         view_id: waft_embedder::ViewId(4),
@@ -875,7 +890,7 @@ fn the_handshake_is_as_this_protocol_says_it() {
         hex::encode(encode(&welcome)),
     );
     let pinned = (
-        8,
+        9,
         "00116465762e6578616d706c652e6e6f746573010000".to_owned(),
         "00054e6f746573".to_owned(),
     );
