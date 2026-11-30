@@ -39,10 +39,6 @@ pub trait ProgramLink: Clone + PartialEq + 'static {
     /// Adds the view shown in the window just made for `request`, starting as `opened` says.
     fn add_view(&self, request: RequestId, opened: OpenedView) -> Self::View;
 
-    /// Resolves with true once `view`, just added, shows the program's first picture; with false
-    /// once the view is gone first. Asked as the view is added, before anything else of it.
-    fn first_picture(&self, view: &Self::View) -> impl Future<Output = bool> + 'static;
-
     /// The program hears that `request` got no window, and why.
     fn view_request_failed(&self, request: RequestId, error: ViewError);
 

@@ -170,11 +170,14 @@ fn connect(
     Ok((own_port, arriving))
 }
 
-/// Hands on every message WaOS sends on `port`, until WaOS is gone, once `waits` has heard it.
+/// Hands on every message WaOS sends on `port`, until WaOS is gone, once `waits` has heard it, but
+/// each picture WaOS says a view shows, which goes to `waits` alone.
 fn receive(port: &ReceiveRight, events: &UnboundedSender<Event>, waits: &ResizeWaits) {
     loop {
         let event = event_of(port.receive(PROTOCOL));
-        record_in(waits, &event);
+        if recorded_in(waits, &event) {
+            continue;
+        }
         let gone = matches!(event, Event::Gone(_));
         if events.unbounded_send(event).is_err() || gone {
             return;
@@ -198,14 +201,24 @@ fn event_of(arrival: io::Result<Arrival>) -> Event {
 }
 
 /// Records in `waits` what `event` says of what a window waiting in its resize on the main thread
-/// hangs on, which wakes it: a picture WaOS says a view shows; a request the program awaits of the
-/// app, or one settled; or the end of the program or of the connection.
-fn record_in(waits: &ResizeWaits, event: &Event) {
+/// hangs on, which wakes it: a picture WaOS says a view shows, which nothing else needs, and
+/// answers so; a request the program awaits of the app, or one settled; or the end of the program
+/// or of the connection. The main thread is handed all but the pictures.
+fn recorded_in(waits: &ResizeWaits, event: &Event) -> bool {
     match event {
-        Event::Received(ToWindow::PictureShown { window, size }, _) => waits.shown(*window, *size),
-        Event::Received(ToWindow::ProgramEnded, _) | Event::Gone(_) => waits.end(),
-        Event::Received(message, _) => waits.heard(message),
-        Event::Found(_) => {}
+        Event::Received(ToWindow::PictureShown { window, size }, _) => {
+            waits.shown(*window, *size);
+            true
+        }
+        Event::Received(ToWindow::ProgramEnded, _) | Event::Gone(_) => {
+            waits.end();
+            false
+        }
+        Event::Received(message, _) => {
+            waits.heard(message);
+            false
+        }
+        Event::Found(_) => false,
     }
 }
 

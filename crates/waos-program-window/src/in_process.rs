@@ -39,12 +39,6 @@ impl ProgramLink for AppInstance {
         AppInstance::add_view(self, request, placed_view(opened))
     }
 
-    /// The first picture the view shows that the program presented after reading the events the
-    /// view has queued as it is added.
-    fn first_picture(&self, view: &ProgramView) -> impl Future<Output = bool> + 'static {
-        view.picture_after_events()
-    }
-
     fn view_request_failed(&self, request: RequestId, error: ViewError) {
         AppInstance::view_request_failed(self, request, error);
     }

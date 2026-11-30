@@ -18,15 +18,6 @@
 //! launch's activation token on Linux, where a desktop lets a window take the focus only for the
 //! launch it meant it for; a program with no window yet shows its next one with the token.
 //!
-//! On a desktop a window is made hidden and shows once its program's first picture is there, as a
-//! Win32 app calls `ShowWindow` after its first paint: the window's content is the program's
-//! picture, in a composition layer only WaOS knows of, so only WaOS knows when there is something
-//! to show. Its view stands meanwhile as it will once shown (`WindowStanding`), and the program's
-//! showing, hiding and bringing it forward say how it shows then. A program that never draws never
-//! shows a window, as on Android, whose system keeps a new window hidden until it has drawn, and
-//! where a window is asked for shown. *Today:* on Wayland a window shows before its program's
-//! picture, with Waft's first frame, since winit cannot hide a window there.
-//!
 //! A program's first window may be open before the program asks for it: restored by the system, as
 //! Android restores a task from Recents, and handed here (`add_restored`). Such a restored window
 //! waits for the program's first request, and that request is shown in it exactly
@@ -58,8 +49,8 @@ use futures::FutureExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waft::ui::{ViewError, ViewFocusEvent, ViewFocusState, ViewId, ViewMetrics, ViewRef};
 use waft::{
-    App, AppLifecycleState, Context, Entity, Subscription, TargetPlatform, WeakEntity,
-    WidgetsBinding, WidgetsBindingObserver, WindowRef,
+    App, AppLifecycleState, Context, Entity, Subscription, WeakEntity, WidgetsBinding,
+    WidgetsBindingObserver, WindowRef,
 };
 use waos_engine::bindings::wasdk::platform::views::{RequestId, ViewError as ProgramViewError};
 use waos_engine::bindings::wasdk::platform::windows::{TitleBarAction, WindowBackground};
@@ -108,11 +99,8 @@ struct AwaitingWindow<P> {
     /// What is behind the window shows through where the program draws nothing, but for a solid
     /// background.
     background: WindowBackground,
-    /// Whether the program asked for the window shown.
     visible: bool,
     activating: bool,
-    /// Whether the window is made hidden, to show once the program's first picture is there.
-    draw_pending: bool,
     /// Whether the window takes the focus as it shows, as the first of a program a launch with no
     /// activation token asked for.
     activates: bool,
@@ -133,10 +121,6 @@ pub(crate) struct ShownWindow<P: ProgramLink> {
     waft_view: ViewRef,
     window: WindowRef,
     standing: WindowStanding,
-    /// Whether the window takes the focus as it shows, once its program's first picture is there:
-    /// the first of a program a launch with no activation token asked for, or one brought forward
-    /// while it waited.
-    activates: bool,
     /// What the program was last told of the window's frame.
     frame: waft::Rect,
     /// What the program was last told of whether the window is maximized.
@@ -222,45 +206,35 @@ impl<P: ProgramLink> ViewWindows<P> {
     /// Brings the front window of the program `which` picks forward, its focused one or else the
     /// one that arrived last, with the focus as far as the system lets, which on Android brings
     /// its task forward; nothing where it has none.
-    pub fn bring_forward(&mut self, which: impl Fn(&P) -> bool) {
-        if let Some(window) = self.front_mut(|window| which(&window.program)) {
-            window.activate();
+    pub fn bring_forward(&self, which: impl Fn(&P) -> bool) {
+        let windows = self.shown.iter().filter(|window| which(&window.program));
+        if let Some(window) = front_of(windows) {
+            window.window.activate();
         }
-    }
-
-    /// The front window of those `which` picks: the focused one, or else the one that arrived
-    /// last.
-    fn front_mut(
-        &mut self,
-        which: impl Fn(&ShownWindow<P>) -> bool,
-    ) -> Option<&mut ShownWindow<P>> {
-        let front = front_of(self.shown.iter().filter(|window| which(window)))?
-            .waft_view
-            .id();
-        (self.shown.iter_mut()).find(|window| window.waft_view.id() == front)
     }
 
     /// Brings the program running as `program` forward for a launch that asked for it, as a pin of
     /// it does: its front window, which on Linux takes the focus with the launch's
     /// `activation_token`; where it has no window yet, its next window shows with the token, or,
     /// where the launch brought none, takes the focus as it shows, as it would on macOS: on
-    /// Windows the launcher, gone first, has handed the foreground to another app's window. A
-    /// window waiting for its program's first picture takes the focus as it shows.
+    /// Windows the launcher, gone first, has handed the foreground to another app's window.
     pub fn bring_forward_for_launch(
         &mut self,
         program: &str,
         activation_token: Option<String>,
         cx: &mut Context<ViewWindows<P>>,
     ) {
-        let Some(window) = self.front_mut(|window| window.program.name() == program) else {
-            self.launches.insert(program.to_owned(), activation_token);
-            return;
-        };
-        let with_token = activation_token.is_some_and(|token| {
-            !window.standing.draw_pending && activate_with_token(cx, &window.window, &token)
-        });
-        if !with_token {
-            window.activate();
+        let windows = self
+            .shown
+            .iter()
+            .filter(|window| window.program.name() == program);
+        let front = front_of(windows);
+        match (front, activation_token) {
+            (Some(window), Some(token)) if activate_with_token(cx, &window.window, &token) => {}
+            (Some(window), _) => window.window.activate(),
+            (None, token) => {
+                self.launches.insert(program.to_owned(), token);
+            }
         }
     }
 
@@ -398,7 +372,6 @@ impl<P: ProgramLink> ViewWindows<P> {
                 background: request.config.background,
                 visible: platform.visible,
                 activating: platform.activating,
-                draw_pending: false,
                 activates: false,
             };
             self.show(awaiting, restored.view, cx);
@@ -406,17 +379,13 @@ impl<P: ProgramLink> ViewWindows<P> {
         }
         let launch = self.launches.remove(program.name());
         let activates = matches!(launch, Some(None));
-        let draw_pending = is_desktop(cx.platform().target_platform());
-        let config = waft::WindowConfig {
-            // Shown once the program's first picture is there (`drawn`).
-            visible: request.config.visible && !draw_pending,
-            ..window_config_of(&request.config, &face, launch.flatten())
-        };
+        let config = window_config_of(&request.config, &face, launch.flatten());
         let restorable = WindowRestoration {
             program: program.name().to_owned(),
             role: self.role_of_next(&program),
         };
         let initial_data = Some(restorable.initial_data());
+        let (visible, activating) = (config.visible, config.activating);
         let asked = match cx.platform().request_view(config, initial_data) {
             Ok(asked) => asked,
             Err(error) => {
@@ -430,9 +399,8 @@ impl<P: ProgramLink> ViewWindows<P> {
             program,
             request: request.id,
             background: request.config.background,
-            visible: request.config.visible,
-            activating: request.config.activating,
-            draw_pending,
+            visible,
+            activating,
             activates,
         });
     }
@@ -502,12 +470,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             }
         };
         let (calls, arriving) = view_call_queue();
-        let standing = WindowStanding::opened(
-            awaiting.visible,
-            awaiting.activating,
-            awaiting.draw_pending,
-            &*window,
-        );
+        let standing = WindowStanding::opened(awaiting.visible, awaiting.activating, &*window);
         let metrics = view.metrics();
         let opened = OpenedView {
             canvas: Arc::clone(&canvas),
@@ -524,11 +487,8 @@ impl<P: ProgramLink> ViewWindows<P> {
             ),
         };
         let program = awaiting.program;
+        let activated = awaiting.activates.then(|| Rc::clone(&window));
         let program_view = program.add_view(awaiting.request, opened);
-        let first_picture = awaiting
-            .draw_pending
-            .then(|| program.first_picture(&program_view));
-        let shown_in = view.id();
         tracing::info!(
             program = program.name(),
             request = awaiting.request,
@@ -549,12 +509,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             arriving,
             cx,
         );
-        if let Some(first_picture) = first_picture {
-            show_once_drawn(cx, shown_in, first_picture);
-        }
-        if awaiting.activates
-            && let Some(window) = self.shown.last_mut()
-        {
+        if let Some(window) = activated {
             window.activate();
         }
     }
@@ -606,7 +561,6 @@ impl<P: ProgramLink> ViewWindows<P> {
             waft_view: view,
             window,
             standing,
-            activates: false,
             frame,
             maximized,
             fullscreen,
@@ -614,13 +568,6 @@ impl<P: ProgramLink> ViewWindows<P> {
             _window_calls: window_calls,
         });
         cx.notify();
-    }
-
-    /// The program drew its first picture in the window of `view`: the window shows.
-    fn drawn(&mut self, view: ViewId) {
-        if let Some(window) = (self.shown.iter_mut()).find(|window| window.waft_view.id() == view) {
-            window.drawn();
-        }
     }
 
     /// Carries out the program's `call` on the window of `shown`.
@@ -720,8 +667,14 @@ impl<P: ProgramLink> ShownWindow<P> {
                 }
             }
             WindowCall::SetTitle(title) => self.window.set_title(title),
-            WindowCall::Show => self.set_hidden(false, app),
-            WindowCall::Hide => self.set_hidden(true, app),
+            WindowCall::Show => {
+                self.window.show();
+                self.restand(app, |standing| standing.hidden = false);
+            }
+            WindowCall::Hide => {
+                self.window.hide();
+                self.restand(app, |standing| standing.hidden = true);
+            }
             WindowCall::Close => self.window.close(),
             WindowCall::SetMinSize(size) => {
                 if let Some(limits) = self.window.size_limits() {
@@ -748,52 +701,7 @@ impl<P: ProgramLink> ShownWindow<P> {
                 self.window_changed(app);
             }
             // The system decides by its own rule; the outcome arrives as the window's focus.
-            WindowCall::Activate => self.activate(),
-        }
-    }
-
-    /// Shows or hides the window, as the program asks: at once, or, while it waits for the
-    /// program's first picture, as it is to be then.
-    fn set_hidden(&mut self, hidden: bool, app: &mut App) {
-        if !self.standing.draw_pending {
-            if hidden {
-                self.window.hide();
-            } else {
-                self.show();
-            }
-        }
-        self.restand(app, |standing| standing.hidden = hidden);
-    }
-
-    /// Brings the window forward with the focus, as far as the system lets; while it waits for
-    /// the program's first picture, it takes the focus as it shows.
-    fn activate(&mut self) {
-        if self.standing.draw_pending {
-            self.activates = true;
-        } else {
-            self.window.activate();
-        }
-    }
-
-    /// The program's first picture is there: the window shows, unless the program hid it. Its
-    /// view stands as it did, until the window reports a change.
-    fn drawn(&mut self) {
-        tracing::info!(
-            program = self.program.name(),
-            request = ?self.request,
-            "the program's first picture: its window shows"
-        );
-        self.standing.draw_pending = false;
-        if !self.standing.hidden {
-            self.show();
-        }
-    }
-
-    /// Shows the window, taking the focus as it shows where it was to.
-    fn show(&mut self) {
-        self.window.show();
-        if std::mem::take(&mut self.activates) {
-            self.window.activate();
+            WindowCall::Activate => self.window.activate(),
         }
     }
 
@@ -886,16 +794,6 @@ fn has_ended(program: &impl ProgramLink) -> bool {
     program.wait().now_or_never().is_some()
 }
 
-/// Whether `system` is a desktop's, which shows a window as it is made, so that a program's window
-/// is made hidden and shown once the program's first picture is there; not a phone's: Android
-/// keeps a new window hidden until it has drawn, showing the app's starting window meanwhile.
-fn is_desktop(system: TargetPlatform) -> bool {
-    matches!(
-        system,
-        TargetPlatform::MacOS | TargetPlatform::Windows | TargetPlatform::Linux
-    )
-}
-
 /// Of `windows`, the one that has the focus, or else the one that arrived last.
 fn front_of<'a, P: ProgramLink + 'a>(
     windows: impl DoubleEndedIterator<Item = &'a ShownWindow<P>> + Clone,
@@ -935,25 +833,6 @@ fn close_window_of(view: &ViewRef) {
     if let Some(window) = view.window() {
         window.close();
     }
-}
-
-/// Shows the window of `view` once `first_picture` says its program's first picture is there.
-fn show_once_drawn<P: ProgramLink>(
-    cx: &mut Context<ViewWindows<P>>,
-    view: ViewId,
-    first_picture: impl Future<Output = bool> + 'static,
-) {
-    let windows = cx.weak_entity();
-    cx.spawn(async move |cx| {
-        if !first_picture.await {
-            return;
-        }
-        cx.update(|app| {
-            if let Some(windows) = windows.upgrade() {
-                windows.update(app, |windows, _| windows.drawn(view));
-            }
-        });
-    });
 }
 
 /// Closes the window showing `view` once `program` has ended, if it is still shown.

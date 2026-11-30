@@ -7,9 +7,9 @@
 //! message is sent and the call returns; a key's reply arrives later as `KeyReplied` and resolves
 //! the key's future, and a key WaOS never answers was not handled, once the connection ends. A
 //! window waits in its resize for the program's picture at its new size (`resize_waits`), which
-//! the connection's thread records as WaOS says it is shown, before it reaches here, where a
-//! window's first picture shows it; and every message sent goes by what the wait hangs on, since an
-//! answer to a request the program awaits of the app lets resizes wait again.
+//! the connection's thread records as WaOS says it is shown, so it never reaches here; and every
+//! message sent goes by what the wait hangs on, since an answer to a request the program awaits of
+//! the app lets resizes wait again.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -84,9 +84,6 @@ pub(crate) struct Connection {
     name: String,
     /// Where each window's calls go: the queue of the view shown in it.
     windows: RefCell<HashMap<RequestId, UnboundedSender<ViewCall>>>,
-    /// The windows waiting for their view's first picture, each with what tells it the picture is
-    /// shown.
-    first_pictures: RefCell<HashMap<RequestId, oneshot::Sender<()>>>,
     /// Where WaOS keeps the layers of each window asked for and not yet open.
     layers: RefCell<HashMap<RequestId, HostedLayers>>,
     /// The keys sent whose reply has not come.
@@ -112,7 +109,6 @@ impl Connection {
             to_waos,
             name: welcome.name,
             windows: RefCell::default(),
-            first_pictures: RefCell::default(),
             layers: RefCell::default(),
             keys: RefCell::default(),
             next_key: Cell::new(0),
@@ -167,18 +163,9 @@ impl Connection {
         self.windows.borrow_mut().insert(window, calls);
     }
 
-    /// The window `window` is gone: calls on it go nowhere, and it waits for no picture.
+    /// The window `window` is gone: calls on it go nowhere.
     pub(crate) fn unroute(&self, window: RequestId) {
         self.windows.borrow_mut().remove(&window);
-        self.first_pictures.borrow_mut().remove(&window);
-    }
-
-    /// Resolves with true once WaOS says the view in `window` shows the program's first picture;
-    /// with false once the window is gone or the connection ended first.
-    pub(crate) fn first_picture(&self, window: RequestId) -> impl Future<Output = bool> + 'static {
-        let (shown, first) = oneshot::channel();
-        self.first_pictures.borrow_mut().insert(window, shown);
-        first.map(|shown| shown.is_ok())
     }
 
     /// Where WaOS keeps the layers of the window `window`, as it asked for the window; none once
@@ -261,9 +248,9 @@ impl Connection {
             ToWindow::ReadNotificationPermission => {
                 return Carried::NotificationPermissionReadingAsked;
             }
-            // The connection's thread recorded it as it arrived, for a window waiting in its
-            // resize on the main thread.
-            ToWindow::PictureShown { window, .. } => self.picture_shown(window),
+            // The connection's thread records it as it arrives, for a window waiting on the main
+            // thread, and hands it on to nothing.
+            ToWindow::PictureShown { .. } => {}
             ToWindow::CloseFileDialog { dialog } => return Carried::CloseFileDialog(dialog),
             ToWindow::Welcome(_) | ToWindow::Refused(_) => {
                 tracing::warn!(?message, "WaOS answered a hello twice");
@@ -281,13 +268,6 @@ impl Connection {
         }
     }
 
-    /// WaOS says the view in `window` shows a picture: a window waiting for its first shows.
-    fn picture_shown(&self, window: RequestId) {
-        if let Some(shown) = self.first_pictures.borrow_mut().remove(&window) {
-            let _ = shown.send(());
-        }
-    }
-
     fn key_replied(&self, key: KeyId, handled: bool) {
         if let Some(reply) = self.keys.borrow_mut().remove(&key) {
             let _ = reply.send(handled);
@@ -298,7 +278,6 @@ impl Connection {
     /// picture, and the windows close.
     pub(crate) fn end(&self) {
         self.keys.borrow_mut().clear();
-        self.first_pictures.borrow_mut().clear();
         self.waits.end();
         if let Some(end) = self.end.borrow_mut().take() {
             let _ = end.send(());
