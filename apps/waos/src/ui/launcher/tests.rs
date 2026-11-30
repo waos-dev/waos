@@ -45,6 +45,7 @@ fn installed(count: usize) -> HomeApps {
         category: None,
         running: false,
         status: None,
+        progress: None,
         actions: vec![IconAction::Settings, IconAction::Remove],
     };
     HomeApps {
