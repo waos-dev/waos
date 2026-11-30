@@ -181,11 +181,13 @@ impl ProgramMachines {
     ) -> Result<DecidedCommand, ExecError> {
         let machine = machine.name();
         decide_run(&self.access, &machine, command, in_terminal)?;
-        let run = DecidedCommand::of(&self.access, machine, command, in_terminal);
-        Ok(DecidedCommand {
-            commands: self.commands.clone(),
-            ..run
-        })
+        Ok(DecidedCommand::of(
+            &self.access,
+            self.commands.clone(),
+            machine,
+            command,
+            in_terminal,
+        ))
     }
 
     /// What every provider offers, in the providers' order.
@@ -221,10 +223,11 @@ fn decide_run(
 }
 
 impl DecidedCommand {
-    /// The run of `command` on the machine named `machine` for the program `access` is of, among
-    /// commands of its own.
+    /// The run of `command` on the machine named `machine` for the program `access` is of, to
+    /// join the program's `commands`.
     fn of(
         access: &ProgramAccess,
+        commands: StartedCommands,
         machine: String,
         command: &Command,
         in_terminal: bool,
@@ -236,7 +239,7 @@ impl DecidedCommand {
                 command: command.program.clone(),
                 in_terminal,
             },
-            commands: StartedCommands::default(),
+            commands,
         }
     }
 
@@ -385,13 +388,21 @@ mod tests {
         }
     }
 
+    /// The program runs on throughout, holding its commands.
     #[test]
     fn a_run_is_held_until_its_command_ends_whatever_becomes_of_its_child() {
         let access = ProgramAccess::new(Arc::new(NothingGranted));
+        let commands = StartedCommands::default();
         let ending = Ending::child();
         let child: Child = ending.clone();
-        DecidedCommand::of(&access, "This Mac".to_owned(), &Command::new("git"), false)
-            .started(&child);
+        let run = DecidedCommand::of(
+            &access,
+            commands.clone(),
+            "This Mac".to_owned(),
+            &Command::new("git"),
+            false,
+        );
+        run.started(&child);
         drop(child);
         assert_eq!(
             access.uses_but_open_files().len(),
@@ -409,15 +420,13 @@ mod tests {
         let worker = commands.clone();
         let (still_running, done) = (Ending::child(), Ending::child());
         for ending in [&still_running, &done] {
-            let run = DecidedCommand {
-                commands: worker.clone(),
-                ..DecidedCommand::of(
-                    &access,
-                    "This Mac".to_owned(),
-                    &Command::new("sleep"),
-                    false,
-                )
-            };
+            let run = DecidedCommand::of(
+                &access,
+                worker.clone(),
+                "This Mac".to_owned(),
+                &Command::new("sleep"),
+                false,
+            );
             run.started(&(Arc::clone(ending) as Child));
         }
         done.ends(ExitStatus::Exited(0));
