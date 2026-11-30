@@ -242,6 +242,19 @@ pub(crate) fn under_bar(build: impl Fn(f64) -> WidgetRef + 'static) -> WidgetRef
     Builder::new(move |app, context| build(MediaQuery::padding_of(app, context).top)).into_widget()
 }
 
+/// What `build` makes of how far the page's navigation bar reaches down and what the system
+/// keeps at the foot of the screen, its home indicator or a tab bar, reaches up: the padding the
+/// scaffolds report to what is inside them, so a page under translucent bars starts and ends
+/// clear of them and scrolls beneath them, inside the view's safe area as Flutter's `SafeArea`
+/// keeps a page.
+pub(crate) fn between_bars(build: impl Fn(f64, f64) -> WidgetRef + 'static) -> WidgetRef {
+    Builder::new(move |app, context| {
+        let padding = MediaQuery::padding_of(app, context);
+        build(padding.top, padding.bottom)
+    })
+    .into_widget()
+}
+
 /// The navigation bar's way back to the home, named after it, as iOS names a back button after
 /// the page it goes back to; a tap tells `back`.
 pub(crate) fn back_to_home(back: &Listener) -> WidgetRef {

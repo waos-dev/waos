@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use waft::testing::find;
+use waft::ui::ViewPadding;
 use waft::{CustomScrollView, Offset, Opacity};
 use waft_widgets::testing::WidgetTester;
 use waos::packages::{Caller, InstallProgress, InstallSessionInfo};
@@ -312,6 +313,39 @@ fn an_apps_first_install_shows_dimmed_with_how_far_it_is_and_opens_nothing() {
     tester.tap(find::text(&downloading));
     tester.long_press(find::text(&downloading));
     assert!(opened.made().is_empty() && held.made().is_empty());
+}
+
+/// On a phone with a status bar over its view and a home indicator under it, the home's icons
+/// start under the navigation bar and end over the indicator, scrolled to their end, as Flutter's
+/// `SafeArea` keeps a page.
+#[test]
+fn the_home_keeps_its_icons_between_the_status_bar_and_the_home_indicator() {
+    let mut tester = phone_tester();
+    let (status_bar, home_indicator) = (47.0, 34.0);
+    let ratio = tester.device_pixel_ratio();
+    let padding = ViewPadding {
+        top: status_bar * ratio,
+        bottom: home_indicator * ratio,
+        ..ViewPadding::ZERO
+    };
+    tester.view().set_padding(padding);
+    tester.view().set_view_padding(padding);
+    let names: Vec<String> = ['A', 'B']
+        .into_iter()
+        .flat_map(|first| ('a'..='t').map(move |second| format!("{first}{second}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    tester.pump_widget(in_cupertino(cupertino_home(installed(&names))));
+    let navigation_bar = 44.0;
+    assert!(tester.get_rect(find::text("Aa")).top >= status_bar + navigation_bar);
+
+    tester.drag(
+        find::by_type::<CustomScrollView>().first(),
+        Offset::new(0.0, -5000.0),
+    );
+    tester.pump_and_settle();
+    let screen = tester.get_rect(find::by_type::<CustomScrollView>().first());
+    assert!(tester.get_rect(find::text("Bt")).bottom <= screen.bottom - home_indicator);
 }
 
 /// A long name spans its tile, cut with an ellipsis, not measured to nothing.

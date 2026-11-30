@@ -19,12 +19,11 @@ use std::sync::Arc;
 use waft::ui::FontWeight;
 use waft::{
     App, Axis, BorderRadius, BorderRadiusGeometry, BottomNavigationBarItem, BoxDecoration,
-    BoxShape, BuildContext, Builder, Clip, Column, CrossAxisAlignment, DecoratedBox,
-    EdgeInsetsGeometry, Expanded, Focus, GestureDetector, Handle, Icon, IntoWidget, KeyEventResult,
-    ListView, Listenable, Listener, MainAxisSize, MediaQuery, Padding, Positioned, Ref, Row,
-    SingleChildScrollView, SizedBox, Stack, State, StateData, StatefulWidget, StatelessWidget,
-    Task, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow, TextStyle,
-    WidgetRef,
+    BoxShape, BuildContext, Clip, Column, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry,
+    Expanded, Focus, GestureDetector, Handle, Icon, IntoWidget, KeyEventResult, ListView,
+    Listenable, Listener, MainAxisSize, Padding, Positioned, Ref, Row, SingleChildScrollView,
+    SizedBox, Stack, State, StateData, StatefulWidget, StatelessWidget, Task, Text,
+    TextEditingController, TextEditingControllerLeaf, TextOverflow, TextStyle, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoButtonSize, CupertinoColors, CupertinoIcons, CupertinoListSection,
@@ -38,7 +37,7 @@ use waos_package::Category;
 use super::{Discover, RowAction, SourceRow, StoreApp, StoreCallbacks, StorePlaces};
 use crate::logic::app_store::AppStorePlace;
 use crate::state::library::LibraryPage;
-use crate::ui::library::cupertino::back_to_home;
+use crate::ui::library::cupertino::{back_to_home, between_bars};
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::search_field::takes_back_a_token;
@@ -289,17 +288,6 @@ impl StatelessWidget for StorePlace {
         .background_color(CupertinoColors::SYSTEM_GROUPED_BACKGROUND)
         .into_widget()
     }
-}
-
-/// What `build` makes of how far the page's navigation bar reaches down and the store's tab bar
-/// up: the padding the scaffolds report to what is inside them, so a list under translucent
-/// bars starts and ends clear of them and scrolls beneath them.
-fn between_bars(build: impl Fn(f64, f64) -> WidgetRef + 'static) -> WidgetRef {
-    Builder::new(move |app, context| {
-        let padding = MediaQuery::padding_of(app, context);
-        build(padding.top, padding.bottom)
-    })
-    .into_widget()
 }
 
 /// The colours a place draws in, as the theme it is built in resolves them.
