@@ -15,6 +15,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use waft::ui::TargetPlatform;
 use waft::{
     AnyModalRoute, App, BorderRadiusGeometry, BoxDecoration, BuildContext, Center, Column,
     CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, Focus, FocusNode,
@@ -182,8 +183,9 @@ impl State for FluentAppStoreState {
 
 impl FluentAppStoreState {
     /// Where Discover came into sight, the store's page back on top or the place chosen, the
-    /// search field takes the keyboard, so typing searches at once, as the home's does. Whether
-    /// the page is on top is its route's, which builds the page again when that changes.
+    /// search field takes the keyboard on a desktop, so typing searches at once, as the
+    /// launcher's does (`search_takes_the_keyboard_on`). Whether the page is on top is its
+    /// route's, which builds the page again when that changes.
     fn follow_discover_into_sight(
         self: Handle<Self>,
         app: &mut App,
@@ -193,7 +195,8 @@ impl FluentAppStoreState {
         let on_top = AnyModalRoute::is_current_of(app, context).unwrap_or(true);
         let in_sight = on_top && place == AppStorePlace::Discover;
         let was_in_sight = std::mem::replace(&mut app.get_mut(self).discover_in_sight, in_sight);
-        if in_sight && !was_in_sight {
+        let system = app.platform().target_platform();
+        if in_sight && !was_in_sight && search_takes_the_keyboard_on(system) {
             self.give_search_the_keyboard_after_this_frame(app);
         }
     }
@@ -210,6 +213,17 @@ impl FluentAppStoreState {
         });
         SchedulerBinding::add_post_frame_callback(app, callback, None);
     }
+}
+
+/// Whether Discover's search field takes the keyboard as it comes into sight on `system`: on a
+/// desktop, whose user types on a keyboard; not on a phone or a tablet, where it would bring up
+/// the on-screen keyboard over the page, as iOS's own App Store leaves its field until it is
+/// tapped.
+fn search_takes_the_keyboard_on(system: TargetPlatform) -> bool {
+    matches!(
+        system,
+        TargetPlatform::MacOS | TargetPlatform::Windows | TargetPlatform::Linux
+    )
 }
 
 /// What one build of the page reads and writes.

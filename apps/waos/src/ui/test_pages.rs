@@ -19,6 +19,9 @@ const DESKTOP_WINDOW: Size = Size::new(680.0, 460.0);
 /// A phone's screen, in points.
 const PHONE_SCREEN: Size = Size::new(390.0, 844.0);
 
+/// A tablet's screen, an iPad Air's held upright, in points: wide enough for Fluent's layout.
+const TABLET_SCREEN: Size = Size::new(820.0, 1180.0);
+
 /// A tester on macOS, its view the launcher's card, for a page in Fluent's controls.
 pub(crate) fn desktop_tester() -> WidgetTester {
     tester_on(TargetPlatform::MacOS, DESKTOP_WINDOW)
@@ -27,6 +30,12 @@ pub(crate) fn desktop_tester() -> WidgetTester {
 /// A tester on iOS, its view a phone's screen, for a page in Cupertino's widgets.
 pub(crate) fn phone_tester() -> WidgetTester {
     tester_on(TargetPlatform::IOS, PHONE_SCREEN)
+}
+
+/// A tester on iPadOS, its view a tablet's screen, for a page in Fluent's controls on a touch
+/// screen.
+pub(crate) fn tablet_tester() -> WidgetTester {
+    tester_on(TargetPlatform::IOS, TABLET_SCREEN)
 }
 
 fn tester_on(system: TargetPlatform, size: Size) -> WidgetTester {
