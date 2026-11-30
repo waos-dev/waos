@@ -324,11 +324,14 @@ impl Terminal {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use futures::StreamExt;
     use futures::future::BoxFuture;
     use waos_capabilities::ExitStatus;
 
     use super::*;
-    use crate::access::Told;
+    use crate::access::{ActiveUseChange, Told};
     use crate::permissions::NothingGranted;
 
     #[test]
@@ -379,12 +382,24 @@ mod tests {
         }
     }
 
-    /// Waits until `access` holds nothing, or fails the test.
-    fn until_nothing_held(access: &ProgramAccess, why: &str) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !access.uses_but_open_files().is_empty() {
-            assert!(std::time::Instant::now() < deadline, "{why}");
-            std::thread::yield_now();
+    /// Waits until `access` holds nothing, as its registry announces each use's start and end.
+    fn until_nothing_held(access: &ProgramAccess) {
+        let (now, mut changes) = access.subscribe_active_uses();
+        let mut held: BTreeSet<u64> = now.iter().map(|active| active.id).collect();
+        while !held.is_empty() {
+            match futures::executor::block_on(changes.next()) {
+                Some(ActiveUseChange::Started(started)) => {
+                    held.insert(started.id);
+                }
+                Some(ActiveUseChange::Ended(id)) => {
+                    held.remove(&id);
+                }
+                Some(ActiveUseChange::Resync(now)) => {
+                    held = now.iter().map(|active| active.id).collect();
+                }
+                Some(ActiveUseChange::Updated(_)) => {}
+                None => panic!("the access went with uses held"),
+            }
         }
     }
 
@@ -410,7 +425,7 @@ mod tests {
             "running after its child was let go"
         );
         ending.ends(ExitStatus::Exited(0));
-        until_nothing_held(&access, "ended with its command");
+        until_nothing_held(&access);
     }
 
     #[test]
@@ -441,6 +456,6 @@ mod tests {
             ExitStatus::Signaled("TERM".to_owned()),
             "ended with the program"
         );
-        until_nothing_held(&access, "its run ends as its command does");
+        until_nothing_held(&access);
     }
 }
