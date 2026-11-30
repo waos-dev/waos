@@ -2,7 +2,7 @@
 //! searched for; a search handed from elsewhere is put in the field; the arrow keys move a
 //! highlight over the icons, which Enter opens, scrolled into sight and gone once the window has
 //! the focus again; Backspace takes back the category chosen; and "…" asks for getting apps and
-//! the settings. Its window and what summons it are `state::launcher`'s tests'.
+//! the settings, and quits WaOS where it is given the quit. Its window and what summons it are `state::launcher`'s tests'.
 
 use waft::testing::{WidgetTester, find};
 use waft::ui::{
@@ -66,6 +66,7 @@ fn home(apps: HomeApps) -> LauncherHome {
             on_icon_action: ignored(),
         },
         on_search: ignored(),
+        on_quit: None,
     }
 }
 
@@ -314,4 +315,30 @@ fn more_asks_for_getting_apps_and_the_settings() {
             LibraryPage::Settings(SettingsPage::Root)
         ]
     );
+}
+
+/// Given the quit, as on Windows and Linux, "…" offers Quit WaOS, which asks for it; not given
+/// it, as on macOS, whose menu bar quits, it offers none.
+#[test]
+fn more_offers_quit_waos_where_the_home_is_given_it() {
+    let quit = Calls::new();
+    let mut tester = showing(LauncherHome {
+        on_quit: Some(quit.listener()),
+        ..home(installed(1))
+    });
+    let open_more = |tester: &mut WidgetTester| {
+        let glyph = FluentSymbol::More.glyph().to_string();
+        tester.tap(find::by_widget_predicate("…", move |_app, widget| {
+            waft::downcast_widget::<FontIcon>(widget).is_some_and(|icon| icon.glyph == glyph)
+        }));
+        tester.pump_and_settle();
+    };
+    open_more(&mut tester);
+    tester.tap(find::text(words::QUIT_WAOS));
+    tester.pump_and_settle();
+    assert_eq!(quit.made().len(), 1);
+
+    let mut tester = showing(home(installed(1)));
+    open_more(&mut tester);
+    assert!(find::text(words::QUIT_WAOS).evaluate(&tester).is_empty());
 }

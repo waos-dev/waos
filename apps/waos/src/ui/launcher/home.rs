@@ -1,8 +1,8 @@
 //! The launcher's home: a search row as its top, over the home's body (`FluentHomeBody`), the
 //! grid of the programs installed with who records above it. The row is a magnifier, the field
 //! the user types in, which has the keyboard whenever the launcher's window has the focus, and
-//! "…", whose menu opens the rest of the library in the same card: getting programs and every
-//! program's settings. What is typed is what the library searches its programs for, so the grid
+//! "…", whose menu opens the rest of the library in the same card, getting programs and every
+//! program's settings, and quits WaOS where its own menus do (`state::quitting`). What is typed is what the library searches its programs for, so the grid
 //! filters as the user types, as the phone's home filters by its search pill; Enter opens the
 //! first program shown. A category chosen shows in the field as a token before what is typed,
 //! which Backspace takes back (`ui::library::search_field`). The arrow keys move a highlight over
@@ -37,6 +37,7 @@ use waos_package::ProgramId;
 
 use crate::logic::icon_rows::{IconPlace, IconRows, Step, first_row};
 use crate::state::library::{Library, LibraryPage, SettingsPage};
+use crate::state::quitting::{ask_to_quit, offers_quit};
 use crate::state::recordings::Recordings;
 use crate::ui::library::home::HomeEntry;
 use crate::ui::library::home::fluent::{FluentHomeBody, MARGIN, columns_in};
@@ -58,21 +59,25 @@ pub(crate) struct LauncherHomeReader {
 
 impl StatelessWidget for LauncherHomeReader {
     fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+        let quits = offers_quit(app.platform().target_platform());
         LauncherHome {
             body: fluent_home_body(&self.library, &self.recordings, app),
             on_search: library_call(&self.library, |library, typed: String, cx| {
                 library.search_for(&typed, cx);
             }),
+            on_quit: quits.then(|| Listener::new(ask_to_quit)),
         }
         .into_widget()
     }
 }
 
 /// The launcher's home: the search row over `body`, whose highlight is the home's own. What is
-/// typed goes to `on_search`; Enter, the highlight, Backspace and "…" reach `body`'s callbacks.
+/// typed goes to `on_search`; Enter, the highlight, Backspace and "…" reach `body`'s callbacks,
+/// and "…"'s Quit WaOS `on_quit`, where it is given.
 pub(crate) struct LauncherHome {
     pub(crate) body: FluentHomeBody,
     pub(crate) on_search: ValueChanged<String>,
+    pub(crate) on_quit: Option<Listener>,
 }
 
 impl fmt::Debug for LauncherHome {
@@ -130,7 +135,7 @@ impl State for LauncherHomeState {
             text,
             focus: FocusNode::new(app),
         };
-        let menu = MenuFlyout::new(app, self.menu_items());
+        let menu = MenuFlyout::new(app, self.menu_items(app));
         let view_focus: WidgetsBindingObserverRef = Rc::new(self);
         WidgetsBinding::instance(app).add_observer(app, Rc::clone(&view_focus));
         let state = app.get_mut(self);
@@ -280,15 +285,20 @@ impl LauncherHomeState {
         .into_widget()
     }
 
-    /// The menu of "…": getting programs, and every program's settings.
-    fn menu_items(self: Handle<Self>) -> Vec<MenuFlyoutItem> {
-        vec![
+    /// The menu of "…": getting programs, every program's settings, and Quit WaOS where the
+    /// home is given it.
+    fn menu_items(self: Handle<Self>, app: &App) -> Vec<MenuFlyoutItem> {
+        let mut items = vec![
             MenuFlyoutItem::new(words::GET_PROGRAMS, self.show(LibraryPage::AppStore)),
             MenuFlyoutItem::new(
                 words::SETTINGS,
                 self.show(LibraryPage::Settings(SettingsPage::Root)),
             ),
-        ]
+        ];
+        if let Some(quit) = self.widget(app).on_quit.clone() {
+            items.push(MenuFlyoutItem::new(words::QUIT_WAOS, quit));
+        }
+        items
     }
 
     /// A click that tells the body's `on_show_page` of `page`, as the home is handed it then.

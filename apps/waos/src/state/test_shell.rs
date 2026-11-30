@@ -712,6 +712,15 @@ impl TestShell {
         self.turn();
     }
 
+    /// The user asked for the menu of the tray icon `icon`, as Windows' right click does, as the
+    /// host reports it.
+    pub(crate) fn request_tray_icon_menu(&mut self, icon: TrayIconId) {
+        let at = Offset::new(1000.0, 10.0);
+        self.shell
+            .tray_icon_event(icon, TrayIconEvent::ContextMenuRequested { position: at });
+        self.turn();
+    }
+
     /// Another app copies `text`, and Waft says the clipboard changed.
     pub(crate) fn copied_elsewhere(&mut self, text: &str) {
         self.platform

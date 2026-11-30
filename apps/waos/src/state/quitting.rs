@@ -1,6 +1,7 @@
 //! Quitting while programs run, by WaOS's rule (`WaOSHandle::request_exit`): Waft's host asks the app
-//! whether it may quit, and WaOS asks every program running, each unfrozen by the engine while it
-//! owes the answer. Once every one has answered, the app answers
+//! whether it may quit, as macOS's Quit and Cmd-Q do, or WaOS asks itself, as its own Quit WaOS
+//! does on Windows and Linux, in its tray icon's menu and its launcher's "…" ([`ask_to_quit`]),
+//! and WaOS asks every program running, each unfrozen by the engine while it owes the answer. Once every one has answered, the app answers
 //! the host: exit if every one agreed, having stopped every run, stopped listening, so the
 //! socket file is gone, and kept every program's day; cancel if any refused, and nothing closes.
 //! Every quit asks again, even while the programs decide an earlier one, and each is decided on
@@ -20,12 +21,27 @@ use std::rc::Rc;
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
-use waft::ui::AppExitResponse;
+use waft::ui::{AppExitResponse, AppExitType, TargetPlatform};
 use waft::{App, AppLifecycleListener, AsyncApp, Handle, Task};
+use waft_services::ServicesBinding;
 use waos::{WaOS, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse as ProgramsAnswer;
 
 use crate::logic::dev_server::DevServer;
+
+/// Whether WaOS's own menus offer Quit WaOS, its tray icon's and its launcher's "…": on Windows and
+/// Linux, where WaOS has no menu of the system's to quit from; macOS quits from its menu bar.
+#[cfg(desktop)]
+pub(crate) fn offers_quit(platform: TargetPlatform) -> bool {
+    matches!(platform, TargetPlatform::Windows | TargetPlatform::Linux)
+}
+
+/// Asks WaOS to quit, as Cmd-Q does: the same quit, which asks every app running first, and quits
+/// only once every one agreed.
+pub(crate) fn ask_to_quit(app: &mut App) {
+    let services = ServicesBinding::instance(app);
+    let _answer = services.exit_application(app, AppExitType::Cancelable, 0);
+}
 
 /// From now on, a quit asks every app running in `waos`, the app's own, first, and once they agree
 /// stops `server` and shuts `waos` down.
