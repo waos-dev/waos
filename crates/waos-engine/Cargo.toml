@@ -160,8 +160,9 @@ system-configuration = "0.7"
 
 # `code_folder` maps code wasmtime compiled earlier, an unsafe API of wasmtime's, and `os` wraps
 # the system's allocation of a hardware buffer into a texture on the program's device, hands its
-# image to the compositor on Android and Linux, reads its proxy settings, and on an iPhone makes
-# programs' native code executable with an attached debugger's help; `files` makes
+# image to the compositor on Android and Linux, reads its proxy settings, and on an iPhone reads
+# the app's memory limit and makes programs' native code executable with an attached debugger's
+# help; `files` makes
 # Windows' file calls, in its copy of `wasmtime-wasi`'s Windows half (`files/beneath/windows`, and
 # its tests' junctions) and in `files/windows.rs`; the rest of the crate has no `unsafe`.
 [lints.rust]

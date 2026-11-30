@@ -188,6 +188,9 @@ dependencies = ["android/rustls-platform-verifier-0.2.0.aar", "android/kotlin-st
 [package.metadata.waft.ios]
 # The waves edge to edge on white, which iOS cuts to its own shape: `icon` would show its border.
 icon = "assets/icon-ios.png"
+# Signed into the bundle: more memory than iOS gives an app by default, for a native compile of a big
+# app on the device.
+entitlements = "ios/app.entitlements"
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,

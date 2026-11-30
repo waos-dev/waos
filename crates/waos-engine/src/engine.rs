@@ -418,6 +418,10 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
 /// to map.
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 fn compile_for_this_system(config: &mut Config) {
+    tracing::info!(
+        "iOS lets WaOS allocate {:.1} GB more",
+        crate::os::available_memory() as f64 / f64::from(1 << 30)
+    );
     let debugger_attached = crate::os::is_debugger_attached();
     compile_for_ios(config, debugger_attached);
     if debugger_attached {
