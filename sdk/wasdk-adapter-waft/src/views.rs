@@ -15,9 +15,9 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use waft_embedder::{
-    Picture, RequestId, Scene, ScreenId, Slices, SystemBars, SystemMouseCursorKind, TextInputHost,
-    View, ViewConstraints, ViewFocusDirection, ViewFocusState, ViewHost, ViewId, ViewMetrics,
-    ViewPadding, WindowRef, slices,
+    Picture, RequestId, Scene, ScreenId, Size, Slices, SystemBars, SystemMouseCursorKind,
+    TextInputHost, View, ViewConstraints, ViewFocusDirection, ViewFocusState, ViewHost, ViewId,
+    ViewMetrics, ViewPadding, WindowRef, slices,
 };
 use wasdk::monotonic_clock;
 use wasdk::views::{self, Insets, Instant, Metrics};
@@ -212,7 +212,8 @@ impl View for WasdkView {
         self.metrics.get()
     }
 
-    fn present(&self, scene: Arc<Scene>) {
+    /// The size the view laid itself out at is its metrics', which are tight.
+    fn present(&self, scene: Arc<Scene>, _size: Size) {
         let slices = self.slices_of(&scene);
         let frame = ShownFrame::of(&slices);
         if frame.changes(&self.shown.borrow()) {
@@ -290,9 +291,11 @@ pub(crate) fn view_metrics(metrics: Metrics, screen: Option<ScreenId>) -> ViewMe
         padding: view_padding(metrics.padding),
         view_padding: view_padding(metrics.view_padding),
         view_insets: view_padding(metrics.view_insets),
-        // The interface's metrics carry no system gesture insets.
+        // The interface's metrics carry no system gesture insets, nor the strip of a window's
+        // buttons, which `view_padding` covers.
         system_gesture_insets: ViewPadding::ZERO,
         screen,
+        title_bar_area: None,
     }
 }
 

@@ -77,6 +77,7 @@ mod tests {
             view_insets: ViewPadding::ZERO,
             system_gesture_insets: ViewPadding::ZERO,
             screen: None,
+            title_bar_area: None,
         }
     }
 
@@ -103,6 +104,7 @@ mod tests {
                 bottom: 112.0,
             },
             screen: None,
+            title_bar_area: None,
         }
     }
 

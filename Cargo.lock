@@ -8697,7 +8697,7 @@ dependencies = [
 [[package]]
 name = "waft"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-embedder",
  "waft-embedder-default",
@@ -8713,7 +8713,7 @@ dependencies = [
 [[package]]
 name = "waft-animation"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -8737,7 +8737,7 @@ dependencies = [
 [[package]]
 name = "waft-cupertino"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "indexmap",
  "waft-animation",
@@ -8755,7 +8755,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "bytes",
  "http",
@@ -8776,7 +8776,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-android"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "ash",
  "jni",
@@ -8798,7 +8798,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-apple"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8833,7 +8833,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-default"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-embedder",
  "waft-embedder-android",
@@ -8845,7 +8845,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-ios"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "block2",
  "dispatch2",
@@ -8868,7 +8868,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-web"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -8886,7 +8886,7 @@ dependencies = [
 [[package]]
 name = "waft-embedder-winit"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "arboard",
  "ash",
@@ -8928,7 +8928,7 @@ dependencies = [
 [[package]]
 name = "waft-foundation"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "async-task",
  "indexmap",
@@ -8941,7 +8941,7 @@ dependencies = [
 [[package]]
 name = "waft-gestures"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -8988,7 +8988,7 @@ dependencies = [
 [[package]]
 name = "waft-macros"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9011,7 +9011,7 @@ dependencies = [
 [[package]]
 name = "waft-painting"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "http",
  "indexmap",
@@ -9026,7 +9026,7 @@ dependencies = [
 [[package]]
 name = "waft-physics"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-embedder",
 ]
@@ -9034,7 +9034,7 @@ dependencies = [
 [[package]]
 name = "waft-rendering"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "indexmap",
  "unicode-general-category",
@@ -9050,7 +9050,7 @@ dependencies = [
 [[package]]
 name = "waft-scheduler"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -9060,7 +9060,7 @@ dependencies = [
 [[package]]
 name = "waft-service-protocol"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "serde",
  "serde_json",
@@ -9069,7 +9069,7 @@ dependencies = [
 [[package]]
 name = "waft-services"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "indexmap",
  "unicode-segmentation",
@@ -9082,7 +9082,7 @@ dependencies = [
 [[package]]
 name = "waft-shell"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -9096,7 +9096,7 @@ dependencies = [
 [[package]]
 name = "waft-single-instance"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "windows-sys 0.60.2",
  "zbus",
@@ -9105,7 +9105,7 @@ dependencies = [
 [[package]]
 name = "waft-test"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "http",
  "valo-system-fonts",
@@ -9128,7 +9128,7 @@ dependencies = [
 [[package]]
 name = "waft-video-codecs"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "h264-reader",
  "scuffle-av1",
@@ -9141,7 +9141,7 @@ dependencies = [
 [[package]]
 name = "waft-widgets"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "base64 0.22.1",
  "cssparser",
@@ -9165,7 +9165,7 @@ dependencies = [
 [[package]]
 name = "waft-winui"
 version = "0.17.0"
-source = "git+https://github.com/waos-dev/waft?rev=0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b#0a2fd5c75a8b81a96933fc8b33f872a5e4391f0b"
+source = "git+https://github.com/waos-dev/waft?rev=326fa841190faf3fa39c0d00c323611d12593e7f#326fa841190faf3fa39c0d00c323611d12593e7f"
 dependencies = [
  "waft-animation",
  "waft-embedder",
