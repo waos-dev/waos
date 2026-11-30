@@ -114,6 +114,18 @@ pub(crate) enum PackageOperation {
     Removing,
 }
 
+impl PackageOperation {
+    /// What an install at `progress` is doing to its app.
+    pub(crate) fn of(progress: InstallProgress) -> PackageOperation {
+        match progress {
+            InstallProgress::Receiving { received, total } => {
+                PackageOperation::Downloading { received, total }
+            }
+            InstallProgress::Installing => PackageOperation::Installing,
+        }
+    }
+}
+
 pub(crate) struct Library {
     /// What is installed, what runs, the sources and what the user lets each app use.
     waos: WaOSHandle,
@@ -696,12 +708,20 @@ impl Library {
         }
         let sessions = self.sessions.borrow();
         let session = sessions.iter().find(|session| session.app == *id)?;
-        Some(match session.progress {
-            InstallProgress::Receiving { received, total } => {
-                PackageOperation::Downloading { received, total }
+        Some(PackageOperation::of(session.progress))
+    }
+
+    /// The installs under way of apps not installed yet, one for each app, whoever asked: each
+    /// app's first install.
+    pub(crate) fn first_installs(&self) -> Vec<InstallSessionInfo> {
+        let mut first: Vec<InstallSessionInfo> = Vec::new();
+        for session in self.sessions.borrow().iter() {
+            let installed = self.installed_program(&session.app).is_some();
+            if !installed && first.iter().all(|shown| shown.app != session.app) {
+                first.push(session.clone());
             }
-            InstallProgress::Installing => PackageOperation::Installing,
-        })
+        }
+        first
     }
 
     /// Whether nothing is being done to any program, and every work the library asked for has

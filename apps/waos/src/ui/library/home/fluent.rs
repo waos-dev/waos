@@ -238,7 +238,8 @@ impl FluentHomeBody {
             .into_widget()
     }
 
-    /// The program's icon and name, a subtle button that opens it at a click.
+    /// The program's icon and name, a subtle button that opens it at a click; nothing while it is
+    /// installed for the first time, until it is.
     fn tile(&self, entry: HomeEntry, look: &TileLook) -> WidgetRef {
         let icon = ProgramIcon {
             png: entry.icon.clone(),
@@ -248,9 +249,15 @@ impl FluentHomeBody {
             icon: icon.into_widget(),
             name: entry.name.clone(),
             running: entry.running,
-            status: entry.status,
+            status: entry.status.clone(),
             look: look.clone(),
         };
+        if !entry.is_installed() {
+            let [left, top, right, bottom] = TILE_PADDING;
+            return Padding::new(EdgeInsetsGeometry::from_ltrb(left, top, right, bottom))
+                .child(tile)
+                .into_widget();
+        }
         let (on_open, id) = (Rc::clone(&self.on_open), entry.id.clone());
         let open = Listener::new(move |app| on_open(app, id.clone()));
         let button = Button::new(tile, open)

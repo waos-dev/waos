@@ -60,6 +60,8 @@ async fn the_bytes_installed_are_the_ones_received_whatever_their_source_does_af
     });
     let content = PackageContent::Package {
         app: triangle(),
+        name: None,
+        icon: None,
         bytes: stream::iter([Ok(bytes)]).chain(changed_after).boxed(),
         size: None,
     };

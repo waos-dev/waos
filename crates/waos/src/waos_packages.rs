@@ -70,8 +70,11 @@ impl WaOSPackages {
             let read = tokio::task::spawn_blocking(move || std::fs::read(&file)).await;
             read.unwrap_or_else(|error| Err(std::io::Error::other(error)))
         });
+        // The app's name and icon are inside the package, not read yet.
         let content = PackageContent::Package {
             app: app.clone(),
+            name: None,
+            icon: None,
             bytes: bytes.boxed(),
             size,
         };
@@ -81,16 +84,21 @@ impl WaOSPackages {
 
     /// Installs, for the user, `app` as `source` lists it, a new app or an update: its package
     /// downloaded, and installed as it arrives. The install begins at once, among
-    /// [`installing`](Self::installing), and the future, which downloads, resolves once it has
-    /// ended.
+    /// [`installing`](Self::installing) with the listing's name and its icon as the sources keep
+    /// it from when it was shown, and the future, which downloads, resolves once it has ended.
     pub fn install_listed(
         &self,
         source: &Source,
         app: &ListedProgram,
     ) -> impl Future<Output = Result<InstalledProgram, InstallError>> + Send + 'static {
         let (sender, bytes) = futures::channel::mpsc::unbounded();
+        let icon = (app.icon.as_ref())
+            .and_then(|icon| self.waos.sources.kept_picture(source, icon))
+            .map(Arc::from);
         let content = PackageContent::Package {
             app: app.id.clone(),
+            name: Some(app.name.clone()),
+            icon,
             bytes: bytes.boxed(),
             size: None,
         };

@@ -40,7 +40,7 @@ fn installed(count: usize) -> HomeApps {
     let app = |name: &&str| HomeEntry {
         id: id_of(name),
         name: (*name).to_owned(),
-        version: "1.0.0".to_owned(),
+        version: Some("1.0.0".to_owned()),
         icon: None,
         category: None,
         running: false,

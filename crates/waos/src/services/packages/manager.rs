@@ -50,9 +50,13 @@ pub enum PackageContent {
     /// A `.wapk`'s bytes, and their length where known at the start (else told to the session
     /// later, [`InstallSession::set_size`]), of the app `app`: a package of another app is
     /// refused, as Android's session refuses one that is not of the package its caller named.
-    /// The bytes may begin later, as a download's do; an error before any ends the install.
+    /// The bytes may begin later, as a download's do; an error before any ends the install. Its
+    /// session shows the app as `name` with `icon`, a square PNG's bytes, where whoever asked
+    /// knows them, as from the listing it was asked from.
     Package {
         app: ProgramId,
+        name: Option<String>,
+        icon: Option<Arc<[u8]>>,
         bytes: ByteStream,
         size: Option<u64>,
     },
@@ -67,6 +71,23 @@ impl PackageContent {
         match self {
             PackageContent::Package { app, .. } => app.clone(),
             PackageContent::Development(build) => build.manifest.id().development(),
+        }
+    }
+
+    /// The name its session shows the app by: the one whoever asked said, or a development
+    /// build's own.
+    fn name(&self) -> Option<String> {
+        match self {
+            PackageContent::Package { name, .. } => name.clone(),
+            PackageContent::Development(build) => Some(build.manifest.name().to_owned()),
+        }
+    }
+
+    /// The icon its session shows the app with, likewise.
+    fn icon(&self) -> Option<Arc<[u8]>> {
+        match self {
+            PackageContent::Package { icon, .. } => icon.clone(),
+            PackageContent::Development(build) => build.icon.as_deref().map(Arc::from),
         }
     }
 
@@ -236,7 +257,7 @@ impl PackageManager {
             session_id,
             cancel,
             cancelled,
-        } = self.shared.sessions.begin(&app, caller, first);
+        } = (self.shared.sessions).begin(&app, content.name(), content.icon(), caller, first);
         let (progress, watched) = watch::channel(first);
         let (answer, answered) = oneshot::channel();
         let (size, sized) = watch::channel(content.size());

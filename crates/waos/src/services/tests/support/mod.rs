@@ -55,6 +55,8 @@ pub async fn install(
     let size = Some(bytes.len() as u64);
     let content = PackageContent::Package {
         app,
+        name: None,
+        icon: None,
         bytes: stream::iter([Ok(bytes)]).boxed(),
         size,
     };
@@ -71,6 +73,8 @@ pub async fn install_from(
     let download = sources.download(source, program).await.unwrap();
     let content = PackageContent::Package {
         app: program.id.clone(),
+        name: Some(program.name.clone()),
+        icon: None,
         bytes: download.bytes,
         size: download.size,
     };

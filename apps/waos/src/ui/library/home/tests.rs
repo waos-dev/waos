@@ -1,18 +1,19 @@
 //! The home's rules over values: what it is handed is shown in the order of the apps' names,
-//! narrowed by the search and the category, with the apps used often in a row of their own, and
-//! its controls tell their callbacks.
+//! narrowed by the search and the category, with the apps used often in a row of their own, an
+//! app's first install as how far it is, and its controls tell their callbacks.
 
 use std::time::Duration;
 
 use waft::testing::find;
 use waft::{CustomScrollView, Offset, Opacity};
 use waft_widgets::testing::WidgetTester;
+use waos::packages::{Caller, InstallProgress, InstallSessionInfo};
 use waos_package::{Category, ProgramId};
 
 use super::cupertino::CupertinoHome;
 use super::fluent::FluentHomeBody;
 use super::icon_grid::SectionLine;
-use super::{HomeApps, HomeEntry, is_searched_for};
+use super::{HomeApps, HomeEntry, INSTALLING_OPACITY, is_searched_for};
 use crate::state::library::LibraryPage;
 use crate::ui::library::icon_actions::IconAction;
 use crate::ui::library::program_icon::ProgramIcon;
@@ -33,7 +34,7 @@ fn app(name: &str, category: Option<Category>) -> HomeEntry {
     HomeEntry {
         id: id_of(name),
         name: name.to_owned(),
-        version: "1.0.0".to_owned(),
+        version: Some("1.0.0".to_owned()),
         icon: None,
         category,
         running: false,
@@ -267,6 +268,50 @@ fn a_tap_on_an_icon_opens_its_app_and_holding_it_asks_for_its_actions() {
     tester.long_press(find::text("Triangle"));
     assert_eq!(opened.made(), [id_of("Triangle")]);
     assert_eq!(held.made(), [id_of("Triangle")]);
+}
+
+/// An app's first install, as its session is under way: its tile, dimmed, says how far the
+/// download is in place of the name the install was asked with, and a tap or a hold on it asks
+/// nothing, as there is nothing to open until the app is installed.
+#[test]
+fn an_apps_first_install_shows_dimmed_with_how_far_it_is_and_opens_nothing() {
+    let session = InstallSessionInfo {
+        session_id: 1,
+        app: id_of("Notes"),
+        name: Some("Notes".to_owned()),
+        icon: None,
+        caller: Caller::User,
+        progress: InstallProgress::Receiving {
+            received: 45,
+            total: Some(100),
+        },
+    };
+    let mut tester = phone_tester();
+    let (opened, held) = (Calls::new(), Calls::new());
+    tester.pump_widget(in_cupertino(CupertinoHome {
+        on_open: opened.callback(),
+        on_long_press: held.callback(),
+        ..cupertino_home(HomeApps {
+            installing: vec![HomeEntry::installing(&session)],
+            ..installed(&["Triangle"])
+        })
+    }));
+    let downloading = format!("{} 45%", words::DOWNLOADING);
+    assert_eq!(find::text(&downloading).evaluate(&tester).len(), 1);
+    assert!(find::text("Notes").evaluate(&tester).is_empty());
+    let dimmed = find::by_widget_predicate("a dimmed icon", |_app, widget| {
+        waft::downcast_widget::<Opacity>(widget)
+            .is_some_and(|icon| icon.opacity == INSTALLING_OPACITY)
+    });
+    assert_eq!(
+        dimmed.evaluate(&tester).len(),
+        1,
+        "the install's icon alone"
+    );
+
+    tester.tap(find::text(&downloading));
+    tester.long_press(find::text(&downloading));
+    assert!(opened.made().is_empty() && held.made().is_empty());
 }
 
 /// A long name spans its tile, cut with an ellipsis, not measured to nothing.

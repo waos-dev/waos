@@ -1,6 +1,10 @@
 //! The library's home: the programs installed as a grid of icons, each its icon with its name on
 //! one line beneath and a dot under the name while it runs; while its code is compiled, as at its install, the icon dimmed and
-//! Installing… in place of its name, as iOS shows an app it installs; a tap opens it. With nothing
+//! Installing… in place of its name, as iOS shows an app it installs; a tap opens it. An app
+//! installed for the first time has its tile from the moment its install is asked for, dimmed,
+//! with Downloading… and how far, then Installing…, in place of its name, from the name and icon
+//! its install was asked with, as a launcher shows an app Android's installer puts in; it opens
+//! and offers nothing until it is installed. With nothing
 //! installed, one line and a button to get programs; while the user searches, as a phone's deck lets them from its bar, only the programs
 //! searched for, and one line where none is. Above the grid, while any program records, who uses the microphone or the camera.
 //! What is shared between the layouts is here: what the home is handed (`HomeApps`), what each
@@ -26,18 +30,21 @@ use waft::{
     CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, SizedBox,
     StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
+use waos::packages::InstallSessionInfo;
 use waos_package::{Category, ProgramId};
 
-use crate::state::library::Library;
+use crate::state::library::{Library, PackageOperation};
 use crate::ui::library::icon_actions::{IconAction, actions_offered};
 use crate::ui::library::words;
 
-/// One installed program as its icon on the home shows it, with what its icon offers.
+/// One program as its icon on the home shows it, with what its icon offers: an installed one, or
+/// one installed for the first time while its install is under way.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct HomeEntry {
     pub(crate) id: ProgramId,
     pub(crate) name: String,
-    pub(crate) version: String,
+    /// The version installed; none while the app is installed for the first time.
+    pub(crate) version: Option<String>,
     pub(crate) icon: Option<Arc<[u8]>>,
     pub(crate) category: Option<Category>,
     pub(crate) running: bool,
@@ -47,12 +54,14 @@ pub(crate) struct HomeEntry {
     pub(crate) actions: Vec<IconAction>,
 }
 
-/// What the home shows: the installed apps, those their user starts most lately, and what the
-/// user narrows them to.
+/// What the home shows: the installed apps, those installed for the first time, those their user
+/// starts most lately, and what the user narrows them to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HomeApps {
     /// Every installed app, in any order: the home orders them.
     pub(crate) installed: Vec<HomeEntry>,
+    /// Every app installed for the first time, while its install is under way, in any order.
+    pub(crate) installing: Vec<HomeEntry>,
     /// The installed apps their user starts most lately, the most started first.
     pub(crate) often_used: Vec<ProgramId>,
     /// What the user searches the apps for, as typed; empty for nothing.
@@ -72,7 +81,7 @@ impl HomeApps {
                 HomeEntry {
                     id: id.clone(),
                     name: app.name(),
-                    version: app.manifest.version().to_string(),
+                    version: Some(app.manifest.version().to_string()),
                     icon: library.icon(id).cloned(),
                     category: app.manifest.category(),
                     running: library.is_running(id),
@@ -81,8 +90,12 @@ impl HomeApps {
                 }
             })
             .collect();
+        let installing = (library.first_installs().iter())
+            .map(HomeEntry::installing)
+            .collect();
         HomeApps {
             installed,
+            installing,
             often_used: library.often_used().to_vec(),
             search: library.search().to_owned(),
             category: library.category(),
@@ -93,9 +106,8 @@ impl HomeApps {
     /// searches for, while the user searches, and those of the category the home shows alone,
     /// while it shows one.
     pub(crate) fn shown(&self) -> Vec<HomeEntry> {
-        let mut shown: Vec<HomeEntry> = self
-            .installed
-            .iter()
+        let mut shown: Vec<HomeEntry> = (self.installed.iter())
+            .chain(&self.installing)
             .filter(|app| is_searched_for(&app.name, &self.search))
             .filter(|app| {
                 self.category
@@ -140,6 +152,32 @@ impl HomeApps {
     /// Whether the home shows only some of the apps: those searched for, or one category's.
     fn is_narrowed(&self) -> bool {
         self.is_searched() || self.category.is_some()
+    }
+}
+
+impl HomeEntry {
+    /// The app of `session`, an install under way of an app not installed yet: the name and icon
+    /// its install was asked with, as a launcher shows an app Android's installer puts in from
+    /// its session's (`PackageInstaller.SessionInfo`), or its id where it was given no name, and
+    /// how far the install is in place of the name.
+    pub(crate) fn installing(session: &InstallSessionInfo) -> HomeEntry {
+        let operation = PackageOperation::of(session.progress);
+        HomeEntry {
+            id: session.app.clone(),
+            name: (session.name.clone()).unwrap_or_else(|| session.app.to_string()),
+            version: None,
+            icon: session.icon.clone(),
+            category: None,
+            running: false,
+            status: words::status(Some(operation), None),
+            actions: Vec::new(),
+        }
+    }
+
+    /// Whether the app is installed: one installed for the first time opens and offers nothing
+    /// until it is.
+    pub(crate) fn is_installed(&self) -> bool {
+        self.version.is_some()
     }
 }
 

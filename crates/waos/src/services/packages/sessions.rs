@@ -1,11 +1,14 @@
 //! The installs in flight, each a session, as Android's `PackageInstaller.Session` is: from the
-//! moment it is asked for, with its app, who asked, how far it is, and a way to cancel it. One
-//! list of them is told to whoever shows them.
+//! moment it is asked for, with its app, the name and icon whoever asked shows it by, as Android's
+//! installer gives a session its app's label and icon (`SessionParams.setAppLabel`,
+//! `setAppIcon`) for a launcher to show it by before it is installed, who asked, how far it is,
+//! and a way to cancel it. One list of them is told to whoever shows them.
 //!
 //! The invariants: a session is in the list from the call that asked for it until its work has
 //! ended, whatever ended it, its files dropped; a caller's newer session for an app cancels the
 //! caller's older one for it as the newer begins, and touches no other caller's.
 
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -37,13 +40,34 @@ pub enum InstallProgress {
 }
 
 /// One session in flight, as whoever shows them sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct InstallSessionInfo {
     /// Tells it apart from the other sessions, of its app and of the others.
     pub session_id: u64,
     pub app: ProgramId,
+    /// The name its app's user knows it by, as whoever asked for the install said: the listing's
+    /// it was asked from, or a development build's; none for a package from a file, whose name is
+    /// inside it.
+    pub name: Option<String>,
+    /// Its app's icon, a square PNG's bytes, said the same way; none where whoever asked had none.
+    pub icon: Option<Arc<[u8]>>,
     pub caller: Caller,
     pub progress: InstallProgress,
+}
+
+impl fmt::Debug for InstallSessionInfo {
+    /// Its icon as its length alone, so a session said in a log says no picture's bytes.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InstallSessionInfo")
+            .field("session_id", &self.session_id)
+            .field("app", &self.app)
+            .field("name", &self.name)
+            .field("icon", &self.icon.as_ref().map(|icon| icon.len()))
+            .field("caller", &self.caller)
+            .field("progress", &self.progress)
+            .finish()
+    }
 }
 
 /// An install in flight, as its caller holds it, from the moment it is asked for: its package's
@@ -124,9 +148,16 @@ pub(crate) struct Begun {
 }
 
 impl Sessions {
-    /// Begins a session of `app` for `caller`, at `first`, cancelling the caller's older session
-    /// for the app, if any.
-    pub(crate) fn begin(&self, app: &ProgramId, caller: Caller, first: InstallProgress) -> Begun {
+    /// Begins a session of `app`, shown as `name` with `icon`, for `caller`, at `first`,
+    /// cancelling the caller's older session for the app, if any.
+    pub(crate) fn begin(
+        &self,
+        app: &ProgramId,
+        name: Option<String>,
+        icon: Option<Arc<[u8]>>,
+        caller: Caller,
+        first: InstallProgress,
+    ) -> Begun {
         let (cancel, cancelled) = watch::channel(false);
         let cancel = Arc::new(cancel);
         let session_id = self.serials.fetch_add(1, Ordering::SeqCst);
@@ -142,6 +173,8 @@ impl Sessions {
             info: InstallSessionInfo {
                 session_id,
                 app: app.clone(),
+                name,
+                icon,
                 caller,
                 progress: first,
             },

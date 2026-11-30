@@ -19,7 +19,8 @@
 //!    forget as WaOS's removal asks them.
 //! 8. Every change is announced: [`PackageManager::installed_changes`], the sessions, and the
 //!    removals under way.
-//! 9. Each session records who asked for it ([`Caller`]).
+//! 9. Each session records who asked for it ([`Caller`]), and the name and icon its app shows by
+//!    until it is installed, as whoever asked said them.
 //!
 //! Sessions of different callers do not touch each other, and the update check decides at commit;
 //! a caller's newer session for an app replaces its own older one; a removal cancels all the app's

@@ -148,6 +148,8 @@ pub fn content(app: &str, bytes: Vec<u8>) -> PackageContent {
     let size = Some(bytes.len() as u64);
     PackageContent::Package {
         app: app.parse().unwrap(),
+        name: None,
+        icon: None,
         bytes: stream::iter([Ok(bytes)]).boxed(),
         size,
     }
@@ -165,6 +167,8 @@ pub fn sent(
     let bytes: ByteStream = receiver.boxed();
     let content = PackageContent::Package {
         app: triangle(),
+        name: None,
+        icon: None,
         bytes,
         size,
     };

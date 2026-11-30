@@ -1,18 +1,20 @@
 //! A removal over WaOS's files: each owner forgets its part of the app, the record goes last, and
-//! the app's own settings take no change meanwhile.
+//! the app's own settings take no change meanwhile. An install from a listing is under way from
+//! its call with the listing's name and icon.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use waos_capabilities::{AuditDay, Setting};
-use waos_package::{ProgramId, SigningKey};
+use waos_package::{ListedProgram, ProgramId, SigningKey};
 
-use crate::WaOS;
 use crate::packages::RemoveError;
 use crate::permissions::SettingsError;
+use crate::sources::Source;
 use crate::testing::packages::write_package;
 use crate::testing::{self, Setup, installs};
+use crate::{Stores, WaOS};
 
 const NOTES: &str = "dev.example.notes";
 
@@ -138,4 +140,32 @@ async fn an_apps_own_settings_take_no_change_while_it_is_removed() {
         "{refused:?}"
     );
     removal.await.expect("it is removed");
+}
+
+/// As Android's launcher shows an app its installer puts in by the label and icon the session was
+/// given: the listing's name, and its icon as the sources keep it from when the listing was shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_from_a_listing_is_under_way_from_its_call_with_the_listings_name_and_icon() {
+    let folder = tempfile::tempdir().unwrap();
+    let source: Source = "example.com/apps".parse().unwrap();
+    let icon = b"the listing's icon".to_vec();
+    let stores = Stores::in_memory(Vec::new());
+    let icon_url = source.picture_url("notes.png").unwrap();
+    stores.sources.keep_picture(&icon_url, &icon).unwrap();
+    let setup = Setup::for_tests(folder.path(), stores, tokio::runtime::Handle::current());
+    let waos = testing::start_with_no_windows(setup);
+    let version = "1.0.0".parse().unwrap();
+    let mut listed = ListedProgram::new(notes(), "Notes", version, "notes.wapk", [0; 32]);
+    listed.icon = Some("notes.png".to_owned());
+
+    let packages = waos.handle().packages().unwrap();
+    let _downloading = packages.install_listed(&source, &listed);
+    let sessions = packages.installing().borrow().clone();
+
+    let [session] = &sessions[..] else {
+        panic!("one install under way: {sessions:?}");
+    };
+    assert_eq!(session.app, notes());
+    assert_eq!(session.name.as_deref(), Some("Notes"));
+    assert_eq!(session.icon.as_deref(), Some(&icon[..]));
 }
