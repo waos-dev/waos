@@ -49,7 +49,7 @@ pub use logic::notifications::{activation_of, waft_notification};
 pub use logic::phone_storage::{is_on_phone_storage, path_on_phone_storage};
 pub use logic::restoration::{WindowRestoration, WindowRole};
 pub use logic::view_calls::{ViewCalls, WindowCalls};
-pub use prompt_placement::{PROMPT_SIZE, PromptPlacement, ShownPrompt};
+pub use prompt_placement::{PROMPT_WIDTH, PromptPlacement, ShownPrompt};
 pub use state::main_thread::{AppEntity, serve_on_main_thread};
 pub use state::prompt_windows::{PROMPT_WINDOW, PromptWindows};
 pub use state::shown_view::ShownView;

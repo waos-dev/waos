@@ -138,7 +138,7 @@ fn a_prompt_of_a_program_with_no_app_launches_the_app_and_shows_there_not_in_wao
     });
     assert_eq!(
         asked,
-        Some((1, PROMPT_SIZE)),
+        Some((1, [PROMPT_WIDTH, DIALOG_MIN_HEIGHT])),
         "shown in a dialog of the app"
     );
     assert!(

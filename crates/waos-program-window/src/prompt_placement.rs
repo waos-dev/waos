@@ -14,8 +14,8 @@ use std::rc::Rc;
 use waft::{App, WidgetRef};
 use waos_package::ProgramId;
 
-/// How large a prompt is where it has a window of its own, in logical pixels.
-pub const PROMPT_SIZE: [f64; 2] = [440.0, 320.0];
+/// How wide a prompt is where it has a window of its own, in logical pixels.
+pub const PROMPT_WIDTH: f64 = 440.0;
 
 /// Where WaOS's prompts for an app are shown.
 pub trait PromptPlacement {

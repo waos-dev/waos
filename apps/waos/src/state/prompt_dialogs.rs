@@ -30,13 +30,13 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use waft::ui::{
     CompositionLayer, Compositor, EmbeddedView, KeyData, PointerReport, RequestId,
-    SystemMouseCursorKind, TextInputHost, ViewError, ViewFocusDirection, ViewFocusEvent,
-    ViewFocusState, ViewHost, ViewId, ViewMetrics, ViewRef,
+    SystemMouseCursorKind, TextInputHost, ViewConstraints, ViewError, ViewFocusDirection,
+    ViewFocusEvent, ViewFocusState, ViewHost, ViewId, ViewMetrics, ViewRef,
 };
 use waft::{App, Context, Entity, WeakEntity, WidgetRef, WidgetsBinding, WidgetsBindingObserver};
 use waft_services::KeyEventManager;
 use waos_package::ProgramId;
-use waos_program_window::{PROMPT_SIZE, PromptPlacement, ShownPrompt};
+use waos_program_window::{PROMPT_WIDTH, PromptPlacement, ShownPrompt};
 use waos_window_messages::{HostedLayers, PromptCall, PromptId, PromptReport};
 
 use crate::logic::forwarded_pointers::ForwardedDevices;
@@ -46,6 +46,15 @@ use crate::state::macos_shell::place_in_context;
 
 /// What the initial data of a prompt's view starts with, the prompt's id following.
 const DIALOG_DATA: &str = "waos-prompt-dialog:";
+
+/// The fewest logical points tall a prompt's dialog is: macOS's own shortest alert, a title over
+/// two buttons, as `NSAlert` lays one out (176 points).
+const DIALOG_MIN_HEIGHT: f64 = 176.0;
+
+/// The most logical points tall a prompt's dialog is, its content scrolling past it: as tall as
+/// fits, with the menu bar and the Dock, on the shortest screen a Mac has had for years (800
+/// points), as macOS keeps an alert on its screen.
+const DIALOG_MAX_HEIGHT: f64 = 600.0;
 
 /// The placement of the apps' prompts on macOS.
 pub(crate) struct PromptDialogs {
@@ -194,7 +203,7 @@ impl ShownDialogs {
             "a prompt is shown in a dialog of the app's window process"
         );
         self.window_processes
-            .show_prompt(&app, prompt, PROMPT_SIZE, layers);
+            .show_prompt(&app, prompt, [PROMPT_WIDTH, DIALOG_MIN_HEIGHT], layers);
         self.dialogs.push(Dialog {
             prompt,
             app,
@@ -257,7 +266,7 @@ impl ShownDialogs {
     /// view does.
     fn ask_for_view(&mut self, index: usize, cx: &mut Context<ShownDialogs>) -> Afterwards {
         let dialog = &mut self.dialogs[index];
-        let (Some(metrics), None) = (dialog.metrics, &dialog.embedded) else {
+        let (Some(metrics), None) = (dialog.view_metrics(), &dialog.embedded) else {
             return Afterwards::Nothing;
         };
         let host = Rc::new(DialogHost {
@@ -332,14 +341,28 @@ impl ShownDialogs {
 }
 
 impl Dialog {
-    /// The dialog is `metrics` now: the layer is placed at them, and the view takes them.
+    /// The dialog is `metrics` now: the layer is placed at them, and the view takes them, within
+    /// the dialog's width and heights.
     fn resized(&mut self, metrics: ViewMetrics, app: &App) {
         self.metrics = Some(metrics);
         let place = CanvasPlace::filling(metrics.physical_size, metrics.device_pixel_ratio);
         place_in_context(app, &self.context, &self.layer, &place, None, || {});
-        if let Some(embedded) = &self.embedded {
+        if let (Some(embedded), Some(metrics)) = (&self.embedded, self.view_metrics()) {
             embedded.set_metrics(metrics);
         }
+    }
+
+    /// The metrics the view takes: the dialog's, the view laying out at the dialog's width and at
+    /// its content's height between the dialog's bounds, as Flutter's view takes constraints.
+    fn view_metrics(&self) -> Option<ViewMetrics> {
+        let metrics = self.metrics?;
+        let ratio = metrics.device_pixel_ratio;
+        let width = PROMPT_WIDTH * ratio;
+        let (min_height, max_height) = (DIALOG_MIN_HEIGHT * ratio, DIALOG_MAX_HEIGHT * ratio);
+        Some(ViewMetrics {
+            physical_constraints: ViewConstraints::new(width, width, min_height, max_height),
+            ..metrics
+        })
     }
 
     fn set_in_sight(&mut self, in_sight: bool) {
