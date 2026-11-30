@@ -291,6 +291,8 @@ pub fn install_package(waos: &WaOSHandle, file: &Path) -> InstalledProgram {
     let size = Some(bytes.len() as u64);
     let content = PackageContent::Package {
         app,
+        name: None,
+        icon: None,
         bytes: futures::stream::iter([Ok(bytes)]).boxed(),
         size,
     };

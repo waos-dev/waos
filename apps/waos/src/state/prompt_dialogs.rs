@@ -1,14 +1,15 @@
 //! WaOS's prompts on macOS, each in a dialog window of its own in the app's window process and
 //! drawn by WaOS: for each prompt WaOS makes a composition layer, places it in a layer context of
 //! its own, and asks the app's window process, by the app's id, for a dialog showing that context
-//! (`logic::macos_shell`);
-//! once the dialog reports its size and scale, WaOS asks Waft's view embedder for a view drawing
-//! into the layer (`ViewEmbedder::add_view`), its initial data naming the prompt ([`dialog_data`]);
-//! the view arrives as every view does, and WaOS's one builder builds the prompt's widget in it
-//! from that data ([`ShownDialogs::content_of`], `ui::every_window`), and WaOS hands it what the
-//! dialog reports: its metrics (`set_view_metrics`, the layer placed again at them), whether it is
-//! in sight (`set_view_in_sight`), its pointers (`send_pointer_reports`, each device under a number
-//! of WaOS's own, `logic::forwarded_pointers`), its keys (the framework's own entry,
+//! (`logic::macos_shell`); once the dialog reports its size and scale, WaOS asks Waft's view
+//! embedder for a view drawing into the layer (`ViewEmbedder::add_view`), its initial data naming
+//! the prompt ([`dialog_data`]), and the dialog holds the view's handle, which removes the view as
+//! the dialog goes; the view arrives as every view does, and WaOS's one builder builds the prompt's
+//! widget in it from that data ([`ShownDialogs::content_of`], `ui::every_window`), and WaOS hands
+//! it what the dialog reports: its metrics and whether it is in sight, through the handle from the
+//! moment it is asked for (`EmbeddedView::set_metrics`, the layer placed again at them, and
+//! `set_in_sight`), its pointers (`send_pointer_reports`, each device under a number of WaOS's own,
+//! `logic::forwarded_pointers`), its keys (the framework's own entry,
 //! `KeyEventManager::handle_key_data`, as Waft's shell hands it its host's keys, so they go where
 //! the framework's focus is) and its focus (`send_view_focus_event`). The view's cursor and focus
 //! requests go to the dialog ([`DialogHost`]); it takes no text. An app whose window process does
@@ -17,11 +18,10 @@
 //! window process never comes is put away unanswered, as one whose dialog went.
 //!
 //! The invariant a later editor will break: a prompt's layer, context and view are kept from the
-//! moment it is shown until its answer is dropped, when the view is removed, the dialog hidden and
-//! the context let go, once; a prompt whose answer is dropped while its window process comes is
-//! never shown there, and a view that arrives for a prompt no longer shown is removed as it
-//! arrives; what a dialog reports before its view arrives is kept, and given to the view as it
-//! arrives.
+//! moment it is shown until its answer is dropped, when the view is removed with its handle, the
+//! dialog hidden and the context let go, once; a prompt whose answer is dropped while its window
+//! process comes is never shown there; the focus a dialog reports before its view arrives is
+//! kept, and given to the view as it arrives.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,9 +29,9 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use waft::ui::{
-    CompositionLayer, Compositor, KeyData, PointerReport, RequestId, SystemMouseCursorKind,
-    TextInputHost, ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewHost, ViewId,
-    ViewMetrics, ViewRef,
+    CompositionLayer, Compositor, EmbeddedView, KeyData, PointerReport, RequestId,
+    SystemMouseCursorKind, TextInputHost, ViewError, ViewFocusDirection, ViewFocusEvent,
+    ViewFocusState, ViewHost, ViewId, ViewMetrics, ViewRef,
 };
 use waft::{App, Context, Entity, WeakEntity, WidgetRef, WidgetsBinding, WidgetsBindingObserver};
 use waft_services::KeyEventManager;
@@ -72,14 +72,16 @@ struct Dialog {
     dismissed: Rc<dyn Fn(&mut App)>,
     layer: Arc<dyn CompositionLayer>,
     context: LayerContext,
-    /// What Waft answered the request for the view the prompt is drawn in with, asked for once
-    /// the dialog said its size.
-    asked: Option<RequestId>,
-    /// The view the prompt is drawn in, once it arrived.
+    /// The view the prompt is drawn in, as WaOS holds it, asked for once the dialog said its size:
+    /// dropped with the dialog, it removes the view.
+    embedded: Option<EmbeddedView>,
+    /// The view, once it arrived, which its pointers and its focus name.
     view: Option<ViewRef>,
-    /// What the dialog reported last, which the view is given as it arrives.
+    /// What the dialog reported last: its metrics, which the view is asked for at, and whether it
+    /// is in sight, which the view is told as it is asked for.
     metrics: Option<ViewMetrics>,
     in_sight: bool,
+    /// The dialog's focus, which the view is given as it arrives.
     focus: Option<ViewFocusEvent>,
     devices: ForwardedDevices,
 }
@@ -200,7 +202,7 @@ impl ShownDialogs {
             dismissed,
             layer: compositor.make_layer(false),
             context,
-            asked: None,
+            embedded: None,
             view: None,
             metrics: None,
             in_sight: true,
@@ -211,16 +213,14 @@ impl ShownDialogs {
         prompt
     }
 
-    /// The answer to `prompt` was dropped: its view is removed, its dialog hidden and its context
-    /// let go; one still waiting for its window process is never shown there.
+    /// The answer to `prompt` was dropped: its view is removed with the dialog's handle, its
+    /// dialog hidden and its context let go; one still waiting for its window process is never
+    /// shown there.
     fn hide(&mut self, prompt: PromptId, cx: &mut Context<ShownDialogs>) {
         let Some(index) = self.index_of(prompt) else {
             return;
         };
         let dialog = self.dialogs.remove(index);
-        if let Some(view) = &dialog.view {
-            remove_view(cx, view.id());
-        }
         self.window_processes.hide_prompt(&dialog.app, prompt);
         cx.notify();
     }
@@ -242,7 +242,7 @@ impl ShownDialogs {
                 return self.ask_for_view(index, cx);
             }
             PromptReport::MetricsChanged(metrics) => dialog.resized(metrics, cx),
-            PromptReport::InSight(in_sight) => dialog.set_in_sight(in_sight, cx),
+            PromptReport::InSight(in_sight) => dialog.set_in_sight(in_sight),
             PromptReport::Pointer(pointer) => dialog.pointer(&pointer, cx),
             PromptReport::Focus(event) => dialog.focus(event, cx),
             PromptReport::Key(key) if dialog.view.is_some() => return Afterwards::Key(key),
@@ -253,10 +253,11 @@ impl ShownDialogs {
     }
 
     /// Asks Waft for the view the prompt at `index` is drawn in, at the size its dialog said, its
-    /// initial data naming the prompt; it arrives as every view does.
+    /// initial data naming the prompt, out of sight where the dialog said so; it arrives as every
+    /// view does.
     fn ask_for_view(&mut self, index: usize, cx: &mut Context<ShownDialogs>) -> Afterwards {
         let dialog = &mut self.dialogs[index];
-        let (Some(metrics), None) = (dialog.metrics, dialog.asked) else {
+        let (Some(metrics), None) = (dialog.metrics, &dialog.embedded) else {
             return Afterwards::Nothing;
         };
         let host = Rc::new(DialogHost {
@@ -273,8 +274,11 @@ impl ShownDialogs {
         };
         let data = Some(dialog_data(dialog.prompt));
         match embedder.add_view(&dialog.layer, metrics, host, data) {
-            Ok(asked) => {
-                dialog.asked = Some(asked);
+            Ok(embedded) => {
+                if !dialog.in_sight {
+                    embedded.set_in_sight(false);
+                }
+                dialog.embedded = Some(embedded);
                 Afterwards::Nothing
             }
             Err(error) => {
@@ -284,20 +288,16 @@ impl ShownDialogs {
         }
     }
 
-    /// Waft added `view`: where it is a prompt's, it is given what the dialog reported while it
-    /// was asked for, and shows the prompt from now on; one whose prompt is no longer shown is
-    /// removed.
+    /// Waft added `view`: where it is a shown prompt's, it is given the focus the dialog reported
+    /// while it was asked for, and shows the prompt from now on. One whose prompt went meanwhile
+    /// was removed with its dialog's handle.
     fn view_added(&mut self, view: &ViewRef, cx: &mut Context<ShownDialogs>) {
-        let Some(prompt) = prompt_of(view) else {
-            return;
-        };
-        let Some(index) = self.index_of(prompt) else {
-            remove_view(cx, view.id());
+        let Some(index) = prompt_of(view).and_then(|prompt| self.index_of(prompt)) else {
             return;
         };
         let dialog = &mut self.dialogs[index];
         dialog.view = Some(Rc::clone(view));
-        dialog.give_reported(view, cx);
+        dialog.give_focus(view, cx);
         cx.notify();
     }
 
@@ -315,11 +315,9 @@ impl ShownDialogs {
 
     /// Waft made no view for `asked`: where it was a prompt's, the prompt is put away unanswered.
     fn view_request_failed(&self, asked: RequestId, error: &ViewError) -> Afterwards {
-        let Some(dialog) = self
-            .dialogs
-            .iter()
-            .find(|dialog| dialog.asked == Some(asked))
-        else {
+        let Some(dialog) = self.dialogs.iter().find(|dialog| {
+            (dialog.embedded.as_ref()).is_some_and(|embedded| embedded.request_id() == asked)
+        }) else {
             return Afterwards::Nothing;
         };
         tracing::warn!(prompt = dialog.prompt, %error, "no view for a prompt");
@@ -339,19 +337,15 @@ impl Dialog {
         self.metrics = Some(metrics);
         let place = CanvasPlace::filling(metrics.physical_size, metrics.device_pixel_ratio);
         place_in_context(app, &self.context, &self.layer, &place, None, || {});
-        if let Some(view) = &self.view
-            && let Some(embedder) = app.platform().view_embedder()
-        {
-            embedder.set_view_metrics(view.id(), metrics);
+        if let Some(embedded) = &self.embedded {
+            embedded.set_metrics(metrics);
         }
     }
 
-    fn set_in_sight(&mut self, in_sight: bool, app: &App) {
+    fn set_in_sight(&mut self, in_sight: bool) {
         self.in_sight = in_sight;
-        if let Some(view) = &self.view
-            && let Some(embedder) = app.platform().view_embedder()
-        {
-            embedder.set_view_in_sight(view.id(), in_sight);
+        if let Some(embedded) = &self.embedded {
+            embedded.set_in_sight(in_sight);
         }
     }
 
@@ -379,20 +373,8 @@ impl Dialog {
         }
     }
 
-    /// Gives `view`, just arrived, what the dialog reported while it was asked for.
-    fn give_reported(&self, view: &ViewRef, app: &App) {
-        let platform = app.platform();
-        let Some(embedder) = platform.view_embedder() else {
-            return;
-        };
-        if let Some(metrics) = self.metrics
-            && view.metrics() != metrics
-        {
-            embedder.set_view_metrics(view.id(), metrics);
-        }
-        if !self.in_sight {
-            embedder.set_view_in_sight(view.id(), false);
-        }
+    /// Gives `view`, just arrived, the focus the dialog reported while it was asked for.
+    fn give_focus(&self, view: &ViewRef, app: &App) {
         if let Some(event) = self.focus {
             send_focus(app, view, event);
         }
@@ -452,13 +434,6 @@ fn send_focus(app: &App, view: &ViewRef, event: ViewFocusEvent) {
             view_id: view.id(),
             ..event
         });
-    }
-}
-
-/// Removes `view`, one of the app's own on a prompt's layer.
-fn remove_view(app: &App, view: ViewId) {
-    if let Some(embedder) = app.platform().view_embedder() {
-        embedder.remove_view(view);
     }
 }
 

@@ -148,6 +148,17 @@ impl Sources {
         Ok(bytes)
     }
 
+    /// The picture `source`'s index lists as `picture` as the store keeps it, read from no server:
+    /// none where it was never read, or what is kept cannot be read, which is said to whoever
+    /// subscribes.
+    pub fn kept_picture(&self, source: &Source, picture: &str) -> Option<Vec<u8>> {
+        let url = source.picture_url(picture).ok()?;
+        self.shared.store.picture(&url).unwrap_or_else(|error| {
+            tracing::warn!(%url, %error, "a source's kept picture cannot be read");
+            None
+        })
+    }
+
     /// Keeps `pictures` as what `source` listed when it was last read.
     fn listed_at_last_read(&self, source: &Source, pictures: Vec<Url>) {
         let mut listed = self.lock_listed();

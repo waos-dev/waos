@@ -42,10 +42,13 @@ pub(crate) fn show_icon_actions(
             let Some(entry) = shown.installed.into_iter().find(|app| app.id == id) else {
                 return CupertinoActionSheet::new().into_widget();
             };
+            let Some(version) = entry.version else {
+                return CupertinoActionSheet::new().into_widget();
+            };
             let (library, id) = (library.clone(), id.clone());
             IconActionSheet {
                 name: entry.name,
-                version: entry.version,
+                version,
                 actions: entry.actions,
                 on_action: Rc::new(move |app, action: IconAction| {
                     action.carry_out(&library, &id, app);
