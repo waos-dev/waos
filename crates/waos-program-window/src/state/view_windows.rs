@@ -100,7 +100,6 @@ struct AwaitingWindow<P> {
     /// background.
     background: WindowBackground,
     visible: bool,
-    activating: bool,
     /// Whether the window takes the focus as it shows, as the first of a program a launch with no
     /// activation token asked for.
     activates: bool,
@@ -371,7 +370,6 @@ impl<P: ProgramLink> ViewWindows<P> {
                 request: request.id,
                 background: request.config.background,
                 visible: platform.visible,
-                activating: platform.activating,
                 activates: false,
             };
             self.show(awaiting, restored.view, cx);
@@ -385,7 +383,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             role: self.role_of_next(&program),
         };
         let initial_data = Some(restorable.initial_data());
-        let (visible, activating) = (config.visible, config.activating);
+        let visible = config.visible;
         let asked = match cx.platform().request_view(config, initial_data) {
             Ok(asked) => asked,
             Err(error) => {
@@ -400,7 +398,6 @@ impl<P: ProgramLink> ViewWindows<P> {
             request: request.id,
             background: request.config.background,
             visible,
-            activating,
             activates,
         });
     }
@@ -470,7 +467,7 @@ impl<P: ProgramLink> ViewWindows<P> {
             }
         };
         let (calls, arriving) = view_call_queue();
-        let standing = WindowStanding::opened(awaiting.visible, awaiting.activating, &*window);
+        let standing = WindowStanding::opened(awaiting.visible, &*window);
         let metrics = view.metrics();
         let opened = OpenedView {
             canvas: Arc::clone(&canvas),

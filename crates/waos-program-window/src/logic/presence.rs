@@ -29,16 +29,12 @@ pub(crate) struct WindowStanding {
 
 impl WindowStanding {
     /// A window as its configuration opens it, shown or hidden as `visible` says, and focused if
-    /// it takes the focus when shown, until Waft reports otherwise, so a program is not told
-    /// `inactive` for the moment before its new window's focus is reported; minimized and occluded
-    /// as `window` says now.
-    pub(crate) fn opened(
-        visible: bool,
-        activating: bool,
-        window: &dyn HostWindow,
-    ) -> WindowStanding {
+    /// shown, as a window takes the focus as it shows, until Waft reports otherwise, so a program
+    /// is not told `inactive` for the moment before its new window's focus is reported; minimized
+    /// and occluded as `window` says now.
+    pub(crate) fn opened(visible: bool, window: &dyn HostWindow) -> WindowStanding {
         let mut standing = WindowStanding {
-            focused: visible && activating,
+            focused: visible,
             hidden: !visible,
             minimized: false,
             occluded: false,
@@ -79,24 +75,18 @@ mod tests {
     }
 
     fn shown_and_focused() -> WindowStanding {
-        WindowStanding::opened(true, true, &*window())
+        WindowStanding::opened(true, &*window())
     }
 
     #[test]
-    fn a_window_opened_visible_and_activating_is_on_screen_and_focused() {
+    fn a_window_opened_visible_is_on_screen_and_focused() {
         let presence = shown_and_focused().presence();
         assert!(presence.on_screen && presence.focused);
     }
 
     #[test]
-    fn a_window_opened_without_activating_is_on_screen_unfocused() {
-        let presence = WindowStanding::opened(true, false, &*window()).presence();
-        assert!(presence.on_screen && !presence.focused);
-    }
-
-    #[test]
     fn a_window_opened_hidden_is_off_screen_and_unfocused() {
-        let presence = WindowStanding::opened(false, true, &*window()).presence();
+        let presence = WindowStanding::opened(false, &*window()).presence();
         assert!(!presence.on_screen && !presence.focused);
     }
 
@@ -104,12 +94,12 @@ mod tests {
     fn a_window_opened_minimized_is_off_screen_and_one_opened_covered_occluded() {
         let minimized = window();
         minimized.set_minimized(true);
-        let presence = WindowStanding::opened(true, true, &*minimized).presence();
+        let presence = WindowStanding::opened(true, &*minimized).presence();
         assert!(!presence.on_screen && !presence.in_sight());
 
         let occluded = window();
         occluded.set_occluded(true);
-        let presence = WindowStanding::opened(true, true, &*occluded).presence();
+        let presence = WindowStanding::opened(true, &*occluded).presence();
         assert!(presence.on_screen && presence.occluded && !presence.in_sight());
     }
 
@@ -137,7 +127,7 @@ mod tests {
     #[test]
     fn a_window_is_in_sight_as_it_says_of_itself() {
         let window = window();
-        let mut standing = WindowStanding::opened(true, true, &*window);
+        let mut standing = WindowStanding::opened(true, &*window);
         window.set_occluded(true);
         standing.read_window(&*window);
         assert!(standing.presence().occluded, "covered");
@@ -156,7 +146,7 @@ mod tests {
     #[test]
     fn a_window_the_program_hid_is_off_screen_whatever_it_says() {
         let window = window();
-        let mut standing = WindowStanding::opened(false, true, &*window);
+        let mut standing = WindowStanding::opened(false, &*window);
         standing.read_window(&*window);
         assert!(!standing.presence().on_screen);
     }

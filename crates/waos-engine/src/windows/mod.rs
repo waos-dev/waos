@@ -39,8 +39,6 @@ pub struct WindowConfig {
     pub decorations: bool,
     pub resizable: bool,
     pub level: WindowLevel,
-    /// Whether showing or clicking the window makes it the focused one.
-    pub activating: bool,
     /// Whether the window is on every virtual desktop.
     pub all_desktops: bool,
     pub background: WindowBackground,
@@ -61,7 +59,6 @@ impl Default for WindowConfig {
             decorations: true,
             resizable: true,
             level: WindowLevel::Normal,
-            activating: true,
             all_desktops: false,
             background: WindowBackground::Solid,
             shadow: true,
@@ -251,7 +248,7 @@ pub(crate) mod tests {
         let config = WindowConfig::default();
         assert!(config.title.is_empty());
         assert!(config.size.is_none() && config.position.is_none());
-        assert!(config.decorations && config.resizable && config.activating);
+        assert!(config.decorations && config.resizable);
         assert!(config.shadow && config.visible && !config.all_desktops);
         assert!(matches!(config.level, WindowLevel::Normal));
         assert!(matches!(config.background, WindowBackground::Solid));

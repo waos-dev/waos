@@ -243,15 +243,6 @@ impl HostWindowConfig for WindowsCtx<'_> {
         Ok(())
     }
 
-    fn set_activating(
-        &mut self,
-        config: Resource<WindowConfig>,
-        activating: bool,
-    ) -> wasmtime::Result<()> {
-        self.config(&config)?.activating = activating;
-        Ok(())
-    }
-
     fn set_all_desktops(
         &mut self,
         config: Resource<WindowConfig>,

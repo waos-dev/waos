@@ -33,7 +33,6 @@ pub(crate) fn window_config_of(
         decorations: config.decorations,
         resizable: config.resizable,
         level: level_of(config.level),
-        activating: config.activating,
         all_desktops: config.all_desktops,
         background: background_of(config.background),
         shadow: config.shadow,
@@ -50,6 +49,7 @@ pub(crate) fn window_config_of(
                 .map(|identity| identity.app_id.clone()),
             activation_token,
         },
+        ..platform
     }
 }
 
@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(window.size, waft::WindowConfig::default().size);
         assert_eq!(window.position, None);
         assert!(window.decorations && window.resizable && window.visible);
-        assert!(window.activating && window.shadow && !window.all_desktops);
+        assert!(window.shadow && !window.all_desktops);
         assert_eq!(window.level, waft::WindowLevel::Normal);
         assert_eq!(window.background, waft::WindowBackground::Solid);
         assert_eq!(window.macos.title_bar, waft::MacosTitleBar::Standard);
@@ -176,7 +176,6 @@ mod tests {
             decorations: false,
             resizable: false,
             level: WindowLevel::AlwaysOnTop,
-            activating: false,
             all_desktops: true,
             background: WindowBackground::Blurred,
             shadow: false,
@@ -188,7 +187,7 @@ mod tests {
         assert_eq!(window.size, [320.0, 200.0]);
         assert_eq!(window.position, Some([12.0, 34.0]));
         assert!(!window.decorations && !window.resizable && !window.visible);
-        assert!(!window.activating && window.all_desktops && !window.shadow);
+        assert!(window.all_desktops && !window.shadow);
         assert_eq!(window.level, waft::WindowLevel::AlwaysOnTop);
         assert_eq!(window.background, waft::WindowBackground::Blurred);
         assert_eq!(

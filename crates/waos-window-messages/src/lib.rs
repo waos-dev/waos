@@ -78,7 +78,7 @@ pub use view_calls::{SystemBarsCall, TextInputCall, ViewCall, WindowCall};
 /// and a WaOS of different builds refuse each other, each saying both numbers, rather than misread.
 /// The handshake's bytes are pinned to it by a test, which fails when [`Hello`] or [`Welcome`]
 /// changes and this does not.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// Names one key a window process sent, which WaOS's reply names back.
 pub type KeyId = u64;

@@ -607,7 +607,6 @@ pub(crate) struct WindowConfigDef {
     resizable: bool,
     #[serde(with = "WindowLevelDef")]
     level: WindowLevel,
-    activating: bool,
     all_desktops: bool,
     #[serde(with = "WindowBackgroundDef")]
     background: WindowBackground,

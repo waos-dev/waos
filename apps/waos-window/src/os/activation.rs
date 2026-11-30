@@ -1,5 +1,5 @@
-//! The program's app brought forward as what the user must see shows there, a window that takes
-//! the focus: AppKit's `-[NSApplication activate]`, which on macOS 14 and later asks the system,
+//! The program's app brought forward as what the user must see shows there, a window shown as it
+//! opens: AppKit's `-[NSApplication activate]`, which on macOS 14 and later asks the system,
 //! and is honoured when the app in front yielded its activation to this one, as WaOS yields it as
 //! it asks for what the user must see (macOS's cooperative activation); before macOS 14,
 //! `-[NSApplication activateIgnoringOtherApps:]`. WaOS launches the app in the background, so
