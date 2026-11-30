@@ -11,7 +11,7 @@
 //! each tick of the engine's time and as WaOS is suspended and resumed
 //! ([`AppInstances::suspend`]); one started while WaOS is suspended starts frozen, before its
 //! first instruction, where the policy freezes a paused app at once. The engine carries the
-//! freeze out. They know nothing of what is installed, of windows, or of the
+//! freeze out; the log says each app frozen and unfrozen as the policy's decision for it changes. They know nothing of what is installed, of windows, or of the
 //! settings. The instances running ([`RunningInstances`]) are told as each starts and
 //! ends, in a watch: the macOS shell keeps each app's window process while its instance runs. An
 //! instance runs under its app's id, which names it in WaOS's log, where its output goes under the
@@ -263,7 +263,9 @@ impl AppInstances {
             let (instance, held) =
                 (self.engine.run_held(program, environment)).map_err(StartError::Failed)?;
             // Held, it runs no code until it is let go: frozen meanwhile where the policy says.
-            apply_freeze_policy([instance.clone()], &self.freeze);
+            if self.freeze.freezes(&instance.lifecycle(), &instance.work()) {
+                instance.freeze();
+            }
             (instance, Some(held))
         } else if self.starts_frozen() {
             let instance =
@@ -333,7 +335,7 @@ impl AppInstances {
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         self.suspended.store(true, Ordering::SeqCst);
         let gpu_work_done = self.engine.suspend();
-        apply_freeze_policy(self.list.instances(), &self.freeze);
+        apply_freeze_policy(&self.list, &self.freeze);
         gpu_work_done
     }
 
@@ -342,7 +344,7 @@ impl AppInstances {
     pub fn resume(&self) {
         self.engine.resume();
         self.suspended.store(false, Ordering::SeqCst);
-        apply_freeze_policy(self.list.instances(), &self.freeze);
+        apply_freeze_policy(&self.list, &self.freeze);
     }
 
     /// Whether an app started now starts frozen, before its first instruction: while WaOS is
@@ -422,17 +424,29 @@ async fn follow_freeze_policy(
         let Some(list) = list.upgrade() else {
             return;
         };
-        apply_freeze_policy(list.instances(), &policy);
+        apply_freeze_policy(&list, &policy);
     }
 }
 
-/// Freezes each of `instances` that `policy` freezes, and unfreezes every other.
-fn apply_freeze_policy(instances: impl IntoIterator<Item = AppInstance>, policy: &FreezePolicy) {
-    for instance in instances {
-        if policy.freezes(&instance.lifecycle(), &instance.work()) {
+/// Freezes each instance of `list` that `policy` freezes, and unfreezes every other; says in the
+/// log each one it freezes or unfreezes, by its app's id, where that is another decision than the
+/// last for it.
+fn apply_freeze_policy(list: &InstanceList, policy: &FreezePolicy) {
+    for instance in list.instances() {
+        let frozen = policy.freezes(&instance.lifecycle(), &instance.work());
+        if frozen {
             instance.freeze();
         } else {
             instance.unfreeze();
+        }
+        if !list.freeze_decided(&instance, frozen) {
+            continue;
+        }
+        let id = instance.name();
+        if frozen {
+            tracing::info!(%id, "frozen: out of sight long enough, with nothing keeping it running");
+        } else {
+            tracing::info!(%id, "unfrozen: the freeze policy lets it run");
         }
     }
 }
