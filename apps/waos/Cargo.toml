@@ -188,6 +188,10 @@ adaptive_icon = { foreground = "assets/android-foreground.png", background = "#f
 # standard library it runs on; where each came from is in `android/NOTICE`.
 dependencies = ["android/rustls-platform-verifier-0.2.0.aar", "android/kotlin-stdlib-2.2.10.jar"]
 
+[package.metadata.waft.ios]
+# The waves edge to edge on white, which iOS cuts to its own shape: `icon` would show its border.
+icon = "assets/icon-ios.png"
+
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,
 # which asks whether to install it. Linux knows a type by its MIME type, which no registry names
