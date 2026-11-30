@@ -51,12 +51,17 @@ pub(crate) fn start_opening(phone: &mut TestShell, id: &str) {
     phone.update_library(|library, cx| library.open(&id, cx));
 }
 
-/// Opens the app `id` through the library, and waits until it runs in its tab.
+/// Opens the app `id` through the library, and waits until its view is its tab's, whether or not
+/// it has drawn its first picture, which a test's screens, refreshing only where it asks, never
+/// have it draw.
 pub(crate) fn open(phone: &mut TestShell, id: &str) {
     start_opening(phone, id);
-    phone.run_until("the app runs in its tab", |phone| {
-        stage(phone, id) == Some("running")
-    });
+    phone.run_until("the app's view in its tab", |phone| has_its_view(phone, id));
+}
+
+/// Whether the app `id`'s tab holds its view, its first picture pending or drawn.
+pub(crate) fn has_its_view(phone: &TestShell, id: &str) -> bool {
+    matches!(stage(phone, id), Some("draw pending" | "running"))
 }
 
 /// Closes the tab at `index`, as its card's close in the overview does.
@@ -93,6 +98,7 @@ pub(crate) fn stage(phone: &TestShell, id: &str) -> Option<&'static str> {
     read_stage(phone, id, |stage| match stage {
         TabStage::Starting => "starting",
         TabStage::Waiting => "waiting",
+        TabStage::DrawPending(_) => "draw pending",
         TabStage::NotOpened(_) => "not opened",
         TabStage::Running(_) => "running",
         TabStage::Ended { .. } => "ended",
@@ -164,13 +170,11 @@ impl TestPhone {
         phone
     }
 
-    /// Opens the app `id` through the library, and waits until it runs in its tab and the deck
+    /// Opens the app `id` through the library, and waits until its view is its tab's and the deck
     /// has settled on it.
     pub(crate) fn open(&mut self, id: &str) {
         start_opening(&mut self.shell, id);
-        self.settle_until("the app runs in its tab", |phone| {
-            stage(phone, id) == Some("running")
-        });
+        self.settle_until("the app's view in its tab", |phone| has_its_view(phone, id));
     }
 
     /// Sends the deck to the page of `id`'s tab, or to the home's, and lets it settle.
@@ -301,7 +305,7 @@ fn elements_in_sight(app: &mut App) -> Vec<AnyElement> {
     elements
 }
 
-/// The phone, with triangle installed and opened in its tab, running.
+/// The phone, with triangle installed and opened in its tab, running, its view its tab's.
 pub(crate) fn with_triangle_running() -> TestPhone {
     let mut phone = TestPhone::iphone(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
     phone.open(TRIANGLE);

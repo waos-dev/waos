@@ -2,7 +2,8 @@
 //! (`state::test_shell`), which draws nothing unless a test reads what shows (`test_phone`).
 //!
 //! A program opened from the home gets the home's tab, whose screen its first request takes,
-//! measured as the tab's page, and its tab shows it; each view it asks for after is a tab of its
+//! measured as the tab's page, which shows it starting until its first picture
+//! (`logic::tab_stages`); each view it asks for after is a tab of its
 //! own, closed as a window is, its last tab's closing stopping it; a tab keeps the last picture of
 //! a program that ended and says how it ended until it is closed; only the page in sight is on
 //! screen, the home's taking a program's out of sight; and a program opened again while it starts
@@ -10,8 +11,9 @@
 //! program's icon offers Close, which closes its tab. What fingers do to the deck is `ui::deck`'s
 //! tests', and the alert over it the library's dialog's.
 //!
-//! What a frame lays out or shows (the view measured as the page, the canvas on screen, the bars
-//! and the labels) is read end to end on a phone that draws (`TestPhone`); the rest draws nothing.
+//! What a frame lays out or shows (the view measured as the page, no canvas before its first
+//! picture, the bars and the labels) is read end to end on a phone that draws (`TestPhone`),
+//! whose apps draw no picture; the rest draws nothing.
 
 use waft::ui::{SystemBarsBehavior as WaftSystemBarsBehavior, View};
 use waft_test::BarsShown;
@@ -21,16 +23,19 @@ use waos_package::ProgramId;
 use waos_program_window::ProgramCanvas;
 
 use super::test_phone::{
-    TRAP, TRIANGLE, TWO_WINDOWS, app_view, app_views, close, close_tab, current_tab, end, iphone,
-    open, stage, start_opening, tab_kinds, with_triangle_running,
+    TRAP, TRIANGLE, TWO_WINDOWS, app_view, app_views, close, close_tab, current_tab, end,
+    has_its_view, iphone, open, stage, start_opening, tab_kinds, with_triangle_running,
 };
 use crate::logic::tab_page::page_metrics;
 use crate::state::test_shell::TestShell;
 use crate::ui::library::icon_actions::{IconAction, actions_offered};
 
+/// The program's first view takes the tab's screen, measured as the page; until it has drawn its
+/// first picture the page shows the program starting, not its canvas, which would show nothing.
 #[test]
-fn a_program_opened_gets_its_tabs_view_measured_as_the_page_and_its_tab_shows_it() {
+fn a_program_opened_gets_its_tabs_view_measured_as_the_page_and_shows_starting_until_it_draws() {
     let phone = with_triangle_running();
+    assert_eq!(stage(&phone.shell, TRIANGLE), Some("draw pending"));
     assert_eq!(
         tab_kinds(&phone.shell),
         [TRIANGLE],
@@ -56,8 +61,8 @@ fn a_program_opened_gets_its_tabs_view_measured_as_the_page_and_its_tab_shows_it
         view.presence()
     );
     assert!(
-        phone.has::<ProgramCanvas>(),
-        "the tab shows the program's canvas"
+        !phone.has::<ProgramCanvas>(),
+        "no canvas before the first picture"
     );
     assert!(
         phone.shows("Triangle"),
@@ -138,13 +143,17 @@ fn an_app_opened_again_while_it_starts_keeps_running_in_its_tab() {
     start_opening(&mut phone, TRIANGLE);
     close(&mut phone, TRIANGLE);
     start_opening(&mut phone, TRIANGLE);
-    phone.run_until("triangle runs in its tab", |phone| {
-        stage(phone, TRIANGLE) == Some("running")
+    phone.run_until("triangle's view in its tab", |phone| {
+        has_its_view(phone, TRIANGLE)
     });
     phone.run_until("the library's work", |phone| {
         phone.read_library(|library| library.is_idle())
     });
-    assert_eq!(stage(&phone, TRIANGLE), Some("running"));
+    assert!(
+        has_its_view(&phone, TRIANGLE),
+        "{:?}",
+        stage(&phone, TRIANGLE)
+    );
 }
 
 /// What triangle's icon offers now, as its held icon's sheet shows it.

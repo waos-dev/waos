@@ -5,7 +5,9 @@
 //! as a phone shell shows an app it opens: the tab shows the program starting, its screen measured
 //! as a tab's page in the deck's view (`TabView`, `logic::tab_page`) and waiting for the program's
 //! first view, however long that takes; it says why where WaOS could not open the program, and how
-//! it ended where it ends before its first view. A program's first view the shell puts in the deck
+//! it ended where it ends before its first view. A view the program asks for is the tab's at once,
+//! and the tab still shows the program starting until the view has drawn its first picture, so
+//! the page never shows an empty view (`logic::tab_stages`). A program's first view the shell puts in the deck
 //! without such a tab (`logic::window_manager`), as `waos launch` runs one, gets its tab then. Once
 //! the program ends on its own the tab keeps its view, which holds its last picture, and says how
 //! it ended, until the user closes it. Each view the program asks for after its first is a tab of
@@ -24,8 +26,8 @@
 //! on screen at once and takes the focus from the page left, and the arrival takes the page left
 //! off screen and gives the page arrived at the focus. In the overview, at rest, no view is on
 //! screen. A view holds the keyboard, its canvas having the input focus, only while the deck
-//! rests on its page. A running tab's view measures the page at every change of the deck's view, and a tab
-//! ended or closed tells its program nothing again.
+//! rests on its page. A tab's view, its first picture pending or shown, measures the page at
+//! every change of the deck's view, and a tab ended or closed tells its program nothing again.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -323,6 +325,7 @@ impl Tabs {
             return;
         };
         self.views.insert(tab, view.clone());
+        let first_picture = view.picture_after_events();
         let shown = tab_view.show(
             cx,
             view,
@@ -333,9 +336,20 @@ impl Tabs {
         tracing::info!(?tab, "the program shows in its tab");
         end_when_ended(cx, tab, &program, shown.downgrade());
         shown.update(cx, |shown, cx| shown.set_holds_keyboard(false, cx));
-        self.stages.shown(tab, shown);
+        self.stages.view_arrived(tab, shown.clone());
+        show_once_drawn(cx, tab, shown.downgrade(), first_picture);
         self.restand_after_the_next_frame(cx);
         cx.notify();
+    }
+
+    /// `shown`, `tab`'s view, drew its first picture: the tab shows it from now on, its canvas
+    /// given the keyboard once it is in the frame.
+    fn drawn(&mut self, tab: TabId, shown: &Entity<ShownView>, cx: &mut Context<Tabs>) {
+        if self.stages.drawn(tab, shown) {
+            tracing::info!(?tab, "the program's first picture: it shows in its tab");
+            self.restand_after_the_next_frame(cx);
+            cx.notify();
+        }
     }
 
     /// Once the next frame has shown what changed, every running tab's program hears how its view
@@ -392,13 +406,13 @@ impl Tabs {
         let stage = self.stages.remove(tab);
         let view = self.views.remove(&tab);
         self.screens.remove(&tab);
-        if let Some(TabStage::Running(shown)) = &stage {
+        if let Some(TabStage::DrawPending(shown) | TabStage::Running(shown)) = &stage {
             shown.read(cx).gone();
         }
         if let Some(TabStage::Starting) = stage {
             self.unwanted.insert(id.clone());
         }
-        if let Some(TabStage::Running(_) | TabStage::Waiting) = stage {
+        if let Some(TabStage::DrawPending(_) | TabStage::Running(_) | TabStage::Waiting) = stage {
             let last = self.list.tab_of(&id).is_none();
             let waos = self.waos.clone();
             cx.spawn(async move |_cx| {
@@ -459,8 +473,9 @@ impl Tabs {
     /// The program of `tab`, showing `shown`, or before its first view where it is none, ended
     /// on its own, `end` saying how.
     fn ended(&mut self, tab: TabId, shown: Option<&Entity<ShownView>>, end: ExitStatus, app: &App) {
-        if let (Some(TabStage::Running(running)), Some(shown)) = (self.stages.get(tab), shown)
-            && running == shown
+        if let (Some(TabStage::DrawPending(held) | TabStage::Running(held)), Some(shown)) =
+            (self.stages.get(tab), shown)
+            && held == shown
         {
             shown.read(app).gone();
         }
@@ -485,11 +500,11 @@ impl Tabs {
         cx.notify();
     }
 
-    /// Every running tab's program hears how its view stands now, and its view holds the
-    /// keyboard only while the deck rests on its page.
+    /// Every tab's program that has its view hears how the view stands now, and its view holds
+    /// the keyboard only while the deck rests on its page.
     fn restand(&self, app: &mut App) {
         for (tab, stage) in self.stages.iter() {
-            if let TabStage::Running(shown) = stage {
+            if let TabStage::DrawPending(shown) | TabStage::Running(shown) = stage {
                 let presence = self.presence(tab);
                 let rested_on = self.list.rests_on(tab);
                 shown.update(app, |shown, cx| {
@@ -507,7 +522,7 @@ impl Tabs {
         };
         let metrics = page_metrics(&view.metrics());
         for (_, stage) in self.stages.iter() {
-            if let TabStage::Running(shown) = stage {
+            if let TabStage::DrawPending(shown) | TabStage::Running(shown) = stage {
                 shown.update(cx, |shown, _| shown.set_metrics(metrics));
             }
         }
@@ -573,6 +588,27 @@ fn end_when_ended(
                 tabs.ended(tab, Some(&shown), end, cx);
                 cx.notify();
             });
+        });
+    });
+}
+
+/// Has `tab` show `shown`, its view, once `first_picture` says it drew its first picture.
+fn show_once_drawn(
+    cx: &mut Context<Tabs>,
+    tab: TabId,
+    shown: WeakEntity<ShownView>,
+    first_picture: impl Future<Output = bool> + 'static,
+) {
+    let tabs = cx.weak_entity();
+    cx.spawn(async move |cx| {
+        if !first_picture.await {
+            return;
+        }
+        cx.update(|app| {
+            let (Some(tabs), Some(shown)) = (tabs.upgrade(), shown.upgrade()) else {
+                return;
+            };
+            tabs.update(app, |tabs, cx| tabs.drawn(tab, &shown, cx));
         });
     });
 }

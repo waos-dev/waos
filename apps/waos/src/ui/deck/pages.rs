@@ -87,7 +87,9 @@ impl PageShown {
             return PageShown::Home;
         };
         match stage {
-            TabStage::Starting | TabStage::Waiting => PageShown::Starting((*id).clone()),
+            TabStage::Starting | TabStage::Waiting | TabStage::DrawPending(_) => {
+                PageShown::Starting((*id).clone())
+            }
             TabStage::Running(shown) => PageShown::Running(shown.clone()),
             TabStage::Ended { shown, end } => {
                 let name = program.map_or("", |program| program.name.as_str());
