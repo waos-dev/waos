@@ -401,32 +401,44 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
     config
 }
 
-/// iOS maps code an app did not sign only while a debugger is attached to it (`CS_DEBUGGED`, what
-/// UTM and emulators read as "JIT available"). With one, programs are compiled to this machine's
-/// own code, as elsewhere; without, to Pulley's bytecode, which wasmtime's interpreter runs, many
-/// times slower. A code folder keeps a file of each, so a start with a debugger and one without
-/// each find their own. The simulator always runs Pulley, though it would map Cranelift's code, so
-/// that it fails where an iPhone would.
+/// iOS runs code an app did not sign only from pages an attached debugger prepares, and from iOS
+/// 26 never from a page that was writable: what its emulators call JIT. While a debugger is
+/// attached when the engine is made, StikDebug running its `universal.js`, programs are compiled
+/// to this machine's own code, which `os::DebuggerCodeMemory` moves onto pages the debugger
+/// prepares; without one, to Pulley's bytecode, which wasmtime's interpreter runs, many times
+/// slower. A code folder keeps a file of each, so a start with a debugger and one without each
+/// find their own. The simulator always runs Pulley, though it would map Cranelift's code, so that
+/// it fails where an iPhone would.
 ///
 /// Either way a program's traps are checked in its code, never caught as signals: Pulley checks
 /// every access itself, and native code is compiled to check them too, since an attached debugger
-/// stops at a fault signal before wasmtime's handler sees it. So a program's memory reserves only what it
-/// holds and room to grow, not wasmtime's 64-bit 4 GiB, which only spares those checks: iOS gives
-/// an app a few gigabytes of address space in all, so the second program's 4 GiB failed to map.
-#[cfg(target_os = "ios")]
+/// stops at a fault signal before wasmtime's handler sees it. So a program's memory reserves only
+/// what it holds and room to grow, not wasmtime's 64-bit 4 GiB, which only spares those checks:
+/// iOS gives an app a few gigabytes of address space in all, so the second program's 4 GiB failed
+/// to map.
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 fn compile_for_this_system(config: &mut Config) {
-    let debugged = cfg!(not(target_abi = "sim")) && crate::os::is_debugged();
-    compile_for_ios(config, debugged);
+    let debugger_attached = crate::os::is_debugger_attached();
+    compile_for_ios(config, debugger_attached);
+    if debugger_attached {
+        config.with_custom_code_memory(Some(Arc::new(crate::os::DebuggerCodeMemory)));
+    }
+}
+
+/// The simulator is held to an iPhone's rule without a debugger: Pulley.
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+fn compile_for_this_system(config: &mut Config) {
+    compile_for_ios(config, false);
 }
 
 /// Elsewhere programs are compiled to this machine's own code, Cranelift's default.
 #[cfg(not(target_os = "ios"))]
 fn compile_for_this_system(_config: &mut Config) {}
 
-/// [`compile_for_this_system`] on iOS, `debugged` or not.
+/// [`compile_for_this_system`] on iOS, with a debugger attached or not.
 #[cfg(any(target_os = "ios", test))]
-fn compile_for_ios(config: &mut Config, debugged: bool) {
-    match ios_target(debugged) {
+fn compile_for_ios(config: &mut Config, debugger_attached: bool) {
+    match ios_target(debugger_attached) {
         Some(target) => {
             config
                 .target(target)
@@ -435,7 +447,9 @@ fn compile_for_ios(config: &mut Config, debugged: bool) {
                 "programs run on Pulley, wasmtime's interpreter: no debugger is attached"
             );
         }
-        None => tracing::info!("programs run as native code: a debugger is attached"),
+        None => {
+            tracing::info!("programs run as native code, on pages the attached debugger prepares")
+        }
     }
     config.signals_based_traps(false);
     config.memory_reservation(0);
@@ -447,8 +461,8 @@ fn compile_for_ios(config: &mut Config, debugged: bool) {
 /// The target iOS's programs are compiled to: Pulley's, unless a debugger is attached, when it is
 /// this machine's own (`None`, Cranelift's default).
 #[cfg(any(target_os = "ios", test))]
-fn ios_target(debugged: bool) -> Option<&'static str> {
-    (!debugged).then_some("pulley64")
+fn ios_target(debugger_attached: bool) -> Option<&'static str> {
+    (!debugger_attached).then_some("pulley64")
 }
 
 /// What names the component at `path`: its file's name without the extension.
@@ -458,7 +472,8 @@ fn name_of(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// The choice of what iOS's programs are compiled to, and the native code a debugged iPad runs,
+/// The choice of what iOS's programs are compiled to, and the native code an iPad with a debugger
+/// attached runs,
 /// compiled here for this machine.
 #[cfg(test)]
 mod ios_compile_tests {
@@ -473,7 +488,7 @@ mod ios_compile_tests {
     }
 
     #[test]
-    fn a_debugged_ios_runs_native_code_that_checks_its_own_bounds() {
+    fn ios_with_a_debugger_attached_runs_native_code_that_checks_its_own_bounds() {
         let mut config = Config::new();
         compile_for_ios(&mut config, true);
         let engine = Engine::new(&config).unwrap();
