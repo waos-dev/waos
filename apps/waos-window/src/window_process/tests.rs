@@ -43,15 +43,28 @@ impl Receiving {
             .unwrap();
     }
 
-    /// WaOS said the view in `WINDOW` shows a picture at `SHOWN`, and the thread recorded it.
-    fn showing(self) -> Receiving {
+    /// WaOS said the view in `WINDOW` shows a picture at `SHOWN`, and the thread recorded it and
+    /// handed it on.
+    fn showing(mut self) -> Receiving {
         self.send(&ToWindow::PictureShown {
             window: WINDOW,
             size: SHOWN,
         });
         assert_eq!(self.waits.wait(WINDOW, SHOWN), WaitEnd::Shown);
+        assert!(self.handed_picture(SHOWN));
         self.waits.expect(WINDOW);
         self
+    }
+
+    /// Whether the next event the main thread is handed is WaOS saying the view in `WINDOW`
+    /// shows a picture at `size`.
+    fn handed_picture(&mut self, size: [u32; 2]) -> bool {
+        let handed = block_on(self.handed.next());
+        matches!(
+            handed,
+            Some(Event::Received(ToWindow::PictureShown { window: WINDOW, size: handed }, _))
+                if handed == size
+        )
     }
 
     /// Waits for the picture at `RESIZED` on a thread of its own, as the main thread does.
@@ -61,8 +74,9 @@ impl Receiving {
     }
 }
 
+/// The main thread hears of the picture too, which shows a window waiting for its first.
 #[test]
-fn a_picture_waos_says_is_shown_wakes_the_resize_waiting_for_it_and_goes_no_further() {
+fn a_picture_waos_says_is_shown_wakes_the_resize_waiting_for_it_and_then_the_main_thread() {
     let mut receiving = receiving().showing();
     let waiter = receiving.waiting();
     receiving.send(&ToWindow::PictureShown {
@@ -70,15 +84,7 @@ fn a_picture_waos_says_is_shown_wakes_the_resize_waiting_for_it_and_goes_no_furt
         size: RESIZED,
     });
     assert_eq!(waiter.join().unwrap(), WaitEnd::Shown);
-    receiving.send(&ToWindow::ReadNotificationPermission);
-    let handed = block_on(receiving.handed.next());
-    assert!(
-        matches!(
-            handed,
-            Some(Event::Received(ToWindow::ReadNotificationPermission, _))
-        ),
-        "the main thread is handed what came after the pictures, and no picture"
-    );
+    assert!(receiving.handed_picture(RESIZED));
 }
 
 #[test]

@@ -73,6 +73,34 @@ fn a_key_waos_never_answers_was_not_handled_once_the_connection_ends() {
 }
 
 #[test]
+fn a_windows_first_picture_is_there_once_waos_says_its_view_shows_one() {
+    let (connection, _waos) = connection();
+    let mut first = connection.first_picture(1);
+    let mut other = connection.first_picture(2);
+    connection.received(ToWindow::PictureShown {
+        window: 1,
+        size: [800, 600],
+    });
+    assert_eq!((&mut first).now_or_never(), Some(true));
+    assert_eq!(
+        (&mut other).now_or_never(),
+        None,
+        "the other window's view shows none"
+    );
+}
+
+#[test]
+fn a_window_gone_or_a_connection_ended_has_no_first_picture() {
+    let (connection, _waos) = connection();
+    let gone = connection.first_picture(1);
+    let ended = connection.first_picture(2);
+    connection.unroute(1);
+    assert_eq!(gone.now_or_never(), Some(false));
+    connection.end();
+    assert_eq!(ended.now_or_never(), Some(false));
+}
+
+#[test]
 fn a_call_goes_to_the_window_it_names() {
     let (connection, _waos) = connection();
     let (calls, mut arriving) = futures::channel::mpsc::unbounded();

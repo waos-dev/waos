@@ -4,18 +4,19 @@
 //!
 //! Survey asks for a view, sees it arrive with what it starts with, keeps its window between the
 //! size limits it sets, hears a resize, closes its window when asked to and ends once the view is
-//! gone, and its state follows its window's focus and whether the window is minimized or occluded;
-//! a launch's activation token goes to its next window, and a launch with none has that window
-//! take the focus; triangle draws on its surface, and its
-//! window closes when it is stopped; and the clipboard program reads, through Waft's clipboard,
-//! what another app copied, puts its own copy there, whose promised forms and file a paste from
-//! Waft's clipboard has it produce, hears another app's copy replace it, and ends as its window is
-//! asked to close; and the menus program has no menu bar in WaOS's own windows, WaOS's own bar
-//! staying while its window is in front, hears Edit's commands through its canvas, opens a context
-//! menu through Waft's at a key, and adds a tray icon, which offers the menus Waft's icon offers,
-//! hears what Waft reports of it, opens a menu at it, and goes with the program, or fails with why
-//! Waft's tray refused it; a key it leaves is offered to the menu bar, and one it handles is not;
-//! and the file dialogs program's picks are mounted.
+//! gone, its window hidden throughout, since it draws nothing; a launch's activation token goes to
+//! its next window; triangle's window shows once it has drawn, taking the focus as it shows for a
+//! launch with no token, and its view stands as the window does, focused or not, minimized or
+//! occluded; triangle draws on its surface, and its window closes when it is stopped; and the
+//! clipboard program reads, through Waft's clipboard, what another app copied, puts its own copy
+//! there, whose promised forms and file a paste from Waft's clipboard has it produce, hears another
+//! app's copy replace it, and ends as its window is asked to close; and the menus program has no
+//! menu bar in WaOS's own windows, WaOS's own bar staying while its window is in front, hears
+//! Edit's commands through its canvas, opens a context menu through Waft's at a key, and adds a
+//! tray icon, which offers the menus Waft's icon offers, hears what Waft reports of it, opens a
+//! menu at it, and goes with the program, or fails with why Waft's tray refused it; a key it leaves
+//! is offered to the menu bar, and one it handles is not; and the file dialogs program's picks are
+//! mounted.
 //!
 //! What reaches an app through its window's widget, which a frame builds (the close request, a
 //! key, an edit command, the clipboard's events at the window, the window covered), is played with
@@ -29,11 +30,14 @@ use futures::FutureExt;
 use futures::executor::block_on;
 use waft::ui::{
     Clipboard as _, ClipboardEvent, CopyRequest, EditCommand, EmbedderClient, KeyData,
-    KeyEventType, MenuEntry, Offset, TrayIconEvent, URI_LIST, View, ViewFocusDirection,
-    ViewFocusEvent, ViewFocusState,
+    KeyEventType, MenuEntry, Offset, TrayIconEvent, URI_LIST, View,
 };
+#[cfg(target_vendor = "apple")]
+use waft::ui::{ViewFocusDirection, ViewFocusEvent, ViewFocusState};
 use waft_test::{AskedDialog, MockTrayIcons};
 use waos::permissions::Setting;
+#[cfg(target_vendor = "apple")]
+use waos_engine::Presence;
 use waos_engine::{AppInstance, ExitStatus};
 
 use crate::state::test_shell::{Environment, TestShell};
@@ -104,26 +108,9 @@ fn a_launch_for_a_program_with_no_window_yet_gives_its_next_window_the_launchs_t
     );
 }
 
-/// A launch with no activation token, as an open by the user on Windows and macOS, has its
-/// program's first window take the focus as it shows: on Windows the launcher, gone first, handed
-/// the foreground to another app's window.
+/// Survey draws nothing, and the screens do not refresh: no picture comes.
 #[test]
-fn a_launch_with_no_token_for_a_program_with_no_window_yet_has_its_next_window_take_the_focus() {
-    let mut desktop = TestShell::start(Environment::desktop());
-    let output = Arc::new(Lines::default());
-    let survey = desktop.run(waos_test_programs::SURVEY, &output);
-    let windows = desktop.view_windows.clone();
-    windows.update(&mut desktop.shell.app(), |windows, cx| {
-        windows.bring_forward_for_launch(survey.name(), None, cx);
-    });
-    desktop.run_until("survey's window taking the focus", |desktop| {
-        (desktop.platform.windows.made().first()).is_some_and(|window| window.activations() == 1)
-    });
-    survey.stop();
-}
-
-#[test]
-fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occluded() {
+fn an_apps_window_stays_hidden_while_the_app_has_drawn_nothing() {
     let mut desktop = TestShell::start(Environment::desktop());
     let output = Arc::new(Lines::default());
     let survey = desktop.run(waos_test_programs::SURVEY, &output);
@@ -134,6 +121,55 @@ fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occ
             .any(|line| line.starts_with("view 1: 900x600"))
     });
     let window = Rc::clone(&desktop.platform.windows.made()[0]);
+    assert!(!window.config().visible && !window.is_shown());
+    survey.stop();
+}
+
+/// The window shows once the app's view shows a picture.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn an_apps_window_shows_once_the_app_has_drawn_its_first_picture() {
+    let mut desktop = drawing_desktop();
+    let output = Arc::new(Lines::default());
+    let triangle = desktop.run(waos_test_programs::TRIANGLE, &output);
+    desktop.run_until("triangle's window showing", has_a_window_shown);
+    let views = triangle.views();
+    assert!(
+        matches!(views[0].picture(), Ok(Some(_))),
+        "triangle's picture"
+    );
+    triangle.stop();
+}
+
+/// A launch with no activation token, as an open by the user on Windows and macOS, has its
+/// program's first window take the focus as it shows, once the program has drawn: on Windows the
+/// launcher, gone first, handed the foreground to another app's window.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_launch_with_no_token_for_a_program_with_no_window_yet_has_its_next_window_take_the_focus() {
+    let mut desktop = drawing_desktop();
+    let output = Arc::new(Lines::default());
+    let triangle = desktop.run(waos_test_programs::TRIANGLE, &output);
+    let windows = desktop.view_windows.clone();
+    windows.update(&mut desktop.shell.app(), |windows, cx| {
+        windows.bring_forward_for_launch(triangle.name(), None, cx);
+    });
+    desktop.run_until("triangle's window taking the focus", |desktop| {
+        (desktop.platform.windows.made().first()).is_some_and(|window| window.activations() == 1)
+    });
+    assert!(desktop.platform.windows.made()[0].is_shown());
+    triangle.stop();
+}
+
+/// The engine's view of an app that has drawn, its window shown, stands as the window does.
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occluded() {
+    let mut desktop = drawing_desktop();
+    let output = Arc::new(Lines::default());
+    let triangle = desktop.run(waos_test_programs::TRIANGLE, &output);
+    desktop.run_until("triangle's window showing", has_a_window_shown);
+    let window = Rc::clone(&desktop.platform.windows.made()[0]);
     let view = window.test_view().id();
     let focus = |state| ViewFocusEvent {
         view_id: view,
@@ -141,21 +177,14 @@ fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occ
         direction: ViewFocusDirection::Undefined,
     };
     let steps = [
-        (
-            Step::Focus(ViewFocusState::Unfocused),
-            "program: LifecycleState::Inactive",
-        ),
-        (Step::Occluded(true), "program: LifecycleState::Hidden"),
-        (Step::Occluded(false), "program: LifecycleState::Inactive"),
-        (Step::Minimized(true), "program: LifecycleState::Hidden"),
-        (Step::Minimized(false), "program: LifecycleState::Inactive"),
-        (
-            Step::Focus(ViewFocusState::Focused),
-            "program: LifecycleState::Resumed",
-        ),
+        (Step::Focus(ViewFocusState::Unfocused), "unfocused"),
+        (Step::Occluded(true), "occluded"),
+        (Step::Occluded(false), "uncovered"),
+        (Step::Minimized(true), "minimized"),
+        (Step::Minimized(false), "restored"),
+        (Step::Focus(ViewFocusState::Focused), "focused"),
     ];
-    for (step, heard) in steps {
-        let before = output.all().len();
+    for (step, stands) in steps {
         match step {
             Step::Focus(state) => desktop.shell.view_focus_changed(focus(state)),
             Step::Occluded(occluded) => {
@@ -167,29 +196,54 @@ fn a_views_presence_follows_its_windows_focus_and_whether_it_is_minimized_or_occ
                 desktop.shell.window_changed(view);
             }
         }
-        desktop.run_drawing_until(heard, |_| {
-            output.all()[before..].iter().any(|line| line == heard)
-        });
+        desktop.run_drawing_until(stands, |_| step.leaves(triangle.views()[0].presence()));
     }
-    survey.stop();
+    triangle.stop();
 }
 
 /// What the host reports in the presence test: the window's focus, and the window changing as it
 /// is covered or uncovered, minimized or restored.
+#[cfg(target_vendor = "apple")]
+#[derive(Clone, Copy)]
 enum Step {
     Focus(ViewFocusState),
     Occluded(bool),
     Minimized(bool),
 }
 
+#[cfg(target_vendor = "apple")]
+impl Step {
+    /// Whether the view stands as the step leaves its window.
+    fn leaves(self, presence: Presence) -> bool {
+        match self {
+            Step::Focus(state) => presence.focused == (state == ViewFocusState::Focused),
+            Step::Occluded(true) => presence.occluded,
+            Step::Minimized(true) => !presence.on_screen,
+            Step::Occluded(false) | Step::Minimized(false) => presence.in_sight(),
+        }
+    }
+}
+
+/// A desktop whose screens refresh, pacing the apps that draw.
+#[cfg(target_vendor = "apple")]
+fn drawing_desktop() -> TestShell {
+    TestShell::start(Environment {
+        refreshes: true,
+        ..Environment::desktop()
+    })
+}
+
+/// Whether a window WaOS made is shown.
+#[cfg(target_vendor = "apple")]
+fn has_a_window_shown(desktop: &TestShell) -> bool {
+    (desktop.platform.windows.made().first()).is_some_and(|window| window.is_shown())
+}
+
 /// Drawing makes hardware buffers, which only Apple's systems have so far.
 #[cfg(target_vendor = "apple")]
 #[test]
 fn a_program_draws_on_its_surface_and_its_window_closes_when_it_ends() {
-    let mut desktop = TestShell::start(Environment {
-        refreshes: true,
-        ..Environment::desktop()
-    });
+    let mut desktop = drawing_desktop();
     let output = Arc::new(Lines::default());
     let triangle = desktop.run(waos_test_programs::TRIANGLE, &output);
     desktop.run_until("triangle presenting ten frames", |desktop| {

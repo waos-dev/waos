@@ -132,6 +132,11 @@ impl ProgramLink for WaosProgram {
         }
     }
 
+    /// The first picture WaOS says the view shows.
+    fn first_picture(&self, view: &WaosView) -> impl Future<Output = bool> + 'static {
+        self.connection.first_picture(view.window)
+    }
+
     fn view_request_failed(&self, request: RequestId, error: ViewError) {
         self.connection.take_layers(request);
         self.connection.send(FromWindow::WindowRefused {
