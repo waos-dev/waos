@@ -3,7 +3,7 @@ name = "waos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-# Not yet: the capabilities it runs apps with (`waos-local`) are not published.
+# Not yet: the capabilities its test support runs apps with (`waos-local`) are not published.
 publish = false
 description = "WaOS, the whole: starts the services and the engine in order over the stores, shell and machine it is handed, and owns what runs."
 homepage.workspace = true
@@ -11,13 +11,12 @@ repository.workspace = true
 
 [features]
 # What a test of WaOS, or of an app over it, starts it with: the tests' compilers and installs, a
-# shell that makes no windows, and packages written as a publisher writes them.
-test-support = ["dep:waos-headless", "dep:png"]
+# shell that makes no windows, this computer as the machine its apps may be given, and packages
+# written as a publisher writes them.
+test-support = ["dep:waos-headless", "dep:png", "dep:waos-local"]
 
 [dependencies]
 waos-engine.workspace = true
-# This computer's capabilities, which every app runs with.
-waos-local.workspace = true
 # The inspector's view of the apps on this computer, in the WIT's plain types; what the user lets
 # an app use, which Permissions answers to the engine as `ProgramGrants`; an app's own folders,
 # and what it did, as the engine names them.
@@ -55,9 +54,11 @@ tracing.workspace = true
 # For `test-support` alone.
 waos-headless = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
+waos-local = { workspace = true, optional = true }
 
 [dev-dependencies]
 waos-headless.workspace = true
+waos-local.workspace = true
 waos-test-programs = { path = "../waos-engine/tests/programs" }
 png.workspace = true
 # A local HTTP server, which the sources' tests read from.
