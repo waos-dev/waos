@@ -6,12 +6,13 @@
 //! `add <source>` writes such an entry from a source's latest release; a build reads no source.
 //!
 //! The build form, `--target <triple>`, fetches each package, checks its SHA-256, its signature
-//! and its publisher, compiles its component with the engine's own settings for that target
-//! (`waos_engine::native_code_execution`), and writes into `target/built-in-apps/<triple>/`:
-//! - on iOS, one framework per app, `<id>.framework`, its code in `__TEXT,__waos_code`, aligned
-//!   to 16 KiB, which the system maps executable and WaOS runs in place, with its package and its
-//!   description (`waos::built_in_apps`) beside its binary;
-//! - elsewhere, one folder per app, its package, its description and its code folder `code/`.
+//! and its publisher, and writes into `target/built-in-apps/<triple>/`:
+//! - on iOS, one framework per app, `<id>.framework`, its component compiled with the engine's
+//!   own settings for that target (`waos_engine::native_code_execution`), its code in
+//!   `__TEXT,__waos_code`, aligned to 16 KiB, which the system maps executable and WaOS runs in
+//!   place, with its package and its description (`waos::built_in_apps`) beside its binary;
+//! - elsewhere, one folder per app, its package and its description: every other system compiles
+//!   its built-in apps once, at first start, as any install.
 //!
 //! The invariant: a build does its work again only when the list, the target or the engine's
 //! settings changed (`stamp`), so a build of WaOS that changed none of them costs nothing here.
@@ -148,9 +149,13 @@ pub fn build(root: &Path, target: &str) -> Result<PathBuf> {
     let list_text = fs::read_to_string(&list_path).unwrap_or_default();
     let list: List =
         toml::from_str(&list_text).with_context(|| format!("reading {}", list_path.display()))?;
-    let compiler = Compiler::for_target(target, native_code_execution(target)?)?;
+    // Only iOS, which makes no code executable itself, runs prebuilt code; every other system
+    // compiles its built-in apps once, at first start, as any install.
+    let compiler = (prebuilds_code(target))
+        .then(|| Compiler::for_target(target, native_code_execution(target)?))
+        .transpose()?;
     let out = root.join("target/built-in-apps").join(target);
-    let stamp = stamp(&list_text, target, &compiler)?;
+    let stamp = stamp(&list_text, target, compiler.as_ref())?;
     let stamp_path = out.join("stamp");
     if fs::read_to_string(&stamp_path).is_ok_and(|kept| kept == stamp) {
         println!("built-in apps for {target}: up to date");
@@ -162,21 +167,23 @@ pub fn build(root: &Path, target: &str) -> Result<PathBuf> {
     fs::create_dir_all(&out)?;
     let client = http_client()?;
     for entry in &list.apps {
-        build_app(root, &client, &compiler, target, entry, &out)
+        build_app(root, &client, compiler.as_ref(), target, entry, &out)
             .with_context(|| format!("building the built-in app {}", entry.id))?;
     }
     fs::write(&stamp_path, stamp)?;
     Ok(out)
 }
 
-/// What the build's output was made from: the list, the target and the engine's settings, which
-/// the code a compiler writes for the smallest component carries in its header.
-fn stamp(list: &str, target: &str, compiler: &Compiler) -> Result<String> {
-    let settings = compiler.compile_bytes(b"(component)")?;
+/// What the build's output was made from: the list, the target and, where it prebuilds code, the
+/// engine's settings, which the code a compiler writes for the smallest component carries in its
+/// header.
+fn stamp(list: &str, target: &str, compiler: Option<&Compiler>) -> Result<String> {
     let mut hasher = Sha256::new();
     hasher.update(list.as_bytes());
     hasher.update(target.as_bytes());
-    hasher.update(&settings);
+    if let Some(compiler) = compiler {
+        hasher.update(compiler.compile_bytes(b"(component)")?);
+    }
     Ok(hex::encode(hasher.finalize()))
 }
 
@@ -184,7 +191,7 @@ fn stamp(list: &str, target: &str, compiler: &Compiler) -> Result<String> {
 fn build_app(
     root: &Path,
     client: &reqwest::blocking::Client,
-    compiler: &Compiler,
+    compiler: Option<&Compiler>,
     target: &str,
     entry: &Entry,
     out: &Path,
@@ -221,16 +228,19 @@ fn build_app(
         component_sha256: sha256(&component),
         component_len: component.len() as u64,
     };
-    let folder = if is_ios(target) {
-        let framework = out.join(format!("{}.framework", entry.id));
-        fs::create_dir_all(&framework)?;
-        let code = compiler.compile_bytes(&component)?;
-        link_framework(&framework, &entry.id, &code, &description.version, target)?;
-        framework
-    } else {
-        let folder = out.join(entry.id.as_str());
-        compiler.compile(&component_path, &folder.join("code"))?;
-        folder
+    let folder = match compiler {
+        Some(compiler) => {
+            let framework = out.join(format!("{}.framework", entry.id));
+            fs::create_dir_all(&framework)?;
+            let code = compiler.compile_bytes(&component)?;
+            link_framework(&framework, &entry.id, &code, &description.version, target)?;
+            framework
+        }
+        None => {
+            let folder = out.join(entry.id.as_str());
+            fs::create_dir_all(&folder)?;
+            folder
+        }
     };
     fs::write(folder.join(&package_name), &bytes)?;
     fs::write(
@@ -337,7 +347,9 @@ fn framework_info_plist(id: &ProgramId, version: &str, sdk: &str) -> String {
     )
 }
 
-fn is_ios(target: &str) -> bool {
+/// Whether apps' code is prebuilt for `target`: iOS's, which makes no code executable itself
+/// without a debugger, so its built-in apps' code comes in their frameworks.
+fn prebuilds_code(target: &str) -> bool {
     target.contains("-apple-ios")
 }
 

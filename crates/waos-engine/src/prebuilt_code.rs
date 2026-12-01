@@ -1,15 +1,9 @@
-//! Prebuilt code: apps' code compiled when the platform was built, which it hands the engine at
-//! start, as Android's preopt compiles its system apps into the system image and Flutter's
-//! `App.framework` carries a precompiled app on iOS. For a component of the exact content it was
-//! compiled from (its SHA-256), it is current code, loaded in place of a code folder's.
-//!
-//! Prebuilt code is in one of two places, by whether the process can make code executable:
-//! - **a code folder shipped with the platform** ([`PrebuiltCodePlace::Folder`]), compiled by the
-//!   build step's [`Compiler::compile`](crate::Compiler::compile) and named as every code folder's
-//!   files are, so an engine of other settings finds none of its own there;
-//! - **a signed binary the system loaded** ([`PrebuiltCodePlace::InBinary`]), whose code the
-//!   system already maps executable, run in place: where the process cannot make code executable
-//!   itself, as iOS without a debugger, the one way to native code.
+//! Prebuilt code: apps' code compiled when the platform was built, in a signed binary the system
+//! loaded, which maps it executable, handed to the engine at start and run in place: where the
+//! process cannot make code executable itself, as iOS without a debugger, the one way to native
+//! code. Flutter's `App.framework` carries a precompiled app on iOS the same way. For a component
+//! of the exact content it was compiled from (its SHA-256), it is current code, loaded in place of
+//! a code folder's. A system that compiles code itself compiles its apps once, at first start.
 //!
 //! The invariants: a component is matched to prebuilt code by its content, never its name or its
 //! app; a component's digest is taken once, and only where its length is a prebuilt app's, since
@@ -53,21 +47,14 @@ pub struct PrebuiltApp {
     pub component_sha256: [u8; 32],
     /// The component's length in bytes, which spares a digest of every other component.
     pub component_len: u64,
-    pub code: PrebuiltCodePlace,
-}
-
-/// Where prebuilt code is.
-#[derive(Clone, Debug)]
-pub enum PrebuiltCodePlace {
-    /// A code folder the platform ships, compiled at its build.
-    Folder(PathBuf),
-    /// A signed binary's section the system loaded, executable already, aligned to 16 KiB.
-    InBinary(&'static [u8]),
+    /// The code: a signed binary's section the system loaded, executable already, aligned to
+    /// 16 KiB.
+    pub code: &'static [u8],
 }
 
 /// The prebuilt apps, by their component's digest, and the digests of the components looked up.
 pub(crate) struct PrebuiltIndex {
-    apps: HashMap<[u8; 32], PrebuiltCodePlace>,
+    apps: HashMap<[u8; 32], &'static [u8]>,
     lengths: Vec<u64>,
     digests: Mutex<HashMap<PathBuf, Option<[u8; 32]>>>,
 }
@@ -76,7 +63,7 @@ impl PrebuiltIndex {
     pub(crate) fn new(prebuilt: &PrebuiltCode) -> PrebuiltIndex {
         PrebuiltIndex {
             apps: (prebuilt.apps.iter())
-                .map(|app| (app.component_sha256, app.code.clone()))
+                .map(|app| (app.component_sha256, app.code))
                 .collect(),
             lengths: prebuilt.apps.iter().map(|app| app.component_len).collect(),
             digests: Mutex::default(),
@@ -84,9 +71,9 @@ impl PrebuiltIndex {
     }
 
     /// The prebuilt code of the component at `component`, where there is some for its content.
-    pub(crate) fn code_of(&self, component: &Path) -> Option<&PrebuiltCodePlace> {
+    pub(crate) fn code_of(&self, component: &Path) -> Option<&'static [u8]> {
         let digest = self.digest_of(component)?;
-        self.apps.get(&digest)
+        self.apps.get(&digest).copied()
     }
 
     /// The SHA-256 of the component at `component`, taken once; none where its length is no
@@ -123,10 +110,7 @@ fn sha256_of(path: &Path) -> io::Result<[u8; 32]> {
 /// The address ranges of the prebuilt code in binaries, executable already.
 pub(crate) fn ranges_in_binaries(prebuilt: &PrebuiltCode) -> Vec<Range<usize>> {
     (prebuilt.apps.iter())
-        .filter_map(|app| match app.code {
-            PrebuiltCodePlace::InBinary(code) => Some(code.as_ptr_range()),
-            PrebuiltCodePlace::Folder(_) => None,
-        })
+        .map(|app| app.code.as_ptr_range())
         .map(|range| range.start as usize..range.end as usize)
         .collect()
 }
@@ -190,6 +174,42 @@ mod tests {
             binaries: std::iter::once(binary).collect(),
             other,
         }
+    }
+
+    /// Code a binary carries, for the component of `content`.
+    fn index_carrying(content: &[u8]) -> PrebuiltIndex {
+        PrebuiltIndex::new(&PrebuiltCode {
+            execution: CodeExecution::default(),
+            apps: vec![PrebuiltApp {
+                component_sha256: Sha256::digest(content).into(),
+                component_len: content.len() as u64,
+                code: &BINARY,
+            }],
+        })
+    }
+
+    #[test]
+    fn a_component_of_the_content_the_code_was_compiled_from_has_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let component = folder.path().join("app.wasm");
+        std::fs::write(&component, b"(component)").unwrap();
+
+        let code = index_carrying(b"(component)").code_of(&component);
+
+        assert_eq!(code.map(<[u8]>::as_ptr), Some(BINARY.as_ptr()));
+    }
+
+    #[test]
+    fn a_component_of_other_content_of_the_same_length_has_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let component = folder.path().join("app.wasm");
+        std::fs::write(&component, b"(component )").unwrap();
+
+        assert!(
+            index_carrying(b"( component)")
+                .code_of(&component)
+                .is_none()
+        );
     }
 
     #[test]

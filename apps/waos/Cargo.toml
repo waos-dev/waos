@@ -207,10 +207,9 @@ icon = "assets/icon-ios.png"
 # Signed into the bundle: more memory than iOS gives an app by default, for a native compile of a big
 # app on the device.
 entitlements = "ios/app.entitlements"
-# The built-in apps' frameworks, each with its code in __TEXT, its package and its description: the
-# one way to native code on iOS without a debugger. Today: the device's alone; a simulator build
-# carries none until Waft fills {target} in a frameworks pattern.
-frameworks = ["../../target/built-in-apps/aarch64-apple-ios/*.framework"]
+# The built-in apps' frameworks for the target built, each with its code in __TEXT, its package and
+# its description: the one way to native code on iOS without a debugger.
+frameworks = ["../../target/built-in-apps/{target}/*.framework"]
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,

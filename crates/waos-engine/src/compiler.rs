@@ -24,7 +24,7 @@ use wasmtime::component::Component;
 use crate::code_execution::{CodeExecution, CodeExecutionKind};
 use crate::code_folder;
 use crate::engine::engine_config;
-use crate::prebuilt_code::{PrebuiltCode, PrebuiltCodePlace, PrebuiltIndex, ranges_in_binaries};
+use crate::prebuilt_code::{PrebuiltCode, PrebuiltIndex, ranges_in_binaries};
 
 /// Compiles components into their code folders and loads their code, for the engine made with
 /// it. Clones share it.
@@ -126,11 +126,7 @@ impl Compiler {
     pub(crate) fn load(&self, component: &Path, code: &Path) -> Result<Component> {
         let shown = component.display();
         match self.prebuilt_code(component) {
-            Some((engine, PrebuiltCodePlace::Folder(folder))) => {
-                tracing::info!(component = %shown, "loading its prebuilt code, shipped compiled");
-                code_folder::load(engine, folder)
-            }
-            Some((engine, PrebuiltCodePlace::InBinary(bytes))) => {
+            Some((engine, bytes)) => {
                 tracing::info!(
                     component = %shown,
                     native = !engine.is_pulley(),
@@ -159,79 +155,12 @@ impl Compiler {
         std::iter::once(&self.engine).chain(&self.prebuilt_engine)
     }
 
-    /// The prebuilt code of the component at `component` and the engine it runs on, where it has
-    /// some this process can run: code in a binary on the native engine, a shipped code folder
-    /// only where apps' code runs native and it holds code of this engine's settings.
-    fn prebuilt_code(&self, component: &Path) -> Option<(&Arc<Engine>, &PrebuiltCodePlace)> {
-        let place = self.prebuilt.code_of(component)?;
+    /// The prebuilt code of the component at `component` and the native engine it runs on, where
+    /// it has some: the engine for prebuilt code where apps' code is interpreted, else apps' own.
+    fn prebuilt_code(&self, component: &Path) -> Option<(&Arc<Engine>, &'static [u8])> {
+        let code = self.prebuilt.code_of(component)?;
         let native = (self.code_execution == CodeExecutionKind::Native).then_some(&self.engine);
-        let engine = match place {
-            PrebuiltCodePlace::InBinary(_) => self.prebuilt_engine.as_ref().or(native)?,
-            PrebuiltCodePlace::Folder(folder) => {
-                native.filter(|engine| code_folder::is_compiled(engine, folder))?
-            }
-        };
-        Some((engine, place))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use sha2::{Digest, Sha256};
-
-    use super::*;
-    use crate::prebuilt_code::PrebuiltApp;
-
-    /// A component, as text, which the engine compiles as it does a binary.
-    const COMPONENT: &[u8] = b"(component)";
-    /// Another component of the same length, whose digest differs.
-    const ANOTHER: &[u8] = b"(component )";
-
-    fn compiler(prebuilt: PrebuiltCode) -> Compiler {
-        Compiler::new(CodeExecution::default(), prebuilt, false).unwrap()
-    }
-
-    /// Prebuilt code for `COMPONENT`, compiled into a code folder in `folder`, as a platform ships.
-    fn prebuilt_in(folder: &Path) -> PrebuiltCode {
-        let (component, code) = (folder.join("shipped.wat"), folder.join("shipped"));
-        fs::write(&component, COMPONENT).unwrap();
-        compiler(PrebuiltCode::none())
-            .compile(&component, &code)
-            .unwrap();
-        PrebuiltCode {
-            execution: CodeExecution::default(),
-            apps: vec![PrebuiltApp {
-                component_sha256: Sha256::digest(COMPONENT).into(),
-                component_len: COMPONENT.len() as u64,
-                code: PrebuiltCodePlace::Folder(code),
-            }],
-        }
-    }
-
-    #[test]
-    fn a_component_of_the_prebuilt_content_loads_its_prebuilt_code() {
-        let folder = tempfile::tempdir().unwrap();
-        let compiler = compiler(prebuilt_in(folder.path()));
-        let (component, code) = (folder.path().join("app.wat"), folder.path().join("code"));
-        fs::write(&component, COMPONENT).unwrap();
-
-        assert!(
-            compiler.is_compiled(&component, &code),
-            "current with nothing compiled"
-        );
-        compiler.load(&component, &code).expect("it loads");
-        assert!(!code.exists(), "its own code folder untouched");
-    }
-
-    #[test]
-    fn a_component_of_other_content_has_no_prebuilt_code() {
-        let folder = tempfile::tempdir().unwrap();
-        let compiler = compiler(prebuilt_in(folder.path()));
-        let (component, code) = (folder.path().join("app.wat"), folder.path().join("code"));
-        fs::write(&component, ANOTHER).unwrap();
-
-        assert!(!compiler.is_compiled(&component, &code));
+        let engine = self.prebuilt_engine.as_ref().or(native)?;
+        Some((engine, code))
     }
 }

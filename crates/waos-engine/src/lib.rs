@@ -130,7 +130,7 @@ pub use media_players::MediaPlayerReports;
 pub use menus::TrayIconReports;
 pub use network::HttpProxy;
 pub use notifications::{Notification, NotificationAction};
-pub use prebuilt_code::{PrebuiltApp, PrebuiltCode, PrebuiltCodePlace};
+pub use prebuilt_code::{PrebuiltApp, PrebuiltCode};
 pub use program::Program;
 /// What the user lets a program use, as its environment's grants give it and ask its user for.
 pub use roles::RoleNotGranted;

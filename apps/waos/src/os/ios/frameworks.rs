@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use waos::built_in_apps::{BuiltInApp, CODE_END, CODE_START, DESCRIPTION, Description};
-use waos_engine::{CodeExecution, PrebuiltApp, PrebuiltCodePlace};
+use waos_engine::{CodeExecution, PrebuiltApp};
 
 use crate::os::built_in_apps::CarriedApps;
 
@@ -73,7 +73,7 @@ fn carried_app(framework: &Path) -> Result<(BuiltInApp, PrebuiltApp)> {
     let prebuilt = PrebuiltApp {
         component_sha256: description.component_sha256,
         component_len: description.component_len,
-        code: PrebuiltCodePlace::InBinary(code),
+        code,
     };
     let app = BuiltInApp {
         id: description.id.parse()?,
