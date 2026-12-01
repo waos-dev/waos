@@ -28,7 +28,7 @@ impl CodeCompiler for NoCompiler {
         Ok(())
     }
 
-    fn is_usable(&self, _code: &Path) -> bool {
+    fn is_compiled(&self, _code: &Path) -> bool {
         true
     }
 }

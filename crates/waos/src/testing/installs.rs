@@ -24,6 +24,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::services::packages::{
@@ -63,7 +64,7 @@ impl CodeCompiler for TestCompiler {
         Ok(())
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
+    fn is_compiled(&self, code: &Path) -> bool {
         self.0.is_compiled(code)
     }
 }
@@ -132,25 +133,35 @@ fn sha256_once(component: &Path, sha256: impl FnOnce(&Path) -> [u8; 32]) -> [u8;
     *value_of(&SHA256S, &component.to_string_lossy()).get_or_init(|| sha256(component))
 }
 
-/// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`).
+/// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`),
+/// and are counted.
 #[derive(Default)]
-pub struct HeldCompiler(Arc<Hold>);
+pub struct HeldCompiler {
+    hold: Arc<Hold>,
+    compiles: AtomicUsize,
+}
 
 impl HeldCompiler {
     /// Holds the compiler: a compile begun from now waits until the guard is dropped.
     pub fn hold(&self) -> HoldGuard {
-        self.0.take()
+        self.hold.take()
+    }
+
+    /// How many compiles have begun.
+    pub fn compiles(&self) -> usize {
+        self.compiles.load(Ordering::SeqCst)
     }
 }
 
 impl CodeCompiler for HeldCompiler {
     fn compile(&self, component: &Path, code: &Path) -> Result<()> {
-        self.0.wait_for_release();
+        self.compiles.fetch_add(1, Ordering::SeqCst);
+        self.hold.wait_for_release();
         test_compiler().compile(component, code)
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
-        test_compiler().is_usable(code)
+    fn is_compiled(&self, code: &Path) -> bool {
+        test_compiler().is_compiled(code)
     }
 }
 
@@ -176,7 +187,7 @@ impl CodeCompiler for MarkerCompiler {
         Ok(())
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
+    fn is_compiled(&self, code: &Path) -> bool {
         code.join(MARKER).is_file()
     }
 }
@@ -239,7 +250,7 @@ pub fn compiled_code_of(component: &str) -> PathBuf {
 fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
     let turn = turn_of(code);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-    if !compiler.is_usable(code) {
+    if !compiler.is_compiled(code) {
         compiler.compile(component, code)?;
     }
     Ok(())
@@ -414,8 +425,8 @@ mod tests {
             MarkerCompiler.compile(component, code)
         }
 
-        fn is_usable(&self, code: &Path) -> bool {
-            MarkerCompiler.is_usable(code)
+        fn is_compiled(&self, code: &Path) -> bool {
+            MarkerCompiler.is_compiled(code)
         }
     }
 
@@ -440,7 +451,7 @@ mod tests {
             asker.join().unwrap();
         }
         assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
-        assert!(compiler.is_usable(&code));
+        assert!(compiler.is_compiled(&code));
     }
 
     #[test]

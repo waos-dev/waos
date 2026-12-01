@@ -8,7 +8,10 @@
 //! - A code folder belongs to one component that never changes. Nothing here checks the
 //!   component against its code: a component changed in place would map the code of what it was.
 //! - Each file is named by the engine that compiled it, from its `precompile_compatibility_hash`,
-//!   so an engine of another wasmtime or other settings finds no file of its own and compiles. The
+//!   which covers its target, its settings and wasmtime's version, so an engine of another
+//!   wasmtime or other settings finds no file of its own and compiles: the one check of whether
+//!   code is current ([`is_compiled`]). A file that is there but does not map fails to load, and
+//!   nothing compiles it again. The
 //!   name carries native unwind information too, which wasmtime maps whether the engine asked for
 //!   it or not.
 //! - Pulley's bytecode and this machine's own code each keep a file, its name marked `.pulley`
@@ -22,8 +25,7 @@
 //!   there once its turn comes, so it never replaces a file another load may be opening: Windows
 //!   refuses to open a file while a rename replaces it ("used by another process"), and loads of
 //!   one program at once, as tests sharing a folder make, would each compile and replace it.
-//!   Only [`compile`], asked for by name, replaces this engine's file, for code that no longer
-//!   loads.
+//!   Only [`compile`], asked for by name, replaces this engine's file.
 //! - Only this module writes the files it maps. wasmtime trusts what it maps, as it trusts its
 //!   own cache directory: a file anyone else can write is a way into the process.
 
@@ -46,7 +48,8 @@ const EXTENSION: &str = "cwasm";
 /// than this machine's own code.
 const PULLEY: &str = "pulley";
 
-/// Whether `code` holds the code `engine` compiles.
+/// Whether `code` holds current code for `engine`: a file of its own, named by its target, its
+/// settings and its wasmtime.
 pub(crate) fn is_compiled(engine: &Engine, code: &Path) -> bool {
     file_of(engine, code).is_file()
 }

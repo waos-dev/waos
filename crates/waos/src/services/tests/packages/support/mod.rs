@@ -47,7 +47,7 @@ impl CodeCompiler for MarkerCompiler {
         Ok(())
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
+    fn is_compiled(&self, code: &Path) -> bool {
         code.join(MARKER).is_file()
     }
 }

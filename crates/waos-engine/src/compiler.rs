@@ -47,8 +47,9 @@ impl Compiler {
         self.code_execution
     }
 
-    /// Whether `code`, a component's code folder, holds the code this compiler writes, so that
-    /// the engine's `load` maps it without compiling.
+    /// Whether `code`, a component's code folder, holds current code: what this compiler writes,
+    /// for its settings, its way of running code and its wasmtime, so that the engine's `load`
+    /// maps it without compiling. The one check of whether code needs compiling.
     pub fn is_compiled(&self, code: &Path) -> bool {
         code_folder::is_compiled(&self.engine, code)
     }

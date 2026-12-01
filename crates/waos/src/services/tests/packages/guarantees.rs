@@ -171,10 +171,10 @@ async fn an_app_is_installed_with_its_code_compiled_and_one_that_does_not_compil
     assert_eq!(manager.installed(), triangle_at("1.0.0"));
 }
 
-// 5. Compiled code is a cache.
+// 5. Compiled code is a cache, checked before an open, never inferred from a failure.
 
 #[tokio::test]
-async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open() {
+async fn code_that_is_not_current_is_compiled_at_an_open() {
     let manager = Manager::new();
     manager
         .install(manager.package("1.0.0", &SigningKey::generate()))
@@ -185,6 +185,7 @@ async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open(
         .code();
     fs::remove_file(code.join(MARKER)).unwrap();
     let (told, compiling) = std::sync::mpsc::channel();
+
     let loaded = manager
         .packages
         .load(
@@ -195,27 +196,33 @@ async fn code_that_cannot_be_used_or_does_not_open_is_compiled_again_at_an_open(
         .await
         .unwrap()
         .expect("it is installed");
+
     compiling
         .try_recv()
         .expect("the caller is told as it compiles");
     assert!(loaded.value.code().join(MARKER).is_file());
+}
 
-    // Code there that does not open is compiled again, once.
+#[tokio::test]
+async fn code_that_does_not_open_fails_the_open_without_compiling_again() {
+    let manager = Manager::new();
+    manager
+        .install(manager.package("1.0.0", &SigningKey::generate()))
+        .await
+        .unwrap();
     let compiles = *manager.compiler.compiles.lock().unwrap();
-    let opens = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = std::sync::Arc::clone(&opens);
-    (manager.packages)
+
+    let opened = (manager.packages)
         .load(
             &triangle(),
             || {},
-            move |_| match counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                0 => anyhow::bail!("stale code"),
-                _ => Ok(()),
-            },
+            |_| -> anyhow::Result<()> { anyhow::bail!("the code file is damaged") },
         )
-        .await
-        .unwrap();
-    assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles + 1);
+        .await;
+
+    let error = opened.err().expect("the open fails");
+    assert!(error.to_string().contains("damaged"), "{error:#}");
+    assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles);
 }
 
 // 6. Each change of an app is numbered, a load answers the number, and no change lands in a load.
