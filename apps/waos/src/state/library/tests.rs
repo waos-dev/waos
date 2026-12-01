@@ -34,6 +34,7 @@ use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
+use crate::state::native_code::NativeCode;
 use crate::state::test_turns::{Turn, turn_until};
 use waos_headless::testing::poll_until;
 
@@ -279,7 +280,13 @@ fn packages_the_system_opens_with_waos_at_launch_and_later_are_asked_about() {
         links: vec!["https://example.com/".to_owned()],
     };
     library.cell.borrow_mut().open_requested(opened(triangle));
-    take_files_opened_with_waos(&mut library.cell.borrow_mut(), &library.library, None);
+    let native_code = NativeCode::follow(&mut library.cell.borrow_mut(), None);
+    take_files_opened_with_waos(
+        &mut library.cell.borrow_mut(),
+        &library.library,
+        &native_code,
+        None,
+    );
     library.cell.checkpoint();
     assert_eq!(
         library.read(question).as_deref(),

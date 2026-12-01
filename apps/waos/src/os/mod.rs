@@ -47,7 +47,7 @@ mod windows;
 
 #[cfg(target_os = "android")]
 pub(crate) use android::*;
-pub(crate) use code_execution::{code_execution, signing_certificate};
+pub(crate) use code_execution::{SigningCertificate, code_execution, signing_certificate};
 pub(crate) use freeze_policy::freeze_policy;
 #[cfg(not(target_os = "macos"))]
 pub(crate) use generic::*;

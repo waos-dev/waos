@@ -82,6 +82,9 @@ png.workspace = true
 # Android; tested on every system.
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# The certificate a store that sideloads apps hands over, in base64 (`logic::certificate_link`).
+base64.workspace = true
+
 # Waft's desktop host, for what only macOS offers beyond Waft's `Platform`: hearing WaOS's Dock
 # icon clicked, and hiding the app. Where Waft's default host is winit's, as
 # `waft-embedder-default` picks it: every system but the web, Android and iOS.
@@ -117,7 +120,6 @@ cbc.workspace = true
 sha1.workspace = true
 hmac.workspace = true
 sha2.workspace = true
-base64.workspace = true
 plist.workspace = true
 libc.workspace = true
 security-framework.workspace = true
@@ -194,7 +196,6 @@ cbc.workspace = true
 sha1.workspace = true
 hmac.workspace = true
 sha2.workspace = true
-base64.workspace = true
 plist.workspace = true
 
 [dev-dependencies]

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use security_framework::passwords;
+use tokio::sync::watch;
 use waos_engine::SignedCode;
 
 use crate::logic::signed_library::{
@@ -32,7 +33,35 @@ const PASSWORD: &str = "password";
 pub(crate) struct SigningCertificate {
     /// WaOS's bundle id, which a library is signed as.
     bundle_id: String,
+    /// WaOS's team, which a certificate must be of.
+    team: String,
     current: Mutex<Option<Arc<SigningIdentity>>>,
+    /// The current certificate's name, none while there is none.
+    changes: watch::Sender<Option<String>>,
+}
+
+/// Why a certificate is not kept.
+#[derive(Debug)]
+pub(crate) enum CertificateRefused {
+    /// It is another team's than WaOS's, which the system would refuse.
+    OtherTeam { certificate: String, waos: String },
+    /// It cannot be read, or the Keychain refuses it.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for CertificateRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CertificateRefused::OtherTeam { certificate, waos } => write!(
+                f,
+                "The certificate is team {certificate}'s, and WaOS was installed by team {waos}: \
+                 export the certificate of the store that installed WaOS."
+            ),
+            CertificateRefused::Unreadable(why) => {
+                write!(f, "The certificate can't be used: {why}.")
+            }
+        }
+    }
 }
 
 impl SigningCertificate {
@@ -46,9 +75,13 @@ impl SigningCertificate {
         let bundle_id = bundle_id(&bundle)?;
         let kept = kept_identity().filter(|identity| identity.team == team);
         tracing::info!(%team, %bundle_id, certificate = ?kept.as_ref().map(|identity| &identity.common_name), "this install signs apps' code");
+        let (changes, _) =
+            watch::channel(kept.as_ref().map(|identity| identity.common_name.clone()));
         Some(Arc::new(SigningCertificate {
             bundle_id,
+            team,
             current: Mutex::new(kept.map(Arc::new)),
+            changes,
         }))
     }
 
@@ -60,12 +93,48 @@ impl SigningCertificate {
             .clone()
     }
 
+    /// The current certificate's name, none while there is none, and each change of it.
+    pub(crate) fn watch(&self) -> watch::Receiver<Option<String>> {
+        self.changes.subscribe()
+    }
+
+    /// Keeps the certificate in `p12`, opened with `password`, where it is WaOS's team's: in the
+    /// Keychain, and as the one that signs from now on.
+    pub(crate) fn take(&self, p12: &[u8], password: &str) -> Result<(), CertificateRefused> {
+        let identity = SigningIdentity::from_p12(p12, password)
+            .map_err(|error| CertificateRefused::Unreadable(error.to_string()))?;
+        if identity.team != self.team {
+            return Err(CertificateRefused::OtherTeam {
+                certificate: identity.team,
+                waos: self.team.clone(),
+            });
+        }
+        passwords::set_generic_password(KEYCHAIN_SERVICE, P12, p12)
+            .and_then(|()| {
+                passwords::set_generic_password(KEYCHAIN_SERVICE, PASSWORD, password.as_bytes())
+            })
+            .map_err(|error| {
+                CertificateRefused::Unreadable(format!("the Keychain refuses it: {error}"))
+            })?;
+        tracing::info!(team = %identity.team, name = %identity.common_name, "the certificate that signs apps' code");
+        self.set(Some(Arc::new(identity)));
+        Ok(())
+    }
+
     /// Forgets the current certificate, which the system refused, so the user is asked again.
     fn forget(&self) {
         tracing::warn!("the system refuses the certificate's signature; it is forgotten");
         let _ = passwords::delete_generic_password(KEYCHAIN_SERVICE, P12);
         let _ = passwords::delete_generic_password(KEYCHAIN_SERVICE, PASSWORD);
-        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.set(None);
+    }
+
+    fn set(&self, identity: Option<Arc<SigningIdentity>>) {
+        let name = identity
+            .as_ref()
+            .map(|identity| identity.common_name.clone());
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) = identity;
+        self.changes.send_replace(name);
     }
 }
 

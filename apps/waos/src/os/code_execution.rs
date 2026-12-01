@@ -48,6 +48,17 @@ pub(crate) fn code_execution(certificate: Option<&Arc<SigningCertificate>>) -> C
 #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
 pub(crate) enum SigningCertificate {}
 
+#[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+impl SigningCertificate {
+    pub(crate) fn watch(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+        match *self {}
+    }
+
+    pub(crate) fn take(&self, _p12: &[u8], _password: &str) -> Result<(), String> {
+        match *self {}
+    }
+}
+
 /// None: only iOS signs apps' code.
 #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
 pub(crate) fn signing_certificate() -> Option<Arc<SigningCertificate>> {

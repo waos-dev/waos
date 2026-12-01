@@ -71,6 +71,7 @@ use waos_package::{Category, ListedProgram, ProgramId};
 use crate::logic::app_store::{
     AppStorePlace, CatalogApp, ListedSource, catalog, featured, updates,
 };
+use crate::logic::certificate_link;
 use crate::logic::command_line::{Command, command};
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
@@ -87,6 +88,7 @@ use crate::logic::setting_changes::Offered;
 use crate::logic::system_notifications::program_activation;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::deck::tabs::Tabs;
+use crate::state::native_code::NativeCode;
 use crate::state::phone_files::PhoneFiles;
 #[cfg(desktop)]
 pub(crate) use developer_access::offer_developer_access;
@@ -1400,28 +1402,47 @@ impl Library {
 
 /// From now on, the files the system opens with WaOS go to `library`, and so does what each of
 /// `later_launches` of WaOS asks, read by WaOS's command line; those opened before, as at launch,
-/// go there now. WaOS opens no links of its own, and the system hands it every file by its path.
+/// go there now. WaOS opens no links of its own but a store's callback with a certificate, which
+/// goes to `native_code`, and the system hands it every file by its path.
 pub(crate) fn take_files_opened_with_waos(
     app: &mut App,
     library: &Entity<Library>,
+    native_code: &Entity<NativeCode>,
     later_launches: Option<LaterLaunches>,
 ) {
-    app.set_open_requested_handler(Some(opened_with_waos(library)));
+    app.set_open_requested_handler(Some(opened_with_waos(library, native_code)));
     if let Some(later_launches) = later_launches {
         hear_later_launches(app, later_launches, library);
     }
 }
 
 /// What takes a request to open files with WaOS: `library`, which asks to be seen, and asks
-/// whether to install each package; a launch with nothing to open only shows it.
-fn opened_with_waos(library: &Entity<Library>) -> OpenRequestedCallback {
-    let library = library.downgrade();
+/// whether to install each package; a launch with nothing to open only shows it. A store's
+/// callback with a certificate goes to `native_code` before any link is logged, and alone leaves
+/// the library as it is.
+fn opened_with_waos(
+    library: &Entity<Library>,
+    native_code: &Entity<NativeCode>,
+) -> OpenRequestedCallback {
+    let (library, native_code) = (library.downgrade(), native_code.downgrade());
     Rc::new(move |app, request: ui::OpenRequest| {
         let Some(library) = library.upgrade() else {
             return;
         };
-        if !request.links.is_empty() {
-            tracing::info!(links = ?request.links, "links opened with WaOS, which opens none");
+        let (certificates, links): (Vec<String>, Vec<String>) = (request.links.into_iter())
+            .partition(|link| certificate_link::is_certificate_callback(link));
+        let only_certificates =
+            !certificates.is_empty() && links.is_empty() && request.files.is_empty();
+        if let Some(native_code) = native_code.upgrade() {
+            for certificate in certificates {
+                native_code.update(app, |native_code, cx| native_code.take(&certificate, cx));
+            }
+        }
+        if only_certificates {
+            return;
+        }
+        if !links.is_empty() {
+            tracing::info!(?links, "links opened with WaOS, which opens none");
         }
         let opened = OpenedFiles::of(request.files);
         library.update(app, |library, cx| {

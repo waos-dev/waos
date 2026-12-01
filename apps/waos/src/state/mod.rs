@@ -54,6 +54,7 @@ pub(crate) mod macos_shell;
 pub(crate) mod media_assets;
 pub(crate) mod media_players;
 pub(crate) mod menus;
+pub(crate) mod native_code;
 pub(crate) mod notifications;
 pub(crate) mod opener;
 pub(crate) mod phone_files;
@@ -121,6 +122,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
+use crate::state::native_code::NativeCode;
 use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
@@ -324,6 +326,7 @@ pub(crate) fn start(
         preferences,
         work,
     )?;
+    let native_code = NativeCode::follow(app, certificate);
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);
     bring_opened_programs_forward(app, &library, &view_windows);
@@ -367,7 +370,7 @@ pub(crate) fn start(
     );
     // Once the panel follows the library: a click on a program's notification that started WaOS
     // closes the panel it opened at launch, as opening a program does, and a package opens it.
-    take_files_opened_with_waos(app, &library, later_launches);
+    take_files_opened_with_waos(app, &library, &native_code, later_launches);
     take_notification_clicks(app, &library, posted_as_programs);
     // Once the library opens apps in the deck's tabs, where a shortcut's tap may open one.
     if let Some(shortcuts) = shortcuts {

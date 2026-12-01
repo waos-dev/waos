@@ -39,6 +39,7 @@ pub(crate) mod app_store;
 pub(crate) mod asking_now;
 pub(crate) mod camera_values;
 pub(crate) mod caption_style;
+pub(crate) mod certificate_link;
 pub(crate) mod clipboard;
 pub(crate) mod clipboard_calls;
 pub(crate) mod command_line;
