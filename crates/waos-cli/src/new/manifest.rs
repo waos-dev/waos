@@ -24,7 +24,7 @@ const SDK_VERSION: &str = concat!(
 );
 
 /// Waft's version, the facade's and the kits', as a requirement.
-const WAFT_VERSION: &str = "0.17";
+const WAFT_VERSION: &str = "0.18";
 
 /// The `Cargo.toml` of a program named `name`, written with `template`'s kit, taking what
 /// `inherited` names from its workspace.
@@ -114,8 +114,8 @@ mod tests {
         assert_eq!(
             named,
             [
-                ("waft", "0.17"),
-                ("waft-winui", "0.17"),
+                ("waft", "0.18"),
+                ("waft-winui", "0.18"),
                 ("wasdk", SDK_VERSION),
                 ("wasdk-adapter-waft", SDK_VERSION),
             ]
