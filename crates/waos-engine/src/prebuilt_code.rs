@@ -184,9 +184,10 @@ mod tests {
     static BINARY: [u8; 64] = [0; 64];
 
     fn beside_binary(other: Option<Arc<dyn CustomCodeMemory>>) -> CodeMemoryBesideBinaries {
-        let range = BINARY.as_ptr_range();
+        let binary = BINARY.as_ptr_range();
+        let binary = binary.start as usize..binary.end as usize;
         CodeMemoryBesideBinaries {
-            binaries: vec![range.start as usize..range.end as usize],
+            binaries: std::iter::once(binary).collect(),
             other,
         }
     }

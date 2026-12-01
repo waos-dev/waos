@@ -33,6 +33,7 @@
 //! the engine.
 
 mod app_instances;
+pub mod built_in_apps;
 mod environments;
 mod inspected_apps;
 mod launch_outputs;

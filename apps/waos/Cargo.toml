@@ -185,6 +185,9 @@ sha2.workspace = true
 identifier = "dev.waos.app"
 name = "WaOS"
 icon = "assets/icon.png"
+# The apps WaOS carries, built in (`built-in-apps.toml`), their code compiled for the target first,
+# as Android's preopt compiles its system apps when the image is built.
+before_build = ["cargo", "xtask", "built-in-apps", "--target", "{target}"]
 
 [package.metadata.waft.android]
 # WaOS's own partial manifest, merged into Waft's: what it asks Android for besides what Waft's
@@ -204,6 +207,10 @@ icon = "assets/icon-ios.png"
 # Signed into the bundle: more memory than iOS gives an app by default, for a native compile of a big
 # app on the device.
 entitlements = "ios/app.entitlements"
+# The built-in apps' frameworks, each with its code in __TEXT, its package and its description: the
+# one way to native code on iOS without a debugger. Today: the device's alone; a simulator build
+# carries none until Waft fills {target} in a frameworks pattern.
+frameworks = ["../../target/built-in-apps/aarch64-apple-ios/*.framework"]
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,
