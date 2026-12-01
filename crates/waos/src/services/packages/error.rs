@@ -82,6 +82,8 @@ pub enum InstallError {
     /// Its session was cancelled: by its caller, by a newer session of the same caller for the
     /// app, or by the app's removal.
     Cancelled,
+    /// The app is built in, part of WaOS: only a new WaOS replaces it.
+    BuiltIn(ProgramId),
     /// The package manager's own files could not be read or written.
     Folder(FolderError),
 }
@@ -116,6 +118,9 @@ impl fmt::Display for InstallError {
             }
             InstallError::Compile(error) => write!(f, "it does not compile: {error:#}"),
             InstallError::Cancelled => write!(f, "the install was cancelled"),
+            InstallError::BuiltIn(id) => {
+                write!(f, "{id} is built into WaOS: only a new WaOS replaces it")
+            }
             InstallError::Folder(error) => write!(f, "{error}"),
         }
     }
@@ -141,6 +146,8 @@ impl From<FolderError> for InstallError {
 pub enum RemoveError {
     /// No app of this id is installed.
     NotInstalled(ProgramId),
+    /// The app is built in, part of WaOS, which nothing removes.
+    BuiltIn(ProgramId),
     /// The package manager's own files could not be read or written.
     Folder(FolderError),
     /// What another part of WaOS keeps of the app, its settings or its own folders, could not be
@@ -152,6 +159,7 @@ impl fmt::Display for RemoveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RemoveError::NotInstalled(id) => write!(f, "no app {id} is installed"),
+            RemoveError::BuiltIn(id) => write!(f, "{id} is built into WaOS, which nothing removes"),
             RemoveError::Folder(error) => write!(f, "{error}"),
             RemoveError::Forgetting(error) => {
                 write!(f, "what the app kept could not be removed: {error}")

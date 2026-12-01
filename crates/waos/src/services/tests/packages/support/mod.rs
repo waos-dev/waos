@@ -108,6 +108,18 @@ impl Manager {
         install_now(&self.packages, content(TRIANGLE, bytes), Caller::User).await
     }
 
+    /// Installs `bytes`, a package of the triangle, as WaOS installs one it carries, built in, and
+    /// waits for the answer: none where that version was built in already.
+    pub async fn install_built_in(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<Option<InstalledProgram>, InstallError> {
+        let carried = self.scratch.path().join("carried.wapk");
+        std::fs::write(&carried, bytes).unwrap();
+        let installed = self.packages.install_built_in(carried).await?;
+        Ok(installed.map(|installed| installed.program))
+    }
+
     /// Removes the app `id`, with nothing of another owner's to forget: the removal begun, then
     /// committed at once.
     pub async fn remove(&self, id: &ProgramId) -> Result<(), RemoveError> {

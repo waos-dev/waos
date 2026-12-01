@@ -225,6 +225,54 @@ async fn code_that_does_not_open_fails_the_open_without_compiling_again() {
     assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles);
 }
 
+// 5b. A built-in app is part of WaOS: nothing but a new WaOS removes or replaces it.
+
+#[tokio::test]
+async fn a_built_in_app_is_not_removed() {
+    let manager = Manager::new();
+    let key = SigningKey::generate();
+    manager
+        .install_built_in(manager.package("1.0.0", &key))
+        .await
+        .unwrap();
+
+    let removed = manager.remove(&triangle()).await;
+
+    assert!(matches!(removed, Err(RemoveError::BuiltIn(id)) if id == triangle()));
+    assert_eq!(manager.installed(), triangle_at("1.0.0"));
+}
+
+#[tokio::test]
+async fn a_built_in_app_is_not_replaced_by_an_install_of_its_id() {
+    let manager = Manager::new();
+    let key = SigningKey::generate();
+    manager
+        .install_built_in(manager.package("1.0.0", &key))
+        .await
+        .unwrap();
+
+    let update = manager.install(manager.package("1.1.0", &key)).await;
+
+    assert!(matches!(update, Err(InstallError::BuiltIn(id)) if id == triangle()));
+    assert_eq!(manager.installed(), triangle_at("1.0.0"));
+}
+
+#[tokio::test]
+async fn a_built_in_app_stays_built_in_once_the_manager_opens_again() {
+    let manager = Manager::new();
+    manager
+        .install_built_in(manager.package("1.0.0", &SigningKey::generate()))
+        .await
+        .unwrap();
+
+    let reopened = manager.reopened();
+
+    let app = reopened
+        .installed_program(&triangle())
+        .expect("it is installed");
+    assert!(app.is_built_in());
+}
+
 // 6. Each change of an app is numbered, a load answers the number, and no change lands in a load.
 
 #[tokio::test]

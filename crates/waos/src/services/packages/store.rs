@@ -45,6 +45,11 @@ pub trait InstalledAppsStore: Send + Sync {
     /// change.
     fn stage(&self, package: &mut Package) -> Result<Box<dyn StagedVersion>, InstallError>;
 
+    /// Keeps `package`, one WaOS carries, as a new version of its app, built in, beside the
+    /// installed one, which does not change.
+    fn stage_built_in(&self, package: &mut Package)
+    -> Result<Box<dyn StagedVersion>, InstallError>;
+
     /// Keeps `build` as a new version of its app's development install, under its development id,
     /// beside the installed one, which does not change.
     fn stage_development(

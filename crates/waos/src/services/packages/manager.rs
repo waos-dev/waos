@@ -21,7 +21,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
@@ -286,6 +286,41 @@ impl PackageManager {
         (session, request)
     }
 
+    /// Installs the built-in app in the package at `package`, one WaOS carries, as Android installs
+    /// the system apps its image carries: unless that version is installed built in already.
+    /// Whatever else is installed of the app, from a source, a file or an earlier WaOS, is
+    /// replaced, whatever its version and key, since WaOS's own is the app. Its code is compiled
+    /// where it has none current, as where WaOS carries no prebuilt code for it. Answers the
+    /// install, or none where there was nothing to install. Every other install of the app, and
+    /// its removal, is refused from then on.
+    pub async fn install_built_in(
+        &self,
+        package: PathBuf,
+    ) -> Result<Option<InstallResult>, InstallError> {
+        let shared = Arc::clone(&self.shared);
+        let Some(staged) = blocking(move || shared.stage_built_in(&package)).await? else {
+            return Ok(None);
+        };
+        let app = staged.program().manifest.id().clone();
+        if let Some(files) = staged.files() {
+            let compiler = Arc::clone(&self.shared.compiler);
+            blocking(move || {
+                let (component, code) = (files.component(), files.code());
+                if compiler.is_compiled(&component, &code) {
+                    return Ok(());
+                }
+                compiler.compile(&component, &code)
+            })
+            .await
+            .map_err(InstallError::Compile)?;
+        }
+        let _lock = self.shared.lock(&app).await;
+        let program = blocking(move || staged.commit()).await?;
+        let sequence = self.shared.next_change(&app);
+        self.shared.installed_changed();
+        Ok(Some(InstallResult { program, sequence }))
+    }
+
     /// The installs in flight now, and each change of them from now on.
     pub fn sessions(&self) -> watch::Receiver<Vec<InstallSessionInfo>> {
         self.shared.sessions.subscribe()
@@ -301,7 +336,8 @@ impl PackageManager {
     /// sessions are cancelled at once and waited for, then, under its lock, the change takes its
     /// number. Answers the removal, which holds the app's lock until it is committed, so nothing
     /// installs, loads or removes the app meanwhile; dropped uncommitted, it leaves the app
-    /// installed, under the removal's number. An app not installed by then is refused.
+    /// installed, under the removal's number. An app not installed by then is refused, and so is
+    /// a built-in app, which nothing but a new WaOS removes.
     pub fn begin_removal(
         &self,
         id: &ProgramId,
@@ -314,8 +350,12 @@ impl PackageManager {
             let lock = shared.lock(&id).await;
             let (store, read) = (Arc::clone(&shared.store), id.clone());
             // An app whose files cannot be read is still there to remove.
-            if matches!(blocking(move || store.app(&read)).await, Ok(None)) {
-                return Err(RemoveError::NotInstalled(id));
+            match blocking(move || store.app(&read)).await {
+                Ok(None) => return Err(RemoveError::NotInstalled(id)),
+                Ok(Some(installed)) if installed.is_built_in() => {
+                    return Err(RemoveError::BuiltIn(id));
+                }
+                _ => {}
             }
             let sequence = shared.next_change(&id);
             Ok(Removal {
@@ -640,9 +680,27 @@ impl Shared {
             });
         }
         if let Some(installed) = self.store.app(app)? {
+            refuse_built_in(&installed)?;
             check_update(&installed, &manifest, *package.publisher())?;
         }
         self.store.stage(&mut package)
+    }
+
+    /// The package at `package`, one WaOS carries, opened and staged as its app built in; none
+    /// where that version is installed built in already. Nothing installed changes.
+    fn stage_built_in(
+        &self,
+        package: &Path,
+    ) -> Result<Option<Box<dyn StagedVersion>>, InstallError> {
+        let mut package = Package::open(package)?;
+        let manifest = package.manifest();
+        let installed = self.store.app(manifest.id())?;
+        if installed.is_some_and(|installed| {
+            installed.is_built_in() && installed.manifest.version() == manifest.version()
+        }) {
+            return Ok(None);
+        }
+        self.store.stage_built_in(&mut package).map(Some)
     }
 
     /// Checks `staged`, a package's version about to be committed, as an update again, against
@@ -651,6 +709,7 @@ impl Shared {
         if let Origin::Package { publisher } = staged.origin
             && let Some(installed) = self.store.app(staged.manifest.id())?
         {
+            refuse_built_in(&installed)?;
             check_update(&installed, &staged.manifest, publisher)?;
         }
         Ok(())
@@ -696,6 +755,14 @@ impl Shared {
         self.installs
             .send_modify(|changes| *changes = changes.wrapping_add(1));
     }
+}
+
+/// Refuses any install over `installed` where it is built in: only a new WaOS replaces it.
+fn refuse_built_in(installed: &InstalledProgram) -> Result<(), InstallError> {
+    if installed.is_built_in() {
+        return Err(InstallError::BuiltIn(installed.manifest.id().clone()));
+    }
+    Ok(())
 }
 
 /// Refuses a package of `manifest`, signed with `key`, as an update of `installed` unless it is
