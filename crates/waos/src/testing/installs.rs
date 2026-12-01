@@ -65,8 +65,8 @@ impl CodeCompiler for TestCompiler {
         Ok(())
     }
 
-    fn is_compiled(&self, code: &Path) -> bool {
-        self.0.is_compiled(code)
+    fn is_compiled(&self, component: &Path, code: &Path) -> bool {
+        self.0.is_compiled(component, code)
     }
 }
 
@@ -161,16 +161,22 @@ impl CodeCompiler for HeldCompiler {
         test_compiler().compile(component, code)
     }
 
-    fn is_compiled(&self, code: &Path) -> bool {
-        test_compiler().is_compiled(code)
+    fn is_compiled(&self, component: &Path, code: &Path) -> bool {
+        test_compiler().is_compiled(component, code)
     }
 }
 
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
 pub fn test_compiler() -> TestCompiler {
     static COMPILER: OnceLock<Compiler> = OnceLock::new();
-    let compiler = COMPILER
-        .get_or_init(|| Compiler::new(CodeExecution::default(), false).expect("a compiler"));
+    let compiler = COMPILER.get_or_init(|| {
+        Compiler::new(
+            CodeExecution::default(),
+            waos_engine::PrebuiltCode::none(),
+            false,
+        )
+        .expect("a compiler")
+    });
     TestCompiler(compiler.clone())
 }
 
@@ -188,7 +194,7 @@ impl CodeCompiler for MarkerCompiler {
         Ok(())
     }
 
-    fn is_compiled(&self, code: &Path) -> bool {
+    fn is_compiled(&self, _component: &Path, code: &Path) -> bool {
         code.join(MARKER).is_file()
     }
 }
@@ -251,7 +257,7 @@ pub fn compiled_code_of(component: &str) -> PathBuf {
 fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
     let turn = turn_of(code);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-    if !compiler.is_compiled(code) {
+    if !compiler.is_compiled(component, code) {
         compiler.compile(component, code)?;
     }
     Ok(())
@@ -426,8 +432,8 @@ mod tests {
             MarkerCompiler.compile(component, code)
         }
 
-        fn is_compiled(&self, code: &Path) -> bool {
-            MarkerCompiler.is_compiled(code)
+        fn is_compiled(&self, component: &Path, code: &Path) -> bool {
+            MarkerCompiler.is_compiled(component, code)
         }
     }
 
@@ -452,7 +458,7 @@ mod tests {
             asker.join().unwrap();
         }
         assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
-        assert!(compiler.is_compiled(&code));
+        assert!(compiler.is_compiled(Path::new("app.wasm"), &code));
     }
 
     #[test]

@@ -203,7 +203,12 @@ pub fn this_computers_fonts() -> Box<dyn FontManager> {
 /// folder of the tests' own in the system's temporary folder.
 pub fn config() -> EngineConfig {
     EngineConfig {
-        compiler: Compiler::new(waos_engine::CodeExecution::default(), false).unwrap(),
+        compiler: Compiler::new(
+            waos_engine::CodeExecution::default(),
+            waos_engine::PrebuiltCode::none(),
+            false,
+        )
+        .unwrap(),
         http_proxy: HttpProxy::None,
         time: EngineTime::Real,
         temporary_folders: std::env::temp_dir().join("waos-tests"),
@@ -223,7 +228,7 @@ pub fn code_of(component: &str) -> std::path::PathBuf {
     let _turn = COMPILING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !compiler.is_compiled(&code) {
+    if !compiler.is_compiled(std::path::Path::new(component), &code) {
         (compiler.compile(std::path::Path::new(component), &code))
             .unwrap_or_else(|error| panic!("{component} compiles: {error:#}"));
     }

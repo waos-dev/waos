@@ -27,6 +27,10 @@ jiff.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true
+# What a target triple names, for the settings native code takes on it (`native_code_execution`).
+target-lexicon = "0.13"
+# The digest a prebuilt app's component is matched by (`prebuilt_code`).
+sha2.workspace = true
 wasmtime-wasi.workspace = true
 # Where in its source a failed program was (`source_lines`), from its component's DWARF.
 wasmparser.workspace = true

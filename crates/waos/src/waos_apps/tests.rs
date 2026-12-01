@@ -367,7 +367,7 @@ async fn an_open_after_the_engine_settings_changed_compiles_once_told_optimizing
         memory: None,
         address_space: AddressSpace::Small,
     };
-    let other = Compiler::new(other_settings, false).unwrap();
+    let other = Compiler::new(other_settings, waos_engine::PrebuiltCode::none(), false).unwrap();
     let app = forever_with_code(folder.path(), |code| {
         other
             .compile(Path::new(waos_test_programs::FOREVER), code)

@@ -116,11 +116,13 @@ pub trait CodeCompiler: Send + Sync {
     /// Compiles the component at `component` into `code`, its code folder. Blocks for seconds.
     fn compile(&self, component: &Path, code: &Path) -> anyhow::Result<()>;
 
-    /// Whether `code` holds current code: compiled by this compiler, with its settings, its way of
-    /// running code and its wasmtime, as Android's `getDexOptNeeded` checks an app's oat file. The
+    /// Whether the component at `component`, its code folder `code`, has current code: prebuilt
+    /// code for its content, or code in `code` compiled by this compiler, with its settings, its
+    /// way of running code and its wasmtime, as Android's `getDexOptNeeded` checks an app's oat
+    /// file. The
     /// one check of whether an open compiles first; a failure to load is never taken for stale
     /// code.
-    fn is_compiled(&self, code: &Path) -> bool;
+    fn is_compiled(&self, component: &Path, code: &Path) -> bool;
 }
 
 /// The number of a change of what is installed, as Android's `PackageManager.getChangedPackages`
@@ -397,7 +399,7 @@ impl AppLock {
         let compiler = Arc::clone(&self.shared.compiler);
         blocking(move || {
             let (component, code) = (version.component(), version.code());
-            if !compiler.is_compiled(&code) {
+            if !compiler.is_compiled(&component, &code) {
                 compiling();
                 compiler.compile(&component, &code)?;
             }

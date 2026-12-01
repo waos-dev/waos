@@ -147,6 +147,19 @@ fn remove_others(code: &Path, kept: &Path) {
     }
 }
 
+/// The component whose prebuilt code is `code`, a section of a signed binary the system loaded,
+/// used where it is: wasmtime refuses it when it was compiled by another wasmtime or with other
+/// settings it checks.
+#[allow(unsafe_code)]
+pub(crate) fn load_in_place(engine: &Engine, code: &'static [u8]) -> Result<Component> {
+    // SAFETY: the bytes are a binary's section, which lives as long as the process and which
+    // nothing writes: the system maps it read-only and executable.
+    let component = unsafe { Component::deserialize_raw(engine, std::ptr::NonNull::from(code)) };
+    component
+        .map_err(anyhow::Error::from)
+        .context("loading the prebuilt code in place")
+}
+
 /// Maps the code compiled into `compiled`; wasmtime refuses it when it was compiled by another
 /// wasmtime or with other settings it checks.
 // Mapping code compiled earlier is an unsafe API of wasmtime's, wrapped here; the rest of the

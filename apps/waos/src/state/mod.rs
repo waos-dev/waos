@@ -430,7 +430,12 @@ fn desktop_config(
         tracing::info!("programs are compiled with native unwind information");
     }
     tracing::info!(?execution, "apps' code runs");
-    let compiler = Compiler::new(execution, native_unwind_info).context("starting the compiler")?;
+    let compiler = Compiler::new(
+        execution,
+        waos_engine::PrebuiltCode::none(),
+        native_unwind_info,
+    )
+    .context("starting the compiler")?;
     Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),

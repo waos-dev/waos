@@ -492,7 +492,7 @@ impl CodeCompiler for EngineCompiler {
         self.0.compile(component, code)
     }
 
-    fn is_compiled(&self, code: &Path) -> bool {
-        self.0.is_compiled(code)
+    fn is_compiled(&self, component: &Path, code: &Path) -> bool {
+        self.0.is_compiled(component, code)
     }
 }
