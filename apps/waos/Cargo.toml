@@ -100,6 +100,28 @@ waft-embedder-apple.workspace = true
 [target.'cfg(target_os = "ios")'.dependencies]
 tracing-oslog = "0.3"
 
+# A library of apps' code signed on an iPhone or iPad with the user's certificate
+# (`logic::signed_library`): its CMS signature, the certificate and its `.p12`, and the provisioning
+# profile that says whether this install may sign; the kernel's check of its signature and `dlopen`
+# (`os::signed_libraries`); and the Keychain, where the iOS shell keeps the certificate
+# (`os::ios::signing`).
+[target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
+der.workspace = true
+x509-cert.workspace = true
+rsa.workspace = true
+pkcs5.workspace = true
+pkcs8.workspace = true
+des.workspace = true
+rc2.workspace = true
+cbc.workspace = true
+sha1.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+base64.workspace = true
+plist.workspace = true
+libc.workspace = true
+security-framework.workspace = true
+
 # Each program's app of its own: what WaOS and its window process say over Mach, the code hash of its
 # bundle and its process, Launch Services opening it, the end of its process, and WaOS's activation
 # yielded to it on the main thread; and each change of the user's time zone, as Foundation
@@ -159,6 +181,22 @@ waft-embedder-android.workspace = true
 
 # The example programs the tests run, built as components by that crate's build script, and a
 # platform with no window server for the tests of the programs' windows.
+# The tests of the signed library and of the kernel's check of it, on macOS.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+der.workspace = true
+x509-cert.workspace = true
+rsa.workspace = true
+pkcs5.workspace = true
+pkcs8.workspace = true
+des.workspace = true
+rc2.workspace = true
+cbc.workspace = true
+sha1.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+base64.workspace = true
+plist.workspace = true
+
 [dev-dependencies]
 # The tests' WaOS: their compilers and installs, a shell with no windows, packages to install.
 waos = { workspace = true, features = ["test-support"] }

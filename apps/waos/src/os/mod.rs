@@ -36,13 +36,18 @@ mod ios;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(
+    all(target_os = "ios", not(target_abi = "sim")),
+    all(test, target_os = "macos")
+))]
+pub(crate) mod signed_libraries;
 mod time_zone;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "android")]
 pub(crate) use android::*;
-pub(crate) use code_execution::code_execution;
+pub(crate) use code_execution::{code_execution, signing_certificate};
 pub(crate) use freeze_policy::freeze_policy;
 #[cfg(not(target_os = "macos"))]
 pub(crate) use generic::*;

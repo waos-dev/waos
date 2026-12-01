@@ -108,7 +108,7 @@ struct HeadlessDaemon {
 
 impl HeadlessDaemon {
     fn start(config: HeadlessConfig, runtime: tokio::runtime::Handle) -> Result<HeadlessDaemon> {
-        let compiler = Compiler::new(crate::os::code_execution(), native_unwind_info_asked())
+        let compiler = Compiler::new(crate::os::code_execution(None), native_unwind_info_asked())
             .context("starting the compiler")?;
         let capabilities = LocalCapabilities::new();
         let waos_config = Config {

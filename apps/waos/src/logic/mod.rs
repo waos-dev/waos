@@ -131,6 +131,11 @@ pub(crate) mod program_name;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
 pub(crate) mod setting_changes;
+#[cfg(any(
+    all(target_os = "ios", not(target_abi = "sim")),
+    all(test, target_os = "macos")
+))]
+pub(crate) mod signed_library;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod simulated_cameras;
 pub(crate) mod system_notifications;

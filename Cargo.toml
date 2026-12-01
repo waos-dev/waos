@@ -299,6 +299,23 @@ objc2-quartz-core = { version = "0.3.2", default-features = false }
 security-framework = { version = "3.7", default-features = false }
 # The HMAC that vouches for each program's app in that record, over the workspace's SHA-256.
 hmac = "0.13"
+# A library of apps' code signed on an iPhone or iPad with the user's certificate
+# (`logic::signed_library`): the DER of its CMS signature and of the `.p12` the certificate comes
+# in, the certificate, the RSA signature, the `.p12`'s ciphers (PBES2's, and the older PKCS #12's
+# triple DES and RC2), and its SHA-1 MAC.
+der = { version = "0.8", features = ["alloc", "oid"] }
+x509-cert = { version = "0.3", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15", "std"] }
+pkcs5 = { version = "0.8", features = ["pbes2", "alloc"] }
+pkcs8 = { version = "0.11", features = ["encryption", "std"] }
+des = "0.9"
+rc2 = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+sha1 = "0.11"
+base64 = "0.22"
+# The property lists WaOS's own install carries: its provisioning profile's, which says whether it
+# may sign code and as which team, and its Info.plist's bundle id.
+plist = "1"
 # macOS's Core Foundation, through its safe bindings: what the app hands Security, IOSurface and
 # Core Animation for the programs' apps.
 objc2-core-foundation = { version = "0.3.2", default-features = false }

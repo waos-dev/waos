@@ -249,7 +249,8 @@ pub(crate) fn start(
     let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let execution = crate::os::code_execution();
+    let certificate = crate::os::signing_certificate();
+    let execution = crate::os::code_execution(certificate.as_ref());
     let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
