@@ -362,7 +362,10 @@ pub(crate) fn start(
         show_phone_files(app, &library, phone_files);
     }
     // A question shows by its app's windows, or as a dialog in WaOS's one window.
-    let placement = (!in_one_window(place)).then_some(prompts.placement);
+    let (placement, prompt_views) = match prompts.filter(|_| !in_one_window(place)) {
+        Some(AppPrompts { placement, views }) => (Some(placement), views),
+        None => (None, None),
+    };
     let questions = Questions::listen(app, prompted.questions, placement, handle.clone());
     let library_window = library_window(
         app,
@@ -386,7 +389,7 @@ pub(crate) fn start(
         Some(library_window),
         program_windows,
         prompt_windows,
-        prompts.views,
+        prompt_views,
     );
     run_widget(app, windows);
     // After `run_widget`, which installs the font collection the icons register into.
@@ -538,7 +541,7 @@ impl WaftParts {
 struct MadeWithTheShell {
     view_windows: Entity<ViewWindows>,
     prompt_windows: Rc<PromptWindows>,
-    prompts: AppPrompts,
+    prompts: Option<AppPrompts>,
     shortcuts: Option<Rc<dyn SystemShortcuts>>,
     notification_permissions: (
         NotificationPermissions,

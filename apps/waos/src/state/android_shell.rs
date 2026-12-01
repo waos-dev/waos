@@ -27,12 +27,12 @@ pub(crate) const SIMULATED_CAMERA: bool = true;
 /// choice: yes, an app's window may be a task of its own.
 pub(crate) const APPS_OPEN_AS_CHOSEN: bool = true;
 
-/// WaOS's shell on Android: `shared`'s, with the apps' prompts in WaOS's own windows, and the
-/// launcher shortcuts of `app`'s platform, where Waft's Android host gives them.
+/// WaOS's shell on Android: `shared`'s, in WaOS's one window, and the launcher shortcuts of
+/// `app`'s platform, where Waft's Android host gives them.
 pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     SystemShell {
         shortcuts: crate::os::system_shortcuts(app.platform().as_ref()),
-        ..SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
+        ..SystemShell::in_one_window(shared.shell)
     }
 }
 

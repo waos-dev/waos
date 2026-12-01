@@ -21,9 +21,9 @@ pub(crate) const SIMULATED_CAMERA: bool = false;
 /// choice: no, iOS allows WaOS one screen.
 pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
 
-/// WaOS's shell on iOS: `shared`'s, with the apps' prompts in WaOS's own windows.
+/// WaOS's shell on iOS: `shared`'s, in WaOS's one window.
 pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> SystemShell {
-    SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
+    SystemShell::in_one_window(shared.shell)
 }
 
 /// None: an app's windows are tabs of WaOS's.
