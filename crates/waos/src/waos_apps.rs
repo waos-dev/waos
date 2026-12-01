@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use waos_capabilities::{AppFiles, InspectedApps};
-use waos_engine::{AppInstance, OpenRequest, ProgramEnvironment, Role};
+use waos_engine::{AppInstance, CodeError, OpenRequest, ProgramEnvironment, Role};
 use waos_package::{ProgramId, ProgramKind};
 
 use crate::app_instances::StartError;
@@ -168,8 +168,11 @@ async fn open_now(
             })
             .await;
         open.set(OpenStage::Starting);
-        let loaded = (loaded.map_err(OpenError::Failed)?)
-            .ok_or_else(|| OpenError::NotInstalled(app.clone()))?;
+        let loaded = loaded.map_err(|error| match error {
+            CodeError::NoCertificate => OpenError::NoCertificate(app.clone()),
+            CodeError::Failed(error) => OpenError::Failed(error),
+        })?;
+        let loaded = loaded.ok_or_else(|| OpenError::NotInstalled(app.clone()))?;
         if configuration.opened_for == OpenedFor::User
             && loaded.installed.manifest.kind() != ProgramKind::App
         {

@@ -54,7 +54,7 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
     let program = engine
         .load(
             Path::new(waos_test_programs::FILES),
-            &waos_test_programs::code_of(waos_test_programs::FILES),
+            &crate::test_shell::code_of(waos_test_programs::FILES),
         )
         .unwrap();
     let grants = mounting(machine.mounts());

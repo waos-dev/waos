@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::services::app_storage::AppStorage;
 use crate::services::packages::{AppInMemory, InstalledAppsInMemory, InstalledAppsStore};
 use waos_capabilities::{AuditLog as _, ProgramFolders};
-use waos_engine::{AuditDay, Compiler, Device, EngineTime, HttpProxy, Shell};
+use waos_engine::{AuditDay, CodeExecution, Compiler, Device, EngineTime, HttpProxy, Shell};
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
 
@@ -39,7 +39,7 @@ impl Setup {
         let config = Config {
             app_folders: folder.join("store"),
             temporary_folders: folder.join("tmp"),
-            compiler: Compiler::new(false).expect("a compiler"),
+            compiler: Compiler::new(CodeExecution::default(), false).expect("a compiler"),
             install_compiler: Arc::new(installs::test_compiler()),
             source_proxy: SourceProxy::None,
             first_sources: Vec::new(),

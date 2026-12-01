@@ -83,7 +83,7 @@ impl Freezing {
         let program = engine
             .load(
                 Path::new(waos_test_programs::FOREVER_SHOWN),
-                &waos_test_programs::code_of(waos_test_programs::FOREVER_SHOWN),
+                &crate::testing::installs::compiled_code_of(waos_test_programs::FOREVER_SHOWN),
             )
             .unwrap()
             .named(forever_shown().as_str());

@@ -191,7 +191,7 @@ fn a_program_run_frozen_while_the_app_is_suspended_runs_no_instruction_until_unf
     let environment = engine
         .load(
             Path::new(waos_test_programs::ENVIRONMENT),
-            &waos_test_programs::code_of(waos_test_programs::ENVIRONMENT),
+            &crate::test_shell::code_of(waos_test_programs::ENVIRONMENT),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -301,7 +301,7 @@ fn a_frozen_program_asked_to_close_its_view_hears_it_and_is_frozen_again_once_it
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &crate::test_shell::code_of(waos_test_programs::SURVEY),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -367,7 +367,7 @@ fn run_forever_shown(
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER_SHOWN),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER_SHOWN),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER_SHOWN),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -388,7 +388,7 @@ fn run_survey_shown(
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &crate::test_shell::code_of(waos_test_programs::SURVEY),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

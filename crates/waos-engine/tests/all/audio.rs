@@ -216,7 +216,7 @@ fn a_program_given_no_sound_devices_has_no_sound() {
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
-            &waos_test_programs::code_of(waos_test_programs::SOUND),
+            &crate::test_shell::code_of(waos_test_programs::SOUND),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -260,7 +260,7 @@ fn a_program_is_unfrozen_while_it_plays_frozen_while_its_tone_waits_and_trapped_
     let program = engine
         .load(
             Path::new(waos_test_programs::TONE),
-            &waos_test_programs::code_of(waos_test_programs::TONE),
+            &crate::test_shell::code_of(waos_test_programs::TONE),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -313,7 +313,7 @@ fn run_sound(engine: &Engine, grants: &Arc<TestGrants>) -> (Arc<RecordedOutput>,
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
-            &waos_test_programs::code_of(waos_test_programs::SOUND),
+            &crate::test_shell::code_of(waos_test_programs::SOUND),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

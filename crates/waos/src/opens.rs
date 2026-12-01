@@ -14,8 +14,8 @@ pub type Opening = BTreeMap<ProgramId, OpenStage>;
 /// Where an open under way is, in the words Android shows its user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenStage {
-    /// Its code is being compiled again: missing for this engine, after an update of WaOS changed
-    /// it, or no longer loading.
+    /// Its code is being compiled, since none is current for this engine: never compiled, or
+    /// compiled before an update of WaOS changed the engine's settings or its wasmtime.
     Optimizing,
     /// Its program is loaded and its instance started.
     Starting,

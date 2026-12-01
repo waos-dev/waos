@@ -185,7 +185,7 @@ impl Run {
         let program = engine
             .load(
                 Path::new(waos_test_programs::MEDIA_ASSETS),
-                &waos_test_programs::code_of(waos_test_programs::MEDIA_ASSETS),
+                &crate::test_shell::code_of(waos_test_programs::MEDIA_ASSETS),
             )
             .unwrap();
         let running = engine.run(&program, environment).unwrap();

@@ -12,7 +12,7 @@ async fn where_there_can_be_no_apps_a_window_asked_for_fails_and_none_is_shown()
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::SURVEY),
         )
         .expect("survey loads");
     let program = engine

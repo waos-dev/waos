@@ -28,6 +28,7 @@ use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use tempfile::NamedTempFile;
 use tokio::sync::{OwnedMutexGuard, oneshot, watch};
+use waos_engine::CodeError;
 use waos_package::{Manifest, Package, PackageError, ProgramId, PublisherKey};
 
 use crate::services::packages::error::{FolderError, InstallError, RemoveError};
@@ -113,11 +114,16 @@ impl PackageContent {
 
 /// What the package manager needs from the engine: compiling a component into its code folder.
 pub trait CodeCompiler: Send + Sync {
-    /// Compiles the component at `component` into `code`, its code folder. Blocks for seconds.
-    fn compile(&self, component: &Path, code: &Path) -> anyhow::Result<()>;
+    /// Compiles the component at `component` into `code`, its code folder; where its code runs
+    /// only from a signed library, [`CodeError::NoCertificate`] while there is no certificate to
+    /// sign one with. Blocks for seconds.
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError>;
 
-    /// Whether `code` holds code this compiler wrote.
-    fn is_usable(&self, code: &Path) -> bool;
+    /// Whether `code` holds current code: compiled by this compiler, with its settings, its way of
+    /// running code and its wasmtime, as Android's `getDexOptNeeded` checks an app's oat file. The
+    /// one check of whether an open compiles first; a failure to load is never taken for stale
+    /// code.
+    fn is_compiled(&self, code: &Path) -> bool;
 }
 
 /// The number of a change of what is installed, as Android's `PackageManager.getChangedPackages`
@@ -324,16 +330,18 @@ impl PackageManager {
     }
 
     /// The installed version of the app `id`, opened by `open` under the app's lock, let go as
-    /// this answers: its code compiled again first where it is not this compiler's or does not
-    /// open, `compiling` called as that begins, as Android compiles an app again after an update of
-    /// the system. Answers the app as installed, the number of the change that installed it, and
-    /// what `open` made of it; none when it is not installed.
+    /// this answers: its code compiled first where it is not current
+    /// ([`CodeCompiler::is_compiled`]), `compiling` called as that begins, as Android compiles an
+    /// app again after an update of the system; an `open` that fails fails the load, and a
+    /// compile with no certificate to sign the code with fails it as
+    /// [`CodeError::NoCertificate`]. Answers the app as installed, the number of the change that
+    /// installed it, and what `open` made of it; none when it is not installed.
     pub async fn load<T: Send + 'static>(
         &self,
         id: &ProgramId,
         compiling: impl FnOnce() + Send + 'static,
-        open: impl Fn(&InstalledVersion) -> anyhow::Result<T> + Send + 'static,
-    ) -> anyhow::Result<Option<LoadedVersion<T>>> {
+        open: impl Fn(&InstalledVersion) -> Result<T, CodeError> + Send + 'static,
+    ) -> Result<Option<LoadedVersion<T>>, CodeError> {
         let lock = self.lock(id).await;
         let Some(installed) = self.installed_program(id) else {
             return Ok(None);
@@ -378,14 +386,15 @@ impl AppLock {
     }
 
     /// The app's installed version, opened by `open`, which maps its code: where the code is not
-    /// this compiler's, or does not open, it is compiled again first, `compiling` called as that
-    /// begins, as Android compiles an app again after an update of the system; code compiled
-    /// again that still does not open fails. Runs off the async task, since it may compile.
+    /// current ([`CodeCompiler::is_compiled`]), it is compiled first, `compiling` called as that
+    /// begins, as Android's ART compiles before an app runs. A failure to open is the error it
+    /// is (the memory, a file that is damaged), never a cue to compile. Runs off the async task,
+    /// since it may compile.
     async fn open<T: Send + 'static>(
         &self,
         compiling: impl FnOnce() + Send + 'static,
-        open: impl Fn(&InstalledVersion) -> anyhow::Result<T> + Send + 'static,
-    ) -> anyhow::Result<T> {
+        open: impl Fn(&InstalledVersion) -> Result<T, CodeError> + Send + 'static,
+    ) -> Result<T, CodeError> {
         let id = &self.id;
         let version = self
             .version()
@@ -393,17 +402,10 @@ impl AppLock {
         let compiler = Arc::clone(&self.shared.compiler);
         blocking(move || {
             let (component, code) = (version.component(), version.code());
-            if compiler.is_usable(&code) {
-                match open(&version) {
-                    Ok(opened) => return Ok(opened),
-                    Err(error) => tracing::warn!(
-                        code = %code.display(),
-                        "the code compiled does not open, so it is compiled again: {error:#}"
-                    ),
-                }
+            if !compiler.is_compiled(&code) {
+                compiling();
+                compiler.compile(&component, &code)?;
             }
-            compiling();
-            compiler.compile(&component, &code)?;
             open(&version)
         })
         .await
@@ -542,7 +544,10 @@ impl InstallRequest {
         let compiler = Arc::clone(&self.shared.compiler);
         blocking(move || compiler.compile(&files.component(), &files.code()))
             .await
-            .map_err(InstallError::Compile)
+            .map_err(|error| match error {
+                CodeError::NoCertificate => InstallError::NoCertificate,
+                CodeError::Failed(error) => InstallError::Compile(error),
+            })
     }
 
     /// The package's bytes, taken into the store's file for them, unless the session is cancelled

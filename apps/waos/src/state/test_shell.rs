@@ -54,7 +54,7 @@ use waos::{
 };
 use waos_engine::AppInstance;
 use waos_package::{ProgramId, SigningKey};
-use waos_program_window::{WaftCompositor, WindowRestoration};
+use waos_program_window::{PromptPlacement, WaftCompositor, WindowRestoration};
 
 use super::clipboard::Clipboard;
 use super::deck::tabs::{DeckTabs, Tabs};
@@ -62,13 +62,16 @@ use super::file_dialogs::FileDialogs;
 use super::launcher::Launcher;
 use super::library::{Library, open_library, open_settings_when_asked, work};
 use super::menus::Menus;
+use super::native_code::NativeCode;
 use super::prompts::WaosPrompts;
 use super::questions::{self, Questions};
 use super::recordings::{RecordingIndicator, Recordings};
 use super::test_system::{Lines, run_heard};
 use super::test_turns::{Turn, turn_until};
 use super::waos_tray::WaosTray;
-use super::{ViewWindows, bring_opened_programs_forward, listen_for_windows, phone_deck};
+use super::{
+    ViewWindows, bring_opened_programs_forward, in_one_window, listen_for_windows, phone_deck,
+};
 use crate::logic::command_line::LibraryPlace;
 use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::logic::package_copies::PackageCopies;
@@ -78,6 +81,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
+use crate::ui::deck::Deck;
 use crate::ui::every_window::{every_window, program_windows};
 use crate::ui::launcher::launcher_window;
 
@@ -328,13 +332,14 @@ impl TestShell {
                 view_windows.clone(),
                 ProgramFaces::new(opened_over.clone(), None),
             );
-            let questions = Questions::listen(
-                app,
-                prompted.questions,
-                prompt_windows.clone(),
-                opened_over.clone(),
-            );
+            let in_one_window =
+                matches!(library_shown, LibraryPlacement::At(place) if in_one_window(place));
+            let placement =
+                (!in_one_window).then(|| Rc::clone(&prompt_windows) as Rc<dyn PromptPlacement>);
+            let questions =
+                Questions::listen(app, prompted.questions, placement, opened_over.clone());
             let recordings = Recordings::listen(app, recording_changes, opened_over.clone());
+            let native_code = NativeCode::follow(app, None, false);
             let library = open_library(
                 app,
                 opened_over.clone(),
@@ -342,6 +347,7 @@ impl TestShell {
                 policy.clone(),
                 preferences,
                 library_work,
+                native_code.clone(),
             )
             .expect("WaOS runs");
             open_settings_when_asked(app, &library, prompted.settings);
@@ -353,13 +359,14 @@ impl TestShell {
                 LibraryPlacement::At(LibraryPlace::Phone) => {
                     let deck_tabs = Tabs::listen(app, opened_over, policy, tab_requests);
                     tabs = Some(deck_tabs.clone());
-                    Some(phone_deck(
-                        app,
-                        library.clone(),
+                    let deck = Deck {
+                        tabs: deck_tabs,
+                        library: library.clone(),
                         recordings,
-                        deck_tabs,
-                        &view_windows,
-                    ))
+                        questions: questions.clone(),
+                        native_code,
+                    };
+                    Some(phone_deck(app, deck, &view_windows))
                 }
                 LibraryPlacement::At(place) => {
                     let shown = Launcher::new(app, &library, view_windows.clone());

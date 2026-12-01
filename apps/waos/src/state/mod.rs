@@ -54,6 +54,7 @@ pub(crate) mod macos_shell;
 pub(crate) mod media_assets;
 pub(crate) mod media_players;
 pub(crate) mod menus;
+pub(crate) mod native_code;
 pub(crate) mod notifications;
 pub(crate) mod opener;
 pub(crate) mod phone_files;
@@ -94,8 +95,9 @@ use waft_winui::install_icon_font;
 use waos::sources::SourceProxy;
 use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::{
-    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
-    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
+    AppInstance, CodeExecution, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell,
+    ShellCompositor, ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions,
+    ViewPlacement,
 };
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
@@ -120,6 +122,7 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
+use crate::state::native_code::NativeCode;
 use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
@@ -248,7 +251,10 @@ pub(crate) fn start(
     let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let config = desktop_config(&folders, work.handle().clone(), &capabilities)?;
+    let certificate = crate::os::signing_certificate();
+    let execution = crate::os::code_execution(certificate.as_ref());
+    let execution_kind = execution.clone();
+    let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
     let device = device::device(app, &waft, &facts, &capabilities);
@@ -313,6 +319,8 @@ pub(crate) fn start(
     #[cfg(desktop)]
     listen_for_the_command(app, waos, handle.clone(), asking, developer_access.clone())?;
     let recordings = Recordings::listen(app, recording_changes, handle.clone());
+    let interprets = matches!(execution_kind, CodeExecution::Interpreted);
+    let native_code = NativeCode::follow(app, certificate, interprets);
     let library = open_library(
         app,
         handle.clone(),
@@ -320,6 +328,7 @@ pub(crate) fn start(
         policy.clone(),
         preferences,
         work,
+        native_code.clone(),
     )?;
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);
@@ -348,31 +357,35 @@ pub(crate) fn start(
     if let Some(phone_files) = phone_files.clone() {
         show_phone_files(app, &library, phone_files);
     }
+    // A question shows by its app's windows, or as a dialog in WaOS's one window.
+    let (placement, prompt_views) = match prompts.filter(|_| !in_one_window(place)) {
+        Some(AppPrompts { placement, views }) => (Some(placement), views),
+        None => (None, None),
+    };
+    let questions = Questions::listen(app, prompted.questions, placement, handle.clone());
     let library_window = library_window(
         app,
         place,
-        library.clone(),
-        recordings,
+        (library.clone(), recordings, questions, native_code.clone()),
         handle.clone(),
         (policy, tab_requests),
         &view_windows,
     );
     // Once the panel follows the library: a click on a program's notification that started WaOS
     // closes the panel it opened at launch, as opening a program does, and a package opens it.
-    take_files_opened_with_waos(app, &library, later_launches);
+    take_files_opened_with_waos(app, &library, &native_code, later_launches);
     take_notification_clicks(app, &library, posted_as_programs);
     // Once the library opens apps in the deck's tabs, where a shortcut's tap may open one.
     if let Some(shortcuts) = shortcuts {
         keep_system_shortcuts(app, &library, shortcuts);
     }
-    Questions::listen(app, prompted.questions, prompts.placement, handle);
     let program_windows = program_windows(&view_windows, &prompt_windows);
     let prompt_windows_for_dialogs = Rc::clone(&prompt_windows);
     let windows = every_window(
         Some(library_window),
         program_windows,
         prompt_windows,
-        prompts.views,
+        prompt_views,
     );
     run_widget(app, windows);
     // After `run_widget`, which installs the font collection the icons register into.
@@ -410,19 +423,22 @@ pub(crate) fn start(
     Ok(())
 }
 
-/// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, compiling with
-/// native unwind information where it was asked for, through the system's proxy, freezing an app
-/// out of sight as the system does, and its own tasks on `runtime`.
+/// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, its apps' code
+/// run as `execution` says and compiled with native unwind information where it was asked for,
+/// through the system's proxy, freezing an app out of sight as the system does, and its own tasks
+/// on `runtime`.
 fn desktop_config(
     folders: &AppFolders,
     runtime: tokio::runtime::Handle,
     capabilities: &LocalCapabilities,
+    execution: CodeExecution,
 ) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
         tracing::info!("programs are compiled with native unwind information");
     }
-    let compiler = Compiler::new(native_unwind_info).context("starting the compiler")?;
+    tracing::info!(?execution, "apps' code runs");
+    let compiler = Compiler::new(execution, native_unwind_info).context("starting the compiler")?;
     Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),
@@ -518,7 +534,7 @@ impl WaftParts {
 struct MadeWithTheShell {
     view_windows: Entity<ViewWindows>,
     prompt_windows: Rc<PromptWindows>,
-    prompts: AppPrompts,
+    prompts: Option<AppPrompts>,
     shortcuts: Option<Rc<dyn SystemShortcuts>>,
     notification_permissions: (
         NotificationPermissions,
@@ -733,67 +749,78 @@ fn local_capabilities(home: Option<ThisComputerHome>) -> LocalCapabilities {
     }
 }
 
+/// Whether WaOS in `place` has one window, the deck's, where its apps open in tabs and their
+/// questions show as dialogs: a phone's place, and any on Android and iOS, which have no desktop,
+/// whose launcher WaOS is elsewhere.
+pub(crate) fn in_one_window(place: LibraryPlace) -> bool {
+    place == LibraryPlace::Phone || cfg!(mobile)
+}
+
 /// WaOS's own window, the library shown in it with the programs recording, in `place`: the
 /// launcher's, shown from launch or closed, which hands the focus back to the programs' windows
-/// among `view_windows`, or a phone's, with the deck's tabs, whose closing stops a program in `waos`,
-/// and the programs' windows the platform gives WaOS kept among `view_windows`.
+/// among `view_windows`, or, where WaOS has one window, the deck, with its tabs, whose closing
+/// stops a program in `waos`, the apps' questions and what WaOS says of the certificate that signs
+/// their code over it, and the programs' windows the platform
+/// gives WaOS kept among `view_windows`.
 fn library_window(
     app: &mut App,
+    #[cfg_attr(
+        mobile,
+        expect(
+            unused_variables,
+            reason = "Android and iOS have no launcher: one window is all"
+        )
+    )]
     place: LibraryPlace,
-    library: Entity<Library>,
-    recordings: Entity<Recordings>,
+    (library, recordings, questions, native_code): (
+        Entity<Library>,
+        Entity<Recordings>,
+        Entity<Questions>,
+        Entity<NativeCode>,
+    ),
     waos: WaOSHandle,
     (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
-    match place {
-        #[cfg(desktop)]
-        LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let launcher = Launcher::new(app, &library, view_windows.clone());
-            launcher.update(app, |launcher, cx| {
-                if place == LibraryPlace::Launcher {
-                    launcher.summoned("WaOS started", cx);
-                } else {
-                    launcher.started_closed(cx);
-                }
-            });
-            WaosTray::follow(app, &library, &launcher);
-            launcher_window(&launcher, &library, &recordings)
-        }
-        // Android and iOS have no desktop, whose launcher WaOS is there: the library is a phone's.
-        #[cfg(mobile)]
-        LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let tabs = Tabs::listen(app, waos, policy, tab_requests);
-            phone_deck(app, library, recordings, tabs, view_windows)
-        }
-        LibraryPlace::Phone => {
-            let tabs = Tabs::listen(app, waos, policy, tab_requests);
-            phone_deck(app, library, recordings, tabs, view_windows)
-        }
+    #[cfg(desktop)]
+    if !in_one_window(place) {
+        let launcher = Launcher::new(app, &library, view_windows.clone());
+        launcher.update(app, |launcher, cx| {
+            if place == LibraryPlace::Launcher {
+                launcher.summoned("WaOS started", cx);
+            } else {
+                launcher.started_closed(cx);
+            }
+        });
+        WaosTray::follow(app, &library, &launcher);
+        return launcher_window(&launcher, &library, &recordings);
     }
+    let tabs = Tabs::listen(app, waos, policy, tab_requests);
+    let deck = Deck {
+        tabs,
+        library,
+        recordings,
+        questions,
+        native_code,
+    };
+    phone_deck(app, deck, view_windows)
 }
 
 /// The deck, its tabs the home, which is the library, and each program opened in it, laid out as
 /// on a phone: in WaOS's implicit view, which the platform adds as a phone gives its app the
 /// screen, or, where it adds none at the start, in a window of a phone's size it asks for, as
-/// Waft's `run_app_with` does for an app's own view (`phone_window`); its tabs are `tabs`. An app's
+/// Waft's `run_app_with` does for an app's own view (`phone_window`). An app's
 /// window Android restores from Recents, which no running app asked for, is `added_views`': a
 /// first one starts its app again in `view_windows`, any other closing.
-fn phone_deck(
+pub(crate) fn phone_deck(
     app: &mut App,
-    library: Entity<Library>,
-    recordings: Entity<Recordings>,
-    tabs: Entity<Tabs>,
+    deck: Deck,
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
+    let Deck { library, tabs, .. } = deck.clone();
     library.update(app, |library, _| library.open_in(tabs.clone()));
     show_opened_programs_in_tabs(app, &library, &tabs);
     keep_library_with_the_home(app, &library, &tabs);
-    let deck = Deck {
-        tabs: tabs.clone(),
-        library: library.clone(),
-        recordings,
-    };
     let window = in_phone_window(app, deck.into_widget());
     follow_added_views(app, &library, &tabs, view_windows);
     window

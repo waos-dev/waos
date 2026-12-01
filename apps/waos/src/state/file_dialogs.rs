@@ -374,7 +374,7 @@ mod tests {
         let program = engine
             .load(
                 Path::new(waos_test_programs::FOREVER),
-                &waos_test_programs::code_of(waos_test_programs::FOREVER),
+                &waos::testing::installs::compiled_code_of(waos_test_programs::FOREVER),
             )
             .expect("forever loads");
         let running = engine

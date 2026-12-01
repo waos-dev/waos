@@ -20,7 +20,7 @@ fn its_navigator_handles_back_while_it_can_pop() {
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_BACK),
-            &waos_test_programs::code_of(waos_test_programs::WAFT_BACK),
+            &crate::test_shell::code_of(waos_test_programs::WAFT_BACK),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

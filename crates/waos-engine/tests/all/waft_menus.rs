@@ -297,7 +297,7 @@ fn run_with(
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_MENUS),
-            &waos_test_programs::code_of(waos_test_programs::WAFT_MENUS),
+            &crate::test_shell::code_of(waos_test_programs::WAFT_MENUS),
         )
         .unwrap();
     let environment = ProgramEnvironment {

@@ -39,6 +39,7 @@ pub(crate) mod app_store;
 pub(crate) mod asking_now;
 pub(crate) mod camera_values;
 pub(crate) mod caption_style;
+pub(crate) mod certificate_link;
 pub(crate) mod clipboard;
 pub(crate) mod clipboard_calls;
 pub(crate) mod command_line;
@@ -92,6 +93,7 @@ pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
 pub(crate) mod menu_bar;
+pub(crate) mod native_code;
 #[cfg(desktop)]
 pub(crate) mod network_addresses;
 pub(crate) mod noted_file_dialogs;
@@ -131,6 +133,11 @@ pub(crate) mod program_name;
 pub(crate) mod program_shortcuts;
 pub(crate) mod prompts;
 pub(crate) mod setting_changes;
+#[cfg(any(
+    all(target_os = "ios", not(target_abi = "sim")),
+    all(test, target_os = "macos")
+))]
+pub(crate) mod signed_library;
 #[cfg(any(target_os = "macos", target_os = "android"))]
 pub(crate) mod simulated_cameras;
 pub(crate) mod system_notifications;

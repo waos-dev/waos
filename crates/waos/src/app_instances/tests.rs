@@ -26,7 +26,7 @@ fn instances_and_program() -> (AppInstances, Program) {
     let program = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::testing::installs::compiled_code_of(waos_test_programs::FOREVER),
         )
         .unwrap()
         .named(forever().as_str());

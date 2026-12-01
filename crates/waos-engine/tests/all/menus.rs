@@ -370,7 +370,7 @@ fn run(
     let program = engine
         .load(
             Path::new(waos_test_programs::MENUS),
-            &waos_test_programs::code_of(waos_test_programs::MENUS),
+            &crate::test_shell::code_of(waos_test_programs::MENUS),
         )
         .unwrap();
     let running = engine.run(&program, printing_to(output)).unwrap();

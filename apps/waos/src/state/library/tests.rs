@@ -15,11 +15,11 @@ use std::sync::Mutex;
 
 use tempfile::TempDir;
 use waft::ui::PlatformRef;
-use waft::{AppCell, Subscription};
+use waft::{AppCell, Entity, Subscription};
 use waft_test::TestPlatform;
 use waos::packages::AppInMemory;
 use waos::{
-    WaOS, WaOSHandle,
+    EngineCompiler, WaOS, WaOSHandle,
     testing::Setup,
     testing::installs,
     testing::packages::{write_package, write_package_of},
@@ -34,7 +34,9 @@ use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
+use crate::state::native_code::NativeCode;
 use crate::state::test_turns::{Turn, turn_until};
+use crate::ui::certificate_dialog;
 use waos_headless::testing::poll_until;
 
 const TRIANGLE: &str = "dev.example.triangle";
@@ -55,6 +57,7 @@ struct TestLibrary {
     /// How many times the library asked to be seen.
     asked_to_be_seen: Rc<Mutex<usize>>,
     _seen: Subscription,
+    native_code: Entity<NativeCode>,
 }
 
 impl TestLibrary {
@@ -65,29 +68,49 @@ impl TestLibrary {
 
     /// The library with the apps `apps` makes in the test's folder installed.
     fn with(apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>) -> TestLibrary {
-        TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps)
+        TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps, |_| {})
+    }
+
+    /// The library with the apps `apps` makes installed, their code compiled into signed
+    /// libraries, as on an iPhone, with no certificate to sign one with.
+    fn signing_without_certificate(
+        apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
+    ) -> TestLibrary {
+        TestLibrary::opening(
+            Some(LaunchContainer::Window),
+            |_| None,
+            apps,
+            |setup| {
+                let compiler = installs::compiler_without_certificate();
+                setup.config.compiler = compiler.clone();
+                setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
+            },
+        )
     }
 
     /// The library, opening apps in `system_container`, or where the user chooses where it is
     /// none, with the preferences file `preferences` names in the test's folder, if any, and the
-    /// apps `apps` makes there installed.
+    /// apps `apps` makes there installed, WaOS's setup as `set_up` leaves it.
     fn opening(
         system_container: Option<LaunchContainer>,
         preferences: impl FnOnce(&std::path::Path) -> Option<PreferencesFile>,
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
+        set_up: impl FnOnce(&mut Setup),
     ) -> TestLibrary {
         let folder = tempfile::tempdir().unwrap();
         let preferences = preferences(folder.path());
         let apps = apps(folder.path());
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
-        let setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
+        let mut setup = Setup::in_memory(folder.path(), apps, work.handle().clone());
+        set_up(&mut setup);
         let owner = start_with_no_windows(setup);
         let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
         let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
+        let native_code = NativeCode::follow(&mut cell.borrow_mut(), None, false);
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),
@@ -95,6 +118,7 @@ impl TestLibrary {
             policy,
             preferences,
             work,
+            native_code.clone(),
         )
         .expect("WaOS runs");
         let asked_to_be_seen = Rc::new(Mutex::new(0));
@@ -115,6 +139,7 @@ impl TestLibrary {
             key: SigningKey::generate(),
             asked_to_be_seen,
             _seen: seen,
+            native_code,
         }
     }
 
@@ -208,6 +233,7 @@ fn question(library: &Library) -> Option<String> {
     library.question().map(|question| match question {
         Question::Install(package) => format!("install {}", package.manifest().id()),
         Question::Remove { id, name } => format!("remove {id} ({name})"),
+        Question::RunInterpreted { id, name } => format!("run {id} ({name}) interpreted"),
     })
 }
 
@@ -279,7 +305,12 @@ fn packages_the_system_opens_with_waos_at_launch_and_later_are_asked_about() {
         links: vec!["https://example.com/".to_owned()],
     };
     library.cell.borrow_mut().open_requested(opened(triangle));
-    take_files_opened_with_waos(&mut library.cell.borrow_mut(), &library.library, None);
+    take_files_opened_with_waos(
+        &mut library.cell.borrow_mut(),
+        &library.library,
+        &library.native_code,
+        None,
+    );
     library.cell.checkpoint();
     assert_eq!(
         library.read(question).as_deref(),
@@ -960,7 +991,7 @@ fn a_program_only_among_the_recent_ones_is_offered_the_home_screen_when_installe
 fn choosing_tabs_points_the_shortcuts_at_waos() {
     let preferences =
         |folder: &std::path::Path| Some(PreferencesFile::at(folder.join("preferences.toml")));
-    let library = TestLibrary::opening(None, preferences, |_| Vec::new());
+    let library = TestLibrary::opening(None, preferences, |_| Vec::new(), |_| {});
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
@@ -975,4 +1006,36 @@ fn choosing_tabs_points_the_shortcuts_at_waos() {
             .last()
             .is_some_and(|updated| updated.opens == ShortcutOpens::InsideWaos)
     });
+}
+
+#[test]
+fn an_open_with_no_certificate_to_sign_its_code_asks_for_one() {
+    let library = TestLibrary::signing_without_certificate(|folder| {
+        vec![installs::built_app_not_compiled(
+            waos_test_programs::TRIANGLE,
+            TRIANGLE,
+            "Triangle",
+            folder,
+        )]
+    });
+    let triangle: ProgramId = TRIANGLE.parse().unwrap();
+
+    library.update(|library, cx| library.open(&triangle, cx));
+
+    turn_until(&library.platform, "the certificate asked for", || {
+        library.cell.checkpoint();
+        let asking = library.native_code.read(&library.cell.borrow()).asking();
+        if asking.is_some() {
+            Turn::Done
+        } else {
+            Turn::Idle
+        }
+    });
+    let said = certificate_dialog::said(library.native_code.read(&library.cell.borrow()));
+    assert_eq!(said.map(|said| said.title), Some("No certificate"));
+    assert_eq!(
+        library.read(|library| library.problem().map(str::to_owned)),
+        None,
+        "nothing else said"
+    );
 }

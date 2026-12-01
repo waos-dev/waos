@@ -24,11 +24,11 @@ use waos_package::{ListedProgram, Manifest, SigningKey};
 struct NoCompiler;
 
 impl CodeCompiler for NoCompiler {
-    fn compile(&self, _component: &Path, _code: &Path) -> anyhow::Result<()> {
+    fn compile(&self, _component: &Path, _code: &Path) -> Result<(), waos_engine::CodeError> {
         Ok(())
     }
 
-    fn is_usable(&self, _code: &Path) -> bool {
+    fn is_compiled(&self, _code: &Path) -> bool {
         true
     }
 }

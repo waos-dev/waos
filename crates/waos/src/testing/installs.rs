@@ -18,12 +18,14 @@
 //! tests' compiler, a test's WaOS's (`startup::Setup::for_tests`) or one made here, so no test
 //! waits on a compile another already did, and every test runs the package manager's real
 //! checks and its one-step install. And nothing here writes in a test program's build code
-//! folder (`waos_test_programs::code_of`): the engine compiles there as a test loads from it, in
-//! a turn of its own, and Windows refuses to replace a file another test has mapped.
+//! folder (`waos_test_programs::code_of`), which the engine's own tests compile into: Windows
+//! refuses to replace a file another test has mapped. A test that loads a test program loads it
+//! from [`compiled_code_of`], since the engine only loads.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::services::packages::{
@@ -36,7 +38,7 @@ use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
 use waos_capabilities::ProgramGrants;
-use waos_engine::Compiler;
+use waos_engine::{AddressSpace, CodeError, CodeExecution, Compiler, SignedCode};
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, ProgramId, SigningKey};
 
@@ -52,7 +54,18 @@ pub const EMPTY_COMPONENT: &[u8] = b"(component)";
 pub struct TestCompiler(pub Compiler);
 
 impl CodeCompiler for TestCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
+        Ok(self.link_compiled(component, code)?)
+    }
+
+    fn is_compiled(&self, code: &Path) -> bool {
+        self.0.is_compiled(code)
+    }
+}
+
+impl TestCompiler {
+    /// Links the code compiled once of `component`'s content into `code`.
+    fn link_compiled(&self, component: &Path, code: &Path) -> Result<()> {
         let compiled = self.compiled(component, Sha256::digest(fs::read(component)?).into())?;
         fs::create_dir_all(code)?;
         for file in fs::read_dir(&compiled)? {
@@ -61,10 +74,6 @@ impl CodeCompiler for TestCompiler {
             link_whole(&file, &code.join(name))?;
         }
         Ok(())
-    }
-
-    fn is_usable(&self, code: &Path) -> bool {
-        self.0.is_compiled(code)
     }
 }
 
@@ -132,32 +141,68 @@ fn sha256_once(component: &Path, sha256: impl FnOnce(&Path) -> [u8; 32]) -> [u8;
     *value_of(&SHA256S, &component.to_string_lossy()).get_or_init(|| sha256(component))
 }
 
-/// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`).
+/// The tests' compiler, whose compiles wait while a test holds it (`waos_headless::testing::Hold`),
+/// and are counted.
 #[derive(Default)]
-pub struct HeldCompiler(Arc<Hold>);
+pub struct HeldCompiler {
+    hold: Arc<Hold>,
+    compiles: AtomicUsize,
+}
 
 impl HeldCompiler {
     /// Holds the compiler: a compile begun from now waits until the guard is dropped.
     pub fn hold(&self) -> HoldGuard {
-        self.0.take()
+        self.hold.take()
+    }
+
+    /// How many compiles have begun.
+    pub fn compiles(&self) -> usize {
+        self.compiles.load(Ordering::SeqCst)
     }
 }
 
 impl CodeCompiler for HeldCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
-        self.0.wait_for_release();
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
+        self.compiles.fetch_add(1, Ordering::SeqCst);
+        self.hold.wait_for_release();
         test_compiler().compile(component, code)
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
-        test_compiler().is_usable(code)
+    fn is_compiled(&self, code: &Path) -> bool {
+        test_compiler().is_compiled(code)
     }
+}
+
+/// The signed code of a system that runs native code only from a signed library and has no
+/// certificate to sign one with, as an iPhone's WaOS before the user hands it theirs: every
+/// library it is asked to write or open is refused for that.
+pub struct WithoutCertificate;
+
+impl SignedCode for WithoutCertificate {
+    fn write(&self, _code: &[u8], _file: &Path) -> Result<(), CodeError> {
+        Err(CodeError::NoCertificate)
+    }
+
+    fn open(&self, _file: &Path) -> Result<&'static [u8], CodeError> {
+        Err(CodeError::NoCertificate)
+    }
+}
+
+/// The engine's compiler where native code runs only from a signed library, and there is no
+/// certificate to sign one with ([`WithoutCertificate`]).
+pub fn compiler_without_certificate() -> Compiler {
+    let execution = CodeExecution::Native {
+        address_space: AddressSpace::Large,
+        signed: Some(Arc::new(WithoutCertificate)),
+    };
+    Compiler::new(execution, false).expect("a compiler")
 }
 
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
 pub fn test_compiler() -> TestCompiler {
     static COMPILER: OnceLock<Compiler> = OnceLock::new();
-    let compiler = COMPILER.get_or_init(|| Compiler::new(false).expect("a compiler"));
+    let compiler = COMPILER
+        .get_or_init(|| Compiler::new(CodeExecution::default(), false).expect("a compiler"));
     TestCompiler(compiler.clone())
 }
 
@@ -169,13 +214,12 @@ pub struct MarkerCompiler;
 const MARKER: &str = "compiled";
 
 impl CodeCompiler for MarkerCompiler {
-    fn compile(&self, _component: &Path, code: &Path) -> Result<()> {
-        fs::create_dir_all(code)?;
-        fs::write(code.join(MARKER), b"")?;
-        Ok(())
+    fn compile(&self, _component: &Path, code: &Path) -> Result<(), CodeError> {
+        let marked = fs::create_dir_all(code).and_then(|()| fs::write(code.join(MARKER), b""));
+        Ok(marked.map_err(anyhow::Error::from)?)
     }
 
-    fn is_usable(&self, code: &Path) -> bool {
+    fn is_compiled(&self, code: &Path) -> bool {
         code.join(MARKER).is_file()
     }
 }
@@ -238,7 +282,7 @@ pub fn compiled_code_of(component: &str) -> PathBuf {
 fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
     let turn = turn_of(code);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-    if !compiler.is_usable(code) {
+    if !compiler.is_compiled(code) {
         compiler.compile(component, code)?;
     }
     Ok(())
@@ -380,7 +424,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::{CodeCompiler, MarkerCompiler, compile_once, sha256_once};
+    use super::{CodeCompiler, CodeError, MarkerCompiler, compile_once, sha256_once};
 
     /// How many threads ask for one component's code at once.
     const ASKERS: usize = 8;
@@ -402,7 +446,7 @@ mod tests {
     }
 
     impl CodeCompiler for CountingCompiler {
-        fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+        fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
             let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             drop(
                 self.all_asked
@@ -413,8 +457,8 @@ mod tests {
             MarkerCompiler.compile(component, code)
         }
 
-        fn is_usable(&self, code: &Path) -> bool {
-            MarkerCompiler.is_usable(code)
+        fn is_compiled(&self, code: &Path) -> bool {
+            MarkerCompiler.is_compiled(code)
         }
     }
 
@@ -439,7 +483,7 @@ mod tests {
             asker.join().unwrap();
         }
         assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
-        assert!(compiler.is_usable(&code));
+        assert!(compiler.is_compiled(&code));
     }
 
     #[test]

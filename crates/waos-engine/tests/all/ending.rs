@@ -22,7 +22,7 @@ fn stop_ends_a_program_that_never_returns() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -46,9 +46,9 @@ fn a_program_that_traps_ends_failed() {
     let folder = tempfile::tempdir().unwrap();
     let component = folder.path().join("trap.wasm");
     fs::copy(waos_test_programs::TRAP, &component).unwrap();
-    let trap = engine
-        .load(&component, &folder.path().join("code"))
-        .unwrap();
+    let code = folder.path().join("code");
+    engine.compiler().compile(&component, &code).unwrap();
+    let trap = engine.load(&component, &code).unwrap();
     let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
     let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a trap is a failure");
@@ -70,7 +70,7 @@ fn a_program_built_for_another_version_of_the_interface_ends_incompatible() {
     let incompatible = engine
         .load(
             Path::new(waos_test_programs::INCOMPATIBLE),
-            &waos_test_programs::code_of(waos_test_programs::INCOMPATIBLE),
+            &crate::test_shell::code_of(waos_test_programs::INCOMPATIBLE),
         )
         .unwrap();
     let running = engine
@@ -97,7 +97,7 @@ fn a_program_built_against_an_earlier_minor_version_of_the_interface_is_linked()
     let earlier = engine
         .load(
             Path::new(waos_test_programs::BUILT_AGAINST_2_0),
-            &waos_test_programs::code_of(waos_test_programs::BUILT_AGAINST_2_0),
+            &crate::test_shell::code_of(waos_test_programs::BUILT_AGAINST_2_0),
         )
         .unwrap();
     let running = engine.run(&earlier, ProgramEnvironment::default()).unwrap();
@@ -116,7 +116,7 @@ fn a_trap_is_not_incompatible() {
     let trap = engine
         .load(
             Path::new(waos_test_programs::TRAP),
-            &waos_test_programs::code_of(waos_test_programs::TRAP),
+            &crate::test_shell::code_of(waos_test_programs::TRAP),
         )
         .unwrap();
     let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
@@ -127,19 +127,17 @@ fn a_trap_is_not_incompatible() {
 }
 
 #[test]
-fn a_program_loaded_twice_is_compiled_once() {
+fn a_program_not_compiled_does_not_load() {
     let code = tempfile::tempdir().unwrap();
     let engine = engine_with(config(false));
-    let trap = Path::new(waos_test_programs::TRAP);
-    engine.load(trap, code.path()).unwrap();
-    let compiled = compiled_files(code.path());
-    assert_eq!(compiled.len(), 1, "one file per engine: {compiled:?}");
-    let written = file_identity(&compiled[0]);
-    engine.load(trap, code.path()).unwrap();
-    assert_eq!(
-        file_identity(&compiled[0]),
-        written,
-        "the second load mapped the file"
+
+    let loaded = engine.load(Path::new(waos_test_programs::TRAP), code.path());
+
+    let error = loaded.err().expect("nothing compiled to load");
+    assert!(error.to_string().contains("not compiled"), "{error:#}");
+    assert!(
+        compiled_files(code.path()).is_empty(),
+        "the load compiled nothing"
     );
 }
 
@@ -171,15 +169,11 @@ fn a_program_compiled_ahead_is_loaded_without_compiling() {
 fn code_compiled_with_native_unwind_information_is_never_mapped_without_it() {
     let code = tempfile::tempdir().unwrap();
     let trap = Path::new(waos_test_programs::TRAP);
-    let (with_config, without_config) = (config(true), config(false));
-    let (with, without) = (
-        with_config.compiler.clone(),
-        without_config.compiler.clone(),
-    );
-    engine_with(with_config).load(trap, code.path()).unwrap();
+    let (with, without) = (config(true).compiler, config(false).compiler);
+    with.compile(trap, code.path()).unwrap();
     // Windows keeps native unwind information whatever the engine asks: one setting, one file.
     assert_eq!(without.is_compiled(code.path()), cfg!(windows));
-    engine_with(without_config).load(trap, code.path()).unwrap();
+    without.compile(trap, code.path()).unwrap();
     assert_eq!(
         compiled_files(code.path()).len(),
         1,
@@ -197,7 +191,7 @@ fn engine_with(config: EngineConfig) -> Engine {
 /// The tests' engine, compiling with native unwind information or without it.
 fn config(native_unwind_info: bool) -> EngineConfig {
     EngineConfig {
-        compiler: Compiler::new(native_unwind_info).unwrap(),
+        compiler: Compiler::new(waos_engine::CodeExecution::default(), native_unwind_info).unwrap(),
         ..test_shell::config()
     }
 }

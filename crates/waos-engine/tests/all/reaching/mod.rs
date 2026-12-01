@@ -70,10 +70,7 @@ impl Run {
         let shell = TestShell::new();
         let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
         let program = engine
-            .load(
-                Path::new(component),
-                &waos_test_programs::code_of(component),
-            )
+            .load(Path::new(component), &crate::test_shell::code_of(component))
             .unwrap();
         let output = Arc::new(RecordedOutput::default());
         let environment = ProgramEnvironment {

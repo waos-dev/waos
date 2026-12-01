@@ -135,6 +135,7 @@ impl Drop for Playing {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::code_execution::CodeExecution;
     use crate::engine::engine_config;
     use crate::engine_time::{EngineTime, ManualTime};
     use crate::epoch::TICK;
@@ -151,7 +152,10 @@ pub(super) mod tests {
     impl PausedProgram {
         pub(in crate::audio) fn new() -> PausedProgram {
             let time = ManualTime::new();
-            let engine = Arc::new(wasmtime::Engine::new(&engine_config(false)).unwrap());
+            let engine = Arc::new(
+                wasmtime::Engine::new(&engine_config(&CodeExecution::default(), None, false))
+                    .unwrap(),
+            );
             let clock = EngineTime::Manual(time.clone())
                 .start(&engine)
                 .expect("one engine for this time");

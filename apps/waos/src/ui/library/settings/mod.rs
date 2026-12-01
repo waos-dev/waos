@@ -27,6 +27,7 @@ use waos_package::ProgramId;
 use crate::logic::app_store::CatalogApp;
 #[cfg(desktop)]
 use crate::logic::developer_access::Listening;
+use crate::logic::native_code::CertificateShown;
 #[cfg(desktop)]
 use crate::logic::network_addresses::network_addresses;
 use crate::logic::offers::Offer;
@@ -68,6 +69,11 @@ pub(crate) struct GeneralSettings {
     pub(crate) kept_in_dock: Option<bool>,
     /// Whether WaOS may reach the phone's files.
     pub(crate) phone_files_reachable: Option<bool>,
+    /// Whether apps run interpreted, where WaOS cannot sign their native code.
+    pub(crate) runs_interpreted: Option<bool>,
+    /// The certificate that signs apps' code, where WaOS signs it; inside, none while there is
+    /// none.
+    pub(crate) signing_certificate: Option<Option<CertificateShown>>,
     /// Whether computers on the network may reach WaOS's dev server.
     #[cfg(desktop)]
     pub(crate) developer_access: Option<bool>,
@@ -89,6 +95,8 @@ impl GeneralSettings {
             in_tabs: (library.chosen_container()).map(|chosen| chosen == LaunchContainer::Tab),
             kept_in_dock: library.kept_in_dock(),
             phone_files_reachable: library.phone_files_reachable(app),
+            runs_interpreted: library.runs_interpreted_on(),
+            signing_certificate: library.signing_certificate(app),
             #[cfg(desktop)]
             developer_access: library.developer_access_on(),
             #[cfg(desktop)]
@@ -215,6 +223,8 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_show_inside_waos: ValueChanged<bool>,
     /// Whether WaOS is kept in the Dock or the taskbar.
     pub(crate) on_keep_in_dock: ValueChanged<bool>,
+    /// Whether apps run interpreted.
+    pub(crate) on_run_interpreted: ValueChanged<bool>,
     /// Whether computers on the network may reach WaOS's dev server.
     #[cfg(desktop)]
     pub(crate) on_developer_access: ValueChanged<bool>,
@@ -464,11 +474,14 @@ pub(crate) fn reset_permissions() -> Vec<SettingChange> {
 }
 
 /// Whether WaOS has settings of its own to show here: where apps open, where WaOS stays, the
-/// phone's files, or developer access, each only where this system offers the choice.
+/// phone's files, whether apps run interpreted, or developer access, each only where this system
+/// offers the choice.
 fn waos_has_settings(library: &Library, app: &App) -> bool {
     library.chosen_container().is_some()
         || library.kept_in_dock().is_some()
         || library.phone_files_reachable(app).is_some()
+        || library.runs_interpreted_on().is_some()
+        || library.signing_certificate(app).is_some()
         || developer_access_offered(library)
 }
 

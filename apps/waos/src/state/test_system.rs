@@ -7,6 +7,7 @@
 //! runs the app's tasks, and reports through Waft's client what the system does.
 
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
+use crate::state::native_code::NativeCode;
 use crate::state::test_turns::{Turn, turn_until, wake_once};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use waft::ui::Dispatcher;
 use tempfile::TempDir;
 use waft::ui::{Platform, PlatformRef};
 use waft::{Entity, Shell, Subscription};
+
 use waft_test::TestPlatform;
 use waos::{
     OpenConfiguration, OpenedFor, WaOS, WaOSHandle,
@@ -159,6 +161,7 @@ impl TestSystem {
             if let Some(cameras) = cameras {
                 cameras.serve(app);
             }
+            let native_code = NativeCode::follow(app, None, false);
             let library = open_library(
                 app,
                 served,
@@ -166,6 +169,7 @@ impl TestSystem {
                 PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
                 None,
                 work,
+                native_code,
             )
             .expect("WaOS runs");
             take_notification_clicks(app, &library, posted_as_programs);

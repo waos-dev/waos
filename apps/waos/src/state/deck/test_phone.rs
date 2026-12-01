@@ -10,7 +10,7 @@
 
 use waft::ui::{
     Contact, EmbedderClient, PointerDeviceKind, PointerReport, ReportedChange, TargetPlatform,
-    ViewId,
+    View, ViewId,
 };
 use waft::{AnyElement, App, Offset, Opacity, Text, WidgetsBinding, downcast_widget};
 use waft_test::BarsShown;
@@ -251,6 +251,28 @@ impl TestPhone {
             }]);
         }
         self.pump();
+    }
+
+    /// A finger taps the label `text` at its middle, on the phone's screen.
+    #[track_caller]
+    pub(crate) fn tap(&mut self, text: &str) {
+        let at = self.middle_of(text);
+        let screen = self.screen().view.id();
+        self.tap_in(screen, at);
+    }
+
+    /// Where the middle of the label `text` is on the phone's screen, in its points.
+    #[track_caller]
+    fn middle_of(&self, text: &str) -> Offset {
+        let mut app = self.shell.shell.app();
+        let label = elements_in_sight(&mut app)
+            .into_iter()
+            .find(|element| label_of(&app, *element).as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("{text:?} is shown"));
+        let label = (label.find_render_object(&app))
+            .and_then(|label| label.as_box())
+            .expect("a label is laid out in a box");
+        label.local_to_global(&app, label.size(&app).center(Offset::ZERO), None)
     }
 
     /// Frames until the deck asks for no more: what the last step started has settled.

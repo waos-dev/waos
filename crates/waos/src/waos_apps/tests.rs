@@ -2,9 +2,11 @@
 //! builds: an app opened again runs once, and is told so; a launch replaces the instance running;
 //! a tool opened from an icon is refused, one opened for files runs; an
 //! update or a removal of a running app stops its instance first; an app opened while it installs
-//! opens once it is installed; and an open whose code this engine has not compiled is told
-//! optimizing while it compiles.
+//! opens once it is installed; an open whose code this engine has not compiled is told
+//! optimizing while it compiles; and an open compiles only code that is not current, never code
+//! that fails to load.
 
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,9 +20,12 @@ use crate::launch_outputs::Frames;
 use crate::testing::Setup;
 use crate::testing::installs::{self, HeldCompiler};
 use crate::testing::start_with_no_windows;
-use crate::{OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
+use crate::{EngineCompiler, OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
 
 const FOREVER: &str = "dev.example.forever";
+/// The code file an engine of other settings writes: a code folder names each by the settings'
+/// hash.
+const OTHER_ENGINES_CODE: &str = "0000000000000000.cwasm";
 
 fn forever_id() -> ProgramId {
     FOREVER.parse().unwrap()
@@ -324,4 +329,116 @@ async fn an_app_opened_again_by_the_user_is_told_so_with_a_request_to_open_nothi
             other => assert!(matches!(other, RunEvent::Started), "{other:?}"),
         }
     }
+}
+
+/// A test's WaOS kept in memory with `app` installed, its compiles held and counted by `compiler`.
+fn started_compiling_with(folder: &Path, app: AppInMemory, compiler: &Arc<HeldCompiler>) -> WaOS {
+    let mut setup = Setup::in_memory(folder, vec![app], tokio::runtime::Handle::current());
+    setup.config.install_compiler = Arc::clone(compiler) as Arc<dyn CodeCompiler>;
+    start_with_no_windows(setup)
+}
+
+/// Forever, its code folder in `folder` holding only what `fill` writes there.
+fn forever_with_code(folder: &Path, fill: impl FnOnce(&Path)) -> AppInMemory {
+    let app =
+        installs::built_app_not_compiled(waos_test_programs::FOREVER, FOREVER, "Forever", folder);
+    let code = app.version.as_ref().expect("a version").code();
+    fs::create_dir_all(&code).unwrap();
+    fill(&code);
+    app
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_with_current_code_compiles_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let compiler = Arc::new(HeldCompiler::default());
+    let started = started_compiling_with(folder.path(), forever(), &compiler);
+
+    let opened = (started.handle().apps().unwrap())
+        .open(&forever_id(), OpenConfiguration::new(OpenedFor::User))
+        .await;
+
+    opened.expect("it opens");
+    assert_eq!(compiler.compiles(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_after_the_engine_settings_changed_compiles_once_told_optimizing() {
+    let folder = tempfile::tempdir().unwrap();
+    // Code an engine of other settings compiled, as before an update of WaOS changed them: its
+    // file is named for that engine's settings.
+    let app = forever_with_code(folder.path(), |code| {
+        fs::write(code.join(OTHER_ENGINES_CODE), b"another engine's code").unwrap();
+    });
+    let compiler = Arc::new(HeldCompiler::default());
+    let started = started_compiling_with(folder.path(), app, &compiler);
+    let (apps, id) = (started.handle().apps().unwrap(), forever_id());
+    let mut opening = apps.opening();
+    let held = compiler.hold();
+
+    let open = tokio::spawn({
+        let (waos, id) = (started.handle(), id.clone());
+        async move {
+            let configuration = OpenConfiguration::new(OpenedFor::User);
+            waos.apps()
+                .unwrap()
+                .open(&id, configuration)
+                .await
+                .map(|_| ())
+        }
+    });
+    opening
+        .wait_for(|stages| stages.get(&id) == Some(&OpenStage::Optimizing))
+        .await
+        .expect("told optimizing while it compiles");
+    drop(held);
+
+    open.await.unwrap().expect("it opens once compiled");
+    assert_eq!(compiler.compiles(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_whose_code_fails_to_load_is_refused_without_compiling() {
+    let folder = tempfile::tempdir().unwrap();
+    // This engine's code file, by its name, damaged.
+    let app = forever_with_code(folder.path(), |code| {
+        installs::test_compiler()
+            .compile(Path::new(waos_test_programs::FOREVER), code)
+            .unwrap();
+        for file in fs::read_dir(code).unwrap() {
+            let file = file.unwrap().path();
+            fs::remove_file(&file).unwrap();
+            fs::write(&file, b"not code").unwrap();
+        }
+    });
+    let compiler = Arc::new(HeldCompiler::default());
+    let started = started_compiling_with(folder.path(), app, &compiler);
+
+    let opened = (started.handle().apps().unwrap())
+        .open(&forever_id(), OpenConfiguration::new(OpenedFor::User))
+        .await;
+
+    assert!(matches!(opened, Err(OpenError::Failed(_))), "refused");
+    assert_eq!(compiler.compiles(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_whose_code_has_no_certificate_to_be_signed_with_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = forever_with_code(folder.path(), |_| {});
+    let mut setup = Setup::in_memory(folder.path(), vec![app], tokio::runtime::Handle::current());
+    let compiler = installs::compiler_without_certificate();
+    setup.config.compiler = compiler.clone();
+    setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
+    let started = start_with_no_windows(setup);
+
+    let opened = (started.handle().apps().unwrap())
+        .open(&forever_id(), OpenConfiguration::new(OpenedFor::User))
+        .await;
+
+    assert!(
+        matches!(&opened, Err(OpenError::NoCertificate(app)) if *app == forever_id()),
+        "{:?}",
+        opened.err()
+    );
 }

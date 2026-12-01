@@ -98,7 +98,7 @@ fn a_program_given_no_grants_is_denied_every_post() {
     let program = engine
         .load(
             Path::new(waos_test_programs::NOTIFICATIONS),
-            &waos_test_programs::code_of(waos_test_programs::NOTIFICATIONS),
+            &crate::test_shell::code_of(waos_test_programs::NOTIFICATIONS),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -357,7 +357,7 @@ fn run(
     let program = engine
         .load(
             Path::new(waos_test_programs::NOTIFICATIONS),
-            &waos_test_programs::code_of(waos_test_programs::NOTIFICATIONS),
+            &crate::test_shell::code_of(waos_test_programs::NOTIFICATIONS),
         )
         .unwrap()
         .named(name);

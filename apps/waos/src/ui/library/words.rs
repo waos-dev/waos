@@ -22,6 +22,26 @@ pub(crate) const INSTALL_FROM_FILE: &str = "Install from file…";
 /// The same in Cupertino's, without the ellipsis, as iOS's list rows have none.
 pub(crate) const INSTALL_FROM_FILE_ROW: &str = "Install from file";
 pub(crate) const REMOVE: &str = "Remove";
+/// The certificate that signs apps' code, as WaOS's settings show it.
+pub(crate) const CERTIFICATE: &str = "Certificate";
+pub(crate) const CERTIFICATE_ROW: &str = "Signs apps to run at full speed";
+pub(crate) const NO_CERTIFICATE: &str = "None: apps don't run until WaOS has your developer \
+     certificate. Open an app to get it from AltStore or SideStore.";
+
+/// What the certificate section says of the certificate named `name`, of team `team`.
+pub(crate) fn signed_with(name: &str, team: &str) -> String {
+    format!("{name}, team {team}. WaOS keeps it in its keychain.")
+}
+
+/// The setting of whether apps run interpreted, and what it does.
+pub(crate) const RUN_APPS_INTERPRETED: &str = "Run apps interpreted";
+pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str = "This copy of WaOS can't sign apps to run at \
+     full speed, so they run interpreted, many times slower. Off, apps don't run.";
+/// What approves running apps interpreted, where WaOS cannot sign their native code, and why.
+pub(crate) const RUN_INTERPRETED: &str = "Run Slowly";
+pub(crate) const RUN_INTERPRETED_DETAIL: &str = "This copy of WaOS can't run apps at full speed: \
+     it wasn't installed by AltStore or SideStore, which hand over the certificate that signs \
+     them. Apps run many times slower. You can turn this off in WaOS's settings.";
 /// On a program's icon, which asks the launcher to put the program on the home screen.
 pub(crate) const ADD_TO_HOME_SCREEN: &str = "Add to Home Screen";
 /// On a running program's icon, which stops it.
@@ -99,6 +119,12 @@ pub(crate) fn asked(question: &Question) -> Asked {
             message: "Its files are deleted.".to_owned(),
             yes: REMOVE,
             no: "Keep",
+        },
+        Question::RunInterpreted { name, .. } => Asked {
+            title: format!("Run {name} slowly?"),
+            message: RUN_INTERPRETED_DETAIL.to_owned(),
+            yes: RUN_INTERPRETED,
+            no: "Cancel",
         },
     }
 }

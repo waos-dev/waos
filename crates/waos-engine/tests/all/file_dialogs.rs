@@ -46,7 +46,7 @@ fn picks_are_mounted_as_asked_and_a_save_is_replaced_safely_from_the_programs_ca
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),
-            &waos_test_programs::code_of(waos_test_programs::FILE_DIALOGS),
+            &crate::test_shell::code_of(waos_test_programs::FILE_DIALOGS),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -168,7 +168,7 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),
-            &waos_test_programs::code_of(waos_test_programs::FILE_DIALOGS),
+            &crate::test_shell::code_of(waos_test_programs::FILE_DIALOGS),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -221,7 +221,7 @@ fn run_file_dialogs(
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),
-            &waos_test_programs::code_of(waos_test_programs::FILE_DIALOGS),
+            &crate::test_shell::code_of(waos_test_programs::FILE_DIALOGS),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();

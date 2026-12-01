@@ -22,7 +22,7 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_TIME),
-            &waos_test_programs::code_of(waos_test_programs::WAFT_TIME),
+            &crate::test_shell::code_of(waos_test_programs::WAFT_TIME),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

@@ -20,7 +20,7 @@ fn a_programs_gpu_errors_reach_it_as_wgpu_routes_them() {
     let program = engine
         .load(
             Path::new(waos_test_programs::GPU_ERRORS),
-            &waos_test_programs::code_of(waos_test_programs::GPU_ERRORS),
+            &crate::test_shell::code_of(waos_test_programs::GPU_ERRORS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

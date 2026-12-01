@@ -1,7 +1,7 @@
 //! The example programs the engine's tests run, built as components by this crate's build
 //! script: the path of each, as a constant named after it; and each one's code folder
-//! ([`code_of`]), which every test's engine compiles it into, so a program is compiled once for
-//! each build of it rather than once for each test that runs it. Beside them, `INCOMPATIBLE`,
+//! ([`code_of`]), which the engine's tests compile it into before they load it, so a program is
+//! compiled once for each build of it rather than once for each test that runs it. Beside them, `INCOMPATIBLE`,
 //! `BUILT_AGAINST_2_0` and `IMPORTS_INSPECT`, components written by hand, which no build makes.
 //!
 //! The invariants: a program is built by the build script alone, into this crate's own target

@@ -25,7 +25,7 @@ use wasmtime::{Config, WasmBacktraceDetails};
 use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
-use crate::code_folder;
+use crate::code_execution::{CodeError, CodeExecution, SignedCodeMemory};
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
@@ -229,16 +229,17 @@ impl Engine {
         &self.compiler
     }
 
-    /// The program at `component`, mapped from its code in `code`, compiled there first when this
-    /// engine's is not; blocks while compiling, so call it off the main thread.
+    /// The program at `component`, mapped from the code its [`Compiler`] compiled into `code`; it
+    /// only loads, and fails as not compiled where `code` holds no current code. The component's
+    /// file names the program, and its source lines are read from it when it fails.
     ///
     /// The caller's contract, which the code mapped is trusted on: `code` is a folder of the
     /// caller's own that only the engine writes in, and it belongs to `component` alone, whose
     /// file never changes once compiled. A component that may change, as a program being built
     /// does, gets a code folder named by its content.
-    pub fn load(&self, component: &Path, code: &Path) -> Result<Program> {
+    pub fn load(&self, component: &Path, code: &Path) -> Result<Program, CodeError> {
         let file = ComponentFile::at(component);
-        let compiled = code_folder::load(&self.engine, component, code)?;
+        let compiled = self.compiler.load(code)?;
         Ok(Program::new(compiled, name_of(component), file))
     }
 
@@ -371,15 +372,19 @@ impl Drop for Engine {
 
 /// Components with their async ABI, fuel and an epoch tick for what a program costs and for
 /// freezing it, backtraces without wasmtime's details, and native unwind information where
-/// `native_unwind_info` asks for it. Cranelift compiles programs for this system's engine
-/// ([`compile_for_this_system`]). A program's trap is caught on macOS by a signal handler on its
-/// own thread, as on every other Unix.
+/// `native_unwind_info` asks for it, run as `execution` says ([`CodeExecution`]), which also sets
+/// how a trap is caught. On macOS a trap is caught by a signal handler on its own thread, as on
+/// every other Unix.
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
-pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
+pub(crate) fn engine_config(
+    execution: &CodeExecution,
+    signed_memory: Option<Arc<SignedCodeMemory>>,
+    native_unwind_info: bool,
+) -> Config {
     let mut config = Config::new();
-    compile_for_this_system(&mut config);
+    execution.configure(&mut config, signed_memory);
     // wasmtime's Mach exception thread lets a trap end the whole process when a caught signal,
     // such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
     config.macos_use_mach_ports(false);
@@ -400,30 +405,6 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
     config.native_unwind_info(native_unwind_info || cfg!(windows));
     config
 }
-
-/// iOS gives an app no executable memory, so programs are compiled to Pulley's bytecode, which
-/// wasmtime's interpreter runs, and which a code folder keeps as it keeps native code. The
-/// simulator is held to the same rule, though it would map Cranelift's code, so that it fails
-/// where an iPhone would.
-///
-/// A program's memory reserves only what it holds and room to grow, not wasmtime's 64-bit 4 GiB:
-/// iOS gives an app a few gigabytes of address space in all, so the second program's 4 GiB failed
-/// to map. Pulley checks every access itself, without guard pages or signals (wasmtime's
-/// `Tunables::default_for_target`), so the large reservation buys it nothing.
-#[cfg(target_os = "ios")]
-fn compile_for_this_system(config: &mut Config) {
-    config
-        .target("pulley64")
-        .expect("`pulley64` is a target wasmtime names");
-    config.memory_reservation(0);
-    // Room for a memory to grow before it is moved and copied; a move per 256 MiB grown keeps
-    // copies rare, and a dozen programs still fit in iOS's address space.
-    config.memory_reservation_for_growth(256 << 20);
-}
-
-/// Elsewhere programs are compiled to this machine's own code, Cranelift's default.
-#[cfg(not(target_os = "ios"))]
-fn compile_for_this_system(_config: &mut Config) {}
 
 /// What names the component at `path`: its file's name without the extension.
 fn name_of(path: &Path) -> String {
@@ -547,7 +528,7 @@ mod tests {
     /// An engine over `shell`, which `shell` reports its refreshes to.
     fn engine(shell: &Arc<Refreshing>) -> Arc<Engine> {
         let config = EngineConfig {
-            compiler: Compiler::new(false).unwrap(),
+            compiler: Compiler::new(CodeExecution::default(), false).unwrap(),
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,
             temporary_folders: std::env::temp_dir().join("waos-tests"),
@@ -672,12 +653,14 @@ mod tests {
     fn stopping_triangle_gives_its_gpu_objects_back() {
         let shell = Arc::new(Refreshing::default());
         let engine = engine(&shell);
-        let triangle = engine
-            .load(
-                Path::new(waos_test_programs::TRIANGLE),
-                &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
-            )
-            .expect("triangle loads");
+        let (component, code) = (
+            Path::new(waos_test_programs::TRIANGLE),
+            waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+        );
+        if !engine.compiler().is_compiled(&code) {
+            engine.compiler().compile(component, &code).unwrap();
+        }
+        let triangle = engine.load(component, &code).expect("triangle loads");
         let metal = objc2_metal::MTLCreateSystemDefaultDevice().expect("a Metal device");
         let runs = [
             ("first", Checked::Objects),

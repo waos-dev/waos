@@ -129,7 +129,7 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     };
     SystemShell {
         shell,
-        prompts,
+        prompts: Some(prompts),
         shortcuts: None,
     }
 }

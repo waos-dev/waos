@@ -82,6 +82,9 @@ png.workspace = true
 # Android; tested on every system.
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# The certificate a store that sideloads apps hands over, in base64 (`logic::certificate_link`).
+base64.workspace = true
+
 # Waft's desktop host, for what only macOS offers beyond Waft's `Platform`: hearing WaOS's Dock
 # icon clicked, and hiding the app. Where Waft's default host is winit's, as
 # `waft-embedder-default` picks it: every system but the web, Android and iOS.
@@ -95,6 +98,31 @@ if-addrs = "0.15"
 # and its readers' frames go between Waft and the engine as on macOS and iOS.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 waft-embedder-apple.workspace = true
+
+# What WaOS traces, in iOS's system log as a native app's `os_log` lines (`log_traces_to_the_system`).
+[target.'cfg(target_os = "ios")'.dependencies]
+tracing-oslog = "0.3"
+
+# A library of apps' code signed on an iPhone or iPad with the user's certificate
+# (`logic::signed_library`): its CMS signature, the certificate and its `.p12`, and the provisioning
+# profile that says whether this install may sign; the kernel's check of its signature and `dlopen`
+# (`os::signed_libraries`); and the Keychain, where the iOS shell keeps the certificate
+# (`os::ios::signing`).
+[target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
+der.workspace = true
+x509-cert.workspace = true
+rsa.workspace = true
+pkcs5.workspace = true
+pkcs8.workspace = true
+des.workspace = true
+rc2.workspace = true
+cbc.workspace = true
+sha1.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+plist.workspace = true
+libc.workspace = true
+security-framework.workspace = true
 
 # Each program's app of its own: what WaOS and its window process say over Mach, the code hash of its
 # bundle and its process, Launch Services opening it, the end of its process, and WaOS's activation
@@ -155,6 +183,21 @@ waft-embedder-android.workspace = true
 
 # The example programs the tests run, built as components by that crate's build script, and a
 # platform with no window server for the tests of the programs' windows.
+# The tests of the signed library and of the kernel's check of it, on macOS.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+der.workspace = true
+x509-cert.workspace = true
+rsa.workspace = true
+pkcs5.workspace = true
+pkcs8.workspace = true
+des.workspace = true
+rc2.workspace = true
+cbc.workspace = true
+sha1.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+plist.workspace = true
+
 [dev-dependencies]
 # The tests' WaOS: their compilers and installs, a shell with no windows, packages to install.
 waos = { workspace = true, features = ["test-support"] }
@@ -188,6 +231,11 @@ dependencies = ["android/rustls-platform-verifier-0.2.0.aar", "android/kotlin-st
 [package.metadata.waft.ios]
 # The waves edge to edge on white, which iOS cuts to its own shape: `icon` would show its border.
 icon = "assets/icon-ios.png"
+# Signed into the bundle: more memory than iOS gives an app by default, for a native compile of a big
+# app on the device.
+entitlements = "ios/app.entitlements"
+# The waos:// links WaOS opens and the stores it asks about, merged into the Info.plist Waft writes.
+info_plist = "ios/Info.plist"
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,
@@ -219,8 +267,9 @@ libraries = [{ package = "waos-window", lib = "waos_window" }]
 
 # `os/macos` wraps Security's code signing, Launch Services' answers, a process's end, an
 # `IOSurface` handed between threads and Bonjour's registration, `os/android` the activity's entry,
-# JNI and liblog, and `os/windows` the shell's known folders, its shortcut's COM object, the
-# registry and DNS-SD's registration, unsafe APIs; the rest of the app has no `unsafe`.
+# JNI and liblog, `os/windows` the shell's known folders, its shortcut's COM object, the
+# registry and DNS-SD's registration, and `os/ios` the app's memory limit, unsafe APIs; the rest of
+# the app has no `unsafe`.
 [lints.rust]
 unsafe_code = "deny"
 

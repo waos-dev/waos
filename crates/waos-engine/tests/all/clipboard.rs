@@ -255,7 +255,7 @@ fn start_copy_paste(engine: &Engine, output: &Arc<RecordedOutput>) -> AppInstanc
     let program = engine
         .load(
             Path::new(waos_test_programs::COPY_PASTE),
-            &waos_test_programs::code_of(waos_test_programs::COPY_PASTE),
+            &crate::test_shell::code_of(waos_test_programs::COPY_PASTE),
         )
         .unwrap();
     let environment = ProgramEnvironment {
@@ -275,7 +275,7 @@ fn start(
     let program = engine
         .load(
             Path::new(waos_test_programs::CLIPBOARD),
-            &waos_test_programs::code_of(waos_test_programs::CLIPBOARD),
+            &crate::test_shell::code_of(waos_test_programs::CLIPBOARD),
         )
         .unwrap();
     let environment = ProgramEnvironment {

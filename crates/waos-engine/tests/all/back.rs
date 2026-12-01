@@ -18,7 +18,7 @@ fn it_handles_back_while_it_has_a_page_to_go_back_to() {
     let program = engine
         .load(
             Path::new(waos_test_programs::BACK),
-            &waos_test_programs::code_of(waos_test_programs::BACK),
+            &crate::test_shell::code_of(waos_test_programs::BACK),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

@@ -503,7 +503,7 @@ fn launch(
     let program = engine
         .load(
             Path::new(waos_test_programs::NOTES),
-            &waos_test_programs::code_of(waos_test_programs::NOTES),
+            &crate::test_shell::code_of(waos_test_programs::NOTES),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

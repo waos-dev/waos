@@ -109,7 +109,7 @@ fn a_program_leaves_its_mounts_by_no_name_ending_in_a_slash_and_by_no_mount_besi
     let program = engine
         .load(
             Path::new(waos_test_programs::FILE_ESCAPES),
-            &waos_test_programs::code_of(waos_test_programs::FILE_ESCAPES),
+            &crate::test_shell::code_of(waos_test_programs::FILE_ESCAPES),
         )
         .unwrap();
     let grants = mounting(machine.mounts());

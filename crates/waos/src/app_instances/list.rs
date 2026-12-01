@@ -273,7 +273,7 @@ mod tests {
         let forever = engine
             .load(
                 Path::new(waos_test_programs::FOREVER),
-                &waos_test_programs::code_of(waos_test_programs::FOREVER),
+                &crate::testing::installs::compiled_code_of(waos_test_programs::FOREVER),
             )
             .unwrap()
             .named("dev.example.other");
