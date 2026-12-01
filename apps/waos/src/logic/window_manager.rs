@@ -5,13 +5,13 @@
 //! task of its own; each of its later views goes where its first went ([`PlacementPolicy`]). A
 //! view for a tab goes to the deck on the main thread, which opens a tab for it, each tab a window
 //! (`state::deck`); any other goes to the windows, WaOS's own (`placement`) or, on macOS, its
-//! app's. A task Android restores from Recents hands WaOS its first window, which takes the app's
-//! next first view.
+//! app's: a window the platform restores among them, which the library keeps only where apps open
+//! in windows (`state::library`).
 //!
 //! The invariant: an app's views go where its first went for as long as it runs, whatever the user
 //! chooses meanwhile.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -63,9 +63,6 @@ struct Shared {
 struct Placements {
     /// The container each app's first view went to, which its later views follow.
     first_views: HashMap<String, LaunchContainer>,
-    /// The apps whose task Android restored from Recents, whose first window takes the app's next
-    /// first view.
-    restored_tasks: HashSet<String>,
 }
 
 impl PlacementPolicy {
@@ -100,14 +97,6 @@ impl PlacementPolicy {
         *locked(&self.shared.chosen) = container;
     }
 
-    /// Android restored the task of the app running as `name` from Recents, handing WaOS its first
-    /// window: the app's next first view goes there, to the windows.
-    pub(crate) fn task_restored(&self, name: &str) {
-        locked(&self.shared.placements)
-            .restored_tasks
-            .insert(name.to_owned());
-    }
-
     /// The container a view the app running as `name` asks for goes to: its `first`, where its
     /// next first view goes, noted; a later one where its first went.
     pub(crate) fn container_of_view(&self, name: &str, first: bool) -> LaunchContainer {
@@ -115,11 +104,7 @@ impl PlacementPolicy {
         if !first && let Some(container) = placements.first_views.get(name) {
             return *container;
         }
-        let container = if placements.restored_tasks.remove(name) {
-            LaunchContainer::Window
-        } else {
-            self.container()
-        };
+        let container = self.container();
         placements.first_views.insert(name.to_owned(), container);
         container
     }
@@ -182,16 +167,5 @@ mod tests {
             Tab,
             "opened again from nothing, as chosen now"
         );
-    }
-
-    #[test]
-    fn a_restored_tasks_window_takes_the_apps_next_first_view() {
-        let android = PlacementPolicy::new(None, Tab);
-
-        android.task_restored(NOTES);
-
-        assert_eq!(android.container_of_view(NOTES, true), Window);
-        assert_eq!(android.container_of_view(NOTES, false), Window);
-        assert_eq!(android.container_of_view(NOTES, true), Tab, "once only");
     }
 }
