@@ -38,7 +38,7 @@ use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
 use waos_capabilities::ProgramGrants;
-use waos_engine::{CodeExecution, Compiler};
+use waos_engine::{AddressSpace, CodeError, CodeExecution, Compiler, SignedCode};
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, ProgramId, SigningKey};
 
@@ -54,7 +54,18 @@ pub const EMPTY_COMPONENT: &[u8] = b"(component)";
 pub struct TestCompiler(pub Compiler);
 
 impl CodeCompiler for TestCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
+        Ok(self.link_compiled(component, code)?)
+    }
+
+    fn is_compiled(&self, code: &Path) -> bool {
+        self.0.is_compiled(code)
+    }
+}
+
+impl TestCompiler {
+    /// Links the code compiled once of `component`'s content into `code`.
+    fn link_compiled(&self, component: &Path, code: &Path) -> Result<()> {
         let compiled = self.compiled(component, Sha256::digest(fs::read(component)?).into())?;
         fs::create_dir_all(code)?;
         for file in fs::read_dir(&compiled)? {
@@ -63,10 +74,6 @@ impl CodeCompiler for TestCompiler {
             link_whole(&file, &code.join(name))?;
         }
         Ok(())
-    }
-
-    fn is_compiled(&self, code: &Path) -> bool {
-        self.0.is_compiled(code)
     }
 }
 
@@ -155,7 +162,7 @@ impl HeldCompiler {
 }
 
 impl CodeCompiler for HeldCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
         self.compiles.fetch_add(1, Ordering::SeqCst);
         self.hold.wait_for_release();
         test_compiler().compile(component, code)
@@ -164,6 +171,31 @@ impl CodeCompiler for HeldCompiler {
     fn is_compiled(&self, code: &Path) -> bool {
         test_compiler().is_compiled(code)
     }
+}
+
+/// The signed code of a system that runs native code only from a signed library and has no
+/// certificate to sign one with, as an iPhone's WaOS before the user hands it theirs: every
+/// library it is asked to write or open is refused for that.
+pub struct WithoutCertificate;
+
+impl SignedCode for WithoutCertificate {
+    fn write(&self, _code: &[u8], _file: &Path) -> Result<(), CodeError> {
+        Err(CodeError::NoCertificate)
+    }
+
+    fn open(&self, _file: &Path) -> Result<&'static [u8], CodeError> {
+        Err(CodeError::NoCertificate)
+    }
+}
+
+/// The engine's compiler where native code runs only from a signed library, and there is no
+/// certificate to sign one with ([`WithoutCertificate`]).
+pub fn compiler_without_certificate() -> Compiler {
+    let execution = CodeExecution::Native {
+        address_space: AddressSpace::Large,
+        signed: Some(Arc::new(WithoutCertificate)),
+    };
+    Compiler::new(execution, false).expect("a compiler")
 }
 
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
@@ -182,10 +214,9 @@ pub struct MarkerCompiler;
 const MARKER: &str = "compiled";
 
 impl CodeCompiler for MarkerCompiler {
-    fn compile(&self, _component: &Path, code: &Path) -> Result<()> {
-        fs::create_dir_all(code)?;
-        fs::write(code.join(MARKER), b"")?;
-        Ok(())
+    fn compile(&self, _component: &Path, code: &Path) -> Result<(), CodeError> {
+        let marked = fs::create_dir_all(code).and_then(|()| fs::write(code.join(MARKER), b""));
+        Ok(marked.map_err(anyhow::Error::from)?)
     }
 
     fn is_compiled(&self, code: &Path) -> bool {
@@ -393,7 +424,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::{CodeCompiler, MarkerCompiler, compile_once, sha256_once};
+    use super::{CodeCompiler, CodeError, MarkerCompiler, compile_once, sha256_once};
 
     /// How many threads ask for one component's code at once.
     const ASKERS: usize = 8;
@@ -415,7 +446,7 @@ mod tests {
     }
 
     impl CodeCompiler for CountingCompiler {
-        fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+        fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
             let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             drop(
                 self.all_asked

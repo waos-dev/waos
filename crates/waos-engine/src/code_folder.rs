@@ -40,11 +40,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
-use crate::code_execution::{SignedCode, SignedCodeMemory};
+use crate::code_execution::{CodeError, SignedCode, SignedCodeMemory};
 use crate::targets;
 
 /// What the name of a file wasmtime maps ends with.
@@ -130,12 +130,16 @@ pub(crate) fn is_compiled(keeping: Keeping<'_>, code: &Path) -> bool {
 
 /// Compiles the component at `component` into `code` as `keeping` says, in place of its code
 /// there if any, and removes the code other engines of its kind compiled there.
-pub(crate) fn compile(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()> {
+pub(crate) fn compile(
+    keeping: Keeping<'_>,
+    component: &Path,
+    code: &Path,
+) -> Result<(), CodeError> {
     in_turn(code, || compile_now(keeping, component, code))
 }
 
 /// [`compile`], in `code`'s turn.
-fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()> {
+fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<(), CodeError> {
     tracing::info!(
         target: targets::CODE,
         component = %component.display(),
@@ -151,36 +155,40 @@ fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()
     let file = file_of(keeping, code);
     let written = match keeping.signed {
         Some(signed) => write_whole(&file, |partial| signed.code.write(&compiled, partial)),
-        None => write_whole(&file, |partial| Ok(write_synced(partial, &compiled)?)),
+        None => write_whole(&file, |partial| {
+            write_synced(partial, &compiled).map_err(|error| anyhow::Error::from(error).into())
+        }),
     };
-    written.with_context(|| format!("writing {}", file.display()))?;
+    written.map_err(|error| error.context(format!("writing {}", file.display())))?;
     remove_others(code, &file);
     Ok(())
 }
 
 /// The component whose code `engine` compiled into `code`, mapped; not compiled where `code`
 /// holds no current code of `engine`'s.
-pub(crate) fn load(keeping: Keeping<'_>, code: &Path) -> Result<Component> {
-    ensure!(
-        is_compiled(keeping, code),
-        "not compiled: {} holds no code this engine compiled",
-        code.display()
-    );
+pub(crate) fn load(keeping: Keeping<'_>, code: &Path) -> Result<Component, CodeError> {
+    if !is_compiled(keeping, code) {
+        let missing = format!(
+            "not compiled: {} holds no code this engine compiled",
+            code.display()
+        );
+        return Err(anyhow::Error::msg(missing).into());
+    }
     let file = file_of(keeping, code);
     match (keeping.kind(), keeping.signed) {
         (CodeKind::SignedLibrary, Some(signed)) => {
             tracing::info!(target: targets::CODE, code = %code.display(), "loading its code from its signed library");
             let opened = signed.code.open(&file)?;
             signed.memory.opened(opened);
-            load_in_place(keeping.engine, opened)
+            Ok(load_in_place(keeping.engine, opened)?)
         }
         (CodeKind::Pulley, _) => {
             tracing::info!(target: targets::CODE, code = %code.display(), "loading its code, interpreted");
-            map(keeping.engine, &file)
+            Ok(map(keeping.engine, &file)?)
         }
         _ => {
             tracing::info!(target: targets::CODE, code = %code.display(), "loading its native code");
-            map(keeping.engine, &file)
+            Ok(map(keeping.engine, &file)?)
         }
     }
 }
@@ -260,15 +268,20 @@ fn load_in_place(engine: &Engine, code: &'static [u8]) -> Result<Component> {
 /// Has `write` write a file beside `path` of this writer's own, then renames it to `path`: the
 /// folder holds the file only once it is whole. Where another writer put it there meanwhile, the
 /// same code, that one stays.
-fn write_whole(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), CodeError>,
+) -> Result<(), CodeError> {
     static WRITTEN: AtomicU64 = AtomicU64::new(0);
     let written = WRITTEN.fetch_add(1, Ordering::Relaxed);
     let mut partial = path.as_os_str().to_owned();
     partial.push(format!(".{}-{written}.partial", std::process::id()));
     let partial = PathBuf::from(partial);
-    let renamed = write(&partial)
-        .and_then(|()| Ok(fs::rename(&partial, path)?))
-        .context("writing the file whole");
+    let renamed = write(&partial).and_then(|()| {
+        fs::rename(&partial, path)
+            .context("writing the file whole")
+            .map_err(CodeError::from)
+    });
     if renamed.is_err() {
         let _ = fs::remove_file(&partial);
         if path.is_file() {

@@ -6,24 +6,10 @@
 //! one; without one, WaOS asks for it. An interpreted app runs many times slower, so it runs once
 //! the user approved that.
 //!
-//! The invariant: there is one error for code that cannot be signed, [`NoCertificate`], whatever
-//! took the certificate away (declined, revoked or removed), and an install or an open that meets
-//! it asks for the certificate again ([`needs_certificate`]).
-
-use waos::OpenError;
-use waos::packages::InstallError;
-
-/// Why apps' code cannot be signed: there is no certificate to sign it with.
-#[derive(Debug)]
-pub(crate) struct NoCertificate;
-
-impl std::fmt::Display for NoCertificate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("WaOS has no certificate to sign apps with")
-    }
-}
-
-impl std::error::Error for NoCertificate {}
+//! The invariant: there is one error for code that cannot be signed, the engine's
+//! `CodeError::NoCertificate`, whatever took the certificate away (declined, revoked or removed),
+//! which an install and an open answer as their own `NoCertificate`, and which asks for the
+//! certificate again.
 
 /// The certificate that signs apps' code, as WaOS shows it: its name and its team, WaOS's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,19 +56,6 @@ pub(crate) fn asks_for_certificate_at_start(way: CodeWay) -> bool {
     way == CodeWay::Signed { certificate: false }
 }
 
-/// Whether `error`, an open's or an install's, is that there is no certificate to sign the app's
-/// code with.
-pub(crate) fn needs_certificate(error: &anyhow::Error) -> bool {
-    let cause = match (
-        error.downcast_ref::<OpenError>(),
-        error.downcast_ref::<InstallError>(),
-    ) {
-        (Some(OpenError::Failed(cause)), _) | (_, Some(InstallError::Compile(cause))) => cause,
-        _ => error,
-    };
-    cause.chain().any(|cause| cause.is::<NoCertificate>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,28 +85,5 @@ mod tests {
 
         assert_eq!(before_opening(way), BeforeOpening::AskToRunInterpreted);
         assert!(!asks_for_certificate_at_start(way));
-    }
-
-    #[test]
-    fn an_open_that_failed_for_no_certificate_needs_one() {
-        let compile = anyhow::Error::new(NoCertificate).context("writing the code's library");
-        let failed = anyhow::Error::new(OpenError::Failed(compile));
-
-        assert!(needs_certificate(&failed));
-    }
-
-    #[test]
-    fn an_install_that_failed_for_no_certificate_needs_one() {
-        let compile = anyhow::Error::new(NoCertificate).context("compiling the app");
-        let failed = anyhow::Error::new(InstallError::Compile(compile));
-
-        assert!(needs_certificate(&failed));
-    }
-
-    #[test]
-    fn another_failure_needs_none() {
-        let failed = anyhow::Error::new(OpenError::Failed(anyhow::anyhow!("out of memory")));
-
-        assert!(!needs_certificate(&failed));
     }
 }

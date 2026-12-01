@@ -216,7 +216,9 @@ async fn code_that_does_not_open_fails_the_open_without_compiling_again() {
         .load(
             &triangle(),
             || {},
-            |_| -> anyhow::Result<()> { anyhow::bail!("the code file is damaged") },
+            |_| -> Result<(), waos_engine::CodeError> {
+                Err(anyhow::anyhow!("the code file is damaged").into())
+            },
         )
         .await;
 

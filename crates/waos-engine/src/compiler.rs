@@ -13,7 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use wasmtime::Engine;
 
-use crate::code_execution::{CodeExecution, SignedCodeMemory};
+use crate::code_execution::{CodeError, CodeExecution, SignedCodeMemory};
 use crate::code_folder::{self, Keeping, SignedLibraries};
 use crate::engine::engine_config;
 
@@ -61,14 +61,14 @@ impl Compiler {
     /// it installs or one whose code is not current, the one place code is compiled, so that the
     /// engine's `load` maps it; the code other compilers of its kind, native or Pulley's, wrote
     /// there goes. Blocks for seconds, so call it off the main thread.
-    pub fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+    pub fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
         code_folder::compile(self.keeping(), component, code)
     }
 
     /// The component whose code is in `code`, its code folder, loaded as this compiler keeps it:
     /// mapped from its file, or opened from its signed library; not compiled where `code` holds
     /// no current code.
-    pub(crate) fn load(&self, code: &Path) -> Result<wasmtime::component::Component> {
+    pub(crate) fn load(&self, code: &Path) -> Result<wasmtime::component::Component, CodeError> {
         code_folder::load(self.keeping(), code)
     }
 

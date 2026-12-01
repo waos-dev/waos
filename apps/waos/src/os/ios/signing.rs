@@ -6,7 +6,8 @@
 //!
 //! The invariants: a certificate is kept only once its team is WaOS's own, since the system
 //! refuses a library of another team; and a library the system refuses is signed again with the
-//! current certificate, or the certificate is forgotten, so the user is asked for another.
+//! current certificate, or, refused again, the certificate is forgotten; either way without one,
+//! signing answers `CodeError::NoCertificate`, so the user is asked for another.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -16,9 +17,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result};
 use security_framework::passwords;
 use tokio::sync::watch;
-use waos_engine::SignedCode;
+use waos_engine::{CodeError, SignedCode};
 
-use crate::logic::native_code::{CertificateShown, NoCertificate};
+use crate::logic::native_code::CertificateShown;
 use crate::logic::signed_library::{
     HEADER_SIZE, SigningIdentity, code_in, provisioning, signature_in, signed_library,
 };
@@ -174,43 +175,48 @@ pub(crate) struct LibrarySigner {
 
 impl LibrarySigner {
     /// `code` in a library signed with the current certificate, at `file`.
-    fn sign(&self, code: &[u8], file: &Path) -> Result<()> {
-        let identity = self.certificate.identity().ok_or(NoCertificate)?;
+    fn sign(&self, code: &[u8], file: &Path) -> Result<(), CodeError> {
+        let identity = self
+            .certificate
+            .identity()
+            .ok_or(CodeError::NoCertificate)?;
         let library = signed_library(code, &identity, &self.certificate.bundle_id)?;
-        let mut written = File::create(file)?;
-        written.write_all(&library)?;
-        written.sync_all()?;
-        Ok(())
+        let written = File::create(file).and_then(|mut written| {
+            written
+                .write_all(&library)
+                .and_then(|()| written.sync_all())
+        });
+        Ok(written.map_err(anyhow::Error::from)?)
     }
 
     /// Signs the library at `file` again with the current certificate, in a file beside it that
     /// replaces it.
-    fn sign_again(&self, file: &Path) -> Result<()> {
-        let library = fs::read(file)?;
+    fn sign_again(&self, file: &Path) -> Result<(), CodeError> {
+        let library = fs::read(file).map_err(anyhow::Error::from)?;
         let code = code_in(&library).context("the library holds no code")?;
         let mut again = PathBuf::from(file);
         again.as_mut_os_string().push(".again");
         self.sign(code, &again)?;
-        fs::rename(&again, file)?;
-        Ok(())
+        Ok(fs::rename(&again, file).map_err(anyhow::Error::from)?)
     }
 }
 
 impl SignedCode for LibrarySigner {
-    fn write(&self, code: &[u8], file: &Path) -> Result<()> {
+    fn write(&self, code: &[u8], file: &Path) -> Result<(), CodeError> {
         self.sign(code, file)
     }
 
-    fn open(&self, file: &Path) -> Result<&'static [u8]> {
+    fn open(&self, file: &Path) -> Result<&'static [u8], CodeError> {
         if let Err(refused) = check(file) {
             tracing::warn!(file = %file.display(), "{refused}; signing it again");
             self.sign_again(file)?;
             if let Err(refused) = check(file) {
+                tracing::warn!(file = %file.display(), "{refused}, signed again");
                 self.certificate.forget();
-                return Err(refused.into());
+                return Err(CodeError::NoCertificate);
             }
         }
-        signed_libraries::open(file)
+        Ok(signed_libraries::open(file)?)
     }
 }
 

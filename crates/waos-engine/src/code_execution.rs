@@ -14,7 +14,6 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::Result;
 use wasmtime::{Config, CustomCodeMemory};
 
 /// How apps' code runs, which the platform decides when it makes the engine.
@@ -77,12 +76,55 @@ pub enum AddressSpace {
 /// code wasmtime compiles in a library and signs it, and opens it again, the way the system
 /// loads a library, to run the code where it was mapped.
 pub trait SignedCode: Send + Sync {
-    /// Wraps `code`, what wasmtime compiled, in a library at `file` and signs it.
-    fn write(&self, code: &[u8], file: &Path) -> Result<()>;
+    /// Wraps `code`, what wasmtime compiled, in a library at `file` and signs it;
+    /// [`CodeError::NoCertificate`] where there is no certificate to sign it with.
+    fn write(&self, code: &[u8], file: &Path) -> Result<(), CodeError>;
 
     /// Opens the library at `file` for the rest of the process, once the system accepts its
-    /// signature, and answers the code in it, mapped executable where the system loaded it.
-    fn open(&self, file: &Path) -> Result<&'static [u8]>;
+    /// signature, and answers the code in it, mapped executable where the system loaded it;
+    /// [`CodeError::NoCertificate`] where the system refuses it and there is no certificate to
+    /// sign it again with.
+    fn open(&self, file: &Path) -> Result<&'static [u8], CodeError>;
+}
+
+/// Why an app's code was not compiled or loaded.
+#[derive(Debug)]
+pub enum CodeError {
+    /// It runs only from a signed library, and there is no certificate to sign one with.
+    NoCertificate,
+    /// For anything else, with why.
+    Failed(anyhow::Error),
+}
+
+impl CodeError {
+    /// This error, with `what` said of a failure; a missing certificate says enough.
+    pub fn context(self, what: impl fmt::Display + Send + Sync + 'static) -> CodeError {
+        match self {
+            CodeError::NoCertificate => CodeError::NoCertificate,
+            CodeError::Failed(error) => CodeError::Failed(error.context(what)),
+        }
+    }
+}
+
+impl fmt::Display for CodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CodeError::NoCertificate => {
+                f.write_str("there is no certificate to sign the code with")
+            }
+            CodeError::Failed(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+/// The causes are in the message already, so a chain of errors does not say them twice.
+impl std::error::Error for CodeError {}
+
+/// A failure of anything but the certificate.
+impl From<anyhow::Error> for CodeError {
+    fn from(error: anyhow::Error) -> CodeError {
+        CodeError::Failed(error)
+    }
 }
 
 impl CodeExecution {
@@ -215,10 +257,10 @@ mod tests {
     struct UnusedSignedCode;
 
     impl SignedCode for UnusedSignedCode {
-        fn write(&self, _: &[u8], _: &Path) -> Result<()> {
+        fn write(&self, _: &[u8], _: &Path) -> Result<(), CodeError> {
             unreachable!("only the settings are read")
         }
-        fn open(&self, _: &Path) -> Result<&'static [u8]> {
+        fn open(&self, _: &Path) -> Result<&'static [u8], CodeError> {
             unreachable!("only the settings are read")
         }
     }

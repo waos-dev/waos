@@ -9,12 +9,14 @@ use std::time::{Duration, UNIX_EPOCH};
 use waos_capabilities::{AuditDay, Setting};
 use waos_package::{ListedProgram, ProgramId, SigningKey};
 
-use crate::packages::RemoveError;
+use std::sync::Arc;
+
+use crate::packages::{InstallError, RemoveError};
 use crate::permissions::SettingsError;
 use crate::sources::Source;
 use crate::testing::packages::write_package;
 use crate::testing::{self, Setup, installs};
-use crate::{Stores, WaOS};
+use crate::{EngineCompiler, Stores, WaOS};
 
 const NOTES: &str = "dev.example.notes";
 
@@ -168,4 +170,32 @@ async fn an_install_from_a_listing_is_under_way_from_its_call_with_the_listings_
     assert_eq!(session.app, notes());
     assert_eq!(session.name.as_deref(), Some("Notes"));
     assert_eq!(session.icon.as_deref(), Some(&icon[..]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_whose_code_has_no_certificate_to_be_signed_with_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut setup = Setup::on_files(folder.path(), tokio::runtime::Handle::current());
+    let compiler = installs::compiler_without_certificate();
+    setup.config.compiler = compiler.clone();
+    setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
+    let waos = testing::start_with_no_windows(setup);
+    let package = write_package(
+        folder.path(),
+        NOTES,
+        "Notes",
+        "1.0.0",
+        installs::EMPTY_COMPONENT,
+        &SigningKey::generate(),
+    );
+
+    let installed = (waos.handle().packages().unwrap())
+        .install_file(&notes(), &package)
+        .await;
+
+    assert!(
+        matches!(installed, Err(InstallError::NoCertificate)),
+        "{:?}",
+        installed.err()
+    );
 }

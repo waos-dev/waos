@@ -79,6 +79,8 @@ pub enum InstallError {
     Receiving(io::Error),
     /// Its component did not compile, in the compiler's words.
     Compile(anyhow::Error),
+    /// Its code runs only from a signed library, and there is no certificate to sign one with.
+    NoCertificate,
     /// Its session was cancelled: by its caller, by a newer session of the same caller for the
     /// app, or by the app's removal.
     Cancelled,
@@ -115,6 +117,9 @@ impl fmt::Display for InstallError {
                 write!(f, "the package did not arrive: {error}")
             }
             InstallError::Compile(error) => write!(f, "it does not compile: {error:#}"),
+            InstallError::NoCertificate => {
+                write!(f, "there is no certificate to sign its code with")
+            }
             InstallError::Cancelled => write!(f, "the install was cancelled"),
             InstallError::Folder(error) => write!(f, "{error}"),
         }

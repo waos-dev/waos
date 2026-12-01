@@ -20,7 +20,7 @@ use crate::launch_outputs::Frames;
 use crate::testing::Setup;
 use crate::testing::installs::{self, HeldCompiler};
 use crate::testing::start_with_no_windows;
-use crate::{OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
+use crate::{EngineCompiler, OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
 
 const FOREVER: &str = "dev.example.forever";
 /// The code file an engine of other settings writes: a code folder names each by the settings'
@@ -420,4 +420,25 @@ async fn an_open_whose_code_fails_to_load_is_refused_without_compiling() {
 
     assert!(matches!(opened, Err(OpenError::Failed(_))), "refused");
     assert_eq!(compiler.compiles(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_whose_code_has_no_certificate_to_be_signed_with_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = forever_with_code(folder.path(), |_| {});
+    let mut setup = Setup::in_memory(folder.path(), vec![app], tokio::runtime::Handle::current());
+    let compiler = installs::compiler_without_certificate();
+    setup.config.compiler = compiler.clone();
+    setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
+    let started = start_with_no_windows(setup);
+
+    let opened = (started.handle().apps().unwrap())
+        .open(&forever_id(), OpenConfiguration::new(OpenedFor::User))
+        .await;
+
+    assert!(
+        matches!(&opened, Err(OpenError::NoCertificate(app)) if *app == forever_id()),
+        "{:?}",
+        opened.err()
+    );
 }

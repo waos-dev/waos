@@ -67,7 +67,9 @@ use crate::services::permissions::Permissions;
 use crate::services::sources::{Source, SourceProxy, Sources};
 use anyhow::{Context as _, Result};
 use waos_capabilities::Machines;
-use waos_engine::{Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, Shell};
+use waos_engine::{
+    CodeError, Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, Shell,
+};
 
 pub use app_instances::{
     FreezePolicy, OpenConfiguration, OpenError, Opened, OpenedFor, RunningInstances,
@@ -488,7 +490,7 @@ pub(crate) fn open_domains(
 pub struct EngineCompiler(pub Compiler);
 
 impl CodeCompiler for EngineCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> Result<()> {
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), CodeError> {
         self.0.compile(component, code)
     }
 

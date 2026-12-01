@@ -133,6 +133,8 @@ pub enum OpenError {
     Tool(ProgramId),
     /// WaOS is shutting down, and opens no app.
     ShuttingDown(ProgramId),
+    /// Its code runs only from a signed library, and there is no certificate to sign one with.
+    NoCertificate(ProgramId),
     /// Its program did not load, or its instance did not start, for this.
     Failed(anyhow::Error),
 }
@@ -152,6 +154,10 @@ impl fmt::Display for OpenError {
             OpenError::ShuttingDown(id) => {
                 write!(f, "{id} could not be opened: WaOS is shutting down")
             }
+            OpenError::NoCertificate(id) => write!(
+                f,
+                "{id} could not be opened: there is no certificate to sign its code with"
+            ),
             OpenError::Failed(error) => write!(f, "{error:#}"),
         }
     }

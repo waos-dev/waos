@@ -38,13 +38,16 @@ pub struct MarkerCompiler {
 }
 
 impl CodeCompiler for MarkerCompiler {
-    fn compile(&self, component: &Path, code: &Path) -> anyhow::Result<()> {
+    fn compile(&self, component: &Path, code: &Path) -> Result<(), waos_engine::CodeError> {
         *self.compiles.lock().unwrap() += 1;
-        let bytes = fs::read(component)?;
-        anyhow::ensure!(bytes != UNCOMPILABLE, "the stand-in refuses it");
-        fs::create_dir_all(code)?;
-        fs::write(code.join(MARKER), bytes)?;
-        Ok(())
+        let compiled = || -> anyhow::Result<()> {
+            let bytes = fs::read(component)?;
+            anyhow::ensure!(bytes != UNCOMPILABLE, "the stand-in refuses it");
+            fs::create_dir_all(code)?;
+            fs::write(code.join(MARKER), bytes)?;
+            Ok(())
+        };
+        Ok(compiled()?)
     }
 
     fn is_compiled(&self, code: &Path) -> bool {

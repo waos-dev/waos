@@ -25,7 +25,7 @@ use wasmtime::{Config, WasmBacktraceDetails};
 use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
-use crate::code_execution::{CodeExecution, SignedCodeMemory};
+use crate::code_execution::{CodeError, CodeExecution, SignedCodeMemory};
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
@@ -237,7 +237,7 @@ impl Engine {
     /// caller's own that only the engine writes in, and it belongs to `component` alone, whose
     /// file never changes once compiled. A component that may change, as a program being built
     /// does, gets a code folder named by its content.
-    pub fn load(&self, component: &Path, code: &Path) -> Result<Program> {
+    pub fn load(&self, component: &Path, code: &Path) -> Result<Program, CodeError> {
         let file = ComponentFile::at(component);
         let compiled = self.compiler.load(code)?;
         Ok(Program::new(compiled, name_of(component), file))

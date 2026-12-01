@@ -58,7 +58,7 @@ use tokio::sync::watch;
 use waft::ui::{self, NotificationActivation, PickedFile};
 use waft::{App, Context, Entity, EventEmitter, OpenRequestedCallback, WeakEntity};
 use waft_single_instance::{LaterLaunches, Launch};
-use waos::packages::{InstallProgress, InstallSessionInfo, InstalledProgram};
+use waos::packages::{InstallError, InstallProgress, InstallSessionInfo, InstalledProgram};
 use waos::sources::{Source, Url};
 use waos::{
     OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, Opening, RunningInstances,
@@ -75,9 +75,7 @@ use crate::logic::certificate_link;
 use crate::logic::command_line::{Command, command};
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
-use crate::logic::native_code::{
-    BeforeOpening, CertificateShown, before_opening, needs_certificate,
-};
+use crate::logic::native_code::{BeforeOpening, CertificateShown, before_opening};
 use crate::logic::notification_permissions::NotificationPermissions;
 use crate::logic::offers::{Offer, offer_of};
 use crate::logic::often_used::{most_started, starts_lately};
@@ -859,18 +857,16 @@ impl Library {
         let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
         let id = id.clone();
         self.work_then(
-            async move { opening.await.map(drop).map_err(anyhow::Error::from) },
+            async move { opening.await.map(drop) },
             move |library, opened, cx| {
-                let answer = opened.map_err(Arc::new);
-                match &answer {
-                    Err(error) if needs_certificate(error) => library.certificate_needed(cx),
+                match &opened {
+                    Err(OpenError::NoCertificate(_)) => library.certificate_needed(cx),
                     _ => {
-                        let said = answer
-                            .as_ref()
-                            .map_err(|error| anyhow::anyhow!("{error:#}"));
+                        let said = opened.as_ref().map_err(|error| anyhow::anyhow!("{error}"));
                         library.program_opened(said.copied(), cx);
                     }
                 }
+                let answer = opened.map_err(|error| Arc::new(anyhow::Error::from(error)));
                 cx.emit(OpenAnswered { id, answer });
             },
             cx,
@@ -1083,8 +1079,7 @@ impl Library {
             Ok(packages) => packages,
             Err(shut_down) => return self.failed(shut_down.to_string(), cx),
         };
-        let installed = packages.install_listed(source, program);
-        let installing = async move { Ok(installed.await?) };
+        let installing = packages.install_listed(source, program);
         self.install(&program.id, installing, None, cx);
     }
 
@@ -1095,7 +1090,7 @@ impl Library {
     fn install(
         &mut self,
         id: &ProgramId,
-        installing: impl Future<Output = Result<InstalledProgram>> + Send + 'static,
+        installing: impl Future<Output = Result<InstalledProgram, InstallError>> + Send + 'static,
         copy: Option<PathBuf>,
         cx: &mut Context<Library>,
     ) {
@@ -1114,7 +1109,7 @@ impl Library {
                         library.close(&id, cx);
                         library.succeeded(cx);
                     }
-                    Err(error) if needs_certificate(&error) => library.certificate_needed(cx),
+                    Err(InstallError::NoCertificate) => library.certificate_needed(cx),
                     Err(error) => library.failed(format!("{error:#}"), cx),
                 }
                 library.installed_changed(cx);
@@ -1230,8 +1225,7 @@ impl Library {
             Ok(packages) => packages,
             Err(shut_down) => return self.failed(shut_down.to_string(), cx),
         };
-        let installed = packages.install_file(&id, &copy);
-        let installing = async move { Ok(installed.await?) };
+        let installing = packages.install_file(&id, &copy);
         self.install(&id, installing, Some(copy), cx);
     }
 
