@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use waft::{
     App, BuildContext, ColoredBox, Entity, Focus, IntoWidget, KeyEventResult, Listener, Navigator,
-    PageRef, StatelessWidget, WidgetRef, WidgetsApp,
+    PageRef, SafeArea, StatelessWidget, WidgetRef, WidgetsApp,
 };
 use waft_services::{KeyEvent, LogicalKeyboardKey};
 use waft_widgets::{PageRouteBuilder, RouteSettingsRef};
@@ -135,11 +135,12 @@ impl LibraryPages {
         }
     }
 
-    /// The navigator's page that shows `page`, on Fluent's background.
+    /// The navigator's page that shows `page`.
     fn page(&self, app: &mut App, context: BuildContext, page: LibraryPage) -> PageRef {
-        let background = ThemeResources::of(app, context).solid_background_fill_color_base;
         let key = page_key(&page);
-        let shown = ColoredBox::new(background).child(self.content(app, context, page));
+        let shown = FluentLibraryPage {
+            content: self.content(app, context, page),
+        };
         Rc::new(FluentRoutePage::new(shown).key(key))
     }
 
@@ -195,6 +196,24 @@ impl LibraryPages {
             }
             .into_widget(),
         }
+    }
+}
+
+/// A library page on Fluent's background, which reaches under what the system covers of the
+/// view's top and sides, the content kept clear of it as Flutter's `SafeArea` keeps a page: a
+/// phone's status bar, and on an iPad a window's buttons, which Waft counts in the top padding. The
+/// foot is the deck's bar's, which the deck keeps clear of the system's.
+#[derive(Debug)]
+pub(crate) struct FluentLibraryPage {
+    pub(crate) content: WidgetRef,
+}
+
+impl StatelessWidget for FluentLibraryPage {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let background = ThemeResources::of(app, context).solid_background_fill_color_base;
+        ColoredBox::new(background)
+            .child(SafeArea::new(self.content.clone()).bottom(false))
+            .into_widget()
     }
 }
 

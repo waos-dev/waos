@@ -3,15 +3,17 @@
 //! app's switch says it follows the default until it has its own; an app's machines, file
 //! pickers, sound output, links and roles show as set and change; a simulated device says what it
 //! is; the last seven days are said; what the system refuses is said with the button to its
-//! settings; and WaOS's own page says what this system offers.
+//! settings; WaOS's own page says what this system offers; and a page in Fluent's controls keeps
+//! its way back below what the system covers of the view's top.
 
 use std::rc::Rc;
 
 use waft::testing::{WidgetTester, find};
+use waft::ui::ViewPadding;
 use waft::{IntoWidget, Listener, WidgetRef};
 use waft_cupertino::CupertinoSwitch;
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
-use waft_winui::TextBox;
+use waft_winui::{FluentSymbol, FontIcon, TextBox};
 use waos::permissions::{Answer, AppSettings, GlobalSettings, Role};
 use waos_activity::{Activity, Counts};
 use waos_engine::{AudioOutput, FileDialog, MachineChoice, SimulatedSound};
@@ -30,9 +32,10 @@ use crate::logic::setting_changes::{
 };
 use crate::state::library::{AppDetail, DeniedBySystem, SettingsPage};
 use crate::state::shells::this_system::SIMULATED_CAMERA;
+use crate::ui::library::fluent::FluentLibraryPage;
 use crate::ui::library::words;
 use crate::ui::test_pages::{
-    Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester,
+    Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester, tablet_tester,
 };
 
 fn triangle() -> ProgramId {
@@ -618,4 +621,34 @@ fn what_a_list_gains_is_asked_for_in_a_dialog() {
         changes.made(),
         [SettingChange::AddDomain("example.com".to_owned())]
     );
+}
+
+/// On an iPad, where the status bar and a window's buttons cover the view's top, a settings page
+/// in Fluent's controls, as the library shows it, keeps its way back below them, as Flutter's
+/// `SafeArea` keeps a page.
+#[test]
+fn a_fluent_page_keeps_its_way_back_below_what_covers_the_top() {
+    let mut tester = tablet_tester();
+    let covered = 52.0;
+    let padding = ViewPadding {
+        top: covered * tester.device_pixel_ratio(),
+        ..ViewPadding::ZERO
+    };
+    tester.view().set_padding(padding);
+    tester.view().set_view_padding(padding);
+    let general = FluentGeneralSettings {
+        settings: GeneralSettings::default(),
+        callbacks: ignoring(),
+    };
+    tester.pump_widget(in_fluent(FluentLibraryPage {
+        content: general.into_widget(),
+    }));
+    tester.pump_and_settle();
+
+    let back = find::by_widget_predicate("the way back", |_app, widget| {
+        waft::downcast_widget::<FontIcon>(widget)
+            .is_some_and(|icon| icon.glyph == FluentSymbol::Back.glyph().to_string())
+    });
+
+    assert!(tester.get_rect(back).top >= covered);
 }
