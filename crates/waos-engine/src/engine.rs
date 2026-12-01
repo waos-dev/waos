@@ -25,6 +25,7 @@ use wasmtime::{Config, WasmBacktraceDetails};
 use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
+use crate::code_execution::{CodeExecution, CodeExecutionKind};
 use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
@@ -229,6 +230,11 @@ impl Engine {
         &self.compiler
     }
 
+    /// How apps' code runs on it, as its compiler was made to compile it.
+    pub fn code_execution(&self) -> CodeExecutionKind {
+        self.compiler.code_execution()
+    }
+
     /// The program at `component`, mapped from its code in `code`, compiled there first when this
     /// engine's is not; blocks while compiling, so call it off the main thread.
     ///
@@ -371,21 +377,14 @@ impl Drop for Engine {
 
 /// Components with their async ABI, fuel and an epoch tick for what a program costs and for
 /// freezing it, backtraces without wasmtime's details, and native unwind information where
-/// `native_unwind_info` asks for it. Cranelift compiles programs for this system's engine
-/// ([`compile_for_this_system`]). A program's trap is caught on macOS by a signal handler on its
-/// own thread, as on every other Unix; on iOS by wasmtime's Mach exception thread, through
-/// exception ports on each thread that runs a program, which iOS asks before the task-wide ports
-/// of an attached debugger, so a trap never stops in the debugger.
+/// `native_unwind_info` asks for it, run as `execution` says ([`CodeExecution`]), which also sets
+/// how a trap is caught.
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
-pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
+pub(crate) fn engine_config(execution: &CodeExecution, native_unwind_info: bool) -> Config {
     let mut config = Config::new();
-    compile_for_this_system(&mut config);
-    // On macOS wasmtime's Mach exception thread lets a trap end the whole process when a caught
-    // signal, such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
-    // iOS's sandbox lets an app start no child process.
-    config.macos_use_mach_ports(cfg!(target_os = "ios"));
+    execution.configure(&mut config);
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
     // A program's `std::thread`s, the component model's cooperative threads: they take turns on the
@@ -404,121 +403,11 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
     config
 }
 
-/// iOS runs code an app did not sign only from pages an attached debugger prepares, and from iOS
-/// 26 never from a page that was writable: what its emulators call JIT. While a debugger is
-/// attached when the engine is made, StikDebug running its `universal.js`, programs are compiled
-/// to this machine's own code, which `os::DebuggerCodeMemory` moves onto pages the debugger
-/// prepares; without one, to Pulley's bytecode, which wasmtime's interpreter runs, many times
-/// slower. A code folder keeps a file of each, so a start with a debugger and one without each
-/// find their own. The simulator always runs Pulley, though it would map Cranelift's code, so that
-/// it fails where an iPhone would.
-///
-/// Native code traps as on macOS, by faults wasmtime catches (`engine_config`'s Mach ports),
-/// rather than by a call into the runtime at every check, which made Zed's code 830 MB against
-/// 416 MB and its compile peak at 6.1 GB against 3.4 GB. Pulley checks every access itself. Either
-/// way a program's memory reserves only what it holds and room to grow, not wasmtime's 64-bit
-/// 4 GiB, which spares the bounds checks: iOS gives an app a few gigabytes of address space in
-/// all, so the second program's 4 GiB failed to map.
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-fn compile_for_this_system(config: &mut Config) {
-    tracing::info!(
-        "iOS lets WaOS allocate {:.1} GB more",
-        crate::os::available_memory() as f64 / f64::from(1 << 30)
-    );
-    let debugger_attached = crate::os::is_debugger_attached();
-    compile_for_ios(config, debugger_attached);
-    if debugger_attached {
-        config.with_custom_code_memory(Some(Arc::new(crate::os::DebuggerCodeMemory)));
-    }
-}
-
-/// The simulator is held to an iPhone's rule without a debugger: Pulley.
-#[cfg(all(target_os = "ios", target_abi = "sim"))]
-fn compile_for_this_system(config: &mut Config) {
-    compile_for_ios(config, false);
-}
-
-/// Elsewhere programs are compiled to this machine's own code, Cranelift's default.
-#[cfg(not(target_os = "ios"))]
-fn compile_for_this_system(_config: &mut Config) {}
-
-/// [`compile_for_this_system`] on iOS, with a debugger attached or not.
-#[cfg(any(target_os = "ios", test))]
-fn compile_for_ios(config: &mut Config, debugger_attached: bool) {
-    match ios_target(debugger_attached) {
-        Some(target) => {
-            config
-                .target(target)
-                .expect("the iOS target is one wasmtime names");
-            config.signals_based_traps(false);
-            tracing::info!(
-                "programs run on Pulley, wasmtime's interpreter: no debugger is attached"
-            );
-        }
-        None => {
-            tracing::info!("programs run as native code, on pages the attached debugger prepares")
-        }
-    }
-    config.memory_reservation(0);
-    // Room for a memory to grow before it is moved and copied; a move per 256 MiB grown keeps
-    // copies rare, and a dozen programs still fit in iOS's address space.
-    config.memory_reservation_for_growth(256 << 20);
-}
-
-/// The target iOS's programs are compiled to: Pulley's, unless a debugger is attached, when it is
-/// this machine's own (`None`, Cranelift's default).
-#[cfg(any(target_os = "ios", test))]
-fn ios_target(debugger_attached: bool) -> Option<&'static str> {
-    (!debugger_attached).then_some("pulley64")
-}
-
 /// What names the component at `path`: its file's name without the extension.
 fn name_of(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
-}
-
-/// The choice of what iOS's programs are compiled to, and the native code an iPad with a debugger
-/// attached runs, compiled here for this machine.
-#[cfg(test)]
-mod ios_compile_tests {
-    use wasmtime::{Engine, Instance, Module, Store, Trap};
-
-    use super::*;
-
-    #[test]
-    fn ios_compiles_to_pulley_unless_a_debugger_is_attached() {
-        assert_eq!(ios_target(false), Some("pulley64"));
-        assert_eq!(ios_target(true), None);
-    }
-
-    #[test]
-    fn ios_with_a_debugger_attached_traps_an_access_out_of_bounds() {
-        let mut config = Config::new();
-        compile_for_ios(&mut config, true);
-        // The trap handler this test process's other engines installed: wasmtime has one.
-        config.macos_use_mach_ports(cfg!(target_os = "ios"));
-        let engine = Engine::new(&config).unwrap();
-        let module = Module::new(
-            &engine,
-            r#"(module
-                (memory 1)
-                (func (export "read_past_the_end") (result i32)
-                    (i32.load (i32.const 65536))))"#,
-        )
-        .unwrap();
-        let mut store = Store::new(&engine, ());
-        let instance = Instance::new(&mut store, &module, &[]).unwrap();
-        let read_past_the_end = instance
-            .get_typed_func::<(), i32>(&mut store, "read_past_the_end")
-            .unwrap();
-
-        let error = read_past_the_end.call(&mut store, ()).unwrap_err();
-
-        assert!(!engine.is_pulley());
-        assert_eq!(error.downcast_ref::<Trap>(), Some(&Trap::MemoryOutOfBounds));
-    }
 }
 
 /// A program stopped gives every GPU object it held back, measured on macOS as the experiment
@@ -636,7 +525,7 @@ mod tests {
     /// An engine over `shell`, which `shell` reports its refreshes to.
     fn engine(shell: &Arc<Refreshing>) -> Arc<Engine> {
         let config = EngineConfig {
-            compiler: Compiler::new(false).unwrap(),
+            compiler: Compiler::new(CodeExecution::default(), false).unwrap(),
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,
             temporary_folders: std::env::temp_dir().join("waos-tests"),

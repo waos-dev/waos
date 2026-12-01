@@ -123,16 +123,10 @@ libc = "0.2"
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 
-# Pulley, wasmtime's interpreter, which programs run on where the system gives an app no
-# executable memory (`engine`'s `compile_for_this_system`).
+# Pulley, wasmtime's interpreter, which runs apps' code where the app chooses
+# `CodeExecution::Interpreted`: iOS, which gives an app no executable memory.
 [target.'cfg(target_os = "ios")'.dependencies]
 wasmtime = { workspace = true, features = ["pulley"] }
-
-# The memory a debugger prepares for programs' native code on an iPhone (`os`'s `jit`): the kernel's
-# answer to whether a debugger is attached, `mmap`, and Mach's second mapping of the same pages.
-[target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
-libc.workspace = true
-mach2.workspace = true
 
 # Linux's `/proc/self/fd`, through which `files` sets a file's times where no call keeps the path
 # beneath its folder.
@@ -160,9 +154,7 @@ system-configuration = "0.7"
 
 # `code_folder` maps code wasmtime compiled earlier, an unsafe API of wasmtime's, and `os` wraps
 # the system's allocation of a hardware buffer into a texture on the program's device, hands its
-# image to the compositor on Android and Linux, reads its proxy settings, and on an iPhone reads
-# the app's memory limit and makes programs' native code executable with an attached debugger's
-# help; `files` makes
+# image to the compositor on Android and Linux, and reads its proxy settings; `files` makes
 # Windows' file calls, in its copy of `wasmtime-wasi`'s Windows half (`files/beneath/windows`, and
 # its tests' junctions) and in `files/windows.rs`; the rest of the crate has no `unsafe`.
 [lints.rust]

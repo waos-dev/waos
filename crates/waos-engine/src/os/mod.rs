@@ -7,9 +7,7 @@
 //! device opener) and which is handed between that device and the compositor, and Windows a D3D12
 //! texture shared by NT handle, which the shell copies into what the compositor shows; elsewhere
 //! there is none yet, asking for one fails, and drawing is refused with that message. And the
-//! proxy settings the system's own apps follow, which a program's HTTP follows too (`proxies`),
-//! and on iOS the executable memory an attached debugger lets programs' native code run from
-//! (`jit`) and the memory iOS lets the app use (`memory_limit`).
+//! proxy settings the system's own apps follow, which a program's HTTP follows too (`proxies`).
 //!
 //! The invariant: wrapping the system's APIs is what this module is for, and it is the one place
 //! in the crate, with the code folder's mapping and the Windows file calls of `files`, where `unsafe`
@@ -26,12 +24,8 @@ mod apple;
     windows
 )))]
 mod generic;
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-mod jit;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-mod memory_limit;
 #[cfg(not(target_vendor = "apple"))]
 mod one_plane;
 mod proxies;
@@ -41,11 +35,6 @@ mod vulkan;
 mod windows;
 
 pub(crate) use proxies::{SystemProxies, system_proxies};
-
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-pub(crate) use jit::{DebuggerCodeMemory, is_debugger_attached};
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-pub(crate) use memory_limit::available_memory;
 
 #[cfg(not(target_vendor = "apple"))]
 pub(crate) use one_plane::{plane_texture, planes, read_planes};

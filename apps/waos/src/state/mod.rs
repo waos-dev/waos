@@ -94,8 +94,9 @@ use waft_winui::install_icon_font;
 use waos::sources::SourceProxy;
 use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::{
-    AppInstance, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell, ShellCompositor,
-    ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions, ViewPlacement,
+    AppInstance, CodeExecution, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell,
+    ShellCompositor, ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions,
+    ViewPlacement,
 };
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
@@ -125,6 +126,7 @@ use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 #[cfg(desktop)]
 use crate::ui::launcher::launcher_window;
+use crate::ui::library::jit_badge::shows_jit_badge;
 use added_views::follow_added_views;
 use cameras::Cameras;
 use clipboard::Clipboard;
@@ -248,7 +250,9 @@ pub(crate) fn start(
     let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
-    let config = desktop_config(&folders, work.handle().clone(), &capabilities)?;
+    let execution = crate::os::code_execution();
+    let jit = shows_jit_badge(&execution);
+    let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
     let device = device::device(app, &waft, &facts, &capabilities);
@@ -320,6 +324,7 @@ pub(crate) fn start(
         policy.clone(),
         preferences,
         work,
+        jit,
     )?;
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);
@@ -410,19 +415,22 @@ pub(crate) fn start(
     Ok(())
 }
 
-/// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, compiling with
-/// native unwind information where it was asked for, through the system's proxy, freezing an app
-/// out of sight as the system does, and its own tasks on `runtime`.
+/// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, its apps' code
+/// run as `execution` says and compiled with native unwind information where it was asked for,
+/// through the system's proxy, freezing an app out of sight as the system does, and its own tasks
+/// on `runtime`.
 fn desktop_config(
     folders: &AppFolders,
     runtime: tokio::runtime::Handle,
     capabilities: &LocalCapabilities,
+    execution: CodeExecution,
 ) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
         tracing::info!("programs are compiled with native unwind information");
     }
-    let compiler = Compiler::new(native_unwind_info).context("starting the compiler")?;
+    tracing::info!(?execution, "apps' code runs");
+    let compiler = Compiler::new(execution, native_unwind_info).context("starting the compiler")?;
     Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),

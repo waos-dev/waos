@@ -197,7 +197,7 @@ fn engine_with(config: EngineConfig) -> Engine {
 /// The tests' engine, compiling with native unwind information or without it.
 fn config(native_unwind_info: bool) -> EngineConfig {
     EngineConfig {
-        compiler: Compiler::new(native_unwind_info).unwrap(),
+        compiler: Compiler::new(waos_engine::CodeExecution::default(), native_unwind_info).unwrap(),
         ..test_shell::config()
     }
 }

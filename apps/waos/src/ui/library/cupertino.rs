@@ -180,6 +180,7 @@ impl LibraryPages {
                 CupertinoHome {
                     apps: HomeApps::of(library.read(app)),
                     recording: recording_said(self.recordings.read(app)),
+                    jit: library.read(app).jit(),
                     on_open: library_call(&library, |library, id: ProgramId, cx| {
                         library.open(&id, cx);
                     }),

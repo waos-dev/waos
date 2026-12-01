@@ -13,6 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use wasmtime::Engine;
 
+use crate::code_execution::{CodeExecution, CodeExecutionKind};
 use crate::code_folder;
 use crate::engine::engine_config;
 
@@ -20,6 +21,7 @@ use crate::engine::engine_config;
 #[derive(Clone)]
 pub struct Compiler {
     engine: Arc<Engine>,
+    code_execution: CodeExecutionKind,
 }
 
 impl Compiler {
@@ -30,10 +32,19 @@ impl Compiler {
     /// information one at a time, at a cost that grows with the square of their number, so a
     /// large program takes seconds to drop with it (the gallery's debug build, 7 s against 2 ms).
     /// Always on Windows, whose exception handling needs it, and where wasmtime refuses it off.
-    pub fn new(native_unwind_info: bool) -> Result<Compiler> {
+    /// It compiles for apps' code to run as `execution` says, which the engine made with it runs
+    /// it as.
+    pub fn new(execution: CodeExecution, native_unwind_info: bool) -> Result<Compiler> {
+        let config = engine_config(&execution, native_unwind_info);
         Ok(Compiler {
-            engine: Arc::new(Engine::new(&engine_config(native_unwind_info))?),
+            engine: Arc::new(Engine::new(&config)?),
+            code_execution: execution.kind(),
         })
+    }
+
+    /// How the code it compiles runs.
+    pub fn code_execution(&self) -> CodeExecutionKind {
+        self.code_execution
     }
 
     /// Whether `code`, a component's code folder, holds the code this compiler writes, so that

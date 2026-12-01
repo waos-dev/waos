@@ -36,7 +36,7 @@ use anyhow::Result;
 use futures::StreamExt as _;
 use sha2::{Digest, Sha256};
 use waos_capabilities::ProgramGrants;
-use waos_engine::Compiler;
+use waos_engine::{CodeExecution, Compiler};
 use waos_headless::testing::{Hold, HoldGuard};
 use waos_package::{Manifest, ProgramId, SigningKey};
 
@@ -157,7 +157,8 @@ impl CodeCompiler for HeldCompiler {
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
 pub fn test_compiler() -> TestCompiler {
     static COMPILER: OnceLock<Compiler> = OnceLock::new();
-    let compiler = COMPILER.get_or_init(|| Compiler::new(false).expect("a compiler"));
+    let compiler = COMPILER
+        .get_or_init(|| Compiler::new(CodeExecution::default(), false).expect("a compiler"));
     TestCompiler(compiler.clone())
 }
 

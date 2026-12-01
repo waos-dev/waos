@@ -28,6 +28,7 @@ use crate::state::library::{LibraryPage, SettingsPage};
 use crate::ui::library::category_chips::category_chips;
 use crate::ui::library::icon_actions::IconAction;
 use crate::ui::library::icon_actions::fluent::IconMenu;
+use crate::ui::library::jit_badge::fluent_jit_badge;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::recording::fluent_recording;
 use crate::ui::library::words;
@@ -41,6 +42,8 @@ const HIGHLIGHT_CORNER_RADIUS: f64 = 4.0;
 /// The size of the symbol over a home with nothing installed.
 const EMPTY_SYMBOL_SIZE: f64 = 48.0;
 const TITLE_TOP: f64 = 16.0;
+/// How far the JIT badge sits after the title.
+const TITLE_BADGE_GAP: f64 = 8.0;
 
 /// The icons: 64 points, in cells at least 96 wide, up to seven to a row.
 const ICON_SIDE: f64 = 64.0;
@@ -58,6 +61,8 @@ const BAR_ICON_SIZE: f64 = 16.0;
 #[derive(Debug)]
 pub(crate) struct FluentHome {
     pub(crate) body: FluentHomeBody,
+    /// Whether the JIT badge shows beside the title (`jit_badge`).
+    pub(crate) jit: bool,
 }
 
 impl StatelessWidget for FluentHome {
@@ -77,9 +82,15 @@ impl FluentHome {
     /// WaOS, and the plus and the gear at the trailing end.
     fn title_bar(&self, resources: &ThemeResources) -> WidgetRef {
         let on_show_page = &self.body.on_show_page;
-        let title = Text::new(words::HOME_TITLE).style(
-            TextBlockStyle::Subtitle.text_style(resources, resources.text_fill_color_primary),
-        );
+        let title = Text::new(words::HOME_TITLE)
+            .style(
+                TextBlockStyle::Subtitle.text_style(resources, resources.text_fill_color_primary),
+            )
+            .into_widget();
+        let badge = self.jit.then(|| fluent_jit_badge(resources));
+        let title = Row::new()
+            .spacing(TITLE_BADGE_GAP)
+            .children([title].into_iter().chain(badge));
         Padding::new(EdgeInsetsGeometry::from_ltrb(
             MARGIN,
             TITLE_TOP,

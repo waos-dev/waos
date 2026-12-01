@@ -203,7 +203,7 @@ pub fn this_computers_fonts() -> Box<dyn FontManager> {
 /// folder of the tests' own in the system's temporary folder.
 pub fn config() -> EngineConfig {
     EngineConfig {
-        compiler: Compiler::new(false).unwrap(),
+        compiler: Compiler::new(waos_engine::CodeExecution::default(), false).unwrap(),
         http_proxy: HttpProxy::None,
         time: EngineTime::Real,
         temporary_folders: std::env::temp_dir().join("waos-tests"),

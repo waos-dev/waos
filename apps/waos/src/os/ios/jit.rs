@@ -7,7 +7,8 @@
 //! name.
 //!
 //! The invariant: only this module asks the debugger, one request at a time, and only while one
-//! is attached; with none, the `brk` would end the process.
+//! is attached: with none, the `brk` would end the process, so code published once the debugger
+//! has detached is refused (`DebuggerDetached`), and the apps already running are untouched.
 
 // Asking the kernel and the debugger for executable memory is what this module is for.
 #![allow(unsafe_code)]
@@ -22,6 +23,8 @@ use mach2::vm::{mach_vm_deallocate, mach_vm_remap};
 use mach2::vm_inherit::VM_INHERIT_NONE;
 use mach2::vm_statistics::VM_FLAGS_ANYWHERE;
 use wasmtime::{CustomCodeMemory, Result, bail, ensure};
+
+use crate::os::code_execution::debugger_still_attached;
 
 /// What `universal.js` reads in `x16` as a request to prepare a region (`CMD_PREPARE_REGION`).
 const PREPARE_REGION: usize = 1;
@@ -77,6 +80,7 @@ impl CustomCodeMemory for DebuggerCodeMemory {
     }
 
     fn publish_executable(&self, code: *const u8, len: usize) -> Result<()> {
+        debugger_still_attached(is_debugger_attached()).map_err(wasmtime::Error::new)?;
         // SAFETY: wasmtime hands over `len` bytes at `code`, readable and page aligned, that
         // nothing runs or writes while it publishes them.
         let contents = unsafe { slice::from_raw_parts(code, len) }.to_vec();

@@ -342,6 +342,7 @@ impl TestShell {
                 policy.clone(),
                 preferences,
                 library_work,
+                false,
             )
             .expect("WaOS runs");
             open_settings_when_asked(app, &library, prompted.settings);

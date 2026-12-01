@@ -12,8 +12,8 @@
 //!   name carries native unwind information too, which wasmtime maps whether the engine asked for
 //!   it or not.
 //! - Pulley's bytecode and this machine's own code each keep a file, its name marked `.pulley`
-//!   for Pulley's, since iOS runs one or the other by whether a debugger is attached (`engine`'s
-//!   `compile_for_this_system`), and a start of either finds its code compiled.
+//!   for Pulley's, since iOS runs one or the other by whether a debugger is attached
+//!   ([`CodeExecution`](crate::CodeExecution)), and a start of either finds its code compiled.
 //! - A file is never changed where it is, since a running program may map it: it is written whole
 //!   beside its name and renamed to it. Other engines' files of its kind, native or Pulley's, are
 //!   removed when this one's is written; one a program maps (Windows refuses to remove it) stays,

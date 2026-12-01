@@ -6,17 +6,19 @@ use std::time::Duration;
 
 use waft::testing::find;
 use waft::ui::ViewPadding;
-use waft::{CustomScrollView, Offset, Opacity};
+use waft::{CustomScrollView, Offset, Opacity, Semantics};
 use waft_widgets::testing::WidgetTester;
 use waos::packages::{Caller, InstallProgress, InstallSessionInfo};
+use waos_engine::{AddressSpace, CodeExecution, CustomCodeMemory};
 use waos_package::{Category, ProgramId};
 
 use super::cupertino::CupertinoHome;
-use super::fluent::FluentHomeBody;
+use super::fluent::{FluentHome, FluentHomeBody};
 use super::icon_grid::SectionLine;
 use super::{HomeApps, HomeEntry, is_searched_for};
 use crate::state::library::LibraryPage;
 use crate::ui::library::icon_actions::IconAction;
+use crate::ui::library::jit_badge::shows_jit_badge;
 use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 use crate::ui::test_pages::{
@@ -70,6 +72,7 @@ fn cupertino_home(apps: HomeApps) -> CupertinoHome {
     CupertinoHome {
         apps,
         recording: None,
+        jit: false,
         on_open: ignored(),
         on_long_press: ignored(),
         on_show_page: ignored(),
@@ -457,4 +460,70 @@ fn an_icon_slides_to_its_new_place_as_a_search_narrows_the_icons() {
     tester.pump_and_settle();
     assert_eq!(fading_in(&tester), 0);
     assert_eq!(place_of(&tester, "Hotel"), before, "back in its place");
+}
+
+/// Code memory that is never asked anything: what a test hands to make native code's value whose
+/// memory needs help, as iOS's from a debugger.
+struct UnusedCodeMemory;
+
+impl CustomCodeMemory for UnusedCodeMemory {
+    fn required_alignment(&self) -> usize {
+        unreachable!("the home reads only the value")
+    }
+    fn publish_executable(&self, _: *const u8, _: usize) -> wasmtime::Result<()> {
+        unreachable!("the home reads only the value")
+    }
+    fn unpublish_executable(&self, _: *const u8, _: usize) -> wasmtime::Result<()> {
+        unreachable!("the home reads only the value")
+    }
+}
+
+/// Each way apps' code runs, with whether the JIT badge is for it.
+fn executions() -> [(CodeExecution, bool); 3] {
+    [
+        (
+            CodeExecution::Native {
+                memory: Some(std::sync::Arc::new(UnusedCodeMemory)),
+                address_space: AddressSpace::Small,
+            },
+            true,
+        ),
+        (CodeExecution::default(), false),
+        (CodeExecution::Interpreted, false),
+    ]
+}
+
+/// How many JIT badges show, found by what a screen reader says of one.
+fn jit_badges(tester: &WidgetTester) -> usize {
+    find::by_widget_predicate("the JIT badge", |_, widget| {
+        (widget.as_any().downcast_ref::<Semantics>()).is_some_and(|semantics| {
+            semantics.properties.label.as_deref() == Some(words::JIT_BADGE_SAID)
+        })
+    })
+    .evaluate(tester)
+    .len()
+}
+
+#[test]
+fn a_phone_home_shows_the_jit_badge_only_for_native_code_whose_memory_needs_help() {
+    for (execution, shown) in executions() {
+        let mut tester = phone_tester();
+        tester.pump_widget(in_cupertino(CupertinoHome {
+            jit: shows_jit_badge(&execution),
+            ..cupertino_home(installed(&["Triangle"]))
+        }));
+        assert_eq!(jit_badges(&tester), usize::from(shown), "{execution:?}");
+    }
+}
+
+#[test]
+fn a_desktop_home_shows_the_jit_badge_only_for_native_code_whose_memory_needs_help() {
+    for (execution, shown) in executions() {
+        let mut tester = desktop_tester();
+        tester.pump_widget(in_fluent(FluentHome {
+            body: body(installed(&["Triangle"])),
+            jit: shows_jit_badge(&execution),
+        }));
+        assert_eq!(jit_badges(&tester), usize::from(shown), "{execution:?}");
+    }
 }

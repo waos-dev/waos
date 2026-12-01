@@ -166,6 +166,7 @@ impl TestSystem {
                 PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
                 None,
                 work,
+                false,
             )
             .expect("WaOS runs");
             take_notification_clicks(app, &library, posted_as_programs);
