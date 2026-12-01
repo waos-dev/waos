@@ -1,7 +1,9 @@
-//! What the deck's dialogs read of how apps' native code runs here: whether this install signs
-//! apps' code, as a development install AltStore or SideStore made does, and the certificate that
-//! signs it now, which the iOS shell keeps (`os::ios::signing`); which of those stores can hand
-//! a certificate over; and a certificate one handed that was refused, with why.
+//! How apps' native code runs here, for the library and the deck's dialogs: whether this install
+//! signs apps' code, as a development install AltStore or SideStore made does, and the certificate
+//! that signs it now, which the iOS shell keeps (`os::ios::signing`), or interprets it, as an
+//! install from AltStore PAL or the App Store does; which stores can hand a certificate over; and
+//! what WaOS asks of the certificate now: at start, before the library, where a sideloaded install
+//! has none (`logic::native_code`), and again once an install or an open needs one.
 //!
 //! The invariants: a store's callback is taken here before anything logs it, since it carries
 //! the certificate and its password; and the certificate's name follows the shell's, whoever
@@ -12,34 +14,58 @@ use std::sync::Arc;
 use waft::{App, Context, Entity};
 
 use crate::logic::certificate_link::{self, Store};
+use crate::logic::native_code::{CertificateShown, CodeWay, asks_for_certificate_at_start};
 use crate::os::SigningCertificate;
 
-/// How apps' native code runs here, for the deck's dialogs.
+/// How apps' native code runs here.
 pub(crate) struct NativeCode {
     /// The certificate that signs apps' code, where this install signs it.
     certificate: Option<Arc<SigningCertificate>>,
-    /// The name of the one that signs now.
-    certificate_name: Option<String>,
+    /// The one that signs now.
+    shown: Option<CertificateShown>,
+    /// Whether this install interprets apps' code.
+    interprets: bool,
     /// The stores installed that can hand a certificate over.
     stores: Vec<Store>,
+    /// What WaOS asks of the certificate now.
+    asking: Option<CertificateAsked>,
     /// Why the certificate a store handed last was not kept.
     refused: Option<String>,
 }
 
+/// Why WaOS asks for the user's certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CertificateAsked {
+    /// WaOS starts without one, as its setup.
+    AtStart,
+    /// An install or an open needed one.
+    Needed,
+}
+
 impl NativeCode {
-    /// How native code runs here, signed by `certificate` where this install signs, following
-    /// its changes from now on.
+    /// How native code runs here, signed by `certificate` where this install signs, or
+    /// interpreted where `interprets`, following the certificate's changes from now on.
     pub(crate) fn follow(
         app: &mut App,
         certificate: Option<Arc<SigningCertificate>>,
+        interprets: bool,
     ) -> Entity<NativeCode> {
         let stores = installed_stores(app);
         let names = certificate.as_ref().map(|certificate| certificate.watch());
-        let native_code = app.new_entity(|_| NativeCode {
-            certificate_name: names.as_ref().and_then(|names| names.borrow().clone()),
-            certificate,
-            stores,
-            refused: None,
+        let shown = names.as_ref().and_then(|names| names.borrow().clone());
+        let native_code = app.new_entity(|_| {
+            let mut native_code = NativeCode {
+                shown,
+                certificate,
+                interprets,
+                stores,
+                asking: None,
+                refused: None,
+            };
+            if asks_for_certificate_at_start(native_code.way(false)) {
+                native_code.asking = Some(CertificateAsked::AtStart);
+            }
+            native_code
         });
         if let Some(mut names) = names {
             let following = native_code.clone();
@@ -57,14 +83,30 @@ impl NativeCode {
         native_code
     }
 
-    /// Whether this install signs apps' code.
-    pub(crate) fn signs(&self) -> bool {
-        self.certificate.is_some()
+    /// How this install runs apps' code, the user having `approved_interpreted` code or not.
+    pub(crate) fn way(&self, approved_interpreted: bool) -> CodeWay {
+        if self.certificate.is_some() {
+            CodeWay::Signed {
+                certificate: self.shown.is_some(),
+            }
+        } else if self.interprets {
+            CodeWay::Interpreted {
+                approved: approved_interpreted,
+            }
+        } else {
+            CodeWay::System
+        }
     }
 
-    /// The name of the certificate that signs apps' code now.
-    pub(crate) fn certificate_name(&self) -> Option<&str> {
-        self.certificate_name.as_deref()
+    /// Whether this install interprets apps' code.
+    pub(crate) fn interprets(&self) -> bool {
+        self.interprets
+    }
+
+    /// The certificate that signs apps' code now, where this install signs it: none outside,
+    /// and inside none while there is none.
+    pub(crate) fn certificate(&self) -> Option<Option<&CertificateShown>> {
+        self.certificate.is_some().then_some(self.shown.as_ref())
     }
 
     /// The stores installed that can hand a certificate over.
@@ -72,27 +114,41 @@ impl NativeCode {
         &self.stores
     }
 
+    /// What WaOS asks of the certificate now.
+    pub(crate) fn asking(&self) -> Option<CertificateAsked> {
+        self.asking
+    }
+
     /// Why the certificate a store handed last was not kept, until the user dismisses it.
     pub(crate) fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
     }
 
-    /// The user dismissed why the certificate was not kept.
-    pub(crate) fn dismiss_refusal(&mut self, cx: &mut Context<NativeCode>) {
+    /// An install or an open needed the certificate, which there is none of: WaOS asks for it.
+    pub(crate) fn certificate_needed(&mut self, cx: &mut Context<NativeCode>) {
+        self.asking = Some(CertificateAsked::Needed);
+        cx.notify();
+    }
+
+    /// The user leaves the certificate for now, or dismisses why one was not kept.
+    pub(crate) fn dismiss(&mut self, cx: &mut Context<NativeCode>) {
+        self.asking = None;
         self.refused = None;
         cx.notify();
     }
 
-    /// Asks `store` for its certificate, which it hands back through WaOS's callback.
-    pub(crate) fn ask(store: Store, app: &mut App) {
-        let platform = app.platform();
+    /// The user asks `store` for its certificate, which it hands back through WaOS's callback.
+    pub(crate) fn ask(&mut self, store: Store, cx: &mut Context<NativeCode>) {
+        self.asking = None;
+        cx.notify();
+        let platform = cx.platform();
         let Some(opener) = platform.opener() else {
             return;
         };
         tracing::info!(store = store.name(), "asking the store for its certificate");
         let opening = opener.open_link(&store.export_link());
         // A dropped task still runs to its end.
-        drop(app.spawn(async move |_| {
+        drop(cx.spawn(async move |_| {
             if let Err(error) = opening.await {
                 tracing::warn!(store = store.name(), %error, "the store cannot be asked");
             }
@@ -118,8 +174,11 @@ impl NativeCode {
         }
     }
 
-    fn certificate_named(&mut self, name: Option<String>, cx: &mut Context<NativeCode>) {
-        self.certificate_name = name;
+    fn certificate_named(&mut self, shown: Option<CertificateShown>, cx: &mut Context<NativeCode>) {
+        self.shown = shown;
+        if self.shown.is_some() {
+            self.asking = None;
+        }
         cx.notify();
     }
 }

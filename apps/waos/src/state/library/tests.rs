@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use tempfile::TempDir;
 use waft::ui::PlatformRef;
-use waft::{AppCell, Subscription};
+use waft::{AppCell, Entity, Subscription};
 use waft_test::TestPlatform;
 use waos::packages::AppInMemory;
 use waos::{
@@ -56,6 +56,7 @@ struct TestLibrary {
     /// How many times the library asked to be seen.
     asked_to_be_seen: Rc<Mutex<usize>>,
     _seen: Subscription,
+    native_code: Entity<NativeCode>,
 }
 
 impl TestLibrary {
@@ -89,6 +90,7 @@ impl TestLibrary {
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
         let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
         let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
+        let native_code = NativeCode::follow(&mut cell.borrow_mut(), None, false);
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),
@@ -96,6 +98,7 @@ impl TestLibrary {
             policy,
             preferences,
             work,
+            native_code.clone(),
         )
         .expect("WaOS runs");
         let asked_to_be_seen = Rc::new(Mutex::new(0));
@@ -116,6 +119,7 @@ impl TestLibrary {
             key: SigningKey::generate(),
             asked_to_be_seen,
             _seen: seen,
+            native_code,
         }
     }
 
@@ -209,6 +213,7 @@ fn question(library: &Library) -> Option<String> {
     library.question().map(|question| match question {
         Question::Install(package) => format!("install {}", package.manifest().id()),
         Question::Remove { id, name } => format!("remove {id} ({name})"),
+        Question::RunInterpreted { id, name } => format!("run {id} ({name}) interpreted"),
     })
 }
 
@@ -280,11 +285,10 @@ fn packages_the_system_opens_with_waos_at_launch_and_later_are_asked_about() {
         links: vec!["https://example.com/".to_owned()],
     };
     library.cell.borrow_mut().open_requested(opened(triangle));
-    let native_code = NativeCode::follow(&mut library.cell.borrow_mut(), None);
     take_files_opened_with_waos(
         &mut library.cell.borrow_mut(),
         &library.library,
-        &native_code,
+        &library.native_code,
         None,
     );
     library.cell.checkpoint();

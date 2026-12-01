@@ -8,6 +8,7 @@
 //! The invariant: a widget reads the state and tells the program what happens in it; it decides
 //! nothing about where views go, which is `state`'s.
 
+pub(crate) mod certificate_dialog;
 pub(crate) mod deck;
 pub(crate) mod dialog_over;
 pub(crate) mod every_window;

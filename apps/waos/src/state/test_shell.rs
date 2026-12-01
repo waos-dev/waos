@@ -62,6 +62,7 @@ use super::file_dialogs::FileDialogs;
 use super::launcher::Launcher;
 use super::library::{Library, open_library, open_settings_when_asked, work};
 use super::menus::Menus;
+use super::native_code::NativeCode;
 use super::prompts::WaosPrompts;
 use super::questions::{self, Questions};
 use super::recordings::{RecordingIndicator, Recordings};
@@ -338,6 +339,7 @@ impl TestShell {
             let questions =
                 Questions::listen(app, prompted.questions, placement, opened_over.clone());
             let recordings = Recordings::listen(app, recording_changes, opened_over.clone());
+            let native_code = NativeCode::follow(app, None, false);
             let library = open_library(
                 app,
                 opened_over.clone(),
@@ -345,6 +347,7 @@ impl TestShell {
                 policy.clone(),
                 preferences,
                 library_work,
+                native_code.clone(),
             )
             .expect("WaOS runs");
             open_settings_when_asked(app, &library, prompted.settings);
@@ -361,6 +364,7 @@ impl TestShell {
                         library: library.clone(),
                         recordings,
                         questions: questions.clone(),
+                        native_code,
                     };
                     Some(phone_deck(app, deck, &view_windows))
                 }

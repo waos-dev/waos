@@ -75,6 +75,9 @@ use crate::logic::certificate_link;
 use crate::logic::command_line::{Command, command};
 #[cfg(desktop)]
 use crate::logic::developer_access::DeveloperAccess;
+use crate::logic::native_code::{
+    BeforeOpening, CertificateShown, before_opening, needs_certificate,
+};
 use crate::logic::notification_permissions::NotificationPermissions;
 use crate::logic::offers::{Offer, offer_of};
 use crate::logic::often_used::{most_started, starts_lately};
@@ -142,6 +145,10 @@ pub(crate) struct Library {
     /// Where the store reads sources and installs from them, and programs load: reqwest needs
     /// tokio.
     work: Arc<Runtime>,
+    /// How apps' native code runs here, which an open consults first.
+    native_code: Entity<NativeCode>,
+    /// Whether this install interprets apps' code.
+    interprets: bool,
     installed: Vec<InstalledProgram>,
     /// The store's count of changes to what is installed that `installed` was read at, so a
     /// change the library made itself is not read twice.
@@ -246,6 +253,9 @@ pub(crate) enum Question {
     Install(Box<OpenedPackage>),
     /// Whether to remove an installed program, which `name` names to the user.
     Remove { id: ProgramId, name: String },
+    /// Whether to run apps interpreted, many times slower, as the user opens the app `id`, which
+    /// `name` names, where this install cannot sign apps' native code.
+    RunInterpreted { id: ProgramId, name: String },
 }
 
 /// The library has something to ask or to say, and wants to be seen.
@@ -306,7 +316,8 @@ pub(crate) fn work() -> Result<Arc<Runtime>> {
 
 /// The library over `waos`, telling `policy`, the shell's, the container the user chooses,
 /// copying the packages handed without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
-/// keeps them, on `work`, made by [`work`]; none where WaOS has shut down already.
+/// keeps them, on `work`, made by [`work`], opening apps as `native_code` says they run; none where
+/// WaOS has shut down already.
 pub(crate) fn open_library(
     app: &mut App,
     waos: WaOSHandle,
@@ -314,12 +325,16 @@ pub(crate) fn open_library(
     policy: PlacementPolicy,
     preferences: Option<PreferencesFile>,
     work: Arc<Runtime>,
+    native_code: Entity<NativeCode>,
 ) -> Result<Entity<Library>, ShutDown> {
+    let interprets = native_code.read(app).interprets();
     let config = LibraryConfig {
         package_copies,
         policy,
         preferences: preferences.map(KeptPreferences::of),
         work,
+        native_code,
+        interprets,
     };
     let packages = waos.packages()?;
     let apps = waos.apps()?;
@@ -336,6 +351,8 @@ struct LibraryConfig {
     policy: PlacementPolicy,
     preferences: Option<KeptPreferences>,
     work: Arc<Runtime>,
+    native_code: Entity<NativeCode>,
+    interprets: bool,
 }
 
 impl Library {
@@ -355,6 +372,8 @@ impl Library {
             policy,
             preferences,
             work,
+            native_code,
+            interprets,
         } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
@@ -371,6 +390,8 @@ impl Library {
             tabs: None,
             preferences,
             work,
+            native_code,
+            interprets,
             sessions,
             removing,
             #[cfg(test)]
@@ -807,13 +828,32 @@ impl Library {
             activation_token = activation_token.is_some(),
             "the user opens the program"
         );
-        if self.installed_now(id).is_none() {
+        let Some(installed) = self.installed_now(id) else {
             self.failed(
                 format!("{id} is not installed, or its files cannot be read"),
                 cx,
             );
             cx.emit(WantsToBeSeen);
             return;
+        };
+        let approved = self.runs_interpreted();
+        match before_opening(self.native_code.read(cx).way(approved)) {
+            BeforeOpening::Open => {}
+            BeforeOpening::AskForCertificate => {
+                self.native_code
+                    .update(cx, |native_code, cx| native_code.certificate_needed(cx));
+                return;
+            }
+            BeforeOpening::AskToRunInterpreted => {
+                let name = installed.name();
+                self.ask(Question::RunInterpreted {
+                    id: id.clone(),
+                    name,
+                });
+                cx.notify();
+                cx.emit(WantsToBeSeen);
+                return;
+            }
         }
         self.opened(id, activation_token, cx);
         let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
@@ -822,10 +862,15 @@ impl Library {
             async move { opening.await.map(drop).map_err(anyhow::Error::from) },
             move |library, opened, cx| {
                 let answer = opened.map_err(Arc::new);
-                let said = answer
-                    .as_ref()
-                    .map_err(|error| anyhow::anyhow!("{error:#}"));
-                library.program_opened(said.copied(), cx);
+                match &answer {
+                    Err(error) if needs_certificate(error) => library.certificate_needed(cx),
+                    _ => {
+                        let said = answer
+                            .as_ref()
+                            .map_err(|error| anyhow::anyhow!("{error:#}"));
+                        library.program_opened(said.copied(), cx);
+                    }
+                }
                 cx.emit(OpenAnswered { id, answer });
             },
             cx,
@@ -1069,6 +1114,7 @@ impl Library {
                         library.close(&id, cx);
                         library.succeeded(cx);
                     }
+                    Err(error) if needs_certificate(&error) => library.certificate_needed(cx),
                     Err(error) => library.failed(format!("{error:#}"), cx),
                 }
                 library.installed_changed(cx);
@@ -1166,6 +1212,11 @@ impl Library {
             (Question::Install(package), false) => self.package_copies.remove(package.file()),
             (Question::Remove { id, .. }, true) => self.remove(&id, cx),
             (Question::Remove { .. }, false) => {}
+            (Question::RunInterpreted { id, .. }, true) => {
+                self.choose_preferences(|chosen| chosen.runs_interpreted = true, cx);
+                self.open(&id, cx);
+            }
+            (Question::RunInterpreted { .. }, false) => {}
         }
         cx.notify();
     }
@@ -1335,6 +1386,37 @@ impl Library {
         if self.kept_in_dock().is_some() {
             self.choose_preferences(|chosen| chosen.kept_in_dock = kept, cx);
         }
+    }
+
+    /// Whether apps run interpreted where this install interprets them, as the user approved
+    /// and may turn off again in WaOS's settings; none where it signs or the system runs them.
+    pub(crate) fn runs_interpreted_on(&self) -> Option<bool> {
+        self.interprets.then(|| self.runs_interpreted())
+    }
+
+    /// Apps run interpreted from now on, or not, as `on` says, kept in WaOS's preferences.
+    pub(crate) fn run_interpreted(&mut self, on: bool, cx: &mut Context<Library>) {
+        if self.interprets {
+            self.choose_preferences(|chosen| chosen.runs_interpreted = on, cx);
+        }
+    }
+
+    /// The certificate that signs apps' code, where this install signs it: none outside, and
+    /// inside none while there is none.
+    pub(crate) fn signing_certificate(&self, app: &App) -> Option<Option<CertificateShown>> {
+        let native_code = self.native_code.read(app);
+        native_code.certificate().map(|shown| shown.cloned())
+    }
+
+    /// Whether the user approved running apps interpreted.
+    fn runs_interpreted(&self) -> bool {
+        (self.preferences.as_ref()).is_some_and(|preferences| preferences.chosen().runs_interpreted)
+    }
+
+    /// An install or an open needed the user's certificate, which WaOS asks for.
+    fn certificate_needed(&mut self, cx: &mut Context<Library>) {
+        self.native_code
+            .update(cx, |native_code, cx| native_code.certificate_needed(cx));
     }
 
     /// WaOS's own preferences as `change` makes them, once they are kept; where they cannot be,

@@ -253,6 +253,7 @@ pub(crate) fn start(
     let capabilities = local_capabilities(phone_files.home(app));
     let certificate = crate::os::signing_certificate();
     let execution = crate::os::code_execution(certificate.as_ref());
+    let execution_kind = execution.clone();
     let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
@@ -318,6 +319,8 @@ pub(crate) fn start(
     #[cfg(desktop)]
     listen_for_the_command(app, waos, handle.clone(), asking, developer_access.clone())?;
     let recordings = Recordings::listen(app, recording_changes, handle.clone());
+    let interprets = matches!(execution_kind, CodeExecution::Interpreted);
+    let native_code = NativeCode::follow(app, certificate, interprets);
     let library = open_library(
         app,
         handle.clone(),
@@ -325,8 +328,8 @@ pub(crate) fn start(
         policy.clone(),
         preferences,
         work,
+        native_code.clone(),
     )?;
-    let native_code = NativeCode::follow(app, certificate);
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);
     bring_opened_programs_forward(app, &library, &view_windows);
@@ -363,7 +366,7 @@ pub(crate) fn start(
     let library_window = library_window(
         app,
         place,
-        (library.clone(), recordings, questions),
+        (library.clone(), recordings, questions, native_code.clone()),
         handle.clone(),
         (policy, tab_requests),
         &view_windows,
@@ -756,7 +759,8 @@ pub(crate) fn in_one_window(place: LibraryPlace) -> bool {
 /// WaOS's own window, the library shown in it with the programs recording, in `place`: the
 /// launcher's, shown from launch or closed, which hands the focus back to the programs' windows
 /// among `view_windows`, or, where WaOS has one window, the deck, with its tabs, whose closing
-/// stops a program in `waos`, the apps' questions over it, and the programs' windows the platform
+/// stops a program in `waos`, the apps' questions and what WaOS says of the certificate that signs
+/// their code over it, and the programs' windows the platform
 /// gives WaOS kept among `view_windows`.
 fn library_window(
     app: &mut App,
@@ -768,7 +772,12 @@ fn library_window(
         )
     )]
     place: LibraryPlace,
-    (library, recordings, questions): (Entity<Library>, Entity<Recordings>, Entity<Questions>),
+    (library, recordings, questions, native_code): (
+        Entity<Library>,
+        Entity<Recordings>,
+        Entity<Questions>,
+        Entity<NativeCode>,
+    ),
     waos: WaOSHandle,
     (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
@@ -792,6 +801,7 @@ fn library_window(
         library,
         recordings,
         questions,
+        native_code,
     };
     phone_deck(app, deck, view_windows)
 }

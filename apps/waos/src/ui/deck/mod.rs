@@ -47,7 +47,9 @@
 //! focus.
 //!
 //! What the library asks or says shows as an alert over the whole deck, the home or a program's
-//! tab alike, and so does each question an app asks, the oldest first (`ui::question_dialog`).
+//! tab alike, and so does what WaOS says of the certificate that signs apps' code
+//! (`ui::certificate_dialog`), and each question an app asks, the oldest first
+//! (`ui::question_dialog`).
 //!
 //! The invariants: a tab's page is laid out at the box `logic::tab_page` measures, the size its
 //! program is told, and only ever moved, scaled and clipped; a program's page takes every touch
@@ -92,8 +94,10 @@ use crate::logic::tab_list::TabId;
 use crate::logic::tab_page::beneath_the_bar;
 use crate::state::deck::tabs::{TabContent, Tabs};
 use crate::state::library::Library;
+use crate::state::native_code::NativeCode;
 use crate::state::questions::Questions;
 use crate::state::recordings::Recordings;
+use crate::ui::certificate_dialog::certificate_dialog;
 use crate::ui::dialog_over::DialogOver;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::questions::cupertino::CupertinoAsked;
@@ -115,6 +119,7 @@ pub(crate) struct Deck {
     pub(crate) library: Entity<Library>,
     pub(crate) recordings: Entity<Recordings>,
     pub(crate) questions: Entity<Questions>,
+    pub(crate) native_code: Entity<NativeCode>,
 }
 
 impl StatelessWidget for Deck {
@@ -126,6 +131,7 @@ impl StatelessWidget for Deck {
                 library: self.library.clone(),
                 recordings: self.recordings.clone(),
                 questions: self.questions.clone(),
+                native_code: self.native_code.clone(),
             })
             .into_widget()
     }
@@ -138,6 +144,7 @@ pub(crate) struct DeckView {
     library: Entity<Library>,
     recordings: Entity<Recordings>,
     questions: Entity<Questions>,
+    native_code: Entity<NativeCode>,
 }
 
 impl StatefulWidget for DeckView {
@@ -844,6 +851,7 @@ impl State for DeckViewState {
         children.push(DeckPart::Bar.keyed(self.bottom_bar(app, context, &placed)));
         let deck = self.widget(app);
         let (library, questions) = (deck.library.clone(), deck.questions.clone());
+        let native_code = deck.native_code.clone();
         let (yes, no) = (library.clone(), library.clone());
         let deck = CupertinoAsked {
             said: said_now(library.read(app)),
@@ -855,8 +863,11 @@ impl State for DeckViewState {
                 .children(children)
                 .into_widget(),
         };
+        // What WaOS says of the certificate comes before what an app asks.
+        let dialog =
+            certificate_dialog(app, &native_code).or_else(|| oldest_question(app, &questions));
         DialogOver {
-            dialog: oldest_question(app, &questions),
+            dialog,
             child: deck.into_widget(),
         }
         .into_widget()

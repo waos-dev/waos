@@ -2,7 +2,8 @@
 //! store's settings, which are what programs are granted: the container apps open in, a tab of the
 //! deck or a task of their own, which Android alone offers a choice of, and whether WaOS is kept in a desktop's Dock or taskbar, or else only has an icon in the
 //! menu bar or the tray, and whether computers on the network may reach WaOS's dev server
-//! (`logic::developer_access`); and the preferences as chosen, each kept in the file before it
+//! (`logic::developer_access`), and whether apps run interpreted where WaOS cannot sign their
+//! native code (`logic::native_code`); and the preferences as chosen, each kept in the file before it
 //! holds (`KeptPreferences`).
 //!
 //! The invariant: a file that is missing or cannot be read gives the defaults, which is said, so
@@ -30,6 +31,9 @@ pub(crate) struct Preferences {
     /// Whether computers on the network may reach WaOS's dev server, once paired; off by
     /// default.
     pub(crate) developer_access: bool,
+    /// Whether apps run interpreted, many times slower, where this install cannot sign their
+    /// native code: off until the user approves it.
+    pub(crate) runs_interpreted: bool,
 }
 
 impl Default for Preferences {
@@ -38,6 +42,7 @@ impl Default for Preferences {
             chosen_container: LaunchContainer::Window,
             kept_in_dock: true,
             developer_access: false,
+            runs_interpreted: false,
         }
     }
 }
@@ -158,6 +163,7 @@ mod tests {
             chosen_container: LaunchContainer::Tab,
             kept_in_dock: false,
             developer_access: true,
+            runs_interpreted: true,
         };
         file.write(&chosen).unwrap();
         assert_eq!(file.read(), chosen);

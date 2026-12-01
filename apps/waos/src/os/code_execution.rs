@@ -50,7 +50,9 @@ pub(crate) enum SigningCertificate {}
 
 #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
 impl SigningCertificate {
-    pub(crate) fn watch(&self) -> tokio::sync::watch::Receiver<Option<String>> {
+    pub(crate) fn watch(
+        &self,
+    ) -> tokio::sync::watch::Receiver<Option<crate::logic::native_code::CertificateShown>> {
         match *self {}
     }
 

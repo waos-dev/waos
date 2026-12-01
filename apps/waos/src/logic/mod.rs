@@ -93,6 +93,7 @@ pub(crate) mod machine_facts;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_shell;
 pub(crate) mod menu_bar;
+pub(crate) mod native_code;
 #[cfg(desktop)]
 pub(crate) mod network_addresses;
 pub(crate) mod noted_file_dialogs;

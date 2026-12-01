@@ -61,7 +61,7 @@ fn asked(question: &Question) -> Said {
     let asked = words::asked(question);
     let icon = match question {
         Question::Install(package) => Some(Arc::clone(package.icon())),
-        Question::Remove { .. } => None,
+        Question::Remove { .. } | Question::RunInterpreted { .. } => None,
     };
     Said {
         title: asked.title,

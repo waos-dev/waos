@@ -97,6 +97,7 @@ fn ignoring() -> SettingsCallbacks {
         on_open_phone_files_page: Listener::new(|_| {}),
         on_show_inside_waos: ignored(),
         on_keep_in_dock: ignored(),
+        on_run_interpreted: ignored(),
         #[cfg(desktop)]
         on_developer_access: ignored(),
         #[cfg(desktop)]

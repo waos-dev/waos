@@ -248,6 +248,7 @@ pub(crate) fn settings_callbacks(
             library.choose_container(LaunchContainer::tab_if(in_tabs), cx);
         }),
         on_keep_in_dock: library_call(library, Library::keep_in_dock),
+        on_run_interpreted: library_call(library, Library::run_interpreted),
         #[cfg(desktop)]
         on_developer_access: library_call(library, Library::turn_developer_access),
         #[cfg(desktop)]

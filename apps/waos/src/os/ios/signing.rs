@@ -18,6 +18,7 @@ use security_framework::passwords;
 use tokio::sync::watch;
 use waos_engine::SignedCode;
 
+use crate::logic::native_code::{CertificateShown, NoCertificate};
 use crate::logic::signed_library::{
     HEADER_SIZE, SigningIdentity, code_in, provisioning, signature_in, signed_library,
 };
@@ -36,8 +37,8 @@ pub(crate) struct SigningCertificate {
     /// WaOS's team, which a certificate must be of.
     team: String,
     current: Mutex<Option<Arc<SigningIdentity>>>,
-    /// The current certificate's name, none while there is none.
-    changes: watch::Sender<Option<String>>,
+    /// The current certificate as WaOS shows it, none while there is none.
+    changes: watch::Sender<Option<CertificateShown>>,
 }
 
 /// Why a certificate is not kept.
@@ -75,8 +76,7 @@ impl SigningCertificate {
         let bundle_id = bundle_id(&bundle)?;
         let kept = kept_identity().filter(|identity| identity.team == team);
         tracing::info!(%team, %bundle_id, certificate = ?kept.as_ref().map(|identity| &identity.common_name), "this install signs apps' code");
-        let (changes, _) =
-            watch::channel(kept.as_ref().map(|identity| identity.common_name.clone()));
+        let (changes, _) = watch::channel(kept.as_ref().map(shown));
         Some(Arc::new(SigningCertificate {
             bundle_id,
             team,
@@ -93,8 +93,8 @@ impl SigningCertificate {
             .clone()
     }
 
-    /// The current certificate's name, none while there is none, and each change of it.
-    pub(crate) fn watch(&self) -> watch::Receiver<Option<String>> {
+    /// The current certificate as WaOS shows it, none while there is none, and each change of it.
+    pub(crate) fn watch(&self) -> watch::Receiver<Option<CertificateShown>> {
         self.changes.subscribe()
     }
 
@@ -130,11 +130,17 @@ impl SigningCertificate {
     }
 
     fn set(&self, identity: Option<Arc<SigningIdentity>>) {
-        let name = identity
-            .as_ref()
-            .map(|identity| identity.common_name.clone());
+        let shown = identity.as_deref().map(shown);
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) = identity;
-        self.changes.send_replace(name);
+        self.changes.send_replace(shown);
+    }
+}
+
+/// `identity` as WaOS shows it.
+fn shown(identity: &SigningIdentity) -> CertificateShown {
+    CertificateShown {
+        name: identity.common_name.clone(),
+        team: identity.team.clone(),
     }
 }
 
@@ -159,18 +165,6 @@ fn bundle_id(bundle: &Path) -> Option<String> {
             .to_owned(),
     )
 }
-
-/// Why apps' code cannot be signed: there is no certificate.
-#[derive(Debug)]
-pub(crate) struct NoCertificate;
-
-impl std::fmt::Display for NoCertificate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("there is no certificate to sign apps' code with")
-    }
-}
-
-impl std::error::Error for NoCertificate {}
 
 /// The engine's signed code: libraries signed with the current certificate, checked and loaded
 /// as the system loads them.

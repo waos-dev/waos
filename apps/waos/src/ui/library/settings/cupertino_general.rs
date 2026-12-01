@@ -37,6 +37,8 @@ impl StatelessWidget for CupertinoGeneralSettings {
             self.where_programs_open(),
             self.where_waos_stays(app),
             self.phone_files(),
+            self.runs_interpreted(),
+            self.signing_certificate(),
         ]
         .into_iter()
         .flatten();
@@ -104,6 +106,37 @@ impl CupertinoGeneralSettings {
         };
         let row = button_row(words::OPEN_ANDROID_SETTINGS, open);
         Some(section(words::PHONE_FILES, said, row))
+    }
+
+    /// Where WaOS signs apps' native code, the certificate it signs with: its name and its team,
+    /// or that there is none.
+    fn signing_certificate(&self) -> Option<WidgetRef> {
+        let certificate = self.settings.signing_certificate.as_ref()?;
+        let said = match certificate {
+            Some(shown) => words::signed_with(&shown.name, &shown.team),
+            None => words::NO_CERTIFICATE.to_owned(),
+        };
+        Some(section(
+            words::CERTIFICATE,
+            &said,
+            info_row(words::CERTIFICATE_ROW),
+        ))
+    }
+
+    /// Where WaOS cannot sign apps' native code, whether apps run interpreted, many times slower:
+    /// a row whose switch changes it, over what that does.
+    fn runs_interpreted(&self) -> Option<WidgetRef> {
+        let on = self.settings.runs_interpreted?;
+        let row = switch_row(
+            words::RUN_APPS_INTERPRETED,
+            on,
+            Rc::clone(&self.callbacks.on_run_interpreted),
+        );
+        Some(section(
+            words::RUN_APPS_INTERPRETED,
+            words::RUN_APPS_INTERPRETED_DETAIL,
+            row,
+        ))
     }
 
     #[cfg(desktop)]
@@ -184,6 +217,11 @@ fn button_row(label: &str, click: Listener) -> WidgetRef {
             Some(click),
         ))
         .into_widget()
+}
+
+/// A row that only says `text`.
+fn info_row(text: &str) -> WidgetRef {
+    CupertinoListTile::new(Text::new(text)).into_widget()
 }
 
 /// A row naming a setting that is `on` or off, its switch at the trailing side; a tap on the row
