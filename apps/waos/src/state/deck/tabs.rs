@@ -248,6 +248,11 @@ impl Tabs {
         self.view = Some(view);
     }
 
+    /// Whether the platform has given the deck its view.
+    pub(crate) fn is_shown(&self) -> bool {
+        self.view.is_some()
+    }
+
     /// Each tab, in order.
     pub(crate) fn tabs(&self) -> impl Iterator<Item = Tab<'_>> {
         self.list.tabs().iter().map(|listed| Tab {

@@ -233,8 +233,9 @@ pub(crate) fn start(
     later_launches: Option<LaterLaunches>,
     phone_files: Option<Rc<dyn PhoneFilesAccess>>,
 ) -> Result<()> {
-    let system_container = system_container(place);
-    let preferences = own_preferences(place, &folders);
+    let apps_open_as_chosen = this_system::apps_open_as_chosen(app);
+    let system_container = system_container(place, apps_open_as_chosen);
+    let preferences = own_preferences(place, &folders, apps_open_as_chosen);
     let package_copies =
         PackageCopies::clear(folders.package_copies.clone()).with_context(|| {
             format!(
@@ -696,9 +697,10 @@ fn listen_for_the_command(
 }
 
 /// The container every app the user opens shows in, in WaOS shown in `place`: a window on a
-/// desktop, a tab of the deck in a phone's place there; none on Android, where the user chooses.
-fn system_container(place: LibraryPlace) -> Option<LaunchContainer> {
-    if this_system::APPS_OPEN_AS_CHOSEN {
+/// desktop, a tab of the deck in a phone's place there; none where `apps_open_as_chosen`, on
+/// Android and an iPad, where the user chooses.
+fn system_container(place: LibraryPlace, apps_open_as_chosen: bool) -> Option<LaunchContainer> {
+    if apps_open_as_chosen {
         return None;
     }
     match place {
@@ -708,10 +710,15 @@ fn system_container(place: LibraryPlace) -> Option<LaunchContainer> {
 }
 
 /// The file of WaOS's own preferences among `folders`, where WaOS shown in `place` offers a
-/// choice of its own: on Android, the container apps open in, and in a desktop's launcher, whether WaOS
-/// is kept in the Dock or the taskbar; none in a phone's window on a desktop.
-fn own_preferences(place: LibraryPlace, folders: &AppFolders) -> Option<PreferencesFile> {
-    let offers_a_choice = this_system::APPS_OPEN_AS_CHOSEN || place != LibraryPlace::Phone;
+/// choice of its own: where `apps_open_as_chosen`, on Android and an iPad, the container apps open
+/// in, and in a desktop's launcher, whether WaOS is kept in the Dock or the taskbar; none in a
+/// phone's window on a desktop, nor on an iPhone.
+fn own_preferences(
+    place: LibraryPlace,
+    folders: &AppFolders,
+    apps_open_as_chosen: bool,
+) -> Option<PreferencesFile> {
+    let offers_a_choice = apps_open_as_chosen || place != LibraryPlace::Phone;
     offers_a_choice.then(|| PreferencesFile::at(folders.preferences.clone()))
 }
 

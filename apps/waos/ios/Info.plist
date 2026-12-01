@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- What WaOS tells iOS besides what Waft writes, merged into its Info.plist: the waos:// links it
-     opens, by which a store that sideloads apps hands its certificate back; and the stores it asks
+     opens, by which a store that sideloads apps hands its certificate back; the stores it asks
      whether they are installed, AltStore Classic and SideStore, which hand one over
-     (`logic::certificate_link`). -->
+     (`logic::certificate_link`); and more than one window on an iPad, each app's window a window
+     scene of its own beside WaOS's, unless the user shows apps inside WaOS (`state::ios_shell`). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleURLTypes</key>
@@ -17,6 +18,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>altstore-classic</string>

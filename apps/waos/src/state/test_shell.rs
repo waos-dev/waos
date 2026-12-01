@@ -106,6 +106,9 @@ pub(crate) const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 /// made at requests.
 const RESTORED_VIEW: u64 = 500;
 
+/// The number of another window of WaOS's own the user opens, out of the way of the others.
+const ANOTHER_WAOS_VIEW: u64 = 501;
+
 /// The item the user chooses in every menu opened at a point or at a tray icon.
 pub(crate) const CHOSEN: u32 = 40;
 
@@ -125,9 +128,13 @@ pub(crate) const TAKEN: MenuShortcut = MenuShortcut {
 /// phone have; a test changes the fields it cares about.
 pub(crate) struct Environment {
     /// The system Waft's platform plays. A desktop's makes a window for each request on its one
-    /// screen; iOS and Android give WaOS a phone's screen as its view, and Android makes a window
-    /// for each request as well, its apps opening where the user chooses, as the app does there.
+    /// screen; iOS and Android give WaOS a phone's screen as its view, and Android and an iPad
+    /// make a window for each request as well, their apps opening where the user chooses, as the
+    /// app does there.
     pub(crate) system: TargetPlatform,
+    /// Whether the platform makes a window of its own for each request: a desktop's and Android's,
+    /// an iPad's where WaOS has more than one window ([`Environment::ipad`]), not an iPhone's.
+    pub(crate) windows_on_request: bool,
     /// Where WaOS shows its library.
     pub(crate) library: LibraryPlacement,
     /// The apps installed, each a test app's component under an id and a name, from the test's
@@ -155,6 +162,7 @@ impl Environment {
     pub(crate) fn desktop() -> Environment {
         Environment {
             system: TargetPlatform::MacOS,
+            windows_on_request: true,
             library: LibraryPlacement::Nowhere,
             installed: Vec::new(),
             refreshes: false,
@@ -169,9 +177,19 @@ impl Environment {
     ) -> Environment {
         Environment {
             system,
+            windows_on_request: system == TargetPlatform::Android,
             library: LibraryPlacement::At(LibraryPlace::Phone),
             installed: installed.to_vec(),
             ..Environment::desktop()
+        }
+    }
+
+    /// An iPad with `installed`, its library in the deck, where WaOS has more than one window, so
+    /// each app's window is a window scene of its own until the user shows apps inside WaOS.
+    pub(crate) fn ipad(installed: &[(&'static str, &'static str, &'static str)]) -> Environment {
+        Environment {
+            windows_on_request: true,
+            ..Environment::phone(TargetPlatform::IOS, installed)
         }
     }
 
@@ -188,9 +206,10 @@ impl Environment {
         matches!(self.system, TargetPlatform::IOS | TargetPlatform::Android)
     }
 
-    /// Whether the user chooses the container apps open in, as on Android.
+    /// Whether the user chooses the container apps open in, as on Android and an iPad: a phone
+    /// whose platform makes a window for each request.
     fn apps_open_as_chosen(&self) -> bool {
-        self.system == TargetPlatform::Android
+        self.is_phone() && self.windows_on_request
     }
 
     /// The container every app opens in, as the app's `system_container` says it.
@@ -205,7 +224,7 @@ impl Environment {
     }
 
     /// Whether WaOS keeps preferences of its own, as the app's `own_preferences` says it: on
-    /// Android, and in a desktop's launcher.
+    /// Android and an iPad, and in a desktop's launcher.
     fn own_preferences(&self) -> bool {
         let in_launcher = matches!(
             self.library,
@@ -752,6 +771,21 @@ impl TestShell {
         window
     }
 
+    /// The user opens another window of WaOS's own, as iPadOS's New Window does: a view the
+    /// platform gives carrying nothing.
+    pub(crate) fn open_another_waos_window(&mut self) -> Rc<TestWindow> {
+        let [width, height] = PHONE_SCREEN.map(|points| points * PHONE_PIXEL_RATIO);
+        let view = TestView::with_pixel_ratio(width, height, PHONE_PIXEL_RATIO)
+            .with_id(ViewId(ANOTHER_WAOS_VIEW));
+        let window = TestWindow::around(view, WindowConfig::default());
+        self.platform
+            .inner
+            .give_view(Rc::clone(window.test_view()) as ViewRef);
+        self.shell.view_added(ViewId(ANOTHER_WAOS_VIEW));
+        self.turn();
+        window
+    }
+
     /// The user swipes `window`'s card away, as Android's Recents removes its task: the window is
     /// closed and its view goes.
     pub(crate) fn swipe_away(&mut self, window: &TestWindow) {
@@ -840,7 +874,7 @@ impl ShellPlatform {
         if let Some(screen) = &phone_screen {
             inner = inner.with_view(Rc::clone(screen) as ViewRef);
         }
-        if desktop || environment.system == TargetPlatform::Android {
+        if environment.windows_on_request {
             inner = inner.with_windows(Rc::clone(&windows));
         }
         let compositor = Arc::new(TestCompositor {

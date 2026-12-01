@@ -25,7 +25,9 @@ pub(crate) const SIMULATED_CAMERA: bool = true;
 
 /// Whether each app may have a place of its own beside WaOS's, so where apps open is the user's
 /// choice: yes, an app's window may be a task of its own.
-pub(crate) const APPS_OPEN_AS_CHOSEN: bool = true;
+pub(crate) fn apps_open_as_chosen(_app: &App) -> bool {
+    true
+}
 
 /// WaOS's shell on Android: `shared`'s, in WaOS's one window, and the launcher shortcuts of
 /// `app`'s platform, where Waft's Android host gives them.

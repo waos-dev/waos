@@ -17,7 +17,8 @@ use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
 use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::test_phone::{
-    BACK, SURVEY, TRIANGLE, TestPhone, android, app_views, open, start_opening, tab_kinds,
+    BACK, SURVEY, TRIANGLE, TestPhone, android, app_views, first_window_of, open, open_in_a_window,
+    start_opening, tab_kinds,
 };
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::window_manager::LaunchContainer;
@@ -25,22 +26,6 @@ use crate::state::test_shell::TestShell;
 
 fn with_triangle_installed() -> TestShell {
     android(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")])
-}
-
-/// Opens `id` from the library and waits for its first window to arrive.
-fn open_in_a_window(phone: &mut TestShell, id: &str) {
-    start_opening(phone, id);
-    phone.run_until("its window arrives", |phone| {
-        phone.runs(id) && !app_views(phone, id).is_empty()
-    });
-}
-
-fn first_window_of(id: &str) -> String {
-    WindowRestoration {
-        program: id.to_owned(),
-        role: WindowRole::First,
-    }
-    .initial_data()
 }
 
 #[test]
