@@ -17,7 +17,7 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
     let program = engine
         .load(
             Path::new(waos_test_programs::ENVIRONMENT),
-            &waos_test_programs::code_of(waos_test_programs::ENVIRONMENT),
+            &crate::test_shell::code_of(waos_test_programs::ENVIRONMENT),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -47,7 +47,7 @@ fn a_runs_arguments_start_with_the_programs_name() {
     let program = engine
         .load(
             Path::new(waos_test_programs::ARGUMENTS),
-            &waos_test_programs::code_of(waos_test_programs::ARGUMENTS),
+            &crate::test_shell::code_of(waos_test_programs::ARGUMENTS),
         )
         .unwrap()
         .named("dev.example.args");

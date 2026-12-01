@@ -1,5 +1,7 @@
 //! A component's code folder: the code the engine compiles from one component, kept in a folder
-//! the caller gives beside it, and loaded by mapping its file rather than reading it. The code's
+//! the caller gives beside it, and loaded by mapping its file rather than reading it. Compiling
+//! and loading are apart, as wasmtime's `Engine::precompile_component` and
+//! `Component::deserialize_file` are: only [`compile`] compiles, and [`load`] only maps. The code's
 //! pages are then the file's, clean, which the system drops and reads again as it likes, where
 //! code read from a file is decompressed into the process's own memory: 4 MiB of footprint
 //! against 104 MiB, and a load of 4-9 ms against 57 ms (measured on gallery).
@@ -9,11 +11,10 @@
 //!   component against its code: a component changed in place would map the code of what it was.
 //! - Each file is named by the engine that compiled it, from its `precompile_compatibility_hash`,
 //!   which covers its target, its settings and wasmtime's version, so an engine of another
-//!   wasmtime or other settings finds no file of its own and compiles: the one check of whether
-//!   code is current ([`is_compiled`]). A file that is there but does not map fails to load, and
-//!   nothing compiles it again. The
-//!   name carries native unwind information too, which wasmtime maps whether the engine asked for
-//!   it or not.
+//!   wasmtime or other settings finds no file of its own: the one check of whether code is
+//!   current ([`is_compiled`]), which whoever compiles asks first. A file that is there but does
+//!   not map fails to load, and nothing compiles it again. The name carries native unwind
+//!   information too, which wasmtime maps whether the engine asked for it or not.
 //! - Pulley's bytecode and this machine's own code each keep a file, its name marked `.pulley`
 //!   for Pulley's, since iOS runs one or the other by whether a debugger is attached
 //!   ([`CodeExecution`](crate::CodeExecution)), and a start of either finds its code compiled.
@@ -21,11 +22,9 @@
 //!   beside its name and renamed to it. Other engines' files of its kind, native or Pulley's, are
 //!   removed when this one's is written; one a program maps (Windows refuses to remove it) stays,
 //!   never mapped again, and goes at a later compile or with the folder.
-//! - One compile of a folder at a time in a process, and a load compiles only where no file is
-//!   there once its turn comes, so it never replaces a file another load may be opening: Windows
-//!   refuses to open a file while a rename replaces it ("used by another process"), and loads of
-//!   one program at once, as tests sharing a folder make, would each compile and replace it.
-//!   Only [`compile`], asked for by name, replaces this engine's file.
+//! - One compile of a folder at a time in a process, and a load never writes: Windows refuses to
+//!   open a file while a rename replaces it ("used by another process"), so whoever compiles a
+//!   folder others may be loading from compiles it once, where it holds no current code.
 //! - Only this module writes the files it maps. wasmtime trusts what it maps, as it trusts its
 //!   own cache directory: a file anyone else can write is a way into the process.
 
@@ -37,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
@@ -79,18 +78,14 @@ fn compile_now(engine: &Engine, component: &Path, code: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The component at `component`, mapped from `engine`'s code in `code`, compiled there first
-/// when there is none.
-pub(crate) fn load(engine: &Engine, component: &Path, code: &Path) -> Result<Component> {
-    if !is_compiled(engine, code) {
-        in_turn(code, || {
-            // Another load may have compiled it while this one waited for the turn.
-            if is_compiled(engine, code) {
-                return Ok(());
-            }
-            compile_now(engine, component, code)
-        })?;
-    }
+/// The component whose code `engine` compiled into `code`, mapped; not compiled where `code`
+/// holds no current code of `engine`'s.
+pub(crate) fn load(engine: &Engine, code: &Path) -> Result<Component> {
+    ensure!(
+        is_compiled(engine, code),
+        "not compiled: {} holds no code this engine compiled",
+        code.display()
+    );
     map(engine, &file_of(engine, code))
 }
 

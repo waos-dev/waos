@@ -118,7 +118,7 @@ fn run(
     let program = engine
         .load(
             Path::new(waos_test_programs::INPUT),
-            &waos_test_programs::code_of(waos_test_programs::INPUT),
+            &crate::test_shell::code_of(waos_test_programs::INPUT),
         )
         .unwrap();
     let running = engine.run(&program, printing_to(output)).unwrap();

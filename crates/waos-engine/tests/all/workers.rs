@@ -141,7 +141,7 @@ fn a_frozen_programs_worker_stops_counting_until_the_unfreeze() {
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),
-            &waos_test_programs::code_of(waos_test_programs::WORKERS),
+            &crate::test_shell::code_of(waos_test_programs::WORKERS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -193,7 +193,7 @@ fn run_workers() -> (Engine, AppInstance, Arc<RecordedOutput>) {
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),
-            &waos_test_programs::code_of(waos_test_programs::WORKERS),
+            &crate::test_shell::code_of(waos_test_programs::WORKERS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

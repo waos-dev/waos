@@ -123,7 +123,7 @@ async fn survey() -> (AppInstance, ViewRequest) {
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::SURVEY),
         )
         .expect("survey loads")
         .named("dev.example.survey");
@@ -889,7 +889,7 @@ async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, Vi
     let menus = engine
         .load(
             Path::new(waos_test_programs::MENUS),
-            &waos_test_programs::code_of(waos_test_programs::MENUS),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::MENUS),
         )
         .expect("menus loads")
         .named("dev.example.menus");

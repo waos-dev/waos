@@ -342,7 +342,7 @@ impl Run {
         let program = engine
             .load(
                 Path::new(waos_test_programs::IMAGE_CODECS),
-                &waos_test_programs::code_of(waos_test_programs::IMAGE_CODECS),
+                &crate::test_shell::code_of(waos_test_programs::IMAGE_CODECS),
             )
             .unwrap();
         let running = engine.run(&program, environment).unwrap();

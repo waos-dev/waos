@@ -35,7 +35,7 @@ fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
-            &waos_test_programs::code_of(waos_test_programs::PERMISSIONS),
+            &crate::test_shell::code_of(waos_test_programs::PERMISSIONS),
         )
         .unwrap();
     let grants = TestGrants::new();
@@ -99,7 +99,7 @@ fn notifications_the_grants_allow_read_denied_once_the_system_asked_after_denies
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
-            &waos_test_programs::code_of(waos_test_programs::PERMISSIONS),
+            &crate::test_shell::code_of(waos_test_programs::PERMISSIONS),
         )
         .unwrap();
     let grants = TestGrants::new();
@@ -137,7 +137,7 @@ fn a_program_given_no_grants_is_granted_nothing_and_waits_for_nothing() {
     let program = engine
         .load(
             Path::new(waos_test_programs::PERMISSIONS),
-            &waos_test_programs::code_of(waos_test_programs::PERMISSIONS),
+            &crate::test_shell::code_of(waos_test_programs::PERMISSIONS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

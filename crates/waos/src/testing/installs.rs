@@ -18,8 +18,9 @@
 //! tests' compiler, a test's WaOS's (`startup::Setup::for_tests`) or one made here, so no test
 //! waits on a compile another already did, and every test runs the package manager's real
 //! checks and its one-step install. And nothing here writes in a test program's build code
-//! folder (`waos_test_programs::code_of`): the engine compiles there as a test loads from it, in
-//! a turn of its own, and Windows refuses to replace a file another test has mapped.
+//! folder (`waos_test_programs::code_of`), which the engine's own tests compile into: Windows
+//! refuses to replace a file another test has mapped. A test that loads a test program loads it
+//! from [`compiled_code_of`], since the engine only loads.
 
 use std::collections::HashMap;
 use std::fs;

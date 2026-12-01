@@ -21,7 +21,7 @@ fn a_program_calling_the_gpu_itself_is_answered_as_wgpu_answers() {
     let program = engine
         .load(
             Path::new(waos_test_programs::GPU_CALLS),
-            &waos_test_programs::code_of(waos_test_programs::GPU_CALLS),
+            &crate::test_shell::code_of(waos_test_programs::GPU_CALLS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

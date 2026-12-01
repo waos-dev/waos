@@ -26,7 +26,7 @@ fn a_buffer_is_read_back_by_polling() {
     let program = engine
         .load(
             Path::new(waos_test_programs::READBACK),
-            &waos_test_programs::code_of(waos_test_programs::READBACK),
+            &crate::test_shell::code_of(waos_test_programs::READBACK),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -58,7 +58,7 @@ fn a_shader_given_as_nagas_module_runs() {
     let program = engine
         .load(
             Path::new(waos_test_programs::NAGA_SHADER),
-            &waos_test_programs::code_of(waos_test_programs::NAGA_SHADER),
+            &crate::test_shell::code_of(waos_test_programs::NAGA_SHADER),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

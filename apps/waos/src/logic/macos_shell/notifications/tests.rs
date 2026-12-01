@@ -66,7 +66,7 @@ fn notifications_granted(
     let notifications = engine
         .load(
             Path::new(waos_test_programs::NOTIFICATIONS),
-            &waos_test_programs::code_of(waos_test_programs::NOTIFICATIONS),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::NOTIFICATIONS),
         )
         .expect("notifications loads")
         .named(NOTIFICATIONS);

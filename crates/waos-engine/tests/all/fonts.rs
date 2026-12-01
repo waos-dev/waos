@@ -106,7 +106,7 @@ fn run_fonts(fonts: Option<Box<dyn FontManager>>) -> Vec<String> {
     let fonts = engine
         .load(
             Path::new(waos_test_programs::FONTS),
-            &waos_test_programs::code_of(waos_test_programs::FONTS),
+            &crate::test_shell::code_of(waos_test_programs::FONTS),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

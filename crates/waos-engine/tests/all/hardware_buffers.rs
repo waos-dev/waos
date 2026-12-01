@@ -54,7 +54,7 @@ fn buffers_the_program_drew_reach_the_codecs_and_the_layer_once_the_gpu_drew_the
     let program = engine
         .load(
             Path::new(waos_test_programs::HARDWARE_BUFFERS),
-            &waos_test_programs::code_of(waos_test_programs::HARDWARE_BUFFERS),
+            &crate::test_shell::code_of(waos_test_programs::HARDWARE_BUFFERS),
         )
         .unwrap();
     let running = engine.run(&program, printing_to(&output)).unwrap();
@@ -140,7 +140,7 @@ fn a_screenshot_is_the_canvas_over_what_its_layer_shows() {
     let program = engine
         .load(
             Path::new(waos_test_programs::HARDWARE_BUFFERS),
-            &waos_test_programs::code_of(waos_test_programs::HARDWARE_BUFFERS),
+            &crate::test_shell::code_of(waos_test_programs::HARDWARE_BUFFERS),
         )
         .unwrap();
     let running = engine.run(&program, printing_to(&output)).unwrap();
@@ -186,7 +186,7 @@ fn without_a_compositor_the_program_draws_its_canvas_with_no_layer() {
     let program = engine
         .load(
             Path::new(waos_test_programs::HARDWARE_BUFFERS),
-            &waos_test_programs::code_of(waos_test_programs::HARDWARE_BUFFERS),
+            &crate::test_shell::code_of(waos_test_programs::HARDWARE_BUFFERS),
         )
         .unwrap();
     let running = engine.run(&program, printing_to(&output)).unwrap();

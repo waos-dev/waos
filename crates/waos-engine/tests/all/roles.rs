@@ -43,7 +43,7 @@ fn a_program_importing_wasdk_inspect_asks_for_its_role_at_its_start_and_is_refus
         let inspector = engine
             .load(
                 Path::new(waos_test_programs::IMPORTS_INSPECT),
-                &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
+                &crate::test_shell::code_of(waos_test_programs::IMPORTS_INSPECT),
             )
             .unwrap();
         let grants = TestGrants::new();
@@ -69,7 +69,7 @@ fn a_program_with_no_grants_holds_no_role() {
     let inspector = engine
         .load(
             Path::new(waos_test_programs::IMPORTS_INSPECT),
-            &waos_test_programs::code_of(waos_test_programs::IMPORTS_INSPECT),
+            &crate::test_shell::code_of(waos_test_programs::IMPORTS_INSPECT),
         )
         .unwrap();
     let running = engine
@@ -86,7 +86,7 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap();
     let counted = Arc::new(RecordedOutput::default());
@@ -94,7 +94,7 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let inspect = engine
         .load(
             Path::new(waos_test_programs::INSPECT),
-            &waos_test_programs::code_of(waos_test_programs::INSPECT),
+            &crate::test_shell::code_of(waos_test_programs::INSPECT),
         )
         .unwrap();
     let grants = TestGrants::new();
@@ -173,7 +173,7 @@ fn a_program_importing_no_role_is_asked_about_none() {
     let incompatible = engine
         .load(
             Path::new(waos_test_programs::INCOMPATIBLE),
-            &waos_test_programs::code_of(waos_test_programs::INCOMPATIBLE),
+            &crate::test_shell::code_of(waos_test_programs::INCOMPATIBLE),
         )
         .unwrap();
     let grants = TestGrants::new();

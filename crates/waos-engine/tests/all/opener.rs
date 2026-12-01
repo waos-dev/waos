@@ -48,7 +48,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     let program = engine
         .load(
             Path::new(waos_test_programs::OPENER),
-            &waos_test_programs::code_of(waos_test_programs::OPENER),
+            &crate::test_shell::code_of(waos_test_programs::OPENER),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -107,7 +107,7 @@ fn a_program_given_no_grants_is_refused_links_of_its_own_schemes_without_asking(
     let program = engine
         .load(
             Path::new(waos_test_programs::OPENER),
-            &waos_test_programs::code_of(waos_test_programs::OPENER),
+            &crate::test_shell::code_of(waos_test_programs::OPENER),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -134,7 +134,7 @@ fn a_shell_without_an_opener_gives_the_program_none() {
     let program = engine
         .load(
             Path::new(waos_test_programs::OPENER),
-            &waos_test_programs::code_of(waos_test_programs::OPENER),
+            &crate::test_shell::code_of(waos_test_programs::OPENER),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();
@@ -241,7 +241,7 @@ fn run(
     let program = engine
         .load(
             Path::new(waos_test_programs::OPENER),
-            &waos_test_programs::code_of(waos_test_programs::OPENER),
+            &crate::test_shell::code_of(waos_test_programs::OPENER),
         )
         .unwrap();
     let running = engine.run(&program, environment).unwrap();

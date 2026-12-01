@@ -19,7 +19,7 @@ fn a_view_asked_for_with_no_shell_is_unsupported() {
     let workers = engine
         .load(
             Path::new(waos_test_programs::WORKERS),
-            &waos_test_programs::code_of(waos_test_programs::WORKERS),
+            &crate::test_shell::code_of(waos_test_programs::WORKERS),
         )
         .unwrap();
     let running = engine.run(&workers, printing_to(&output)).unwrap();
@@ -35,7 +35,7 @@ fn a_part_of_the_shell_asked_for_with_no_shell_is_none() {
     let file_dialogs = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),
-            &waos_test_programs::code_of(waos_test_programs::FILE_DIALOGS),
+            &crate::test_shell::code_of(waos_test_programs::FILE_DIALOGS),
         )
         .unwrap();
     let running = engine.run(&file_dialogs, printing_to(&output)).unwrap();

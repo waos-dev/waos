@@ -93,7 +93,7 @@ fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
-            &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+            &crate::test_shell::code_of(waos_test_programs::TRIANGLE),
         )
         .unwrap();
     let running = engine
@@ -149,7 +149,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
-            &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+            &crate::test_shell::code_of(waos_test_programs::TRIANGLE),
         )
         .unwrap();
     let running = engine
@@ -200,7 +200,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
-            &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+            &crate::test_shell::code_of(waos_test_programs::TRIANGLE),
         )
         .unwrap();
     let running = engine
@@ -292,7 +292,7 @@ fn a_view_out_of_sight_answers_occluded_for_its_surfaces_texture() {
     let occluded = engine
         .load(
             Path::new(waos_test_programs::OCCLUDED),
-            &waos_test_programs::code_of(waos_test_programs::OCCLUDED),
+            &crate::test_shell::code_of(waos_test_programs::OCCLUDED),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -341,7 +341,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
-            &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+            &crate::test_shell::code_of(waos_test_programs::TRIANGLE),
         )
         .unwrap();
     let running = engine
@@ -391,7 +391,7 @@ fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
     let triangle = engine
         .load(
             Path::new(waos_test_programs::TRIANGLE),
-            &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+            &crate::test_shell::code_of(waos_test_programs::TRIANGLE),
         )
         .unwrap();
     let running = engine

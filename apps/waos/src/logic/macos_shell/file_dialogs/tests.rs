@@ -36,7 +36,7 @@ fn file_dialogs_through(
     let file_dialogs = engine
         .load(
             Path::new(waos_test_programs::FILE_DIALOGS),
-            &waos_test_programs::code_of(waos_test_programs::FILE_DIALOGS),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::FILE_DIALOGS),
         )
         .expect("file-dialogs loads")
         .named(FILE_DIALOGS);

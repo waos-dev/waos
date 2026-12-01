@@ -211,6 +211,25 @@ pub fn config() -> EngineConfig {
     }
 }
 
+/// The code folder of the test program `component`, compiled there first by the tests' compiler
+/// where it holds no current code, as an install leaves an app's: the engine only loads, so a
+/// test loads its programs from here. One check and compile at a time in this process, so a test
+/// never replaces code another has mapped.
+pub fn code_of(component: &str) -> std::path::PathBuf {
+    static COMPILER: std::sync::OnceLock<Compiler> = std::sync::OnceLock::new();
+    static COMPILING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let code = waos_test_programs::code_of(component);
+    let compiler = COMPILER.get_or_init(|| config().compiler);
+    let _turn = COMPILING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !compiler.is_compiled(&code) {
+        (compiler.compile(std::path::Path::new(component), &code))
+            .unwrap_or_else(|error| panic!("{component} compiles: {error:#}"));
+    }
+    code
+}
+
 /// An engine of `config` over `device`, handed `shell` as it starts, as an app that embeds one
 /// starts it.
 pub fn engine_with_shell(

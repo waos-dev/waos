@@ -44,7 +44,7 @@ fn survey() -> Survey {
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &crate::test_shell::code_of(waos_test_programs::SURVEY),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

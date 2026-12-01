@@ -28,7 +28,7 @@ fn a_chosen_output_gets_what_the_program_writes_in_order_and_the_log_nothing() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap()
         .named(name);
@@ -54,7 +54,7 @@ fn with_no_output_chosen_the_program_writes_to_the_log() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap()
         .named(name);
@@ -73,7 +73,7 @@ fn a_listener_of_the_programs_output_hears_what_it_writes_from_then_on() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
@@ -101,7 +101,7 @@ fn a_program_is_inspected_from_the_moment_it_starts() {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap();
     let (running, held) = engine
@@ -127,7 +127,7 @@ fn a_program_started_held_writes_nothing_until_let_go_and_a_listener_hears_its_f
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
-            &waos_test_programs::code_of(waos_test_programs::FOREVER),
+            &crate::test_shell::code_of(waos_test_programs::FOREVER),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

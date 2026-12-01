@@ -187,7 +187,7 @@ fn survey_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
-            &waos_test_programs::code_of(waos_test_programs::SURVEY),
+            &waos::testing::installs::compiled_code_of(waos_test_programs::SURVEY),
         )
         .expect("survey loads")
         .named(SURVEY);

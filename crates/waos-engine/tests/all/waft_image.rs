@@ -65,7 +65,7 @@ fn run(engine: &Engine, shell: &TestShell) -> (AppInstance, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_IMAGE),
-            &waos_test_programs::code_of(waos_test_programs::WAFT_IMAGE),
+            &crate::test_shell::code_of(waos_test_programs::WAFT_IMAGE),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

@@ -40,7 +40,7 @@ fn a_waft_app_draws_its_window_serves_its_extensions_follows_its_resize_and_quit
     let app = engine
         .load(
             Path::new(waos_test_programs::NOTES),
-            &waos_test_programs::code_of(waos_test_programs::NOTES),
+            &crate::test_shell::code_of(waos_test_programs::NOTES),
         )
         .unwrap();
     let running = engine.run(&app, environment).unwrap();

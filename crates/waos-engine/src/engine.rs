@@ -235,8 +235,9 @@ impl Engine {
         self.compiler.code_execution()
     }
 
-    /// The program at `component`, mapped from its code in `code`, compiled there first when this
-    /// engine's is not; blocks while compiling, so call it off the main thread.
+    /// The program at `component`, mapped from the code its [`Compiler`] compiled into `code`; it
+    /// only loads, and fails as not compiled where `code` holds no current code. The component's
+    /// file names the program, and its source lines are read from it when it fails.
     ///
     /// The caller's contract, which the code mapped is trusted on: `code` is a folder of the
     /// caller's own that only the engine writes in, and it belongs to `component` alone, whose
@@ -244,7 +245,7 @@ impl Engine {
     /// does, gets a code folder named by its content.
     pub fn load(&self, component: &Path, code: &Path) -> Result<Program> {
         let file = ComponentFile::at(component);
-        let compiled = code_folder::load(&self.engine, component, code)?;
+        let compiled = code_folder::load(&self.engine, code)?;
         Ok(Program::new(compiled, name_of(component), file))
     }
 
@@ -650,12 +651,14 @@ mod tests {
     fn stopping_triangle_gives_its_gpu_objects_back() {
         let shell = Arc::new(Refreshing::default());
         let engine = engine(&shell);
-        let triangle = engine
-            .load(
-                Path::new(waos_test_programs::TRIANGLE),
-                &waos_test_programs::code_of(waos_test_programs::TRIANGLE),
-            )
-            .expect("triangle loads");
+        let (component, code) = (
+            Path::new(waos_test_programs::TRIANGLE),
+            waos_test_programs::code_of(waos_test_programs::TRIANGLE),
+        );
+        if !engine.compiler().is_compiled(&code) {
+            engine.compiler().compile(component, &code).unwrap();
+        }
+        let triangle = engine.load(component, &code).expect("triangle loads");
         let metal = objc2_metal::MTLCreateSystemDefaultDevice().expect("a Metal device");
         let runs = [
             ("first", Checked::Objects),

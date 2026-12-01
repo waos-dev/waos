@@ -17,7 +17,7 @@ fn a_device_opened_inside_block_on_lets_it_return() {
     let program = engine
         .load(
             Path::new(waos_test_programs::GPU_IN_BLOCK_ON),
-            &waos_test_programs::code_of(waos_test_programs::GPU_IN_BLOCK_ON),
+            &crate::test_shell::code_of(waos_test_programs::GPU_IN_BLOCK_ON),
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());

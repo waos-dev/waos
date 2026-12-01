@@ -55,9 +55,9 @@ impl Compiler {
     }
 
     /// Compiles the component at `component` into `code`, its code folder, as WaOS compiles an app
-    /// it installs, so that the engine's `load` maps it without compiling; the code other
-    /// compilers of its kind, native or Pulley's, wrote there goes. Blocks for seconds, so call it
-    /// off the main thread.
+    /// it installs or one whose code is not current, the one place code is compiled, so that the
+    /// engine's `load` maps it; the code other compilers of its kind, native or Pulley's, wrote
+    /// there goes. Blocks for seconds, so call it off the main thread.
     pub fn compile(&self, component: &Path, code: &Path) -> Result<()> {
         code_folder::compile(&self.engine, component, code)
     }

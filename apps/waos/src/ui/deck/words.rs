@@ -151,7 +151,10 @@ mod tests {
     fn end_of(path: &str) -> ExitStatus {
         let engine = engine::engine(Arc::new(NoWindows));
         let program = engine
-            .load(Path::new(path), &waos_test_programs::code_of(path))
+            .load(
+                Path::new(path),
+                &waos::testing::installs::compiled_code_of(path),
+            )
             .expect("it loads");
         let running = engine
             .run(&program, ProgramEnvironment::default())
