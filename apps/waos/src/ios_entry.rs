@@ -9,11 +9,11 @@ use waft::{DefaultEmbedder, Shell};
 
 use crate::logic::command_line::LibraryPlace;
 use crate::logic::folders;
-use crate::{state, write_traces};
+use crate::{log_traces_to_the_system, state};
 
 /// Runs WaOS until the system ends it.
 pub fn main() -> ExitCode {
-    write_traces(std::io::stderr, false);
+    log_traces_to_the_system();
     let folders = folders::app_folders();
     DefaultEmbedder::default().run(move |platform| {
         Shell::new(platform, move |app| {
@@ -25,7 +25,7 @@ pub fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Ends WaOS with `error` on its standard error, which the simulator's console and Xcode's show.
+/// Ends WaOS with `error` in the system log, which Console and `log show` read.
 fn fail(error: &anyhow::Error) -> ! {
     tracing::error!("waos: {error:#}");
     std::process::exit(1)

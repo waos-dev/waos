@@ -46,6 +46,7 @@ mod state;
 mod ui;
 
 use tracing_subscriber::EnvFilter;
+#[cfg(not(target_os = "ios"))]
 use tracing_subscriber::fmt::MakeWriter;
 
 #[cfg(desktop)]
@@ -53,26 +54,44 @@ pub use desktop_entry::main;
 #[cfg(target_os = "ios")]
 pub use ios_entry::main;
 
-/// Writes what `RUST_LOG` picks of the app's and the engine's events to `writer`, coloured where
-/// `ansi`; without it, the app's own, its programs' windows', the app instances' (what starts,
-/// stops, freezes and unfreezes) and what programs print at `info`, and warnings elsewhere. A
-/// directive's target is a prefix of the events' targets, so the instances' is named by its module:
-/// `waos` alone would take in `waos_engine` too.
-/// Android gives an app no environment to set, so this default is all a phone's log shows: a
-/// program's own lines are in it so it can be debugged there.
+/// Writes [`traced_events`] to `writer`, coloured where `ansi`.
+#[cfg(not(target_os = "ios"))]
 fn write_traces<W>(writer: W, ansi: bool)
 where
     W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
 {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_unset| {
+    tracing_subscriber::fmt()
+        .with_env_filter(traced_events())
+        .with_writer(writer)
+        .with_ansi(ansi)
+        .init();
+}
+
+/// Logs [`traced_events`] to iOS's system log, as a native app's `os_log` lines, under the
+/// subsystem `dev.waos.app`, where `log show` and Console read them: nothing reads an app's
+/// standard error on the device, nor under a debugger such as StikDebug's.
+#[cfg(target_os = "ios")]
+fn log_traces_to_the_system() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    tracing_subscriber::registry()
+        .with(traced_events())
+        .with(tracing_oslog::OsLogger::new("dev.waos.app", "general"))
+        .init();
+}
+
+/// What `RUST_LOG` picks of the app's and the engine's events; without it, the app's own, its
+/// programs' windows', the app instances' (what starts, stops, freezes and unfreezes) and what
+/// programs print at `info`, and warnings elsewhere. A directive's target is a prefix of the
+/// events' targets, so the instances' is named by its module: `waos` alone would take in
+/// `waos_engine` too. A phone gives an app no environment to set, so this default is all its log
+/// shows: a program's own lines are in it so it can be debugged there.
+fn traced_events() -> EnvFilter {
+    EnvFilter::try_from_default_env().unwrap_or_else(|_unset| {
         EnvFilter::new(format!(
             "warn,waos_app=info,waos_program_window=info,waos::app_instances=info,{}=info",
             waos_engine::targets::PROGRAM
         ))
-    });
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(writer)
-        .with_ansi(ansi)
-        .init();
+    })
 }

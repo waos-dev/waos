@@ -96,6 +96,10 @@ if-addrs = "0.15"
 [target.'cfg(target_vendor = "apple")'.dependencies]
 waft-embedder-apple.workspace = true
 
+# What WaOS traces, in iOS's system log as a native app's `os_log` lines (`log_traces_to_the_system`).
+[target.'cfg(target_os = "ios")'.dependencies]
+tracing-oslog = "0.3"
+
 # An iPhone's or iPad's JIT (`os::ios`): the kernel's answer to whether a debugger is attached,
 # `mmap`, Mach's second mapping of the same pages, and wasmtime's code memory, which it implements.
 [target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
