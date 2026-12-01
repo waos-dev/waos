@@ -18,13 +18,11 @@ pub struct InstalledProgram {
 }
 
 /// Where an installed app came from: a package, whose publisher's key every update of it must be
-/// signed with; a package WaOS itself carries, a built-in app, part of WaOS as Android's system
-/// apps are of its image, which nothing but a new WaOS replaces or removes; or its source, built
-/// and installed under its development id by `waos install`, which no package updates.
+/// signed with, or its source, built and installed under its development id by `waos install`,
+/// which no package updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Package { publisher: PublisherKey },
-    BuiltIn { publisher: PublisherKey },
     Development { component_sha256: [u8; 32] },
 }
 
@@ -32,7 +30,7 @@ impl InstalledProgram {
     /// The key every update of it must be signed with; none for a development install.
     pub fn publisher(&self) -> Option<PublisherKey> {
         match self.origin {
-            Origin::Package { publisher } | Origin::BuiltIn { publisher } => Some(publisher),
+            Origin::Package { publisher } => Some(publisher),
             Origin::Development { .. } => None,
         }
     }
@@ -42,17 +40,12 @@ impl InstalledProgram {
         matches!(self.origin, Origin::Development { .. })
     }
 
-    /// Whether it is built in: part of WaOS, which installs it, and nothing removes or replaces.
-    pub fn is_built_in(&self) -> bool {
-        matches!(self.origin, Origin::BuiltIn { .. })
-    }
-
     /// The name its user sees: its manifest's, and a development install's followed by
     /// " (Development)", so it reads apart from the app published under the plain id.
     pub fn name(&self) -> String {
         let name = self.manifest.name();
         match self.origin {
-            Origin::Package { .. } | Origin::BuiltIn { .. } => name.to_owned(),
+            Origin::Package { .. } => name.to_owned(),
             Origin::Development { .. } => format!("{name}{DEVELOPMENT_LABEL}"),
         }
     }

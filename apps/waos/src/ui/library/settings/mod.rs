@@ -349,7 +349,7 @@ fn app_info(library: &Library, id: &ProgramId) -> Option<AppInfo> {
     Some(AppInfo {
         name: program.name(),
         icon: library.icon(id).cloned(),
-        version: if program.is_built_in() {
+        version: if library.is_built_in(id) {
             words::version_built_in(&program.manifest.version().to_string())
         } else {
             words::version_from(&program.manifest.version().to_string(), source.as_deref())
@@ -360,7 +360,7 @@ fn app_info(library: &Library, id: &ProgramId) -> Option<AppInfo> {
             Some(AppAction::Open),
             close,
             reset,
-            (!program.is_built_in()).then_some(AppAction::Remove),
+            (!library.is_built_in(id)).then_some(AppAction::Remove),
         ]
         .into_iter()
         .flatten()

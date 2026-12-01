@@ -3,13 +3,12 @@
 //! the engine runs in place of compiling it (`waos_engine::PrebuiltCode`). On an iPhone or iPad,
 //! one framework each in the app's `Frameworks` (`ios::frameworks`); elsewhere none yet.
 
-use std::path::PathBuf;
-
+use waos::built_in_apps::BuiltInApp;
 use waos_engine::PrebuiltCode;
 
-/// The built-in apps' packages and their prebuilt code.
+/// The built-in apps, with their packages, and their prebuilt code.
 pub(crate) struct CarriedApps {
-    pub(crate) packages: Vec<PathBuf>,
+    pub(crate) apps: Vec<BuiltInApp>,
     pub(crate) prebuilt: PrebuiltCode,
 }
 
@@ -17,7 +16,7 @@ impl CarriedApps {
     /// None.
     pub(crate) fn none() -> CarriedApps {
         CarriedApps {
-            packages: Vec::new(),
+            apps: Vec::new(),
             prebuilt: PrebuiltCode::none(),
         }
     }

@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use waos::built_in_apps::{BuiltInApp, CODE_END, CODE_START, DESCRIPTION};
+use waos::built_in_apps::{BuiltInApp, CODE_END, CODE_START, DESCRIPTION, Description};
 use waos_engine::{CodeExecution, PrebuiltApp, PrebuiltCodePlace};
 
 use crate::os::built_in_apps::CarriedApps;
@@ -40,13 +40,13 @@ pub(crate) fn carried_apps(execution: CodeExecution) -> CarriedApps {
             continue;
         }
         match carried_app(&framework) {
-            Ok((package, app)) => {
+            Ok((app, prebuilt)) => {
                 tracing::info!(
                     "built-in app carried in {}, its code in its binary",
                     framework.display()
                 );
-                carried.packages.push(package);
-                carried.prebuilt.apps.push(app);
+                carried.apps.push(app);
+                carried.prebuilt.apps.push(prebuilt);
             }
             Err(error) => tracing::warn!(
                 "the built-in app in {} is not carried: {error:#}",
@@ -66,16 +66,20 @@ fn frameworks_folder() -> Result<PathBuf> {
     Ok(bundle.join("Frameworks"))
 }
 
-/// The package and the prebuilt code of the app in `framework`.
-fn carried_app(framework: &Path) -> Result<(PathBuf, PrebuiltApp)> {
-    let description: BuiltInApp = serde_json::from_slice(&fs::read(framework.join(DESCRIPTION))?)?;
+/// The app in `framework`, with its package, and its prebuilt code.
+fn carried_app(framework: &Path) -> Result<(BuiltInApp, PrebuiltApp)> {
+    let description: Description = serde_json::from_slice(&fs::read(framework.join(DESCRIPTION))?)?;
     let code = code_in(&framework.join(&description.id))?;
-    let app = PrebuiltApp {
+    let prebuilt = PrebuiltApp {
         component_sha256: description.component_sha256,
         component_len: description.component_len,
         code: PrebuiltCodePlace::InBinary(code),
     };
-    Ok((framework.join(&description.package), app))
+    let app = BuiltInApp {
+        id: description.id.parse()?,
+        package: framework.join(&description.package),
+    };
+    Ok((app, prebuilt))
 }
 
 /// The code the framework binary at `binary` carries, between its [`CODE_START`] and

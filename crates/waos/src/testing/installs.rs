@@ -22,7 +22,7 @@
 //! refuses to replace a file another test has mapped. A test that loads a test program loads it
 //! from [`compiled_code_of`], since the engine only loads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -204,7 +204,8 @@ impl CodeCompiler for MarkerCompiler {
 pub(crate) fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
     let compiler = Arc::new(MarkerCompiler);
-    open_domains(stores, folder, compiler, SourceProxy::None).expect("the domains open")
+    open_domains(stores, folder, compiler, BTreeSet::new(), SourceProxy::None)
+        .expect("the domains open")
 }
 
 /// What `app` may use, as WaOS hands it to its run: the real permissions, over settings kept in

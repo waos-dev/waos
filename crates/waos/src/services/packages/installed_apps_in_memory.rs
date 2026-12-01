@@ -153,20 +153,6 @@ impl InstalledAppsStore for InstalledAppsInMemory {
         Ok(self.staged(program, icon))
     }
 
-    fn stage_built_in(
-        &self,
-        package: &mut Package,
-    ) -> Result<Box<dyn StagedVersion>, InstallError> {
-        let program = InstalledProgram {
-            manifest: package.manifest().clone(),
-            origin: Origin::BuiltIn {
-                publisher: *package.publisher(),
-            },
-        };
-        let icon = Some(Arc::from(package.icon()));
-        Ok(self.staged(program, icon))
-    }
-
     fn stage_development(
         &self,
         build: &DevelopmentBuild,

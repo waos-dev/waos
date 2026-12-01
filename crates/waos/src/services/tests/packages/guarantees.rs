@@ -225,14 +225,13 @@ async fn code_that_does_not_open_fails_the_open_without_compiling_again() {
     assert_eq!(*manager.compiler.compiles.lock().unwrap(), compiles);
 }
 
-// 5b. A built-in app is part of WaOS: nothing but a new WaOS removes or replaces it.
+// 5b. A built-in app is part of WaOS while WaOS carries it: nothing removes or replaces it.
 
 #[tokio::test]
 async fn a_built_in_app_is_not_removed() {
-    let manager = Manager::new();
-    let key = SigningKey::generate();
+    let manager = Manager::carrying(&[TRIANGLE]);
     manager
-        .install_built_in(manager.package("1.0.0", &key))
+        .install_built_in(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
 
@@ -244,7 +243,7 @@ async fn a_built_in_app_is_not_removed() {
 
 #[tokio::test]
 async fn a_built_in_app_is_not_replaced_by_an_install_of_its_id() {
-    let manager = Manager::new();
+    let manager = Manager::carrying(&[TRIANGLE]);
     let key = SigningKey::generate();
     manager
         .install_built_in(manager.package("1.0.0", &key))
@@ -258,19 +257,19 @@ async fn a_built_in_app_is_not_replaced_by_an_install_of_its_id() {
 }
 
 #[tokio::test]
-async fn a_built_in_app_stays_built_in_once_the_manager_opens_again() {
-    let manager = Manager::new();
+async fn an_app_waos_no_longer_carries_is_removed_as_any_other() {
+    let manager = Manager::carrying(&[TRIANGLE]);
     manager
         .install_built_in(manager.package("1.0.0", &SigningKey::generate()))
         .await
         .unwrap();
 
-    let reopened = manager.reopened();
+    let no_longer_carried = manager.reopened_carrying(&[]);
+    let removal = no_longer_carried.begin_removal(&triangle()).await;
 
-    let app = reopened
-        .installed_program(&triangle())
-        .expect("it is installed");
-    assert!(app.is_built_in());
+    assert!(!no_longer_carried.is_built_in(&triangle()));
+    removal.expect("it is removed").commit().await.unwrap();
+    assert!(no_longer_carried.installed().is_empty());
 }
 
 // 6. Each change of an app is numbered, a load answers the number, and no change lands in a load.

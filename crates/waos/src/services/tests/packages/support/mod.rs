@@ -4,10 +4,12 @@
 
 #![allow(dead_code, reason = "each test crate uses its own part of the support")]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::built_in_apps::BuiltInApp;
 use crate::services::packages::{
     ByteStream, Caller, CodeCompiler, DevelopmentBuild, InstallError, InstalledAppsFiles,
     InstalledAppsInMemory, InstalledProgram, PackageContent, PackageManager, RemoveError,
@@ -64,10 +66,15 @@ pub struct Manager {
 
 impl Manager {
     pub fn new() -> Manager {
+        Manager::carrying(&[])
+    }
+
+    /// A package manager over a throwaway folder, the running WaOS carrying `built_in`.
+    pub fn carrying(built_in: &[&str]) -> Manager {
         let scratch = tempfile::tempdir().unwrap();
         let folder = scratch.path().join("store");
         let compiler = Arc::new(MarkerCompiler::default());
-        let packages = open(&folder, &compiler);
+        let packages = open(&folder, &compiler, ids(built_in));
         Manager {
             packages,
             compiler,
@@ -84,6 +91,7 @@ impl Manager {
         let packages = PackageManager::new(
             Arc::new(InstalledAppsInMemory::default()),
             Arc::clone(&compiler) as Arc<dyn CodeCompiler>,
+            BTreeSet::new(),
         );
         Manager {
             packages,
@@ -93,9 +101,15 @@ impl Manager {
         }
     }
 
+    /// The package manager opened again over the same folder, as after a restart, the running
+    /// WaOS carrying `built_in`.
+    pub fn reopened_carrying(&self, built_in: &[&str]) -> PackageManager {
+        open(&self.folder, &self.compiler, ids(built_in))
+    }
+
     /// The package manager opened again over the same folder, as after a restart.
     pub fn reopened(&self) -> PackageManager {
-        open(&self.folder, &self.compiler)
+        self.reopened_carrying(&[])
     }
 
     /// The triangle at `version`, signed with `key`, as a package's bytes.
@@ -108,14 +122,18 @@ impl Manager {
         install_now(&self.packages, content(TRIANGLE, bytes), Caller::User).await
     }
 
-    /// Installs `bytes`, a package of the triangle, as WaOS installs one it carries, built in, and
-    /// waits for the answer: none where that version was built in already.
+    /// Installs `bytes`, a package of the triangle, as WaOS installs one it carries, and waits
+    /// for the answer: none where that version was installed already.
     pub async fn install_built_in(
         &self,
         bytes: Vec<u8>,
     ) -> Result<Option<InstalledProgram>, InstallError> {
-        let carried = self.scratch.path().join("carried.wapk");
-        std::fs::write(&carried, bytes).unwrap();
+        let package = self.scratch.path().join("carried.wapk");
+        std::fs::write(&package, bytes).unwrap();
+        let carried = BuiltInApp {
+            id: triangle(),
+            package,
+        };
         let installed = self.packages.install_built_in(carried).await?;
         Ok(installed.map(|installed| installed.program))
     }
@@ -144,11 +162,20 @@ impl Manager {
     }
 }
 
-fn open(folder: &Path, compiler: &Arc<MarkerCompiler>) -> PackageManager {
+fn open(
+    folder: &Path,
+    compiler: &Arc<MarkerCompiler>,
+    built_in: BTreeSet<ProgramId>,
+) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(folder).unwrap()),
         Arc::clone(compiler) as Arc<dyn CodeCompiler>,
+        built_in,
     )
+}
+
+fn ids(apps: &[&str]) -> BTreeSet<ProgramId> {
+    apps.iter().map(|id| id.parse().unwrap()).collect()
 }
 
 pub fn triangle_at(version: &str) -> Vec<(String, String)> {

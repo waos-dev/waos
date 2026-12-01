@@ -24,7 +24,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use waos::built_in_apps::{BuiltInApp, CODE_END, CODE_START, DESCRIPTION};
+use waos::built_in_apps::{CODE_END, CODE_START, DESCRIPTION, Description};
 use waos_engine::{Compiler, native_code_execution};
 use waos_package::{COMPONENT, Index, Package, ProgramId, PublisherKey};
 
@@ -214,7 +214,7 @@ fn build_app(
     let component_path = unpacked.path().join(COMPONENT);
     let component = fs::read(&component_path)?;
     let package_name = format!("{}.wapk", entry.id);
-    let description = BuiltInApp {
+    let description = Description {
         id: entry.id.to_string(),
         version: package.manifest().version().to_string(),
         package: package_name.clone(),

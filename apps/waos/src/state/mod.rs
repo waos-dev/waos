@@ -448,7 +448,7 @@ fn desktop_config(
         compiler,
         source_proxy: SourceProxy::System,
         first_sources: library::first_sources(),
-        built_in_apps: carried.packages,
+        built_in_apps: carried.apps,
         http_proxy: HttpProxy::System,
         freeze: crate::os::freeze_policy(),
         time: EngineTime::Real,

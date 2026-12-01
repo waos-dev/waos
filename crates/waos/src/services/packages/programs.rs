@@ -68,9 +68,6 @@ const RECEIVING: &str = ".receiving-";
 /// place of a package's `publisher.key`.
 const DEVELOPMENT_SHA256: &str = "development.sha256";
 
-/// The file beside a version's publisher key that marks it built in, carried by WaOS.
-const BUILT_IN: &str = "built-in";
-
 /// The file naming the installed folder, in a program's folder.
 const CURRENT: &str = "current";
 
@@ -113,17 +110,14 @@ fn read_installed(program: &Path) -> Result<Option<InstalledProgram>, FolderErro
 }
 
 /// Where the install unpacked in `folder` came from: the package its `publisher.key` names the
-/// publisher of, built in where a `built-in` file is beside it, or, with no key, the development
-/// build its `development.sha256` names the component of.
+/// publisher of, or, with none, the development build its `development.sha256` names the
+/// component of.
 fn read_origin(folder: &Path) -> Result<Origin, FolderError> {
     let key_path = folder.join(PUBLISHER_KEY);
     match fs::read(&key_path) {
         Ok(key) => {
             let publisher =
                 PublisherKey::from_bytes(&key).map_err(FolderError::unreadable_at(&key_path))?;
-            if folder.join(BUILT_IN).is_file() {
-                return Ok(Origin::BuiltIn { publisher });
-            }
             return Ok(Origin::Package { publisher });
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -294,26 +288,6 @@ impl InstalledAppsStore for InstalledAppsFiles {
         };
         let folder = self.program_folder(program.manifest.id());
         let unpack = |unpacked: &Path| Ok(package.unpack(unpacked)?);
-        let staged = stage(&folder, program, &self.icons, unpack)?;
-        Ok(Box::new(staged))
-    }
-
-    fn stage_built_in(
-        &self,
-        package: &mut Package,
-    ) -> Result<Box<dyn StagedVersion>, InstallError> {
-        let program = InstalledProgram {
-            manifest: package.manifest().clone(),
-            origin: Origin::BuiltIn {
-                publisher: *package.publisher(),
-            },
-        };
-        let folder = self.program_folder(program.manifest.id());
-        let unpack = |unpacked: &Path| {
-            package.unpack(unpacked)?;
-            write_synced(&unpacked.join(BUILT_IN), b"")?;
-            Ok(())
-        };
         let staged = stage(&folder, program, &self.icons, unpack)?;
         Ok(Box::new(staged))
     }

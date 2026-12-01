@@ -144,6 +144,8 @@ pub(crate) struct Library {
     /// home's JIT badge says (`ui::library::jit_badge`).
     jit: bool,
     installed: Vec<InstalledProgram>,
+    /// The apps the running WaOS carries, built in, which nothing removes or replaces.
+    built_in: BTreeSet<ProgramId>,
     /// The store's count of changes to what is installed that `installed` was read at, so a
     /// change the library made itself is not read twice.
     installed_at: u64,
@@ -364,10 +366,12 @@ impl Library {
         } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
+        let built_in = packages.built_in();
         let sessions = packages.installing();
         let removing = packages.removing();
         let mut library = Library {
             jit,
+            built_in,
             icons: icons_of(packages, &installed),
             installed,
             installed_at,
@@ -706,7 +710,7 @@ impl Library {
 
     /// Whether the app `id` is built into WaOS, which nothing but a new WaOS removes.
     pub(crate) fn is_built_in(&self, id: &ProgramId) -> bool {
-        (self.installed.iter()).any(|app| app.manifest.id() == id && app.is_built_in())
+        self.built_in.contains(id)
     }
 
     /// Whether the program `id` runs now.
@@ -1012,7 +1016,11 @@ impl Library {
                 move |library, index, cx| {
                     let read = match index {
                         Ok(index) => SourceListing {
-                            listing: Listing::Read(offers_of(index.programs, &library.installed)),
+                            listing: Listing::Read(offers_of(
+                                index.programs,
+                                &library.installed,
+                                &library.built_in,
+                            )),
                             name: index.name,
                             icon: index.icon,
                             featured: index.featured,
@@ -1312,7 +1320,7 @@ impl Library {
         for read in &mut self.listings {
             if let Listing::Read(offers) = &mut read.listing {
                 let listed = offers.drain(..).map(|(program, _)| program).collect();
-                *offers = offers_of(listed, &self.installed);
+                *offers = offers_of(listed, &self.installed, &self.built_in);
             }
         }
         self.leave_a_removed_apps_page(cx);
@@ -1609,15 +1617,16 @@ fn icons_of(
         .collect()
 }
 
-/// Each of `listed` with what it offers against `installed`.
+/// Each of `listed` with what it offers against `installed`, with `built_in` the apps WaOS carries.
 fn offers_of(
     listed: Vec<ListedProgram>,
     installed: &[InstalledProgram],
+    built_in: &BTreeSet<ProgramId>,
 ) -> Vec<(ListedProgram, Offer)> {
     listed
         .into_iter()
         .map(|program| {
-            let offer = offer_of(&program, installed);
+            let offer = offer_of(&program, installed, built_in);
             (program, offer)
         })
         .collect()

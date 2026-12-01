@@ -38,6 +38,7 @@ pub fn packages(directory: &Path) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(directory).unwrap()),
         Arc::new(NoCompiler),
+        std::collections::BTreeSet::new(),
     )
 }
 
