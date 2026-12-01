@@ -8,7 +8,8 @@
 //!
 //! The invariant: only this module asks the debugger, one request at a time, and only while one
 //! is attached: with none, the `brk` would end the process, so code published once the debugger
-//! has detached is refused (`DebuggerDetached`), and the apps already running are untouched.
+//! has detached, before or while it prepares the pages, is refused (`DebuggerDetached`), and the
+//! apps already running are untouched.
 
 // Asking the kernel and the debugger for executable memory is what this module is for.
 #![allow(unsafe_code)]
@@ -154,6 +155,10 @@ fn ask_debugger_to_prepare(start: *const u8, len: usize) -> Result<()> {
             options(nostack),
         );
     }
+    // `universal.js` moves past the `brk` before it prepares, and `x0` holds `start` already, so a
+    // debugger that ended partway, as StikDebug killed for its CPU does, detaches and resumes this
+    // thread as if the pages were prepared: only one still attached has finished.
+    debugger_still_attached(is_debugger_attached()).map_err(wasmtime::Error::new)?;
     ensure!(
         prepared == start as usize,
         "the debugger did not prepare the code's pages: is StikDebug's universal.js assigned to WaOS?"
