@@ -44,7 +44,7 @@ pub(crate) enum SheetQuestion {
 
 impl SheetQuestion {
     /// What `asking` puts to the user, without where the reply goes.
-    fn of(asking: &Asking) -> SheetQuestion {
+    pub(crate) fn of(asking: &Asking) -> SheetQuestion {
         match asking {
             Asking::Question { question, .. } => SheetQuestion::Question(question.clone()),
             Asking::Output { outputs, .. } => SheetQuestion::Output(outputs.clone()),
@@ -106,33 +106,33 @@ impl fmt::Debug for QuestionSheet {
 
 impl StatelessWidget for QuestionSheet {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let parts = match &self.question {
-            SheetQuestion::Question(question) => self.question(&self.name, question),
-            SheetQuestion::Output(outputs) => self.output_picker(&self.name, outputs),
-            SheetQuestion::Machine(machines) => self.machine_picker(&self.name, machines),
-            SheetQuestion::PhoneFilesOff => self.phone_files_off(),
-        };
+        let words = self.question.words(&self.name);
         let resources = ThemeResources::of(app, context);
         let mut children = vec![
-            Text::new(parts.title)
+            Text::new(words.title)
                 .style(
                     TextBlockStyle::Subtitle
                         .text_style(&resources, resources.text_fill_color_primary),
                 )
                 .into_widget(),
-            Text::new(parts.detail)
+            Text::new(words.detail)
                 .style(
                     TextBlockStyle::Body
                         .text_style(&resources, resources.text_fill_color_secondary),
                 )
                 .into_widget(),
         ];
-        children.extend(parts.choices);
+        if !words.choices.is_empty() {
+            let buttons = (words.choices.iter())
+                .map(|choice| self.button(choice))
+                .collect();
+            children.push(choices(buttons));
+        }
         children.push(
             Row::new()
                 .main_axis_alignment(MainAxisAlignment::End)
                 .spacing(GAP)
-                .children(parts.answers)
+                .children(words.answers.iter().map(|answer| self.button(answer)))
                 .into_widget(),
         );
         let sheet = Column::new()
@@ -147,87 +147,103 @@ impl StatelessWidget for QuestionSheet {
     }
 }
 
-/// A question as the sheet shows it: what it asks, what it says besides, what to choose from, and
-/// the buttons along its foot.
-struct SheetParts {
-    title: String,
-    detail: &'static str,
-    choices: Option<WidgetRef>,
-    answers: Vec<WidgetRef>,
+impl QuestionSheet {
+    /// The button of `choice`, Fluent's accent where it is the reply preferred.
+    fn button(&self, choice: &ReplyChoice) -> WidgetRef {
+        let (on_reply, reply) = (Rc::clone(&self.on_reply), choice.reply.clone());
+        let pressed = Listener::new(move |app| on_reply(app, reply.clone()));
+        let style = if choice.preferred {
+            ButtonStyle::Accent
+        } else {
+            ButtonStyle::Default
+        };
+        Button::text(choice.label.clone(), pressed)
+            .style(style)
+            .into_widget()
+    }
 }
 
-impl QuestionSheet {
-    /// Whether `name` may do what `question` names: Don't allow, or Allow.
-    fn question(&self, name: &str, question: &ProgramQuestion) -> SheetParts {
-        SheetParts {
-            title: asked(name, question),
-            detail: detail(question),
-            choices: None,
-            answers: vec![
-                Button::text(DONT_ALLOW, self.answer(Answer::Denied)).into_widget(),
-                Button::text(ALLOW, self.answer(Answer::Granted))
-                    .style(ButtonStyle::Accent)
-                    .into_widget(),
-            ],
+/// What a question says to its user and the replies it offers, whichever way it is shown: as the
+/// sheet, or as a dialog in WaOS's one window (`ui::question_dialog`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct QuestionWords {
+    pub(crate) title: String,
+    pub(crate) detail: &'static str,
+    /// What to pick from, a reply each: the outputs or the machines.
+    pub(crate) choices: Vec<ReplyChoice>,
+    /// The replies it ends with: Allow and Don't allow, Cancel or OK.
+    pub(crate) answers: Vec<ReplyChoice>,
+}
+
+/// One reply a question offers, under its label: none for Cancel, and for OK, which only reads.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReplyChoice {
+    pub(crate) label: String,
+    pub(crate) reply: Option<Reply>,
+    /// Whether it is the reply offered first, shown as such.
+    pub(crate) preferred: bool,
+}
+
+impl ReplyChoice {
+    fn new(label: impl Into<String>, reply: Option<Reply>) -> ReplyChoice {
+        ReplyChoice {
+            label: label.into(),
+            reply,
+            preferred: false,
         }
     }
 
-    /// Which of `outputs` `name`'s sound plays on: a button each, and Cancel.
-    fn output_picker(&self, name: &str, outputs: &[AudioOutput]) -> SheetParts {
-        let buttons = outputs
-            .iter()
-            .map(|output| {
-                let reply = Reply::Output(output.id.clone());
-                Button::text(output.label.clone(), self.reply(Some(reply))).into_widget()
-            })
-            .collect();
-        SheetParts {
-            title: picking(name),
-            detail: PICKED_DETAIL,
-            choices: Some(choices(buttons)),
-            answers: vec![Button::text(CANCEL, self.reply(None)).into_widget()],
+    fn preferred(self) -> ReplyChoice {
+        ReplyChoice {
+            preferred: true,
+            ..self
         }
     }
+}
 
-    /// Which of `machines` `name` acts on as the user: a button each, and Cancel.
-    fn machine_picker(&self, name: &str, machines: &[MachineChoice]) -> SheetParts {
-        let buttons = machines
-            .iter()
-            .map(|machine| {
-                let reply = Reply::Machine(machine.id.clone());
-                Button::text(machine.name.clone(), self.reply(Some(reply))).into_widget()
-            })
-            .collect();
-        SheetParts {
-            title: format!("Pick a machine for {name}"),
-            detail: MACHINE_DETAIL,
-            choices: Some(choices(buttons)),
-            answers: vec![Button::text(CANCEL, self.reply(None)).into_widget()],
+impl SheetQuestion {
+    /// What it says to its user, the app named `name` asking, and its replies.
+    pub(crate) fn words(&self, name: &str) -> QuestionWords {
+        let cancel = || vec![ReplyChoice::new(CANCEL, None)];
+        match self {
+            SheetQuestion::Question(question) => QuestionWords {
+                title: asked(name, question),
+                detail: detail(question),
+                choices: Vec::new(),
+                answers: vec![
+                    ReplyChoice::new(DONT_ALLOW, Some(Reply::Answer(Answer::Denied))),
+                    ReplyChoice::new(ALLOW, Some(Reply::Answer(Answer::Granted))).preferred(),
+                ],
+            },
+            SheetQuestion::Output(outputs) => QuestionWords {
+                title: picking(name),
+                detail: PICKED_DETAIL,
+                choices: (outputs.iter())
+                    .map(|output| {
+                        let reply = Reply::Output(output.id.clone());
+                        ReplyChoice::new(output.label.clone(), Some(reply))
+                    })
+                    .collect(),
+                answers: cancel(),
+            },
+            SheetQuestion::Machine(machines) => QuestionWords {
+                title: format!("Pick a machine for {name}"),
+                detail: MACHINE_DETAIL,
+                choices: (machines.iter())
+                    .map(|machine| {
+                        let reply = Reply::Machine(machine.id.clone());
+                        ReplyChoice::new(machine.name.clone(), Some(reply))
+                    })
+                    .collect(),
+                answers: cancel(),
+            },
+            SheetQuestion::PhoneFilesOff => QuestionWords {
+                title: PHONE_FILES_OFF_TITLE.to_owned(),
+                detail: PHONE_FILES_OFF_DETAIL,
+                choices: Vec::new(),
+                answers: vec![ReplyChoice::new(OK, None).preferred()],
+            },
         }
-    }
-
-    /// The user came back from the system's page and WaOS still may not reach the phone's files:
-    /// the sheet says so, and OK ends it.
-    fn phone_files_off(&self) -> SheetParts {
-        SheetParts {
-            title: PHONE_FILES_OFF_TITLE.to_owned(),
-            detail: PHONE_FILES_OFF_DETAIL,
-            choices: None,
-            answers: vec![
-                Button::text(OK, self.reply(None))
-                    .style(ButtonStyle::Accent)
-                    .into_widget(),
-            ],
-        }
-    }
-
-    fn answer(&self, answer: Answer) -> Listener {
-        self.reply(Some(Reply::Answer(answer)))
-    }
-
-    fn reply(&self, reply: Option<Reply>) -> Listener {
-        let on_reply = Rc::clone(&self.on_reply);
-        Listener::new(move |app| on_reply(app, reply.clone()))
     }
 }
 

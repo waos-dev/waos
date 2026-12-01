@@ -2,8 +2,10 @@
 //! windows over the one startup kept in memory (`state::test_shell`): an app's questions are
 //! asked one at a time, the next once the first is replied to; the question of an app with a
 //! window is put over that window, and one of an app with none has a window of its own, closed
-//! once it is replied to; and a question whose asker stops waiting goes, its prompt with it. The
-//! sheet's words and buttons are `ui::question_sheet`'s tests'.
+//! once it is replied to; and a question whose asker stops waiting goes, its prompt with it. Where
+//! WaOS has one window, a phone's, a question shows as a dialog over the deck, read on a phone
+//! that draws (`state::deck::test_phone`). The sheet's words and buttons are
+//! `ui::question_sheet`'s tests'.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use waos_engine::{Answer, Question};
 use waos_package::ProgramId;
 
 use crate::logic::prompts::{Asking, ProgramQuestion, Reply};
+use crate::state::deck::test_phone::TestPhone;
 use crate::state::test_shell::{Environment, TestShell};
 use crate::state::test_system::Lines;
 
@@ -119,4 +122,22 @@ fn a_question_whose_asker_stops_waiting_goes_with_its_prompt() {
 
     desktop.run_until("the question's window closes", |_| window.closes() == 1);
     assert_eq!(asked_now(&desktop, &id), None, "the question went");
+}
+
+#[test]
+fn a_question_asked_in_waos_one_window_shows_as_a_dialog_over_the_deck_and_its_answer_reaches_the_app()
+ {
+    let mut phone = TestPhone::iphone(&[]);
+    let mut camera = phone.shell.prompts.ask(&forever(), Question::Camera);
+    phone.settle_until("the question is asked", |phone| {
+        let app = phone.shell.app();
+        phone.questions.read(&app).oldest().is_some()
+    });
+    assert!(phone.shows("Allow dev.example.forever to use the camera?"));
+
+    phone.tap("Allow");
+    phone.settle();
+
+    assert_eq!(camera.as_mut().now_or_never(), Some(Some(Answer::Granted)));
+    assert!(!phone.shows("Allow"), "the dialog is gone");
 }

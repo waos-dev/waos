@@ -361,11 +361,13 @@ pub(crate) fn start(
     if let Some(phone_files) = phone_files.clone() {
         show_phone_files(app, &library, phone_files);
     }
+    // A question shows by its app's windows, or as a dialog in WaOS's one window.
+    let placement = (!in_one_window(place)).then_some(prompts.placement);
+    let questions = Questions::listen(app, prompted.questions, placement, handle.clone());
     let library_window = library_window(
         app,
         place,
-        library.clone(),
-        recordings,
+        (library.clone(), recordings, questions),
         handle.clone(),
         (policy, tab_requests),
         &view_windows,
@@ -378,7 +380,6 @@ pub(crate) fn start(
     if let Some(shortcuts) = shortcuts {
         keep_system_shortcuts(app, &library, shortcuts);
     }
-    Questions::listen(app, prompted.questions, prompts.placement, handle);
     let program_windows = program_windows(&view_windows, &prompt_windows);
     let prompt_windows_for_dialogs = Rc::clone(&prompt_windows);
     let windows = every_window(
@@ -752,67 +753,71 @@ fn local_capabilities(home: Option<ThisComputerHome>) -> LocalCapabilities {
     }
 }
 
+/// Whether WaOS in `place` has one window, the deck's, where its apps open in tabs and their
+/// questions show as dialogs: a phone's place, and any on Android and iOS, which have no desktop,
+/// whose launcher WaOS is elsewhere.
+pub(crate) fn in_one_window(place: LibraryPlace) -> bool {
+    place == LibraryPlace::Phone || cfg!(mobile)
+}
+
 /// WaOS's own window, the library shown in it with the programs recording, in `place`: the
 /// launcher's, shown from launch or closed, which hands the focus back to the programs' windows
-/// among `view_windows`, or a phone's, with the deck's tabs, whose closing stops a program in `waos`,
-/// and the programs' windows the platform gives WaOS kept among `view_windows`.
+/// among `view_windows`, or, where WaOS has one window, the deck, with its tabs, whose closing
+/// stops a program in `waos`, the apps' questions over it, and the programs' windows the platform
+/// gives WaOS kept among `view_windows`.
 fn library_window(
     app: &mut App,
+    #[cfg_attr(
+        mobile,
+        expect(
+            unused_variables,
+            reason = "Android and iOS have no launcher: one window is all"
+        )
+    )]
     place: LibraryPlace,
-    library: Entity<Library>,
-    recordings: Entity<Recordings>,
+    (library, recordings, questions): (Entity<Library>, Entity<Recordings>, Entity<Questions>),
     waos: WaOSHandle,
     (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
-    match place {
-        #[cfg(desktop)]
-        LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let launcher = Launcher::new(app, &library, view_windows.clone());
-            launcher.update(app, |launcher, cx| {
-                if place == LibraryPlace::Launcher {
-                    launcher.summoned("WaOS started", cx);
-                } else {
-                    launcher.started_closed(cx);
-                }
-            });
-            WaosTray::follow(app, &library, &launcher);
-            launcher_window(&launcher, &library, &recordings)
-        }
-        // Android and iOS have no desktop, whose launcher WaOS is there: the library is a phone's.
-        #[cfg(mobile)]
-        LibraryPlace::Launcher | LibraryPlace::ClosedLauncher => {
-            let tabs = Tabs::listen(app, waos, policy, tab_requests);
-            phone_deck(app, library, recordings, tabs, view_windows)
-        }
-        LibraryPlace::Phone => {
-            let tabs = Tabs::listen(app, waos, policy, tab_requests);
-            phone_deck(app, library, recordings, tabs, view_windows)
-        }
+    #[cfg(desktop)]
+    if !in_one_window(place) {
+        let launcher = Launcher::new(app, &library, view_windows.clone());
+        launcher.update(app, |launcher, cx| {
+            if place == LibraryPlace::Launcher {
+                launcher.summoned("WaOS started", cx);
+            } else {
+                launcher.started_closed(cx);
+            }
+        });
+        WaosTray::follow(app, &library, &launcher);
+        return launcher_window(&launcher, &library, &recordings);
     }
+    let tabs = Tabs::listen(app, waos, policy, tab_requests);
+    let deck = Deck {
+        tabs,
+        library,
+        recordings,
+        questions,
+    };
+    phone_deck(app, deck, view_windows)
 }
 
 /// The deck, its tabs the home, which is the library, and each program opened in it, laid out as
 /// on a phone: in WaOS's implicit view, which the platform adds as a phone gives its app the
 /// screen, or, where it adds none at the start, in a window of a phone's size it asks for, as
-/// Waft's `run_app_with` does for an app's own view (`phone_window`); its tabs are `tabs`. An app's
+/// Waft's `run_app_with` does for an app's own view (`phone_window`). An app's
 /// window Android restores from Recents, which no running app asked for, is `added_views`': a
 /// first one starts its app again in `view_windows`, any other closing.
-fn phone_deck(
+pub(crate) fn phone_deck(
     app: &mut App,
-    library: Entity<Library>,
-    recordings: Entity<Recordings>,
-    tabs: Entity<Tabs>,
+    deck: Deck,
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
+    let Deck { library, tabs, .. } = deck.clone();
     library.update(app, |library, _| library.open_in(tabs.clone()));
     show_opened_programs_in_tabs(app, &library, &tabs);
     keep_library_with_the_home(app, &library, &tabs);
-    let deck = Deck {
-        tabs: tabs.clone(),
-        library: library.clone(),
-        recordings,
-    };
     let window = in_phone_window(app, deck.into_widget());
     follow_added_views(app, &library, &tabs, view_windows);
     window

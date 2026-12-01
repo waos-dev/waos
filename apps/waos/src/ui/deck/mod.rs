@@ -47,7 +47,7 @@
 //! focus.
 //!
 //! What the library asks or says shows as an alert over the whole deck, the home or a program's
-//! tab alike.
+//! tab alike, and so does each question an app asks, the oldest first (`ui::question_dialog`).
 //!
 //! The invariants: a tab's page is laid out at the box `logic::tab_page` measures, the size its
 //! program is told, and only ever moved, scaled and clipped; a program's page takes every touch
@@ -92,10 +92,13 @@ use crate::logic::tab_list::TabId;
 use crate::logic::tab_page::beneath_the_bar;
 use crate::state::deck::tabs::{TabContent, Tabs};
 use crate::state::library::Library;
+use crate::state::questions::Questions;
 use crate::state::recordings::Recordings;
+use crate::ui::dialog_over::DialogOver;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::questions::cupertino::CupertinoAsked;
 use crate::ui::library::questions::{confirm, dismiss, said_now};
+use crate::ui::question_dialog::oldest_question;
 use cards::CardMotions;
 use frames::PlacedTab;
 use grip::Grip;
@@ -104,12 +107,14 @@ use pages::{NamedProgram, PageShown, TabPage};
 use search_pill::SearchField;
 use strip::strip_among;
 
-/// The deck, over the library and its tabs, under an app of its own.
+/// The deck, over the library and its tabs, under an app of its own, with the questions the apps
+/// ask over it.
 #[derive(Clone, Debug)]
 pub(crate) struct Deck {
     pub(crate) tabs: Entity<Tabs>,
     pub(crate) library: Entity<Library>,
     pub(crate) recordings: Entity<Recordings>,
+    pub(crate) questions: Entity<Questions>,
 }
 
 impl StatelessWidget for Deck {
@@ -120,6 +125,7 @@ impl StatelessWidget for Deck {
                 tabs: self.tabs.clone(),
                 library: self.library.clone(),
                 recordings: self.recordings.clone(),
+                questions: self.questions.clone(),
             })
             .into_widget()
     }
@@ -131,6 +137,7 @@ pub(crate) struct DeckView {
     tabs: Entity<Tabs>,
     library: Entity<Library>,
     recordings: Entity<Recordings>,
+    questions: Entity<Questions>,
 }
 
 impl StatefulWidget for DeckView {
@@ -835,9 +842,10 @@ impl State for DeckViewState {
         let toolbar = self.overview_toolbar(app, context);
         children.extend(toolbar.map(|toolbar| DeckPart::Toolbar.keyed(toolbar)));
         children.push(DeckPart::Bar.keyed(self.bottom_bar(app, context, &placed)));
-        let library = self.widget(app).library.clone();
+        let deck = self.widget(app);
+        let (library, questions) = (deck.library.clone(), deck.questions.clone());
         let (yes, no) = (library.clone(), library.clone());
-        CupertinoAsked {
+        let deck = CupertinoAsked {
             said: said_now(library.read(app)),
             on_dismiss: Listener::new(move |app| dismiss(&no, app)),
             on_confirm: Listener::new(move |app| confirm(&yes, app)),
@@ -846,6 +854,10 @@ impl State for DeckViewState {
                 .clip_behavior(Clip::None)
                 .children(children)
                 .into_widget(),
+        };
+        DialogOver {
+            dialog: oldest_question(app, &questions),
+            child: deck.into_widget(),
         }
         .into_widget()
     }

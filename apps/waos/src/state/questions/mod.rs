@@ -3,7 +3,9 @@
 //! each app, by its id, whether or not an instance of it runs, in one prompt, the question sheet,
 //! which a `PromptPlacement` shows for the app wherever the system's shell puts what the app
 //! shows (in WaOS's own windows, over the app's windows, or in a window of the prompt's own for an
-//! app with none; on macOS, in a dialog of the app's window process). The reply goes back to
+//! app with none; on macOS, in a dialog of the app's window process); where WaOS has one window,
+//! the deck's, there is no placement, and the deck shows the oldest question waiting, whichever app
+//! asked it, as a dialog (`ui::question_dialog`). The reply goes back to
 //! whoever asked: a question's to the app's permissions, which keep its answer in its settings, an
 //! output's to the engine, which lets the app play on the output picked; a question whose asker
 //! stopped waiting for it, as when the instance that asked ended or a setting answered it, or whose
@@ -37,8 +39,9 @@ pub(crate) struct Questions {
     /// The questions waiting for an answer, in the order asked.
     asked: Vec<Pending>,
     next_id: u64,
-    /// Where each app's prompt is shown.
-    placement: Rc<dyn PromptPlacement>,
+    /// Where each app's prompt is shown, by the app's windows; none where WaOS has one window,
+    /// whose deck shows the oldest question as a dialog (`ui::question_dialog`).
+    placement: Option<Rc<dyn PromptPlacement>>,
     /// The prompt of each app with a question waiting.
     shown: Vec<(ProgramId, ShownPrompt)>,
     /// Where an installed app's name is read.
@@ -58,12 +61,12 @@ pub(crate) struct Pending {
 
 impl Questions {
     /// The questions, which take each posted through `asked` for as long as questions can
-    /// arrive, each app's prompt shown by `placement`; an installed app's name is read from
-    /// `waos`.
+    /// arrive, each app's prompt shown by `placement`, or, with none, by WaOS's one window, which
+    /// reads them; an installed app's name is read from `waos`.
     pub(crate) fn listen(
         app: &mut App,
         asked: ThreadBoundCalls<AppEntity<Questions>>,
-        placement: Rc<dyn PromptPlacement>,
+        placement: Option<Rc<dyn PromptPlacement>>,
         waos: WaOSHandle,
     ) -> Entity<Questions> {
         let questions = app.new_entity(|_cx| Questions {
@@ -75,6 +78,11 @@ impl Questions {
         });
         serve_on_main_thread(app, asked, AppEntity::new(app, questions.clone()));
         questions
+    }
+
+    /// The oldest question waiting, whichever app asked it: what WaOS's one window asks first.
+    pub(crate) fn oldest(&self) -> Option<&Pending> {
+        self.asked.first()
     }
 
     /// The question `app`'s user is asked now: its first one waiting.
@@ -158,6 +166,9 @@ impl Questions {
     /// Shows `app`'s prompt, the question sheet, through the placement; the user dismissing it
     /// leaves the app's questions unanswered.
     fn show_prompt(&mut self, app: &ProgramId, cx: &mut Context<Questions>) {
+        let Some(placement) = self.placement.clone() else {
+            return;
+        };
         let sheet = QuestionSheetReader {
             questions: cx.entity(),
             app: app.clone(),
@@ -169,7 +180,6 @@ impl Questions {
                 questions.update(app, |questions, cx| questions.drop_all_of(&unanswered, cx));
             }
         });
-        let placement = Rc::clone(&self.placement);
         let shown = placement.show(cx, app, sheet, dismissed);
         self.shown.push((app.clone(), shown));
     }
