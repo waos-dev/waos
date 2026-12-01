@@ -100,13 +100,6 @@ waft-embedder-apple.workspace = true
 [target.'cfg(target_os = "ios")'.dependencies]
 tracing-oslog = "0.3"
 
-# An iPhone's or iPad's JIT (`os::ios`): the kernel's answer to whether a debugger is attached,
-# `mmap`, Mach's second mapping of the same pages, and wasmtime's code memory, which it implements.
-[target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
-libc.workspace = true
-mach2.workspace = true
-wasmtime.workspace = true
-
 # Each program's app of its own: what WaOS and its window process say over Mach, the code hash of its
 # bundle and its process, Launch Services opening it, the end of its process, and WaOS's activation
 # yielded to it on the main thread; and each change of the user's time zone, as Foundation
@@ -173,8 +166,6 @@ waos-test-programs = { path = "../../crates/waos-engine/tests/programs" }
 waft-test.workspace = true
 # What a test reads back of a widget it looks at (`testing::capture_pixels`).
 waft-widgets = { workspace = true, features = ["test-support"] }
-# A code memory a test hands as a value of `CodeExecution`, which wasmtime's trait names.
-wasmtime.workspace = true
 # Folders under fresh names for the library's stores and packages, removed with the test.
 tempfile.workspace = true
 # The digest a source's listing gives of each package.
@@ -236,9 +227,8 @@ libraries = [{ package = "waos-window", lib = "waos_window" }]
 # `os/macos` wraps Security's code signing, Launch Services' answers, a process's end, an
 # `IOSurface` handed between threads and Bonjour's registration, `os/android` the activity's entry,
 # JNI and liblog, `os/windows` the shell's known folders, its shortcut's COM object, the
-# registry and DNS-SD's registration, and `os/ios` the kernel's process information, Mach's virtual
-# memory, the debugger's `brk` and the app's memory limit, unsafe APIs; the rest of the app has no
-# `unsafe`.
+# registry and DNS-SD's registration, and `os/ios` the app's memory limit, unsafe APIs; the rest of
+# the app has no `unsafe`.
 [lints.rust]
 unsafe_code = "deny"
 

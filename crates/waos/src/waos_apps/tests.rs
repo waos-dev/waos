@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::services::packages::{AppInMemory, CodeCompiler};
 use futures::FutureExt as _;
 use waos_dev_protocol::{RunEnd, RunEvent};
-use waos_engine::{AddressSpace, CodeExecution, Compiler, ExitStatus};
+use waos_engine::ExitStatus;
 use waos_package::{Manifest, ProgramId, ProgramKind};
 
 use crate::launch_outputs::Frames;
@@ -23,6 +23,9 @@ use crate::testing::start_with_no_windows;
 use crate::{OpenConfiguration, OpenError, OpenStage, Opened, OpenedFor, WaOS};
 
 const FOREVER: &str = "dev.example.forever";
+/// The code file an engine of other settings writes: a code folder names each by the settings'
+/// hash.
+const OTHER_ENGINES_CODE: &str = "0000000000000000.cwasm";
 
 fn forever_id() -> ProgramId {
     FOREVER.parse().unwrap()
@@ -362,16 +365,10 @@ async fn an_open_with_current_code_compiles_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_after_the_engine_settings_changed_compiles_once_told_optimizing() {
     let folder = tempfile::tempdir().unwrap();
-    // Code an engine of other settings compiled, as before an update of WaOS changed them.
-    let other_settings = CodeExecution::Native {
-        memory: None,
-        address_space: AddressSpace::Small,
-    };
-    let other = Compiler::new(other_settings, false).unwrap();
+    // Code an engine of other settings compiled, as before an update of WaOS changed them: its
+    // file is named for that engine's settings.
     let app = forever_with_code(folder.path(), |code| {
-        other
-            .compile(Path::new(waos_test_programs::FOREVER), code)
-            .unwrap();
+        fs::write(code.join(OTHER_ENGINES_CODE), b"another engine's code").unwrap();
     });
     let compiler = Arc::new(HeldCompiler::default());
     let started = started_compiling_with(folder.path(), app, &compiler);

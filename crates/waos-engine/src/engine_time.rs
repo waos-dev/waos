@@ -261,7 +261,7 @@ mod tests {
     fn moving_time_runs_each_tick_it_passes_at_its_own_moment() {
         let time = ManualTime::new();
         let engine =
-            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), false)).unwrap());
+            Arc::new(Engine::new(&engine_config(CodeExecution::default(), false)).unwrap());
         let clock = EngineTime::Manual(time.clone()).start(&engine).unwrap();
         let start = clock.now();
         let ticks = Arc::new(Mutex::new(Vec::new()));
@@ -301,7 +301,7 @@ mod tests {
     fn an_interval_ticks_at_once_then_at_the_clocks_first_tick_a_period_on() {
         let time = ManualTime::new();
         let engine =
-            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), false)).unwrap());
+            Arc::new(Engine::new(&engine_config(CodeExecution::default(), false)).unwrap());
         let clock = EngineTime::Manual(time.clone()).start(&engine).unwrap();
         let start = clock.now();
         let mut interval = clock.interval(Duration::from_millis(250));

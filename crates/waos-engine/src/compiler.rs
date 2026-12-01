@@ -13,7 +13,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use wasmtime::Engine;
 
-use crate::code_execution::{CodeExecution, CodeExecutionKind};
+use crate::code_execution::CodeExecution;
 use crate::code_folder;
 use crate::engine::engine_config;
 
@@ -21,7 +21,6 @@ use crate::engine::engine_config;
 #[derive(Clone)]
 pub struct Compiler {
     engine: Arc<Engine>,
-    code_execution: CodeExecutionKind,
 }
 
 impl Compiler {
@@ -35,16 +34,10 @@ impl Compiler {
     /// It compiles for apps' code to run as `execution` says, which the engine made with it runs
     /// it as.
     pub fn new(execution: CodeExecution, native_unwind_info: bool) -> Result<Compiler> {
-        let config = engine_config(&execution, native_unwind_info);
+        let config = engine_config(execution, native_unwind_info);
         Ok(Compiler {
             engine: Arc::new(Engine::new(&config)?),
-            code_execution: execution.kind(),
         })
-    }
-
-    /// How the code it compiles runs.
-    pub fn code_execution(&self) -> CodeExecutionKind {
-        self.code_execution
     }
 
     /// Whether `code`, a component's code folder, holds current code: what this compiler writes,

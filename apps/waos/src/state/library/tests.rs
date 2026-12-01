@@ -95,7 +95,6 @@ impl TestLibrary {
             policy,
             preferences,
             work,
-            false,
         )
         .expect("WaOS runs");
         let asked_to_be_seen = Rc::new(Mutex::new(0));

@@ -69,7 +69,7 @@ where
 
 /// Logs [`traced_events`] to iOS's system log, as a native app's `os_log` lines, under the
 /// subsystem `dev.waos.app`, where `log show` and Console read them: nothing reads an app's
-/// standard error on the device, nor under a debugger such as StikDebug's.
+/// standard error on the device.
 #[cfg(target_os = "ios")]
 fn log_traces_to_the_system() {
     use tracing_subscriber::layer::SubscriberExt as _;

@@ -153,7 +153,7 @@ pub(super) mod tests {
         pub(in crate::audio) fn new() -> PausedProgram {
             let time = ManualTime::new();
             let engine = Arc::new(
-                wasmtime::Engine::new(&engine_config(&CodeExecution::default(), false)).unwrap(),
+                wasmtime::Engine::new(&engine_config(CodeExecution::default(), false)).unwrap(),
             );
             let clock = EngineTime::Manual(time.clone())
                 .start(&engine)

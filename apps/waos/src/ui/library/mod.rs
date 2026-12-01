@@ -21,7 +21,6 @@ pub(crate) mod cupertino;
 pub(crate) mod fluent;
 pub(crate) mod home;
 pub(crate) mod icon_actions;
-pub(crate) mod jit_badge;
 pub(crate) mod program_icon;
 pub(crate) mod questions;
 pub(crate) mod recording;

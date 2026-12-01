@@ -126,7 +126,6 @@ use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
 #[cfg(desktop)]
 use crate::ui::launcher::launcher_window;
-use crate::ui::library::jit_badge::shows_jit_badge;
 use added_views::follow_added_views;
 use cameras::Cameras;
 use clipboard::Clipboard;
@@ -251,7 +250,6 @@ pub(crate) fn start(
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
     let execution = crate::os::code_execution();
-    let jit = shows_jit_badge(&execution);
     let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
@@ -324,7 +322,6 @@ pub(crate) fn start(
         policy.clone(),
         preferences,
         work,
-        jit,
     )?;
     #[cfg(desktop)]
     offer_developer_access(app, &library, developer_access);

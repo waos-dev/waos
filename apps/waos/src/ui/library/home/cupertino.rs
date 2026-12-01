@@ -27,7 +27,6 @@ use super::icon_grid::{GridLook, IconGrid, SectionLineKind};
 use super::{HomeApps, HomeEntry, IconTile, TileLook};
 use crate::state::library::{LibraryPage, SettingsPage};
 use crate::ui::library::cupertino::between_bars;
-use crate::ui::library::jit_badge::cupertino_jit_badge;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::recording::cupertino_recording;
 use crate::ui::library::words;
@@ -52,8 +51,6 @@ pub(crate) struct CupertinoHome {
     pub(crate) apps: HomeApps,
     /// What the banner over the icons says of who records; none while nobody does.
     pub(crate) recording: Option<String>,
-    /// Whether the JIT badge shows beside the title (`jit_badge`).
-    pub(crate) jit: bool,
     pub(crate) on_open: ValueChanged<ProgramId>,
     pub(crate) on_long_press: ValueChanged<ProgramId>,
     pub(crate) on_show_page: ValueChanged<LibraryPage>,
@@ -64,7 +61,6 @@ impl fmt::Debug for CupertinoHome {
         f.debug_struct("CupertinoHome")
             .field("apps", &self.apps)
             .field("recording", &self.recording)
-            .field("jit", &self.jit)
             .finish_non_exhaustive()
     }
 }
@@ -137,7 +133,7 @@ impl StatelessWidget for CupertinoHome {
             })
         };
         let bar = CupertinoNavigationBar::new()
-            .middle(self.title(app, context))
+            .middle(Text::new(words::HOME_TITLE))
             .trailing(self.bar_buttons());
         CupertinoPageScaffold::new(body)
             .navigation_bar(ObstructingPreferredSizeWidgetRef::new(bar))
@@ -146,26 +142,10 @@ impl StatelessWidget for CupertinoHome {
     }
 }
 
-/// How far the JIT badge sits after the title.
-const TITLE_BADGE_GAP: f64 = 6.0;
-
 /// How far a tile's tap area reaches past its icon on each side.
 const CELL_PADDING: f64 = 4.0;
 
 impl CupertinoHome {
-    /// WaOS, with the JIT badge after it where it shows.
-    fn title(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let title = Text::new(words::HOME_TITLE).into_widget();
-        if !self.jit {
-            return title;
-        }
-        Row::new()
-            .main_axis_size(MainAxisSize::Min)
-            .spacing(TITLE_BADGE_GAP)
-            .children([title, cupertino_jit_badge(app, context)])
-            .into_widget()
-    }
-
     /// The plus, which gets programs, and the gear, which opens every program's settings.
     fn bar_buttons(&self) -> WidgetRef {
         Row::new()

@@ -140,9 +140,6 @@ pub(crate) struct Library {
     /// Where the store reads sources and installs from them, and programs load: reqwest needs
     /// tokio.
     work: Arc<Runtime>,
-    /// Whether apps run as native code that the system needed help to make executable, which the
-    /// home's JIT badge says (`ui::library::jit_badge`).
-    jit: bool,
     installed: Vec<InstalledProgram>,
     /// The store's count of changes to what is installed that `installed` was read at, so a
     /// change the library made itself is not read twice.
@@ -307,8 +304,7 @@ pub(crate) fn work() -> Result<Arc<Runtime>> {
 
 /// The library over `waos`, telling `policy`, the shell's, the container the user chooses,
 /// copying the packages handed without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
-/// keeps them, on `work`, made by [`work`], its home showing the JIT badge where `jit` says;
-/// none where WaOS has shut down already.
+/// keeps them, on `work`, made by [`work`]; none where WaOS has shut down already.
 pub(crate) fn open_library(
     app: &mut App,
     waos: WaOSHandle,
@@ -316,14 +312,12 @@ pub(crate) fn open_library(
     policy: PlacementPolicy,
     preferences: Option<PreferencesFile>,
     work: Arc<Runtime>,
-    jit: bool,
 ) -> Result<Entity<Library>, ShutDown> {
     let config = LibraryConfig {
         package_copies,
         policy,
         preferences: preferences.map(KeptPreferences::of),
         work,
-        jit,
     };
     let packages = waos.packages()?;
     let apps = waos.apps()?;
@@ -340,7 +334,6 @@ struct LibraryConfig {
     policy: PlacementPolicy,
     preferences: Option<KeptPreferences>,
     work: Arc<Runtime>,
-    jit: bool,
 }
 
 impl Library {
@@ -360,14 +353,12 @@ impl Library {
             policy,
             preferences,
             work,
-            jit,
         } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
         let sessions = packages.installing();
         let removing = packages.removing();
         let mut library = Library {
-            jit,
             icons: icons_of(packages, &installed),
             installed,
             installed_at,
@@ -1323,12 +1314,6 @@ impl Library {
     fn succeeded(&mut self, cx: &mut Context<Library>) {
         self.problem = None;
         cx.notify();
-    }
-
-    /// Whether apps run as native code that the system needed help to make executable, as iOS's
-    /// from an attached debugger.
-    pub(crate) fn jit(&self) -> bool {
-        self.jit
     }
 
     /// Whether WaOS is kept in the Dock or the taskbar; none where WaOS is no desktop's launcher,

@@ -13,11 +13,6 @@ use crate::state::library::Question;
 
 /// The home's title.
 pub(crate) const HOME_TITLE: &str = "WaOS";
-/// The badge beside the home's title where apps run as native code from memory the attached
-/// debugger prepares, and what a screen reader says of it.
-pub(crate) const JIT_BADGE: &str = "JIT";
-pub(crate) const JIT_BADGE_SAID: &str =
-    "JIT: apps run as native code, made executable with the attached debugger's help";
 /// The page of sources and what they list, and the buttons that open it.
 pub(crate) const GET_PROGRAMS: &str = "Get apps";
 pub(crate) const ADD_SOURCE: &str = "Add a source";

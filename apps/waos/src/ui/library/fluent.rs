@@ -150,7 +150,6 @@ impl LibraryPages {
             LibraryPage::Home => self.home.clone().unwrap_or_else(|| {
                 FluentHome {
                     body: fluent_home_body(&library, &self.recordings, app),
-                    jit: library.read(app).jit(),
                 }
                 .into_widget()
             }),

@@ -113,7 +113,7 @@ mod workers;
 pub use access::{TraceEvent, TraceKind, TraceStream};
 pub use cameras::{CameraOutputs, CaptureSessionReports};
 pub use clipboard::CopyOptions;
-pub use code_execution::{AddressSpace, CodeExecution, CodeExecutionKind, CustomCodeMemory};
+pub use code_execution::CodeExecution;
 pub use compiler::Compiler;
 pub use device::Device;
 pub(crate) use engine::BufferKind;

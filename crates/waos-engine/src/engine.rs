@@ -25,7 +25,7 @@ use wasmtime::{Config, WasmBacktraceDetails};
 use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
-use crate::code_execution::{CodeExecution, CodeExecutionKind};
+use crate::code_execution::CodeExecution;
 use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
@@ -230,11 +230,6 @@ impl Engine {
         &self.compiler
     }
 
-    /// How apps' code runs on it, as its compiler was made to compile it.
-    pub fn code_execution(&self) -> CodeExecutionKind {
-        self.compiler.code_execution()
-    }
-
     /// The program at `component`, mapped from the code its [`Compiler`] compiled into `code`; it
     /// only loads, and fails as not compiled where `code` holds no current code. The component's
     /// file names the program, and its source lines are read from it when it fails.
@@ -379,13 +374,17 @@ impl Drop for Engine {
 /// Components with their async ABI, fuel and an epoch tick for what a program costs and for
 /// freezing it, backtraces without wasmtime's details, and native unwind information where
 /// `native_unwind_info` asks for it, run as `execution` says ([`CodeExecution`]), which also sets
-/// how a trap is caught.
+/// how a trap is caught. On macOS a trap is caught by a signal handler on its own thread, as on
+/// every other Unix.
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
-pub(crate) fn engine_config(execution: &CodeExecution, native_unwind_info: bool) -> Config {
+pub(crate) fn engine_config(execution: CodeExecution, native_unwind_info: bool) -> Config {
     let mut config = Config::new();
     execution.configure(&mut config);
+    // wasmtime's Mach exception thread lets a trap end the whole process when a caught signal,
+    // such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
+    config.macos_use_mach_ports(false);
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
     // A program's `std::thread`s, the component model's cooperative threads: they take turns on the
