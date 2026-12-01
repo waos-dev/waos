@@ -7,7 +7,7 @@
 #   the same machine, after the image, as a check that it still builds.
 # - iOS: an `.ipa` signed ad hoc, `WaOS-<version>-ios.ipa`, for AltStore Classic and SideStore, which
 #   sign it again with their user's certificate, with the icon they show, `WaOS-<version>-icon.png`,
-#   and the AltStore source that lists both, `altstore.json` (`apps/waos/ios/altstore_source.py`),
+#   and the AltStore source that lists both, `altstore.json` (`cargo xtask altstore-source`),
 #   which the mirror also publishes at download.waos.app/altstore.json for the latest release.
 # - Linux: the unified `waos` binary for x86_64, built against glibc 2.35, packaged as `WaOS-<version>-linux-x86_64.tar.gz`.
 # - Windows: an x64 NSIS installer, `WaOS-<version>-windows-x64-setup.exe`, installing for the user
@@ -144,7 +144,7 @@ jobs:
           cp apps/waos/assets/icon-ios.png "$icon"
           # The release's own date, so a run by hand for the tag lists the same one.
           released=$(gh release view "$TAG" --json createdAt -q .createdAt)
-          python3 apps/waos/ios/altstore_source.py --ipa "$named" --tag "$TAG" --date "$released" --out "$RUNNER_TEMP/altstore.json"
+          cargo xtask altstore-source --ipa "$named" --tag "$TAG" --date "$released" --out "$RUNNER_TEMP/altstore.json"
           gh release upload "$TAG" "$named" "$icon" "$RUNNER_TEMP/altstore.json" --clobber
 
   android:
