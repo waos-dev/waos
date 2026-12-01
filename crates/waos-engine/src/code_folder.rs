@@ -45,6 +45,7 @@ use wasmtime::Engine;
 use wasmtime::component::Component;
 
 use crate::code_execution::{SignedCode, SignedCodeMemory};
+use crate::targets;
 
 /// What the name of a file wasmtime maps ends with.
 const EXTENSION: &str = "cwasm";
@@ -136,9 +137,10 @@ pub(crate) fn compile(keeping: Keeping<'_>, component: &Path, code: &Path) -> Re
 /// [`compile`], in `code`'s turn.
 fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()> {
     tracing::info!(
+        target: targets::CODE,
         component = %component.display(),
-        "compiling the component into {}",
-        code.display()
+        code = %code.display(),
+        "compiling the component into its code folder"
     );
     let bytes = fs::read(component).with_context(|| format!("reading {}", component.display()))?;
     let compiled = (keeping.engine)
@@ -167,17 +169,17 @@ pub(crate) fn load(keeping: Keeping<'_>, code: &Path) -> Result<Component> {
     let file = file_of(keeping, code);
     match (keeping.kind(), keeping.signed) {
         (CodeKind::SignedLibrary, Some(signed)) => {
-            tracing::info!(code = %code.display(), "loading its code from its signed library");
+            tracing::info!(target: targets::CODE, code = %code.display(), "loading its code from its signed library");
             let opened = signed.code.open(&file)?;
             signed.memory.opened(opened);
             load_in_place(keeping.engine, opened)
         }
         (CodeKind::Pulley, _) => {
-            tracing::info!(code = %code.display(), "loading its code, interpreted");
+            tracing::info!(target: targets::CODE, code = %code.display(), "loading its code, interpreted");
             map(keeping.engine, &file)
         }
         _ => {
-            tracing::info!(code = %code.display(), "loading its native code");
+            tracing::info!(target: targets::CODE, code = %code.display(), "loading its native code");
             map(keeping.engine, &file)
         }
     }

@@ -82,16 +82,18 @@ fn log_traces_to_the_system() {
 }
 
 /// What `RUST_LOG` picks of the app's and the engine's events; without it, the app's own, its
-/// programs' windows', the app instances' (what starts, stops, freezes and unfreezes) and what
-/// programs print at `info`, and warnings elsewhere. A directive's target is a prefix of the
+/// programs' windows', the app instances' (what starts, stops, freezes and unfreezes), what
+/// programs print and where their code is compiled and loaded from at `info`, and warnings
+/// elsewhere. A directive's target is a prefix of the
 /// events' targets, so the instances' is named by its module: `waos` alone would take in
 /// `waos_engine` too. A phone gives an app no environment to set, so this default is all its log
 /// shows: a program's own lines are in it so it can be debugged there.
 fn traced_events() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_unset| {
         EnvFilter::new(format!(
-            "warn,waos_app=info,waos_program_window=info,waos::app_instances=info,{}=info",
-            waos_engine::targets::PROGRAM
+            "warn,waos_app=info,waos_program_window=info,waos::app_instances=info,{}=info,{}=info",
+            waos_engine::targets::PROGRAM,
+            waos_engine::targets::CODE
         ))
     })
 }
