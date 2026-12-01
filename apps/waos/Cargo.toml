@@ -234,6 +234,8 @@ icon = "assets/icon-ios.png"
 # Signed into the bundle: more memory than iOS gives an app by default, for a native compile of a big
 # app on the device.
 entitlements = "ios/app.entitlements"
+# The waos:// links WaOS opens and the stores it asks about, merged into the Info.plist Waft writes.
+info_plist = "ios/Info.plist"
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,
