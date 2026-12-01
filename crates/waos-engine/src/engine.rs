@@ -373,16 +373,19 @@ impl Drop for Engine {
 /// freezing it, backtraces without wasmtime's details, and native unwind information where
 /// `native_unwind_info` asks for it. Cranelift compiles programs for this system's engine
 /// ([`compile_for_this_system`]). A program's trap is caught on macOS by a signal handler on its
-/// own thread, as on every other Unix.
+/// own thread, as on every other Unix; on iOS by wasmtime's Mach exception thread, through
+/// exception ports on each thread that runs a program, which iOS asks before the task-wide ports
+/// of an attached debugger, so a trap never stops in the debugger.
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
 pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
     let mut config = Config::new();
     compile_for_this_system(&mut config);
-    // wasmtime's Mach exception thread lets a trap end the whole process when a caught signal,
-    // such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
-    config.macos_use_mach_ports(false);
+    // On macOS wasmtime's Mach exception thread lets a trap end the whole process when a caught
+    // signal, such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
+    // iOS's sandbox lets an app start no child process.
+    config.macos_use_mach_ports(cfg!(target_os = "ios"));
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
     // A program's `std::thread`s, the component model's cooperative threads: they take turns on the
@@ -410,12 +413,12 @@ pub(crate) fn engine_config(native_unwind_info: bool) -> Config {
 /// find their own. The simulator always runs Pulley, though it would map Cranelift's code, so that
 /// it fails where an iPhone would.
 ///
-/// Either way a program's traps are checked in its code, never caught as signals: Pulley checks
-/// every access itself, and native code is compiled to check them too, since an attached debugger
-/// stops at a fault signal before wasmtime's handler sees it. So a program's memory reserves only
-/// what it holds and room to grow, not wasmtime's 64-bit 4 GiB, which only spares those checks:
-/// iOS gives an app a few gigabytes of address space in all, so the second program's 4 GiB failed
-/// to map.
+/// Native code traps as on macOS, by faults wasmtime catches (`engine_config`'s Mach ports),
+/// rather than by a call into the runtime at every check, which made Zed's code 830 MB against
+/// 416 MB and its compile peak at 6.1 GB against 3.4 GB. Pulley checks every access itself. Either
+/// way a program's memory reserves only what it holds and room to grow, not wasmtime's 64-bit
+/// 4 GiB, which spares the bounds checks: iOS gives an app a few gigabytes of address space in
+/// all, so the second program's 4 GiB failed to map.
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 fn compile_for_this_system(config: &mut Config) {
     tracing::info!(
@@ -447,6 +450,7 @@ fn compile_for_ios(config: &mut Config, debugger_attached: bool) {
             config
                 .target(target)
                 .expect("the iOS target is one wasmtime names");
+            config.signals_based_traps(false);
             tracing::info!(
                 "programs run on Pulley, wasmtime's interpreter: no debugger is attached"
             );
@@ -455,7 +459,6 @@ fn compile_for_ios(config: &mut Config, debugger_attached: bool) {
             tracing::info!("programs run as native code, on pages the attached debugger prepares")
         }
     }
-    config.signals_based_traps(false);
     config.memory_reservation(0);
     // Room for a memory to grow before it is moved and copied; a move per 256 MiB grown keeps
     // copies rare, and a dozen programs still fit in iOS's address space.
@@ -477,8 +480,7 @@ fn name_of(path: &Path) -> String {
 }
 
 /// The choice of what iOS's programs are compiled to, and the native code an iPad with a debugger
-/// attached runs,
-/// compiled here for this machine.
+/// attached runs, compiled here for this machine.
 #[cfg(test)]
 mod ios_compile_tests {
     use wasmtime::{Engine, Instance, Module, Store, Trap};
@@ -492,9 +494,11 @@ mod ios_compile_tests {
     }
 
     #[test]
-    fn ios_with_a_debugger_attached_runs_native_code_that_checks_its_own_bounds() {
+    fn ios_with_a_debugger_attached_traps_an_access_out_of_bounds() {
         let mut config = Config::new();
         compile_for_ios(&mut config, true);
+        // The trap handler this test process's other engines installed: wasmtime has one.
+        config.macos_use_mach_ports(cfg!(target_os = "ios"));
         let engine = Engine::new(&config).unwrap();
         let module = Module::new(
             &engine,
