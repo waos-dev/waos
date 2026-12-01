@@ -69,15 +69,30 @@ where
 
 /// Logs [`traced_events`] to iOS's system log, as a native app's `os_log` lines, under the
 /// subsystem `dev.waos.app`, where `log show` and Console read them: nothing reads an app's
-/// standard error on the device, nor under a debugger such as StikDebug's.
+/// standard error on the device, nor under a debugger such as StikDebug's. Where WaOS is launched
+/// with `WAOS_LOG_TO_DOCUMENTS=1` in its environment, as `devicectl device process launch` sets
+/// it, also to `Documents/waos.log`, which `devicectl device copy from` reads over the network,
+/// where reading the system log takes a cable.
 #[cfg(target_os = "ios")]
 fn log_traces_to_the_system() {
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
+    let file = (std::env::var_os("WAOS_LOG_TO_DOCUMENTS").is_some_and(|value| value == "1"))
+        .then(|| {
+            let documents = std::path::Path::new(&std::env::var_os("HOME")?).join("Documents");
+            std::fs::File::create(documents.join("waos.log")).ok()
+        })
+        .flatten()
+        .map(|file| {
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::sync::Mutex::new(file))
+                .with_ansi(false)
+        });
     tracing_subscriber::registry()
         .with(traced_events())
         .with(tracing_oslog::OsLogger::new("dev.waos.app", "general"))
+        .with(file)
         .init();
 }
 

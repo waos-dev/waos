@@ -16,7 +16,7 @@ const TARGET: &str = env!("WAOS_TARGET");
 
 /// The settings native code takes on WaOS's own target; the simulator runs none.
 #[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-fn native_code_here() -> CodeExecution {
+pub(super) fn native_code_here() -> CodeExecution {
     waos_engine::native_code_execution(TARGET).expect("WaOS's own target is a target triple")
 }
 

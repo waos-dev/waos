@@ -124,12 +124,28 @@ impl Compiler {
     /// The component at `component`, loaded from its prebuilt code where it has some, and from
     /// the code this compiler wrote into `code` otherwise; not compiled where there is neither.
     pub(crate) fn load(&self, component: &Path, code: &Path) -> Result<Component> {
+        let shown = component.display();
         match self.prebuilt_code(component) {
-            Some((engine, PrebuiltCodePlace::Folder(folder))) => code_folder::load(engine, folder),
+            Some((engine, PrebuiltCodePlace::Folder(folder))) => {
+                tracing::info!(component = %shown, "loading its prebuilt code, shipped compiled");
+                code_folder::load(engine, folder)
+            }
             Some((engine, PrebuiltCodePlace::InBinary(bytes))) => {
+                tracing::info!(
+                    component = %shown,
+                    native = !engine.is_pulley(),
+                    "loading its prebuilt code in place, in a signed binary"
+                );
                 code_folder::load_in_place(engine, bytes)
             }
-            None => code_folder::load(&self.engine, code),
+            None => {
+                tracing::info!(
+                    component = %shown,
+                    native = !self.engine.is_pulley(),
+                    "loading its code from its code folder"
+                );
+                code_folder::load(&self.engine, code)
+            }
         }
     }
 
