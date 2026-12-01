@@ -140,7 +140,8 @@ jobs:
           named="$RUNNER_TEMP/WaOS-${TAG#v}-ios.ipa"
           icon="$RUNNER_TEMP/WaOS-${TAG#v}-icon.png"
           cp "$ipa" "$named"
-          cp apps/waos/assets/icon.png "$icon"
+          # iOS's icon, full-bleed for the shape a store cuts it to; icon.png is the macOS artwork.
+          cp apps/waos/assets/icon-ios.png "$icon"
           # The release's own date, so a run by hand for the tag lists the same one.
           released=$(gh release view "$TAG" --json createdAt -q .createdAt)
           python3 apps/waos/ios/altstore_source.py --ipa "$named" --tag "$TAG" --date "$released" --out "$RUNNER_TEMP/altstore.json"
