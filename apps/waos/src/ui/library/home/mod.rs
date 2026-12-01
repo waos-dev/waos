@@ -1,15 +1,17 @@
 //! The library's home: the programs installed as a grid of icons, each its icon with its name on
-//! one line beneath and a dot under the name while it runs; while its code is compiled, as at its install, the icon dimmed and
-//! Installing… in place of its name, as iOS shows an app it installs; a tap opens it. An app
-//! installed for the first time has its tile from the moment its install is asked for, dimmed,
-//! with Downloading… and how far, then Installing…, in place of its name, from the name and icon
-//! its install was asked with, as a launcher shows an app Android's installer puts in; it opens
-//! and offers nothing until it is installed. With nothing
-//! installed, one line and a button to get programs; while the user searches, as a phone's deck lets them from its bar, only the programs
-//! searched for, and one line where none is. Above the grid, while any program records, who uses the microphone or the camera.
-//! What is shared between the layouts is here: what the home is handed (`HomeApps`), what each
-//! icon shows, and the grid's rows; the controls, sizes and colours are each layout's
-//! (`cupertino`, `fluent`).
+//! one line beneath and a dot under the name while it runs; while its code is compiled, as at its
+//! install, the icon dimmed and Installing… in place of its name, as iOS shows an app it installs;
+//! a tap opens it. An app installed for the first time has its tile from the moment its install is
+//! asked for, its name under its icon as its install was asked with them, as a launcher shows an
+//! app Android's installer puts in, and on its icon how far it is, as iOS's home screen shows an
+//! app it downloads: the icon darkened, with a ring that fills as it downloads, or a spinner while
+//! it installs, Downloading… and how far, or Installing…, being what is read aloud of it; it opens
+//! and offers nothing until it is installed. With nothing installed, one line and a button to get
+//! programs; while the user searches, as a phone's deck lets them from its bar, only the programs
+//! searched for, and one line where none is. Above the grid, while any program records, who uses
+//! the microphone or the camera. What is shared between the layouts is here: what the home is
+//! handed (`HomeApps`), what each icon shows, and the grid's rows; the controls, sizes and colours
+//! are each layout's (`cupertino`, `fluent`).
 //!
 //! The invariant: the home shows exactly the apps it is handed, those searched for while the user
 //! searches, in the order of their names, and does nothing but through the callbacks it is
@@ -27,14 +29,15 @@ use std::sync::Arc;
 
 use waft::{
     App, BorderRadiusGeometry, BoxDecoration, BoxShape, BuildContext, Center, Color, Column,
-    CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, SizedBox,
-    StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
+    CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, Semantics,
+    SizedBox, Stack, StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
-use waos::packages::InstallSessionInfo;
+use waos::packages::{InstallProgress, InstallSessionInfo};
 use waos_package::{Category, ProgramId};
 
 use crate::state::library::{Library, PackageOperation};
 use crate::ui::library::icon_actions::{IconAction, actions_offered};
+use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 
 /// One program as its icon on the home shows it, with what its icon offers: an installed one, or
@@ -50,6 +53,9 @@ pub(crate) struct HomeEntry {
     pub(crate) running: bool,
     /// What WaOS is doing to it, as optimizing its code after a compiler change (`words::status`).
     pub(crate) status: Option<String>,
+    /// How far its first install is, which its icon shows over itself; none for an installed
+    /// app.
+    pub(crate) progress: Option<IconProgress>,
     /// What can be done to it from its icon now (`icon_actions`).
     pub(crate) actions: Vec<IconAction>,
 }
@@ -86,6 +92,7 @@ impl HomeApps {
                     category: app.manifest.category(),
                     running: library.is_running(id),
                     status: words::status(library.operation(id), library.start_stage(id)),
+                    progress: None,
                     actions: actions_offered(library, id),
                 }
             })
@@ -159,9 +166,18 @@ impl HomeEntry {
     /// The app of `session`, an install under way of an app not installed yet: the name and icon
     /// its install was asked with, as a launcher shows an app Android's installer puts in from
     /// its session's (`PackageInstaller.SessionInfo`), or its id where it was given no name, and
-    /// how far the install is in place of the name.
+    /// how far the install is, on its icon and in words.
     pub(crate) fn installing(session: &InstallSessionInfo) -> HomeEntry {
         let operation = PackageOperation::of(session.progress);
+        let progress = match session.progress {
+            InstallProgress::Receiving {
+                received,
+                total: Some(total),
+            } if total > 0 => IconProgress::Determinate(received as f64 / total as f64),
+            InstallProgress::Receiving { .. } | InstallProgress::Installing => {
+                IconProgress::Indeterminate
+            }
+        };
         HomeEntry {
             id: session.app.clone(),
             name: (session.name.clone()).unwrap_or_else(|| session.app.to_string()),
@@ -170,6 +186,7 @@ impl HomeEntry {
             category: None,
             running: false,
             status: words::status(Some(operation), None),
+            progress: Some(progress),
             actions: Vec::new(),
         }
     }
@@ -207,25 +224,40 @@ const INSTALLING_OPACITY: f64 = 0.5;
 /// An icon with its name beneath on one line, cut with an ellipsis, and the running dot under the
 /// name while the program runs; the dot's room is kept when it does not, so names line up. The
 /// name takes the tile's whole width, centred in it. While WaOS works on the program, the icon is
-/// dimmed and what it does, Optimizing… or Removing…, stands in place of the name.
+/// dimmed and what it does, Optimizing… or Removing…, stands in place of the name; while it is
+/// installed for the first time, the icon shows how far its install is over itself, as iOS's
+/// home screen shows an app it downloads, its name stays, and what WaOS does is what is read
+/// aloud of the icon.
 #[derive(Clone, Debug)]
 pub(crate) struct IconTile {
-    pub(crate) icon: WidgetRef,
+    pub(crate) icon: ProgramIcon,
     pub(crate) name: String,
     pub(crate) running: bool,
     /// What WaOS is doing to the program (`words::status`).
     pub(crate) status: Option<String>,
+    /// How far the program's first install is, which its icon shows.
+    pub(crate) progress: Option<IconProgress>,
     pub(crate) look: TileLook,
 }
 
 impl StatelessWidget for IconTile {
     fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
-        let (icon, name) = match &self.status {
-            Some(status) => {
-                let dimmed = Opacity::new(INSTALLING_OPACITY).child(self.icon.clone());
+        let side = self.icon.side;
+        let icon = self.icon.clone().into_widget();
+        let (icon, name) = match (&self.status, self.progress) {
+            (status, Some(progress)) => {
+                let over = ProgressOverIcon { progress, side };
+                let shown = Stack::new().children([icon, over.into_widget()]);
+                let said = Semantics::new()
+                    .label(status.clone().unwrap_or_default())
+                    .child(shown);
+                (said.into_widget(), self.name.clone())
+            }
+            (Some(status), None) => {
+                let dimmed = Opacity::new(INSTALLING_OPACITY).child(icon);
                 (dimmed.into_widget(), status.clone())
             }
-            None => (self.icon.clone(), self.name.clone()),
+            (None, None) => (icon, self.name.clone()),
         };
         let name = Text::new(name)
             .style(self.look.name_style.clone())

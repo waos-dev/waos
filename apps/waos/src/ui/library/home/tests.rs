@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use waft::testing::find;
+use waft::ui::ViewPadding;
 use waft::{CustomScrollView, Offset, Opacity};
 use waft_widgets::testing::WidgetTester;
 use waos::packages::{Caller, InstallProgress, InstallSessionInfo};
@@ -13,10 +14,10 @@ use waos_package::{Category, ProgramId};
 use super::cupertino::CupertinoHome;
 use super::fluent::FluentHomeBody;
 use super::icon_grid::SectionLine;
-use super::{HomeApps, HomeEntry, INSTALLING_OPACITY, is_searched_for};
+use super::{HomeApps, HomeEntry, is_searched_for};
 use crate::state::library::LibraryPage;
 use crate::ui::library::icon_actions::IconAction;
-use crate::ui::library::program_icon::ProgramIcon;
+use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 use crate::ui::test_pages::{
     Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester,
@@ -39,6 +40,7 @@ fn app(name: &str, category: Option<Category>) -> HomeEntry {
         category,
         running: false,
         status: None,
+        progress: None,
         actions: vec![IconAction::Settings, IconAction::Remove],
     }
 }
@@ -270,11 +272,12 @@ fn a_tap_on_an_icon_opens_its_app_and_holding_it_asks_for_its_actions() {
     assert_eq!(held.made(), [id_of("Triangle")]);
 }
 
-/// An app's first install, as its session is under way: its tile, dimmed, says how far the
-/// download is in place of the name the install was asked with, and a tap or a hold on it asks
-/// nothing, as there is nothing to open until the app is installed.
+/// An app's first install, as its session is under way: its tile keeps the name the install was
+/// asked with under its icon, which shows how far the download is, as iOS's home screen shows an
+/// app it downloads; a tap or a hold on it asks nothing, as there is nothing to open until the
+/// app is installed.
 #[test]
-fn an_apps_first_install_shows_dimmed_with_how_far_it_is_and_opens_nothing() {
+fn an_apps_first_install_shows_its_name_and_its_progress_on_its_icon_and_opens_nothing() {
     let session = InstallSessionInfo {
         session_id: 1,
         app: id_of("Notes"),
@@ -296,22 +299,49 @@ fn an_apps_first_install_shows_dimmed_with_how_far_it_is_and_opens_nothing() {
             ..installed(&["Triangle"])
         })
     }));
-    let downloading = format!("{} 45%", words::DOWNLOADING);
-    assert_eq!(find::text(&downloading).evaluate(&tester).len(), 1);
-    assert!(find::text("Notes").evaluate(&tester).is_empty());
-    let dimmed = find::by_widget_predicate("a dimmed icon", |_app, widget| {
-        waft::downcast_widget::<Opacity>(widget)
-            .is_some_and(|icon| icon.opacity == INSTALLING_OPACITY)
+    assert_eq!(find::text("Notes").evaluate(&tester).len(), 1);
+    let progress = find::by_widget_predicate("the icon's progress", |_app, widget| {
+        waft::downcast_widget::<ProgressOverIcon>(widget)
+            .is_some_and(|over| over.progress == IconProgress::Determinate(0.45))
     });
-    assert_eq!(
-        dimmed.evaluate(&tester).len(),
-        1,
-        "the install's icon alone"
-    );
+    assert_eq!(progress.evaluate(&tester).len(), 1);
 
-    tester.tap(find::text(&downloading));
-    tester.long_press(find::text(&downloading));
+    tester.tap(find::text("Notes"));
+    tester.long_press(find::text("Notes"));
     assert!(opened.made().is_empty() && held.made().is_empty());
+}
+
+/// On a phone with a status bar over its view and a home indicator under it, the home's icons
+/// start under the navigation bar and end over the indicator, scrolled to their end, as Flutter's
+/// `SafeArea` keeps a page.
+#[test]
+fn the_home_keeps_its_icons_between_the_status_bar_and_the_home_indicator() {
+    let mut tester = phone_tester();
+    let (status_bar, home_indicator) = (47.0, 34.0);
+    let ratio = tester.device_pixel_ratio();
+    let padding = ViewPadding {
+        top: status_bar * ratio,
+        bottom: home_indicator * ratio,
+        ..ViewPadding::ZERO
+    };
+    tester.view().set_padding(padding);
+    tester.view().set_view_padding(padding);
+    let names: Vec<String> = ['A', 'B']
+        .into_iter()
+        .flat_map(|first| ('a'..='t').map(move |second| format!("{first}{second}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    tester.pump_widget(in_cupertino(cupertino_home(installed(&names))));
+    let navigation_bar = 44.0;
+    assert!(tester.get_rect(find::text("Aa")).top >= status_bar + navigation_bar);
+
+    tester.drag(
+        find::by_type::<CustomScrollView>().first(),
+        Offset::new(0.0, -5000.0),
+    );
+    tester.pump_and_settle();
+    let screen = tester.get_rect(find::by_type::<CustomScrollView>().first());
+    assert!(tester.get_rect(find::text("Bt")).bottom <= screen.bottom - home_indicator);
 }
 
 /// A long name spans its tile, cut with an ellipsis, not measured to nothing.

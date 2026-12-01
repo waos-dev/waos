@@ -246,10 +246,11 @@ impl FluentHomeBody {
             side: ICON_SIDE,
         };
         let tile = IconTile {
-            icon: icon.into_widget(),
+            icon,
             name: entry.name.clone(),
             running: entry.running,
             status: entry.status.clone(),
+            progress: entry.progress,
             look: look.clone(),
         };
         if !entry.is_installed() {

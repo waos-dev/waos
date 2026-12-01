@@ -1,5 +1,6 @@
 //! What a program asks its user, as a plain sheet in Fluent's controls: the question on Fluent's
-//! solid background, filling what its placement gives it, with its replies: a question's two
+//! solid background, as tall as its content within what its placement gives it, as a macOS
+//! dialog's view lays out at its content's height, and scrolling past it, with its replies: a question's two
 //! answers, Allow and Don't allow; or the outputs its sound may play on, or the machines it may act
 //! on as the user, a button each, scrolling when there are many, and Cancel; or that WaOS still
 //! may not reach the phone's files, which something the user gave the program needs, and OK
@@ -139,8 +140,9 @@ impl StatelessWidget for QuestionSheet {
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .spacing(GAP * 2.0)
             .children(children);
+        let content = Padding::new(EdgeInsetsGeometry::all(MARGIN)).child(sheet);
         let card = ColoredBox::new(resources.solid_background_fill_color_base)
-            .child(Padding::new(EdgeInsetsGeometry::all(MARGIN)).child(sheet));
+            .child(SingleChildScrollView::new().child(content));
         Directionality::new(TextDirection::Ltr, card).into_widget()
     }
 }
@@ -280,13 +282,44 @@ fn picking(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use waft::IntoWidget;
     use waft::testing::{WidgetTester, find};
+    use waft::ui::ViewConstraints;
+    use waft::{Column, IntoWidget, Offset, SingleChildScrollView};
     use waos_engine::{Answer, AudioOutput, MachineChoice, Role};
 
-    use super::{ALLOW, CANCEL, DONT_ALLOW, INSPECTOR_DETAIL, OK, QuestionSheet, SheetQuestion};
+    use super::{
+        ALLOW, CANCEL, DONT_ALLOW, INSPECTOR_DETAIL, MARGIN, OK, QuestionSheet, SheetQuestion,
+        asked,
+    };
     use crate::logic::prompts::{ProgramQuestion, Reply};
-    use crate::ui::test_pages::{Calls, desktop_tester, in_fluent};
+    use crate::ui::test_pages::{Calls, desktop_tester, ignored, in_fluent};
+
+    /// The width a view lays the sheet out at, and the most it lets it be tall, in logical
+    /// points, as a prompt's dialog on macOS does.
+    const ROOM: [f64; 2] = [440.0, 600.0];
+
+    /// The sheet of what `name` asks, `question`, alone in a view that lays it out at
+    /// `ROOM`'s width and at any height up to `ROOM`'s, as a prompt's dialog does.
+    fn with_room(name: &str, question: SheetQuestion) -> WidgetTester {
+        let mut tester = desktop_tester();
+        let ratio = tester.device_pixel_ratio();
+        let [width, height] = ROOM.map(|side| side * ratio);
+        let constraints = ViewConstraints::new(width, width, 0.0, height);
+        tester.view().set_physical_constraints(constraints);
+        let sheet = QuestionSheet {
+            name: name.to_owned(),
+            question,
+            on_reply: ignored(),
+        };
+        tester.pump_widget(sheet.into_widget());
+        tester
+    }
+
+    /// How tall the frame the view drew last is, in logical points.
+    fn frame_height(tester: &WidgetTester) -> f64 {
+        let frame = tester.view().last_frame_size().expect("a frame drawn");
+        frame.height() / tester.device_pixel_ratio()
+    }
 
     /// The sheet of what Forever asks, `question`, its replies kept in `replies`.
     fn asking(question: SheetQuestion, replies: &Calls<Option<Reply>>) -> WidgetTester {
@@ -302,6 +335,34 @@ mod tests {
 
     fn shown(tester: &WidgetTester, text: &str) -> usize {
         find::text(text).evaluate(tester).len()
+    }
+
+    /// Given room to spare, the sheet is its content's height, its question with its margins.
+    #[test]
+    fn a_sheet_given_room_to_spare_is_as_tall_as_its_content() {
+        let question = ProgramQuestion::LinkScheme("zoommtg".to_owned());
+        let tester = with_room("Forever", SheetQuestion::Question(question));
+        let question_height = tester.get_size(find::by_type::<Column>().first()).height();
+        let content = question_height + 2.0 * MARGIN;
+        assert!(content < ROOM[1], "room to spare");
+        assert!((frame_height(&tester) - content).abs() < 1.0);
+    }
+
+    /// Taller than the room it is given, the sheet takes all of it, and scrolls.
+    #[test]
+    fn a_sheet_taller_than_its_room_takes_it_all_and_scrolls() {
+        let name = ["Forever"; 150].join(" ");
+        let question = ProgramQuestion::LinkScheme("zoommtg".to_owned());
+        let title = asked(&name, &question);
+        let mut tester = with_room(&name, SheetQuestion::Question(question));
+        assert!((frame_height(&tester) - ROOM[1]).abs() < 1.0);
+        let before = tester.get_rect(find::text(&title)).top;
+        tester.drag(
+            find::by_type::<SingleChildScrollView>().first(),
+            Offset::new(0.0, -200.0),
+        );
+        tester.pump_and_settle();
+        assert!(tester.get_rect(find::text(&title)).top < before);
     }
 
     /// A question to open links of a scheme names it, and Allow answers it.

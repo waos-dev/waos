@@ -3,8 +3,10 @@
 //! program's settings, at its trailing end; under it four columns of 60-point icons, each name on
 //! one line in the caption size, the apps used often in a row of their own over a hairline where
 //! the apps fill more than a row, each icon sliding to its place as the icons change
-//! (`icon_grid`). A tap opens the program; holding it offers its actions
-//! (`icon_actions::cupertino`). While the user searches, only the programs searched for.
+//! (`icon_grid`), between the navigation bar and what the system keeps at the foot of the screen,
+//! its home indicator, as the other pages keep inside the view's safe area. A tap opens the
+//! program; holding it offers its actions (`icon_actions::cupertino`). While the user searches,
+//! only the programs searched for.
 //!
 //! It shows what it is handed and keeps nothing of its own.
 
@@ -24,7 +26,7 @@ use waft_cupertino::{
 use super::icon_grid::{GridLook, IconGrid, SectionLineKind};
 use super::{HomeApps, HomeEntry, IconTile, TileLook};
 use crate::state::library::{LibraryPage, SettingsPage};
-use crate::ui::library::cupertino::under_bar;
+use crate::ui::library::cupertino::between_bars;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::recording::cupertino_recording;
 use crate::ui::library::words;
@@ -75,15 +77,13 @@ impl StatelessWidget for CupertinoHome {
             } else {
                 self.nothing_installed(app, context)
             };
-            under_bar(move |top| {
-                Column::new()
-                    .children(
-                        banner
-                            .clone()
-                            .map(|banner| padded_banner(banner, top))
-                            .into_iter()
-                            .chain([Expanded::new(nothing_installed.clone()).into_widget()]),
-                    )
+            between_bars(move |top, bottom| {
+                let column = Column::new().children(
+                    (banner.clone().map(padded_banner).into_iter())
+                        .chain([Expanded::new(nothing_installed.clone()).into_widget()]),
+                );
+                Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, top, 0.0, bottom))
+                    .child(column)
                     .into_widget()
             })
         } else {
@@ -110,7 +110,7 @@ impl StatelessWidget for CupertinoHome {
                     .collect()
             };
             let (apps, often_used) = (tiles_of(entries), tiles_of(often_used));
-            under_bar(move |top| {
+            between_bars(move |top, bottom| {
                 IconGrid {
                     apps: apps.clone(),
                     often_used: often_used.clone(),
@@ -123,7 +123,7 @@ impl StatelessWidget for CupertinoHome {
                         under_a_bar: top,
                         section_top: TOP_MARGIN,
                         row_gap: ROW_GAP,
-                        bottom: TOP_MARGIN,
+                        bottom: bottom + TOP_MARGIN,
                         line: SectionLineKind::BetweenSections,
                         line_color,
                         highlight: None,
@@ -179,10 +179,11 @@ impl CupertinoHome {
             side: ICON_SIDE,
         };
         let tile = IconTile {
-            icon: icon.into_widget(),
+            icon,
             name: entry.name.clone(),
             running: entry.running,
             status: entry.status.clone(),
+            progress: entry.progress,
             look: look.clone(),
         };
         if !entry.is_installed() {
@@ -257,10 +258,10 @@ fn nothing_found() -> WidgetRef {
 }
 
 /// The banner of who records, above the home's message, under the bar.
-fn padded_banner(banner: WidgetRef, top: f64) -> WidgetRef {
+fn padded_banner(banner: WidgetRef) -> WidgetRef {
     Padding::new(EdgeInsetsGeometry::from_ltrb(
         SIDE_MARGIN,
-        top + TOP_MARGIN,
+        TOP_MARGIN,
         SIDE_MARGIN,
         0.0,
     ))

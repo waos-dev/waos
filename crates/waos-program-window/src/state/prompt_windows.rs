@@ -28,13 +28,17 @@ use waos_package::ProgramId;
 
 use crate::link::ProgramFace;
 use crate::logic::window_config::windows_config_of;
-use crate::prompt_placement::{PROMPT_SIZE, PromptPlacement, ShownPrompt};
+use crate::prompt_placement::{PROMPT_WIDTH, PromptPlacement, ShownPrompt};
 use crate::state::view_windows::ViewWindows;
 use crate::ui::program_windows::OverWindow;
 use crate::ui::prompt_windows::PromptOver;
 
 /// The initial data of a prompt's window of its own, which tells it from the other views.
 pub const PROMPT_WINDOW: &str = "waos-prompt";
+
+/// How tall a prompt's window of its own is, in logical pixels. *Today:* it keeps this height
+/// whatever its prompt's content, where a macOS dialog takes its content's (`prompt_dialogs`).
+const PROMPT_WINDOW_HEIGHT: f64 = 320.0;
 
 /// The placement of the prompts in WaOS's own windows.
 pub struct PromptWindows {
@@ -253,7 +257,7 @@ impl ShownPrompts {
         let identity = face.identity.as_ref();
         let config = WindowConfig {
             title: face.name.clone(),
-            size: PROMPT_SIZE,
+            size: [PROMPT_WIDTH, PROMPT_WINDOW_HEIGHT],
             resizable: false,
             icon: face.icon.clone(),
             windows: windows_config_of(identity),

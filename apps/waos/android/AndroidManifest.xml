@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What WaOS asks Android for besides what Waft's own classes need, merged into Waft's manifest
+     (`[package.metadata.waft.android] manifest`): the network, which its sources are read over and
+     its programs' sockets open on, as Android refuses a socket to an app whose manifest does not
+     name it; and all files access, which the user turns on for WaOS in Android's settings, so This
+     computer's files are the phone's shared storage at its real paths
+     (`os/android/all_files_access.rs`). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+</manifest>

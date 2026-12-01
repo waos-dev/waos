@@ -138,7 +138,7 @@ fn a_prompt_of_a_program_with_no_app_launches_the_app_and_shows_there_not_in_wao
     });
     assert_eq!(
         asked,
-        Some((1, PROMPT_SIZE)),
+        Some((1, [PROMPT_WIDTH, DIALOG_MIN_HEIGHT])),
         "shown in a dialog of the app"
     );
     assert!(
@@ -203,6 +203,67 @@ fn a_prompts_view_arrives_as_every_view_and_is_built_from_the_data_naming_the_pr
         "the prompt is built in the view that arrived"
     );
     assert!(!dismissed.get());
+    program.stop();
+}
+
+/// As Chromium resizes a widget to what its renderer laid out in auto-resize mode: the size a
+/// prompt's view laid out at, its content's, goes to its dialog's window, in the dialog's points.
+#[test]
+fn a_dialog_asks_its_window_for_the_size_its_view_laid_out_at() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _within = runtime.enter();
+    let launches = Launches::default();
+    let listening = launches.listening();
+    let window_processes = Arc::clone(&listening.window_processes);
+    let engine = engine::engine(Arc::new(NoWindows));
+    let program = forever(&engine);
+    let mut prompting = Prompting::new(listening);
+    let dismissed = Rc::new(Cell::new(false));
+    let _shown = prompting.show(&forever_id(), &dismissed);
+    let Served {
+        process, mut sent, ..
+    } = window_process(program.clone());
+    said_hello(&window_processes, &forever_id(), &process);
+    let metrics = ViewMetrics {
+        physical_size: [880.0, 352.0],
+        device_pixel_ratio: 2.0,
+        ..ViewMetrics::default()
+    };
+    let mut shown_report = Some(DialogReport {
+        prompt: 1,
+        report: PromptReport::Shown(metrics),
+    });
+    prompting.run_tasks_until("the prompt's view asked for", || {
+        let dialog_shown = !prompting
+            .dialogs
+            .shown
+            .read(&prompting.shell.app())
+            .dialogs
+            .is_empty();
+        if dialog_shown && let Some(report) = shown_report.take() {
+            prompting.reports.unbounded_send(report).unwrap();
+        }
+        !prompting.platform.added_views().is_empty()
+    });
+    let view = Rc::clone(&prompting.platform.added_views()[0]);
+    prompting.shell.view_added(view.id());
+
+    view.host().view_size_changed(Size::new(880.0, 425.0));
+
+    let mut taken = None;
+    prompting.run_tasks_until("the dialog asked to take its view's size", || {
+        while let Ok(message) = sent.try_recv() {
+            if let ToWindow::Prompt {
+                prompt: 1,
+                call: PromptCall::ResizeDueToAutoResize(size),
+            } = message
+            {
+                taken = Some(size);
+            }
+        }
+        taken.is_some()
+    });
+    assert_eq!(taken, Some([440.0, 212.5]));
     program.stop();
 }
 

@@ -1040,8 +1040,8 @@ impl View for PhoneScreen {
         }
     }
 
-    fn present(&self, scene: Arc<Scene>) {
-        self.view.present(scene);
+    fn present(&self, scene: Arc<Scene>, size: waft::Size) {
+        self.view.present(scene, size);
     }
 
     fn host(&self) -> &dyn ViewHost {

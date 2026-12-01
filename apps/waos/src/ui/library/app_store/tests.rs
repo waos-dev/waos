@@ -23,7 +23,7 @@ use crate::logic::offers::Offer;
 use crate::state::library::LibraryPage;
 use crate::ui::library::words;
 use crate::ui::test_pages::{
-    Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester,
+    Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester, tablet_tester,
 };
 
 fn id_of(name: &str) -> ProgramId {
@@ -221,6 +221,22 @@ fn the_search_field_has_the_keyboard_as_discover_shows() {
         field.focus_node.clone()
     });
     assert!(tester.update(|app| field.has_focus(app)));
+}
+
+/// On a tablet, its keyboard on the screen, nothing takes the keyboard as the store opens, as
+/// iOS's own App Store leaves its search field until it is tapped.
+#[test]
+fn on_a_tablet_nothing_has_the_keyboard_as_discover_shows() {
+    let mut tester = tablet_tester();
+    tester.pump_widget(in_fluent(FluentAppStore {
+        places: discovering(&[], &["Maps"]),
+        callbacks: ignoring(),
+    }));
+    tester.pump();
+    let field = tester.widget(find::by_type::<EditableText>(), |field: &EditableText| {
+        field.focus_node.clone()
+    });
+    assert!(!tester.update(|app| field.has_focus(app)));
 }
 
 /// Updates lists the apps with a newer version under Update all, which updates them all; with

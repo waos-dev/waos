@@ -173,13 +173,10 @@ identifier = "dev.waos.app"
 name = "WaOS"
 icon = "assets/icon.png"
 
-# What WaOS asks Android for besides what Waft's own classes need: the network, which its sources
-# are read over and its programs' sockets open on. Android refuses a socket to an app whose manifest
-# does not name it.
 [package.metadata.waft.android]
-# All files access, which the user turns on for WaOS in Android's settings, so This computer's
-# files are the phone's shared storage at its real paths (`os/android/all_files_access.rs`).
-permissions = ["android.permission.INTERNET", "android.permission.MANAGE_EXTERNAL_STORAGE"]
+# WaOS's own partial manifest, merged into Waft's: what it asks Android for besides what Waft's
+# classes need, the network and all files access.
+manifest = "android/AndroidManifest.xml"
 # The waves edge to edge on white, which the launcher cuts to its own shape, where the tile of
 # `icon` would show as a tile within it.
 adaptive_icon = { foreground = "assets/android-foreground.png", background = "#ffffff" }
@@ -187,6 +184,10 @@ adaptive_icon = { foreground = "assets/android-foreground.png", background = "#f
 # through, at the version Cargo.lock pins rustls-platform-verifier-android at, and the Kotlin
 # standard library it runs on; where each came from is in `android/NOTICE`.
 dependencies = ["android/rustls-platform-verifier-0.2.0.aar", "android/kotlin-stdlib-2.2.10.jar"]
+
+[package.metadata.waft.ios]
+# The waves edge to edge on white, which iOS cuts to its own shape: `icon` would show its border.
+icon = "assets/icon-ios.png"
 
 # WaOS's packages: its own type, which the bundle declares and opens first, so a `.wapk`
 # double-clicked or opened with WaOS from the Finder or a Linux file manager reaches the library,

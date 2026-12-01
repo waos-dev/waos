@@ -1,4 +1,4 @@
-"""Draws WaOS's icons with Pillow, supersampled: the macOS tile, the Android foreground, and the default program icon."""
+"""Draws WaOS's icons with Pillow, supersampled: the macOS tile, the Android foreground, the iOS icon, and the default program icon."""
 import sys
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -73,6 +73,14 @@ def android_foreground(px=432):
     return out.resize((px, px), Image.LANCZOS)
 
 
+def ios_icon(px=1024):
+    """iOS's app icon: a full-bleed opaque square, which iOS cuts to its own shape, the waves edge to edge on white, as the Android foreground is on #ffffff."""
+    size = px * SS
+    out = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    out = Image.alpha_composite(out, waves(size, (0, 0), size / 120))
+    return out.resize((px, px), Image.LANCZOS).convert("RGB")
+
+
 def blueprint(px=1024):
     """The default program icon (B1): Apple's icon-template lines on blueprint blue, edge to edge."""
     size = px * SS
@@ -102,4 +110,5 @@ if __name__ == "__main__":
     folder = sys.argv[1]
     macos_tile().save(f"{folder}/icon.png")
     android_foreground().save(f"{folder}/android-foreground.png")
+    ios_icon().save(f"{folder}/icon-ios.png")
     blueprint().save(f"{folder}/program-default.png")
