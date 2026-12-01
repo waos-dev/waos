@@ -5,6 +5,10 @@
 # - macOS: signed with the publisher's Developer ID, notarized and stapled, as a disk image; built ad
 #   hoc, as the job says, until the Apple secrets below are set. iOS is built for the simulator on
 #   the same machine, after the image, as a check that it still builds.
+# - iOS: an `.ipa` signed ad hoc, `WaOS-<version>-ios.ipa`, for AltStore Classic and SideStore, which
+#   sign it again with their user's certificate, with the icon they show, `WaOS-<version>-icon.png`,
+#   and the AltStore source that lists both, `altstore.json` (`apps/waos/ios/altstore_source.py`),
+#   which the mirror also publishes at download.waos.app/altstore.json for the latest release.
 # - Linux: the unified `waos` binary for x86_64, built against glibc 2.35, packaged as `WaOS-<version>-linux-x86_64.tar.gz`.
 # - Windows: an x64 NSIS installer, `WaOS-<version>-windows-x64-setup.exe`, installing for the user
 #   alone, which waos.app's install.ps1 runs silently; unsigned for now.
@@ -104,6 +108,43 @@ jobs:
         run: |
           rustup target add aarch64-apple-ios-sim
           cargo waft build ios --simulator -p waos-app
+
+  ios:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      # The first Waft release whose command makes an .ipa with no Apple account
+      # (`build ipa --no-codesign`, waos-dev/waft#193).
+      WAFT_CLI_VERSION: 0.18.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Waft's command, the release that makes an .ipa with no Apple account
+        run: cargo install --locked waft-cli --version "$WAFT_CLI_VERSION"
+      - name: WaOS, as an .ipa signed ad hoc
+        # `cargo waft build` prints the path of what it made, the one file to attach.
+        id: ipa
+        run: |
+          set -o pipefail
+          built=$(cargo waft build ipa --no-codesign -p waos-app | tail -1)
+          echo "path=$built" >> "$GITHUB_OUTPUT"
+      - name: Attached to the release, with its icon and the AltStore source that lists them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ipa: ${{ steps.ipa.outputs.path }}
+        run: |
+          test -f "$ipa" || { echo "no .ipa was made"; exit 1; }
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "WaOS ${TAG#v}" --notes ""
+          named="$RUNNER_TEMP/WaOS-${TAG#v}-ios.ipa"
+          icon="$RUNNER_TEMP/WaOS-${TAG#v}-icon.png"
+          cp "$ipa" "$named"
+          cp apps/waos/assets/icon.png "$icon"
+          # The release's own date, so a run by hand for the tag lists the same one.
+          released=$(gh release view "$TAG" --json createdAt -q .createdAt)
+          python3 apps/waos/ios/altstore_source.py --ipa "$named" --tag "$TAG" --date "$released" --out "$RUNNER_TEMP/altstore.json"
+          gh release upload "$TAG" "$named" "$icon" "$RUNNER_TEMP/altstore.json" --clobber
 
   android:
     runs-on: ubuntu-latest
@@ -229,7 +270,7 @@ jobs:
 
   # The files just attached, copied to download.waos.app.
   mirror:
-    needs: [macos, android, linux, windows]
+    needs: [macos, ios, android, linux, windows]
     uses: ./.github/workflows/mirror-release.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}
