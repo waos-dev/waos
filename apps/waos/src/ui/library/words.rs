@@ -53,6 +53,8 @@ pub(crate) const GET: &str = "Get";
 /// On a program a source lists newer than installed, which updates it.
 pub(crate) const UPDATE: &str = "Update";
 pub(crate) const INSTALLED: &str = "Installed";
+/// Where an app is built into WaOS, in place of Get, Update or Installed.
+pub(crate) const BUILT_IN: &str = "Built in";
 pub(crate) const DOWNLOADING: &str = "Downloading…";
 pub(crate) const INSTALLING: &str = "Installing…";
 pub(crate) const OPTIMIZING: &str = "Optimizing…";
@@ -520,6 +522,11 @@ pub(crate) const NO_LONGER_LISTED: &str = "No source lists this app any more.";
 pub(crate) const VERSION: &str = "Version";
 /// Under an app's name on its settings page: its version, and the source that lists it where
 /// one does.
+/// Under a built-in app's name on its settings page: its version, and that it is built in.
+pub(crate) fn version_built_in(version: &str) -> String {
+    format!("{VERSION} {version} · {BUILT_IN}")
+}
+
 pub(crate) fn version_from(version: &str, source: Option<&str>) -> String {
     match source {
         Some(source) => format!("{VERSION} {version} · {source}"),

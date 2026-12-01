@@ -619,12 +619,13 @@ impl Page {
         Listener::new(move |app| on_show_page(app, LibraryPage::App(id.clone())))
     }
 
-    /// What can be done with `app`: Get or Update as a button; Installing… or Installed as a
-    /// word.
+    /// What can be done with `app`: Get or Update as a button; Installing…, Installed or Built in
+    /// as a word.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let label = match app.action {
             RowAction::Installing => return self.said(words::INSTALLING),
             RowAction::Installed => return self.said(words::INSTALLED),
+            RowAction::BuiltIn => return self.said(words::BUILT_IN),
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
         };

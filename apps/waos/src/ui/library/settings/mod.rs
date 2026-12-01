@@ -349,14 +349,18 @@ fn app_info(library: &Library, id: &ProgramId) -> Option<AppInfo> {
     Some(AppInfo {
         name: program.name(),
         icon: library.icon(id).cloned(),
-        version: words::version_from(&program.manifest.version().to_string(), source.as_deref()),
+        version: if program.is_built_in() {
+            words::version_built_in(&program.manifest.version().to_string())
+        } else {
+            words::version_from(&program.manifest.version().to_string(), source.as_deref())
+        },
         status,
         actions: [
             update,
             Some(AppAction::Open),
             close,
             reset,
-            Some(AppAction::Remove),
+            (!program.is_built_in()).then_some(AppAction::Remove),
         ]
         .into_iter()
         .flatten()

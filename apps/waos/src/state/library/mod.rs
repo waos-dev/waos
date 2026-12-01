@@ -704,6 +704,11 @@ impl Library {
         }
     }
 
+    /// Whether the app `id` is built into WaOS, which nothing but a new WaOS removes.
+    pub(crate) fn is_built_in(&self, id: &ProgramId) -> bool {
+        (self.installed.iter()).any(|app| app.manifest.id() == id && app.is_built_in())
+    }
+
     /// Whether the program `id` runs now.
     pub(crate) fn is_running(&self, id: &ProgramId) -> bool {
         self.running.contains(id)

@@ -3,7 +3,8 @@
 //! installed, by semver's precedence as the store compares them. An update is any listing of an
 //! installed id at a newer version; whether the package is signed with the installed program's key
 //! is the store's to check when it installs it. A development install is never offered an update,
-//! since no source updates it.
+//! since no source updates it; nor is a built-in app, which only a new WaOS replaces, whatever its
+//! source lists.
 
 use std::cmp::Ordering;
 
@@ -20,6 +21,8 @@ pub(crate) enum Offer {
     /// The version installed is the one listed, or newer; or the id is a development install's,
     /// which no source updates.
     Installed,
+    /// The id is a built-in app's, part of WaOS, which no source installs or updates.
+    BuiltIn,
 }
 
 /// What `listed` offers, with `installed` the programs installed.
@@ -30,6 +33,9 @@ pub(crate) fn offer_of(listed: &ListedProgram, installed: &[InstalledProgram]) -
     else {
         return Offer::Install;
     };
+    if program.is_built_in() {
+        return Offer::BuiltIn;
+    }
     if program.is_development() {
         return Offer::Installed;
     }
@@ -105,6 +111,20 @@ mod tests {
             Offer::Installed,
             "an older version is not offered"
         );
+    }
+
+    #[test]
+    fn a_built_in_app_is_offered_nothing_whatever_its_source_lists() {
+        let built_in = InstalledProgram {
+            origin: Origin::BuiltIn {
+                publisher: SigningKey::generate().publisher(),
+            },
+            ..installed("dev.example.triangle", "1.0.0")
+        };
+
+        let offer = offer_of(&listed("dev.example.triangle", "2.0.0"), &[built_in]);
+
+        assert_eq!(offer, Offer::BuiltIn);
     }
 
     #[test]

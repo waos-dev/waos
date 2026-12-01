@@ -175,7 +175,7 @@ impl Shown {
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
         let button = match app.action {
             RowAction::Installing => return self.said(words::INSTALLING),
-            RowAction::Installed => CupertinoButton::tinted(
+            RowAction::Installed | RowAction::BuiltIn => CupertinoButton::tinted(
                 Text::new(words::OPEN).into_widget(),
                 Some(Listener::new(move |ui| {
                     on_open(ui, listed.listed.id.clone());
