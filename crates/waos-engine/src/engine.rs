@@ -25,8 +25,7 @@ use wasmtime::{Config, WasmBacktraceDetails};
 use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
-use crate::code_execution::CodeExecution;
-use crate::code_folder;
+use crate::code_execution::{CodeExecution, SignedCodeMemory};
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
@@ -240,7 +239,7 @@ impl Engine {
     /// does, gets a code folder named by its content.
     pub fn load(&self, component: &Path, code: &Path) -> Result<Program> {
         let file = ComponentFile::at(component);
-        let compiled = code_folder::load(&self.engine, code)?;
+        let compiled = self.compiler.load(code)?;
         Ok(Program::new(compiled, name_of(component), file))
     }
 
@@ -379,9 +378,13 @@ impl Drop for Engine {
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
-pub(crate) fn engine_config(execution: CodeExecution, native_unwind_info: bool) -> Config {
+pub(crate) fn engine_config(
+    execution: &CodeExecution,
+    signed_memory: Option<Arc<SignedCodeMemory>>,
+    native_unwind_info: bool,
+) -> Config {
     let mut config = Config::new();
-    execution.configure(&mut config);
+    execution.configure(&mut config, signed_memory);
     // wasmtime's Mach exception thread lets a trap end the whole process when a caught signal,
     // such as a child's `SIGCHLD`, interrupts its read of the trapping thread's registers.
     config.macos_use_mach_ports(false);

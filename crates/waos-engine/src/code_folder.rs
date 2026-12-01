@@ -15,9 +15,13 @@
 //!   current ([`is_compiled`]), which whoever compiles asks first. A file that is there but does
 //!   not map fails to load, and nothing compiles it again. The name carries native unwind
 //!   information too, which wasmtime maps whether the engine asked for it or not.
-//! - Pulley's bytecode and this machine's own code each keep a file, its name marked `.pulley`
-//!   for Pulley's, since iOS runs one or the other by whether a debugger is attached
-//!   ([`CodeExecution`](crate::CodeExecution)), and a start of either finds its code compiled.
+//! - Pulley's bytecode, this machine's own code and code in a signed library each keep a file of
+//!   their kind ([`CodeKind`]), since iOS runs one or another by how WaOS was installed and
+//!   whether the user's certificate signs code ([`CodeExecution`](crate::CodeExecution)), and a
+//!   start of any finds its code compiled.
+//! - Code in a signed library is written by the platform ([`SignedCode`]), which opens it again
+//!   for the rest of the process: wasmtime runs it where the system loaded it, and an engine whose
+//!   code runs from signed libraries makes no other code executable.
 //! - A file is never changed where it is, since a running program may map it: it is written whole
 //!   beside its name and renamed to it. Other engines' files of its kind, native or Pulley's, are
 //!   removed when this one's is written; one a program maps (Windows refuses to remove it) stays,
@@ -40,53 +44,143 @@ use anyhow::{Context, Result, ensure};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
-/// What a code file's name ends with.
+use crate::code_execution::{SignedCode, SignedCodeMemory};
+
+/// What the name of a file wasmtime maps ends with.
 const EXTENSION: &str = "cwasm";
 
 /// What marks a code file's name, before its [`EXTENSION`], as holding Pulley's bytecode rather
 /// than this machine's own code.
 const PULLEY: &str = "pulley";
 
-/// Whether `code` holds current code for `engine`: a file of its own, named by its target, its
-/// settings and its wasmtime.
-pub(crate) fn is_compiled(engine: &Engine, code: &Path) -> bool {
-    file_of(engine, code).is_file()
+/// What the name of a signed library of code ends with.
+const SIGNED: &str = "signed";
+
+/// What a code file holds, which its name says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeKind {
+    /// This machine's own code, in a file wasmtime maps.
+    Native,
+    /// Pulley's bytecode, in a file wasmtime maps.
+    Pulley,
+    /// This machine's own code, in a library the platform signed.
+    SignedLibrary,
 }
 
-/// Compiles the component at `component` with `engine` into `code`, in place of this engine's
-/// code there if any, and removes the code other engines of its kind compiled there.
-pub(crate) fn compile(engine: &Engine, component: &Path, code: &Path) -> Result<()> {
-    in_turn(code, || compile_now(engine, component, code))
+impl CodeKind {
+    /// The kind of code file at `file`; none for a file of no code.
+    fn of_file(file: &Path) -> Option<CodeKind> {
+        let extension = file.extension()?;
+        if extension == SIGNED {
+            return Some(CodeKind::SignedLibrary);
+        }
+        if extension != EXTENSION {
+            return None;
+        }
+        let marker = file.file_stem().map(Path::new).and_then(Path::extension);
+        Some(match marker {
+            Some(marker) if marker == PULLEY => CodeKind::Pulley,
+            _ => CodeKind::Native,
+        })
+    }
+
+    /// The name of the code file of this kind for the settings whose hash is `hash`.
+    fn file_name(self, hash: u64) -> String {
+        match self {
+            CodeKind::Native => format!("{hash:016x}.{EXTENSION}"),
+            CodeKind::Pulley => format!("{hash:016x}.{PULLEY}.{EXTENSION}"),
+            CodeKind::SignedLibrary => format!("{hash:016x}.{SIGNED}"),
+        }
+    }
+}
+
+/// The libraries an engine's code runs from, where the system runs code only from a signed
+/// library: what writes and opens them, and the code memory told where each was opened.
+pub(crate) struct SignedLibraries {
+    pub(crate) code: Arc<dyn SignedCode>,
+    pub(crate) memory: Arc<SignedCodeMemory>,
+}
+
+/// How a compiler keeps its code: `engine` compiles it, and it is kept in files wasmtime maps or,
+/// with `signed`, in signed libraries.
+#[derive(Clone, Copy)]
+pub(crate) struct Keeping<'a> {
+    pub(crate) engine: &'a Engine,
+    pub(crate) signed: Option<&'a SignedLibraries>,
+}
+
+impl Keeping<'_> {
+    fn kind(self) -> CodeKind {
+        if self.engine.is_pulley() {
+            CodeKind::Pulley
+        } else if self.signed.is_some() {
+            CodeKind::SignedLibrary
+        } else {
+            CodeKind::Native
+        }
+    }
+}
+
+/// Whether `code` holds current code kept as `keeping` says: a file of its own, named by its
+/// target, its settings and its wasmtime.
+pub(crate) fn is_compiled(keeping: Keeping<'_>, code: &Path) -> bool {
+    file_of(keeping, code).is_file()
+}
+
+/// Compiles the component at `component` into `code` as `keeping` says, in place of its code
+/// there if any, and removes the code other engines of its kind compiled there.
+pub(crate) fn compile(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()> {
+    in_turn(code, || compile_now(keeping, component, code))
 }
 
 /// [`compile`], in `code`'s turn.
-fn compile_now(engine: &Engine, component: &Path, code: &Path) -> Result<()> {
+fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()> {
     tracing::info!(
         component = %component.display(),
         "compiling the component into {}",
         code.display()
     );
     let bytes = fs::read(component).with_context(|| format!("reading {}", component.display()))?;
-    let compiled = engine
+    let compiled = (keeping.engine)
         .precompile_component(&bytes)
         .map_err(anyhow::Error::from)
         .with_context(|| format!("compiling {}", component.display()))?;
     fs::create_dir_all(code).with_context(|| format!("making {}", code.display()))?;
-    let file = file_of(engine, code);
-    write_whole(&file, &compiled).with_context(|| format!("writing {}", file.display()))?;
+    let file = file_of(keeping, code);
+    let written = match keeping.signed {
+        Some(signed) => write_whole(&file, |partial| signed.code.write(&compiled, partial)),
+        None => write_whole(&file, |partial| Ok(write_synced(partial, &compiled)?)),
+    };
+    written.with_context(|| format!("writing {}", file.display()))?;
     remove_others(code, &file);
     Ok(())
 }
 
 /// The component whose code `engine` compiled into `code`, mapped; not compiled where `code`
 /// holds no current code of `engine`'s.
-pub(crate) fn load(engine: &Engine, code: &Path) -> Result<Component> {
+pub(crate) fn load(keeping: Keeping<'_>, code: &Path) -> Result<Component> {
     ensure!(
-        is_compiled(engine, code),
+        is_compiled(keeping, code),
         "not compiled: {} holds no code this engine compiled",
         code.display()
     );
-    map(engine, &file_of(engine, code))
+    let file = file_of(keeping, code);
+    match (keeping.kind(), keeping.signed) {
+        (CodeKind::SignedLibrary, Some(signed)) => {
+            tracing::info!(code = %code.display(), "loading its code from its signed library");
+            let opened = signed.code.open(&file)?;
+            signed.memory.opened(opened);
+            load_in_place(keeping.engine, opened)
+        }
+        (CodeKind::Pulley, _) => {
+            tracing::info!(code = %code.display(), "loading its code, interpreted");
+            map(keeping.engine, &file)
+        }
+        _ => {
+            tracing::info!(code = %code.display(), "loading its native code");
+            map(keeping.engine, &file)
+        }
+    }
 }
 
 /// Runs `compile` in `code`'s turn: one compile of a folder at a time in this process.
@@ -105,24 +199,14 @@ fn in_turn<T>(code: &Path, compile: impl FnOnce() -> T) -> T {
     compile()
 }
 
-/// The file `engine`'s code is kept in, in `code`.
-fn file_of(engine: &Engine, code: &Path) -> PathBuf {
+/// The file code kept as `keeping` says is kept in, in `code`.
+fn file_of(keeping: Keeping<'_>, code: &Path) -> PathBuf {
     let mut hasher = DefaultHasher::new();
-    engine.precompile_compatibility_hash().hash(&mut hasher);
-    let hash = hasher.finish();
-    if engine.is_pulley() {
-        code.join(format!("{hash:016x}.{PULLEY}.{EXTENSION}"))
-    } else {
-        code.join(format!("{hash:016x}.{EXTENSION}"))
-    }
-}
-
-/// Whether the code file at `file` holds Pulley's bytecode.
-fn is_pulley_file(file: &Path) -> bool {
-    file.file_stem()
-        .map(Path::new)
-        .and_then(Path::extension)
-        .is_some_and(|marker| marker == PULLEY)
+    keeping
+        .engine
+        .precompile_compatibility_hash()
+        .hash(&mut hasher);
+    code.join(keeping.kind().file_name(hasher.finish()))
 }
 
 /// Removes every code file of `code` of `kept`'s kind but `kept`; one a program maps stays, said
@@ -136,10 +220,8 @@ fn remove_others(code: &Path, kept: &Path) {
         .map(|entry| entry.path())
     {
         if other != kept
-            && other
-                .extension()
-                .is_some_and(|extension| extension == EXTENSION)
-            && is_pulley_file(&other) == is_pulley_file(kept)
+            && CodeKind::of_file(&other).is_some()
+            && CodeKind::of_file(&other) == CodeKind::of_file(kept)
             && let Err(error) = fs::remove_file(&other)
         {
             tracing::info!(file = %other.display(), %error, "another engine's code stays");
@@ -162,17 +244,28 @@ fn map(engine: &Engine, compiled: &Path) -> Result<Component> {
         .with_context(|| format!("mapping {}", compiled.display()))
 }
 
-/// Writes `contents` into a file beside `path` of this writer's own, then renames it to `path`:
-/// the folder holds the file only once it is whole. Where another writer put it there meanwhile,
-/// the same code, that one stays.
-fn write_whole(path: &Path, contents: &[u8]) -> Result<()> {
+/// The component whose code is `code`, in a signed library the system loaded, used where it is.
+#[allow(unsafe_code)]
+fn load_in_place(engine: &Engine, code: &'static [u8]) -> Result<Component> {
+    // SAFETY: the bytes are a library's code, opened for the rest of the process, which nothing
+    // writes: the system maps it read-only and executable.
+    let component = unsafe { Component::deserialize_raw(engine, std::ptr::NonNull::from(code)) };
+    component
+        .map_err(anyhow::Error::from)
+        .context("loading the code in its signed library")
+}
+
+/// Has `write` write a file beside `path` of this writer's own, then renames it to `path`: the
+/// folder holds the file only once it is whole. Where another writer put it there meanwhile, the
+/// same code, that one stays.
+fn write_whole(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     static WRITTEN: AtomicU64 = AtomicU64::new(0);
     let written = WRITTEN.fetch_add(1, Ordering::Relaxed);
     let mut partial = path.as_os_str().to_owned();
     partial.push(format!(".{}-{written}.partial", std::process::id()));
     let partial = PathBuf::from(partial);
-    let renamed = write_synced(&partial, contents)
-        .and_then(|()| fs::rename(&partial, path))
+    let renamed = write(&partial)
+        .and_then(|()| Ok(fs::rename(&partial, path)?))
         .context("writing the file whole");
     if renamed.is_err() {
         let _ = fs::remove_file(&partial);
@@ -197,7 +290,7 @@ mod tests {
     fn a_compile_removes_only_the_code_of_its_own_kind() {
         let code = tempfile::tempdir().unwrap();
         let file = |name: &str| code.path().join(name);
-        for name in ["old.cwasm", "old.pulley.cwasm", "new.cwasm"] {
+        for name in ["old.cwasm", "old.pulley.cwasm", "old.signed", "new.cwasm"] {
             fs::write(file(name), b"code").unwrap();
         }
 
@@ -205,6 +298,7 @@ mod tests {
 
         assert!(!file("old.cwasm").exists(), "the old native code went");
         assert!(file("old.pulley.cwasm").exists(), "Pulley's code stayed");
+        assert!(file("old.signed").exists(), "the signed library stayed");
         assert!(file("new.cwasm").exists());
     }
 }

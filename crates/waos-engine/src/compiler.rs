@@ -13,14 +13,16 @@ use std::sync::Arc;
 use anyhow::Result;
 use wasmtime::Engine;
 
-use crate::code_execution::CodeExecution;
-use crate::code_folder;
+use crate::code_execution::{CodeExecution, SignedCodeMemory};
+use crate::code_folder::{self, Keeping, SignedLibraries};
 use crate::engine::engine_config;
 
 /// Compiles components into their code folders, for the engine made with it. Clones share it.
 #[derive(Clone)]
 pub struct Compiler {
     engine: Arc<Engine>,
+    /// The libraries its code runs from, where the system runs code only from a signed library.
+    signed: Option<Arc<SignedLibraries>>,
 }
 
 impl Compiler {
@@ -34,9 +36,17 @@ impl Compiler {
     /// It compiles for apps' code to run as `execution` says, which the engine made with it runs
     /// it as.
     pub fn new(execution: CodeExecution, native_unwind_info: bool) -> Result<Compiler> {
-        let config = engine_config(execution, native_unwind_info);
+        let signed = execution.signed().map(|code| {
+            Arc::new(SignedLibraries {
+                code: Arc::clone(code),
+                memory: Arc::new(SignedCodeMemory::default()),
+            })
+        });
+        let memory = signed.as_ref().map(|signed| Arc::clone(&signed.memory));
+        let config = engine_config(&execution, memory, native_unwind_info);
         Ok(Compiler {
             engine: Arc::new(Engine::new(&config)?),
+            signed,
         })
     }
 
@@ -44,7 +54,7 @@ impl Compiler {
     /// for its settings, its way of running code and its wasmtime, so that the engine's `load`
     /// maps it without compiling. The one check of whether code needs compiling.
     pub fn is_compiled(&self, code: &Path) -> bool {
-        code_folder::is_compiled(&self.engine, code)
+        code_folder::is_compiled(self.keeping(), code)
     }
 
     /// Compiles the component at `component` into `code`, its code folder, as WaOS compiles an app
@@ -52,7 +62,22 @@ impl Compiler {
     /// engine's `load` maps it; the code other compilers of its kind, native or Pulley's, wrote
     /// there goes. Blocks for seconds, so call it off the main thread.
     pub fn compile(&self, component: &Path, code: &Path) -> Result<()> {
-        code_folder::compile(&self.engine, component, code)
+        code_folder::compile(self.keeping(), component, code)
+    }
+
+    /// The component whose code is in `code`, its code folder, loaded as this compiler keeps it:
+    /// mapped from its file, or opened from its signed library; not compiled where `code` holds
+    /// no current code.
+    pub(crate) fn load(&self, code: &Path) -> Result<wasmtime::component::Component> {
+        code_folder::load(self.keeping(), code)
+    }
+
+    /// How it keeps its code.
+    fn keeping(&self) -> Keeping<'_> {
+        Keeping {
+            engine: &self.engine,
+            signed: self.signed.as_deref(),
+        }
     }
 
     /// The wasmtime engine it compiles for, which the engine made with it runs on.

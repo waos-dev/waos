@@ -22,8 +22,8 @@ pub(crate) fn code_execution() -> CodeExecution {
     CodeExecution::Interpreted
 }
 
-/// A desktop's or Android's: native code the system makes executable.
+/// A desktop's or Android's: native code the system makes executable, in a large address space.
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn code_execution() -> CodeExecution {
-    CodeExecution::Native
+    CodeExecution::default()
 }
