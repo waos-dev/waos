@@ -120,8 +120,6 @@ pub(crate) enum RowAction {
     Update,
     Installing,
     Installed,
-    /// Built into WaOS: neither got nor updated from a source.
-    BuiltIn,
 }
 
 /// One app as the store shows it, in a row or a card: its icon, its name, a line under it, and
@@ -191,10 +189,6 @@ fn store_app(app: &CatalogApp, library: &Library) -> StoreApp {
             listed.summary.clone().unwrap_or(version),
             RowAction::Installed,
         ),
-        Offer::BuiltIn => (
-            listed.summary.clone().unwrap_or(version),
-            RowAction::BuiltIn,
-        ),
     };
     let installing = matches!(
         library.operation(&listed.id),
@@ -252,7 +246,7 @@ pub(crate) fn app_page(library: &Library, id: &ProgramId) -> Option<AppPage> {
         .collect();
     let version = match &app.offer {
         Offer::Update { installed } => words::update_detail(&listed.version.to_string(), installed),
-        Offer::Install | Offer::Installed | Offer::BuiltIn => listed.version.to_string(),
+        Offer::Install | Offer::Installed => listed.version.to_string(),
     };
     let released = listed
         .released

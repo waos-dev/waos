@@ -1,7 +1,6 @@
 //! A removal over WaOS's files: each owner forgets its part of the app, the record goes last, and
 //! the app's own settings take no change meanwhile. An install from a listing is under way from
-//! its call with the listing's name and icon. The apps WaOS carries are installed built in as it
-//! starts, and a start carrying another version replaces one.
+//! its call with the listing's name and icon.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +9,6 @@ use std::time::{Duration, UNIX_EPOCH};
 use waos_capabilities::{AuditDay, Setting};
 use waos_package::{ListedProgram, ProgramId, SigningKey};
 
-use crate::built_in_apps::BuiltInApp;
 use crate::packages::RemoveError;
 use crate::permissions::SettingsError;
 use crate::sources::Source;
@@ -170,80 +168,4 @@ async fn an_install_from_a_listing_is_under_way_from_its_call_with_the_listings_
     assert_eq!(session.app, notes());
     assert_eq!(session.name.as_deref(), Some("Notes"));
     assert_eq!(session.icon.as_deref(), Some(&icon[..]));
-}
-
-/// A WaOS over files in `folder`, carrying `built_in`, its built-in apps.
-fn started_carrying(folder: &Path, built_in: Vec<BuiltInApp>) -> WaOS {
-    let mut setup = Setup::on_files(folder, tokio::runtime::Handle::current());
-    setup.config.built_in_apps = built_in;
-    testing::start_with_no_windows(setup)
-}
-
-/// Notes at `version`, as WaOS carries it, signed with `key`, written in `folder`.
-fn carried_notes(folder: &Path, version: &str, key: &SigningKey) -> BuiltInApp {
-    let packages = folder.join(format!("carried-{version}"));
-    fs::create_dir_all(&packages).unwrap();
-    let package = write_package(
-        &packages,
-        NOTES,
-        "Notes",
-        version,
-        installs::EMPTY_COMPONENT,
-        key,
-    );
-    BuiltInApp {
-        id: notes(),
-        package,
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn an_app_waos_carries_is_installed_built_in_as_it_starts() {
-    let folder = tempfile::tempdir().unwrap();
-    let carried = carried_notes(folder.path(), "1.0.0", &SigningKey::generate());
-
-    let waos = started_carrying(folder.path(), vec![carried]);
-
-    let packages = waos.handle().packages().unwrap();
-    let installed = packages
-        .get(&notes())
-        .expect("it is installed as WaOS starts");
-    assert!(packages.is_built_in(&notes()));
-    assert_eq!(installed.manifest.version().to_string(), "1.0.0");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_start_carrying_another_version_of_a_built_in_app_replaces_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let key = SigningKey::generate();
-    let first = started_carrying(
-        folder.path(),
-        vec![carried_notes(folder.path(), "1.0.0", &key)],
-    );
-    first.shut_down().await;
-    drop(first);
-
-    let updated = started_carrying(
-        folder.path(),
-        vec![carried_notes(folder.path(), "1.1.0", &key)],
-    );
-
-    let installed = updated.handle().packages().unwrap().get(&notes()).unwrap();
-    assert_eq!(installed.manifest.version().to_string(), "1.1.0");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_start_that_no_longer_carries_an_app_leaves_it_an_app_like_any_other() {
-    let folder = tempfile::tempdir().unwrap();
-    let carried = carried_notes(folder.path(), "1.0.0", &SigningKey::generate());
-    let first = started_carrying(folder.path(), vec![carried]);
-    first.shut_down().await;
-    drop(first);
-
-    let later = started_carrying(folder.path(), Vec::new());
-
-    let packages = later.handle().packages().unwrap();
-    assert!(packages.get(&notes()).is_some(), "it stays installed");
-    assert!(!packages.is_built_in(&notes()));
-    packages.remove(&notes()).await.expect("it is removed");
 }

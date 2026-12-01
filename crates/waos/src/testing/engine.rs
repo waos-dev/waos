@@ -75,12 +75,8 @@ pub fn engine_over(shell: Shell, time: EngineTime) -> Engine {
 /// A test engine's configuration: on `time`, and nothing else.
 fn config(time: EngineTime) -> EngineConfig {
     EngineConfig {
-        compiler: waos_engine::Compiler::new(
-            waos_engine::CodeExecution::default(),
-            waos_engine::PrebuiltCode::none(),
-            false,
-        )
-        .expect("a compiler"),
+        compiler: waos_engine::Compiler::new(waos_engine::CodeExecution::default(), false)
+            .expect("a compiler"),
         http_proxy: HttpProxy::None,
         time,
         temporary_folders: std::env::temp_dir().join("waos-tests"),

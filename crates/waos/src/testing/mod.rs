@@ -39,16 +39,10 @@ impl Setup {
         let config = Config {
             app_folders: folder.join("store"),
             temporary_folders: folder.join("tmp"),
-            compiler: Compiler::new(
-                CodeExecution::default(),
-                waos_engine::PrebuiltCode::none(),
-                false,
-            )
-            .expect("a compiler"),
+            compiler: Compiler::new(CodeExecution::default(), false).expect("a compiler"),
             install_compiler: Arc::new(installs::test_compiler()),
             source_proxy: SourceProxy::None,
             first_sources: Vec::new(),
-            built_in_apps: Vec::new(),
             http_proxy: HttpProxy::None,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,

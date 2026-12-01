@@ -1,6 +1,5 @@
 //! The repository's own chores, which `cargo xtask` runs from its checkout and its tests check.
 
-pub mod built_in_apps;
 pub mod wit_copies;
 pub mod wit_types;
 pub mod wit_versions;

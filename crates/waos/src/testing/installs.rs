@@ -22,7 +22,7 @@
 //! refuses to replace a file another test has mapped. A test that loads a test program loads it
 //! from [`compiled_code_of`], since the engine only loads.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -65,8 +65,8 @@ impl CodeCompiler for TestCompiler {
         Ok(())
     }
 
-    fn is_compiled(&self, component: &Path, code: &Path) -> bool {
-        self.0.is_compiled(component, code)
+    fn is_compiled(&self, code: &Path) -> bool {
+        self.0.is_compiled(code)
     }
 }
 
@@ -161,22 +161,16 @@ impl CodeCompiler for HeldCompiler {
         test_compiler().compile(component, code)
     }
 
-    fn is_compiled(&self, component: &Path, code: &Path) -> bool {
-        test_compiler().is_compiled(component, code)
+    fn is_compiled(&self, code: &Path) -> bool {
+        test_compiler().is_compiled(code)
     }
 }
 
 /// The tests' compiler, set up as the tests' engines are, so they map its code.
 pub fn test_compiler() -> TestCompiler {
     static COMPILER: OnceLock<Compiler> = OnceLock::new();
-    let compiler = COMPILER.get_or_init(|| {
-        Compiler::new(
-            CodeExecution::default(),
-            waos_engine::PrebuiltCode::none(),
-            false,
-        )
-        .expect("a compiler")
-    });
+    let compiler = COMPILER
+        .get_or_init(|| Compiler::new(CodeExecution::default(), false).expect("a compiler"));
     TestCompiler(compiler.clone())
 }
 
@@ -194,7 +188,7 @@ impl CodeCompiler for MarkerCompiler {
         Ok(())
     }
 
-    fn is_compiled(&self, _component: &Path, code: &Path) -> bool {
+    fn is_compiled(&self, code: &Path) -> bool {
         code.join(MARKER).is_file()
     }
 }
@@ -204,8 +198,7 @@ impl CodeCompiler for MarkerCompiler {
 pub(crate) fn domains_never_run(folder: &Path) -> Domains {
     let stores = Stores::in_memory(Vec::new());
     let compiler = Arc::new(MarkerCompiler);
-    open_domains(stores, folder, compiler, BTreeSet::new(), SourceProxy::None)
-        .expect("the domains open")
+    open_domains(stores, folder, compiler, SourceProxy::None).expect("the domains open")
 }
 
 /// What `app` may use, as WaOS hands it to its run: the real permissions, over settings kept in
@@ -258,7 +251,7 @@ pub fn compiled_code_of(component: &str) -> PathBuf {
 fn compile_once(compiler: &dyn CodeCompiler, component: &Path, code: &Path) -> Result<()> {
     let turn = turn_of(code);
     let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-    if !compiler.is_compiled(component, code) {
+    if !compiler.is_compiled(code) {
         compiler.compile(component, code)?;
     }
     Ok(())
@@ -433,8 +426,8 @@ mod tests {
             MarkerCompiler.compile(component, code)
         }
 
-        fn is_compiled(&self, component: &Path, code: &Path) -> bool {
-            MarkerCompiler.is_compiled(component, code)
+        fn is_compiled(&self, code: &Path) -> bool {
+            MarkerCompiler.is_compiled(code)
         }
     }
 
@@ -459,7 +452,7 @@ mod tests {
             asker.join().unwrap();
         }
         assert_eq!(compiler.compiles.load(Ordering::SeqCst), 1);
-        assert!(compiler.is_compiled(Path::new("app.wasm"), &code));
+        assert!(compiler.is_compiled(&code));
     }
 
     #[test]

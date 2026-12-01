@@ -513,13 +513,12 @@ impl Page {
             .into_widget()
     }
 
-    /// What can be done with `app`: Get or Update as a button; Installing…, Installed or Built in
-    /// as a caption.
+    /// What can be done with `app`: Get or Update as a button; Installing… or Installed as a
+    /// caption.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let label = match app.action {
             RowAction::Installing => return self.caption(words::INSTALLING),
             RowAction::Installed => return self.caption(words::INSTALLED),
-            RowAction::BuiltIn => return self.caption(words::BUILT_IN),
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
         };

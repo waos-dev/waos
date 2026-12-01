@@ -121,7 +121,6 @@ use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::vsync_waiter::WaftVsync;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy, WindowManager};
-use crate::os::built_in_apps::CarriedApps;
 use crate::state::prompts::{WaosMachinePicker, WaosOutputPicker, WaosPrompts};
 use crate::ui::deck::Deck;
 use crate::ui::every_window::{LibraryWindow, every_window, program_windows};
@@ -253,14 +252,7 @@ pub(crate) fn start(
     let capabilities = local_capabilities(phone_files.home(app));
     let execution = crate::os::code_execution();
     let jit = shows_jit_badge(&execution);
-    let carried = crate::os::carried_apps();
-    let config = desktop_config(
-        &folders,
-        work.handle().clone(),
-        &capabilities,
-        execution,
-        carried,
-    )?;
+    let config = desktop_config(&folders, work.handle().clone(), &capabilities, execution)?;
     let stores = Stores::files(&folders.store)?;
     let facts = machine_facts::follow(app);
     let device = device::device(app, &waft, &facts, &capabilities);
@@ -429,22 +421,20 @@ pub(crate) fn start(
 
 /// How the WaOS app starts: its apps' folders and their `/tmp` among `folders`, its apps' code
 /// run as `execution` says and compiled with native unwind information where it was asked for,
-/// the apps it `carried` installed built in with their prebuilt code, through the system's proxy,
-/// freezing an app out of sight as the system does, and its own tasks on `runtime`.
+/// through the system's proxy, freezing an app out of sight as the system does, and its own tasks
+/// on `runtime`.
 fn desktop_config(
     folders: &AppFolders,
     runtime: tokio::runtime::Handle,
     capabilities: &LocalCapabilities,
     execution: CodeExecution,
-    carried: CarriedApps,
 ) -> Result<Config> {
     let native_unwind_info = native_unwind_info_asked();
     if native_unwind_info {
         tracing::info!("programs are compiled with native unwind information");
     }
     tracing::info!(?execution, "apps' code runs");
-    let compiler = Compiler::new(execution, carried.prebuilt, native_unwind_info)
-        .context("starting the compiler")?;
+    let compiler = Compiler::new(execution, native_unwind_info).context("starting the compiler")?;
     Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),
@@ -452,7 +442,6 @@ fn desktop_config(
         compiler,
         source_proxy: SourceProxy::System,
         first_sources: library::first_sources(),
-        built_in_apps: carried.apps,
         http_proxy: HttpProxy::System,
         freeze: crate::os::freeze_policy(),
         time: EngineTime::Real,

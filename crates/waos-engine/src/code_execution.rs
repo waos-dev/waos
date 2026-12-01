@@ -7,12 +7,9 @@
 //! value ([`WasmtimeSettings::of`]), never from the system the engine is built for.
 
 use std::fmt;
-use std::ops::Range;
 use std::sync::Arc;
 
 use wasmtime::Config;
-
-use crate::prebuilt_code::CodeMemoryBesideBinaries;
 pub use wasmtime::CustomCodeMemory;
 
 /// How apps' code runs, which the platform decides when it makes the engine.
@@ -58,18 +55,6 @@ impl fmt::Debug for CodeExecution {
 }
 
 impl CodeExecution {
-    /// Native code made executable by `memory`, where the system needs help with it; interpreted
-    /// code as it is.
-    pub fn with_code_memory(self, memory: Arc<dyn CustomCodeMemory>) -> CodeExecution {
-        match self {
-            CodeExecution::Native { address_space, .. } => CodeExecution::Native {
-                memory: Some(memory),
-                address_space,
-            },
-            CodeExecution::Interpreted => CodeExecution::Interpreted,
-        }
-    }
-
     /// Which of the two ways it is.
     pub fn kind(&self) -> CodeExecutionKind {
         match self {
@@ -78,43 +63,17 @@ impl CodeExecution {
         }
     }
 
-    /// Sets `config` up to run code this way, and the prebuilt code in `binaries` in place where
-    /// it runs native code: that code memory leaves those alone, and makes other code executable
-    /// as this way's memory does, or refuses it where `binaries` are the only code it may run.
-    pub(crate) fn configure(&self, config: &mut Config, binaries: &[Range<usize>]) {
+    /// Sets `config` up to run code this way.
+    pub(crate) fn configure(&self, config: &mut Config) {
         WasmtimeSettings::of(self).apply(config);
-        let CodeExecution::Native { memory, .. } = self else {
-            return;
-        };
-        let memory = if binaries.is_empty() {
-            memory.clone()
-        } else {
-            let beside = CodeMemoryBesideBinaries {
-                binaries: binaries.to_vec(),
-                other: memory.clone(),
-            };
-            Some(Arc::new(beside) as Arc<dyn CustomCodeMemory>)
-        };
-        config.with_custom_code_memory(memory);
+        if let CodeExecution::Native {
+            memory: Some(memory),
+            ..
+        } = self
+        {
+            config.with_custom_code_memory(Some(Arc::clone(memory)));
+        }
     }
-}
-
-/// The settings native code takes on `target`, a target triple: decided here once, for the build
-/// step that prebuilds apps' code and for the platform at start alike, so the code one compiles is
-/// the code the other runs. A small address space on iOS, which gives an app a few gigabytes of it
-/// in all; a large one elsewhere. Its code memory is the platform's to add, as an iPhone's
-/// debugger-prepared memory.
-pub fn native_code_execution(target: &str) -> anyhow::Result<CodeExecution> {
-    let triple: target_lexicon::Triple = (target.parse())
-        .map_err(|error| anyhow::anyhow!("{target} is no target triple: {error}"))?;
-    let address_space = match triple.operating_system {
-        target_lexicon::OperatingSystem::IOS(_) => AddressSpace::Small,
-        _ => AddressSpace::Large,
-    };
-    Ok(CodeExecution::Native {
-        memory: None,
-        address_space,
-    })
 }
 
 /// Which way apps' code runs, as an engine reports it.
@@ -266,24 +225,13 @@ mod tests {
     }
 
     #[test]
-    fn native_code_on_ios_takes_a_small_address_space_and_elsewhere_a_large_one() {
-        let address_space = |target| match native_code_execution(target).unwrap() {
-            CodeExecution::Native { address_space, .. } => address_space,
-            CodeExecution::Interpreted => panic!("native code"),
-        };
-        assert_eq!(address_space("aarch64-apple-ios"), AddressSpace::Small);
-        assert_eq!(address_space("aarch64-apple-darwin"), AddressSpace::Large);
-        assert_eq!(address_space("aarch64-linux-android"), AddressSpace::Large);
-    }
-
-    #[test]
     fn native_code_in_a_small_reservation_traps_an_access_out_of_bounds() {
         let mut config = Config::new();
         CodeExecution::Native {
             memory: None,
             address_space: AddressSpace::Small,
         }
-        .configure(&mut config, &[]);
+        .configure(&mut config);
         let engine = Engine::new(&config).unwrap();
         let module = Module::new(
             &engine,

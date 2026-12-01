@@ -28,7 +28,7 @@ impl CodeCompiler for NoCompiler {
         Ok(())
     }
 
-    fn is_compiled(&self, _component: &Path, _code: &Path) -> bool {
+    fn is_compiled(&self, _code: &Path) -> bool {
         true
     }
 }
@@ -38,7 +38,6 @@ pub fn packages(directory: &Path) -> PackageManager {
     PackageManager::new(
         Arc::new(InstalledAppsFiles::open(directory).unwrap()),
         Arc::new(NoCompiler),
-        std::collections::BTreeSet::new(),
     )
 }
 

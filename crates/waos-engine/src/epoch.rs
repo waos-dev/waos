@@ -21,32 +21,28 @@ use crate::engine_time::EngineClock;
 /// enough to cost nothing.
 pub(crate) const TICK: Duration = Duration::from_millis(100);
 
-/// What a tick moves: the wasmtime engines whose epochs it moves, every one programs run on, and
-/// the clock whose listeners it runs.
+/// What a tick moves: the engine whose epoch it moves, and the clock whose listeners it runs.
 pub(crate) struct Ticks {
-    engines: Vec<Weak<Engine>>,
+    engine: Weak<Engine>,
     clock: EngineClock,
 }
 
 impl Ticks {
-    pub(crate) fn new(engines: &[Arc<Engine>], clock: EngineClock) -> Ticks {
+    pub(crate) fn new(engine: &Arc<Engine>, clock: EngineClock) -> Ticks {
         Ticks {
-            engines: engines.iter().map(Arc::downgrade).collect(),
+            engine: Arc::downgrade(engine),
             clock,
         }
     }
 
-    /// One tick, at the clock's time now: the clock's, then the epochs. Answers false once the
-    /// engines are gone, and does nothing then.
+    /// One tick, at the clock's time now: the clock's, then the epoch. Answers false once the
+    /// engine is gone, and does nothing then.
     pub(crate) fn run(&self) -> bool {
-        let engines: Option<Vec<Arc<Engine>>> = self.engines.iter().map(Weak::upgrade).collect();
-        let Some(engines) = engines else {
+        let Some(engine) = self.engine.upgrade() else {
             return false;
         };
         self.clock.tick(self.clock.now());
-        for engine in engines {
-            engine.increment_epoch();
-        }
+        engine.increment_epoch();
         true
     }
 }

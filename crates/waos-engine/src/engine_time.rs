@@ -36,12 +36,12 @@ impl EngineTime {
     /// The clock of an engine on this time, whose ticks run its listeners and move `engine`'s epoch
     /// from now on: on a thread of their own, or as the test moves the time. A test's time moves
     /// one engine; another engine made with it is refused.
-    pub(crate) fn start(&self, engines: &[Arc<Engine>]) -> Result<EngineClock> {
+    pub(crate) fn start(&self, engine: &Arc<Engine>) -> Result<EngineClock> {
         let clock = match self {
             EngineTime::Real => EngineClock::real(),
             EngineTime::Manual(time) => time.clock(),
         };
-        let ticks = Ticks::new(engines, clock.clone());
+        let ticks = Ticks::new(engine, clock.clone());
         match self {
             EngineTime::Real => epoch::tick_in_real_time(ticks),
             EngineTime::Manual(time) => {
@@ -261,10 +261,8 @@ mod tests {
     fn moving_time_runs_each_tick_it_passes_at_its_own_moment() {
         let time = ManualTime::new();
         let engine =
-            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), &[], false)).unwrap());
-        let clock = EngineTime::Manual(time.clone())
-            .start(std::slice::from_ref(&engine))
-            .unwrap();
+            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), false)).unwrap());
+        let clock = EngineTime::Manual(time.clone()).start(&engine).unwrap();
         let start = clock.now();
         let ticks = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&ticks);
@@ -279,9 +277,7 @@ mod tests {
             [millis(100), millis(200), millis(300)]
         );
         assert!(
-            EngineTime::Manual(time)
-                .start(std::slice::from_ref(&engine))
-                .is_err(),
+            EngineTime::Manual(time).start(&engine).is_err(),
             "one engine for one time"
         );
     }
@@ -305,10 +301,8 @@ mod tests {
     fn an_interval_ticks_at_once_then_at_the_clocks_first_tick_a_period_on() {
         let time = ManualTime::new();
         let engine =
-            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), &[], false)).unwrap());
-        let clock = EngineTime::Manual(time.clone())
-            .start(std::slice::from_ref(&engine))
-            .unwrap();
+            Arc::new(Engine::new(&engine_config(&CodeExecution::default(), false)).unwrap());
+        let clock = EngineTime::Manual(time.clone()).start(&engine).unwrap();
         let start = clock.now();
         let mut interval = clock.interval(Duration::from_millis(250));
         let first = interval.tick().now_or_never().expect("the first at once");

@@ -41,17 +41,6 @@ impl WaOSPackages {
         self.waos.packages.installed()
     }
 
-    /// Whether the app `app` is built in: carried by the running WaOS, which installs it, and
-    /// which nothing removes or replaces while WaOS carries it.
-    pub fn is_built_in(&self, app: &ProgramId) -> bool {
-        self.waos.packages.is_built_in(app)
-    }
-
-    /// The apps the running WaOS carries, built in.
-    pub fn built_in(&self) -> BTreeSet<ProgramId> {
-        self.waos.packages.built_in().clone()
-    }
-
     /// The installed app `app`; none when it is not installed.
     pub fn get(&self, app: &ProgramId) -> Option<InstalledProgram> {
         self.waos.packages.installed_program(app)

@@ -62,7 +62,7 @@ impl IconAction {
 
 /// The actions the program `id` is offered now: Add to Home Screen, where the launcher pins
 /// shortcuts; its settings; while it runs, Close where the library closes programs and Force Quit
-/// where it does not; and Remove, but for a built-in app.
+/// where it does not; and Remove.
 pub(crate) fn actions_offered(library: &Library, id: &ProgramId) -> Vec<IconAction> {
     let running = library.is_running(id);
     let closes = library.closes_programs();
@@ -73,7 +73,7 @@ pub(crate) fn actions_offered(library: &Library, id: &ProgramId) -> Vec<IconActi
         Some(IconAction::Settings),
         (running && closes).then_some(IconAction::Close),
         (running && !closes).then_some(IconAction::ForceQuit),
-        (!library.is_built_in(id)).then_some(IconAction::Remove),
+        Some(IconAction::Remove),
     ]
     .into_iter()
     .flatten()

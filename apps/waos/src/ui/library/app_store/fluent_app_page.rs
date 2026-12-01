@@ -163,7 +163,7 @@ impl Shown {
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
         let (label, style, does): (_, _, Listener) = match app.action {
             RowAction::Installing => return self.said(words::INSTALLING),
-            RowAction::Installed | RowAction::BuiltIn => (
+            RowAction::Installed => (
                 words::OPEN,
                 ButtonStyle::Default,
                 Listener::new(move |ui| on_open(ui, listed.listed.id.clone())),

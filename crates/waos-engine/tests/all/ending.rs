@@ -148,12 +148,9 @@ fn a_program_compiled_ahead_is_loaded_without_compiling() {
     let compiler = config.compiler.clone();
     let engine = engine_with(config);
     let trap = Path::new(waos_test_programs::TRAP);
-    assert!(
-        !compiler.is_compiled(trap, code.path()),
-        "nothing compiled yet"
-    );
+    assert!(!compiler.is_compiled(code.path()), "nothing compiled yet");
     compiler.compile(trap, code.path()).unwrap();
-    assert!(compiler.is_compiled(trap, code.path()));
+    assert!(compiler.is_compiled(code.path()));
     let compiled = compiled_files(code.path());
     assert_eq!(compiled.len(), 1, "one file per engine: {compiled:?}");
     let written = file_identity(&compiled[0]);
@@ -175,14 +172,14 @@ fn code_compiled_with_native_unwind_information_is_never_mapped_without_it() {
     let (with, without) = (config(true).compiler, config(false).compiler);
     with.compile(trap, code.path()).unwrap();
     // Windows keeps native unwind information whatever the engine asks: one setting, one file.
-    assert_eq!(without.is_compiled(trap, code.path()), cfg!(windows));
+    assert_eq!(without.is_compiled(code.path()), cfg!(windows));
     without.compile(trap, code.path()).unwrap();
     assert_eq!(
         compiled_files(code.path()).len(),
         1,
         "the other engine's code went"
     );
-    assert_eq!(with.is_compiled(trap, code.path()), cfg!(windows));
+    assert_eq!(with.is_compiled(code.path()), cfg!(windows));
 }
 
 /// An engine set up as `config` says, over a test shell.
@@ -194,12 +191,7 @@ fn engine_with(config: EngineConfig) -> Engine {
 /// The tests' engine, compiling with native unwind information or without it.
 fn config(native_unwind_info: bool) -> EngineConfig {
     EngineConfig {
-        compiler: Compiler::new(
-            waos_engine::CodeExecution::default(),
-            waos_engine::PrebuiltCode::none(),
-            native_unwind_info,
-        )
-        .unwrap(),
+        compiler: Compiler::new(waos_engine::CodeExecution::default(), native_unwind_info).unwrap(),
         ..test_shell::config()
     }
 }

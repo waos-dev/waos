@@ -26,6 +26,7 @@ use crate::access::Days;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::code_execution::{CodeExecution, CodeExecutionKind};
+use crate::code_folder;
 use crate::compiler::Compiler;
 use crate::compositor_config::CompositorConfig;
 use crate::device::Device;
@@ -88,6 +89,7 @@ pub struct EngineConfig {
 
 /// The engine: runs programs and serves `wasdk:platform` and `wasdk:media` to them.
 pub struct Engine {
+    engine: Arc<wasmtime::Engine>,
     compiler: Compiler,
     gpu: GpuInstance,
     /// The shell, once it is handed one; before, an empty one (`no_shell`), as on a Linux with no
@@ -133,10 +135,10 @@ impl Engine {
     pub fn new(config: EngineConfig, device: Device) -> Result<Engine> {
         let device = Arc::new(device);
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
+        let engine = Arc::clone(config.compiler.engine());
         let compiler = config.compiler;
-        let engines: Vec<_> = compiler.engines().cloned().collect();
         let programs = Programs::default();
-        let clock = config.time.start(&engines)?;
+        let clock = config.time.start(&engine)?;
         let gpu = gpu::instance();
         let screens = Screens::new(Vec::new());
         let settings = SystemSettings::new(
@@ -161,6 +163,7 @@ impl Engine {
             .transpose()
             .context("the thread that keeps the programs' days")?;
         Ok(Engine {
+            engine,
             compiler,
             shell: OnceLock::new(),
             no_shell: Arc::new(Shell::default()),
@@ -242,7 +245,7 @@ impl Engine {
     /// does, gets a code folder named by its content.
     pub fn load(&self, component: &Path, code: &Path) -> Result<Program> {
         let file = ComponentFile::at(component);
-        let compiled = self.compiler.load(component, code)?;
+        let compiled = code_folder::load(&self.engine, code)?;
         Ok(Program::new(compiled, name_of(component), file))
     }
 
@@ -306,7 +309,7 @@ impl Engine {
         frozen: bool,
     ) -> Result<AppInstance> {
         ensure!(
-            self.compiler.runs_on(program.component().engine()),
+            wasmtime::Engine::same(&self.engine, program.component().engine()),
             "{} was loaded by another engine",
             program.name()
         );
@@ -314,7 +317,7 @@ impl Engine {
         let shell = Arc::clone(self.shell());
         let compositor = self.compositor_config();
         let start = ProgramStart {
-            engine: wasmtime::Engine::clone(program.component().engine()),
+            engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
             hardware_buffers: compositor.hardware_buffers,
             programs_adapter: compositor.programs_adapter,
@@ -376,17 +379,13 @@ impl Drop for Engine {
 /// Components with their async ABI, fuel and an epoch tick for what a program costs and for
 /// freezing it, backtraces without wasmtime's details, and native unwind information where
 /// `native_unwind_info` asks for it, run as `execution` says ([`CodeExecution`]), which also sets
-/// how a trap is caught, with the prebuilt code in `binaries` run in place.
+/// how a trap is caught.
 ///
 /// The invariant: every engine in the process is made from this config, since wasmtime installs
 /// its trap handler once, at the first engine, and refuses an engine that asks for another.
-pub(crate) fn engine_config(
-    execution: &CodeExecution,
-    binaries: &[std::ops::Range<usize>],
-    native_unwind_info: bool,
-) -> Config {
+pub(crate) fn engine_config(execution: &CodeExecution, native_unwind_info: bool) -> Config {
     let mut config = Config::new();
-    execution.configure(&mut config, binaries);
+    execution.configure(&mut config);
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
     // A program's `std::thread`s, the component model's cooperative threads: they take turns on the
@@ -527,8 +526,7 @@ mod tests {
     /// An engine over `shell`, which `shell` reports its refreshes to.
     fn engine(shell: &Arc<Refreshing>) -> Arc<Engine> {
         let config = EngineConfig {
-            compiler: Compiler::new(CodeExecution::default(), crate::PrebuiltCode::none(), false)
-                .unwrap(),
+            compiler: Compiler::new(CodeExecution::default(), false).unwrap(),
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,
             temporary_folders: std::env::temp_dir().join("waos-tests"),
@@ -657,7 +655,7 @@ mod tests {
             Path::new(waos_test_programs::TRIANGLE),
             waos_test_programs::code_of(waos_test_programs::TRIANGLE),
         );
-        if !engine.compiler().is_compiled(component, &code) {
+        if !engine.compiler().is_compiled(&code) {
             engine.compiler().compile(component, &code).unwrap();
         }
         let triangle = engine.load(component, &code).expect("triangle loads");

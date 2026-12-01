@@ -17,9 +17,8 @@
 //! gets the generic answers.
 //!
 //! The invariant: nothing here names Waft's application or a widget, and `unsafe` is written only
-//! in `ios`' JIT, frameworks and memory limit, which wrap the kernel's process information, Mach's
-//! virtual memory, the debugger's `brk`, `dlopen` and `os_proc_available_memory`, in `macos`'s
-//! code signature, Launch Services, layer contexts, hardware buffers and time zone
+//! in `ios`' JIT and memory limit, which wrap the kernel's process information, Mach's virtual
+//! memory, the debugger's `brk` and `os_proc_available_memory`, in `macos`'s code signature, Launch Services, layer contexts, hardware buffers and time zone
 //! changes, which wrap Security's, the system's, Core Animation's, IOSurface's and Foundation's
 //! APIs, and in `android`'s entry,
 //! folders, log and pattern frames, which wrap the activity's glue, JNI, liblog and hardware buffers, and in `windows`' known folders,
@@ -28,7 +27,6 @@
 
 #[cfg(target_os = "android")]
 mod android;
-pub(crate) mod built_in_apps;
 mod code_execution;
 mod freeze_policy;
 #[cfg(not(target_os = "macos"))]
@@ -45,7 +43,6 @@ mod windows;
 
 #[cfg(target_os = "android")]
 pub(crate) use android::*;
-pub(crate) use built_in_apps::carried_apps;
 pub(crate) use code_execution::code_execution;
 pub(crate) use freeze_policy::freeze_policy;
 #[cfg(not(target_os = "macos"))]

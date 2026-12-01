@@ -1,27 +1,21 @@
 //! How this system's apps' code runs, decided once as WaOS starts and handed to the engine
-//! (`waos_engine::CodeExecution`): native code, in the settings native code takes on WaOS's target
-//! (`waos_engine::native_code_execution`), made executable the system's own way, on every system
-//! but iOS. iOS gives an app no executable memory, so there apps are interpreted, but on an
+//! (`waos_engine::CodeExecution`): native code made executable the system's own way, on every
+//! system but iOS. iOS gives an app no executable memory, so there apps are interpreted, but on an
 //! iPhone or iPad with a debugger attached as WaOS starts: StikDebug running its `universal.js`,
 //! which prepares memory for native code (`ios::jit`). The simulator is interpreted too, held to
 //! an iPhone's rule without a debugger, so it fails where one would.
 
 use std::fmt;
 
+#[cfg(not(target_os = "ios"))]
 use waos_engine::CodeExecution;
-
-/// The target triple WaOS is built for.
-#[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-const TARGET: &str = env!("WAOS_TARGET");
-
-/// The settings native code takes on WaOS's own target; the simulator runs none.
-#[cfg(not(all(target_os = "ios", target_abi = "sim")))]
-pub(super) fn native_code_here() -> CodeExecution {
-    waos_engine::native_code_execution(TARGET).expect("WaOS's own target is a target triple")
-}
+#[cfg(all(target_os = "ios", target_abi = "sim"))]
+use waos_engine::CodeExecution;
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+use waos_engine::{AddressSpace, CodeExecution};
 
 /// An iPhone or iPad: native code from memory the debugger prepares while one is attached,
-/// interpreted otherwise.
+/// interpreted otherwise, in iOS's small address space either way.
 #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
 pub(crate) fn code_execution() -> CodeExecution {
     use std::sync::Arc;
@@ -35,7 +29,10 @@ pub(crate) fn code_execution() -> CodeExecution {
     if !ios::is_debugger_attached() {
         return CodeExecution::Interpreted;
     }
-    native_code_here().with_code_memory(Arc::new(ios::DebuggerCodeMemory))
+    CodeExecution::Native {
+        memory: Some(Arc::new(ios::DebuggerCodeMemory)),
+        address_space: AddressSpace::Small,
+    }
 }
 
 /// iOS's simulator: interpreted, as an iPhone without a debugger.
@@ -44,10 +41,10 @@ pub(crate) fn code_execution() -> CodeExecution {
     CodeExecution::Interpreted
 }
 
-/// A desktop's or Android's: native code the system makes executable.
+/// A desktop's or Android's: native code the system makes executable, in a large address space.
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn code_execution() -> CodeExecution {
-    native_code_here()
+    CodeExecution::default()
 }
 
 /// Why native code could not be made executable: the debugger that prepares its memory has

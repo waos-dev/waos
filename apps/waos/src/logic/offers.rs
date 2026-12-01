@@ -3,15 +3,12 @@
 //! installed, by semver's precedence as the store compares them. An update is any listing of an
 //! installed id at a newer version; whether the package is signed with the installed program's key
 //! is the store's to check when it installs it. A development install is never offered an update,
-//! since no source updates it; nor is a built-in app, which only a new WaOS replaces, whatever its
-//! source lists.
+//! since no source updates it.
 
 use std::cmp::Ordering;
 
-use std::collections::BTreeSet;
-
 use waos::packages::InstalledProgram;
-use waos_package::{ListedProgram, ProgramId};
+use waos_package::ListedProgram;
 
 /// What the library offers to do with a listed program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,20 +20,10 @@ pub(crate) enum Offer {
     /// The version installed is the one listed, or newer; or the id is a development install's,
     /// which no source updates.
     Installed,
-    /// The id is a built-in app's, carried by WaOS, which no source installs or updates.
-    BuiltIn,
 }
 
-/// What `listed` offers, with `installed` the programs installed and `built_in` the apps WaOS
-/// carries.
-pub(crate) fn offer_of(
-    listed: &ListedProgram,
-    installed: &[InstalledProgram],
-    built_in: &BTreeSet<ProgramId>,
-) -> Offer {
-    if built_in.contains(&listed.id) {
-        return Offer::BuiltIn;
-    }
+/// What `listed` offers, with `installed` the programs installed.
+pub(crate) fn offer_of(listed: &ListedProgram, installed: &[InstalledProgram]) -> Offer {
     let Some(program) = installed
         .iter()
         .find(|program| program.manifest.id() == &listed.id)
@@ -88,7 +75,6 @@ mod tests {
         let offer = offer_of(
             &listed("dev.example.triangle", "1.0.0"),
             &[installed("dev.example.other", "1.0.0")],
-            &BTreeSet::new(),
         );
         assert_eq!(offer, Offer::Install);
     }
@@ -98,7 +84,6 @@ mod tests {
         let offer = offer_of(
             &listed("dev.example.triangle", "1.1.0"),
             &[installed("dev.example.triangle", "1.0.0")],
-            &BTreeSet::new(),
         );
         assert_eq!(
             offer,
@@ -112,36 +97,14 @@ mod tests {
     fn a_version_not_newer_than_the_installed_one_offers_nothing() {
         let installed = [installed("dev.example.triangle", "1.1.0")];
         assert_eq!(
-            offer_of(
-                &listed("dev.example.triangle", "1.1.0"),
-                &installed,
-                &BTreeSet::new()
-            ),
+            offer_of(&listed("dev.example.triangle", "1.1.0"), &installed),
             Offer::Installed
         );
         assert_eq!(
-            offer_of(
-                &listed("dev.example.triangle", "1.0.0"),
-                &installed,
-                &BTreeSet::new()
-            ),
+            offer_of(&listed("dev.example.triangle", "1.0.0"), &installed),
             Offer::Installed,
             "an older version is not offered"
         );
-    }
-
-    #[test]
-    fn a_built_in_app_is_offered_nothing_whatever_its_source_lists() {
-        let installed = [installed("dev.example.triangle", "1.0.0")];
-        let built_in = BTreeSet::from(["dev.example.triangle".parse().unwrap()]);
-
-        let offer = offer_of(
-            &listed("dev.example.triangle", "2.0.0"),
-            &installed,
-            &built_in,
-        );
-
-        assert_eq!(offer, Offer::BuiltIn);
     }
 
     #[test]
@@ -155,7 +118,6 @@ mod tests {
         let offer = offer_of(
             &listed("dev.example.triangle.development", "9.0.0"),
             &[development],
-            &BTreeSet::new(),
         );
         assert_eq!(offer, Offer::Installed);
     }

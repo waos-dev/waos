@@ -108,12 +108,8 @@ struct HeadlessDaemon {
 
 impl HeadlessDaemon {
     fn start(config: HeadlessConfig, runtime: tokio::runtime::Handle) -> Result<HeadlessDaemon> {
-        let compiler = Compiler::new(
-            crate::os::code_execution(),
-            waos_engine::PrebuiltCode::none(),
-            native_unwind_info_asked(),
-        )
-        .context("starting the compiler")?;
+        let compiler = Compiler::new(crate::os::code_execution(), native_unwind_info_asked())
+            .context("starting the compiler")?;
         let capabilities = LocalCapabilities::new();
         let waos_config = Config {
             app_folders: config.folders.store.clone(),
@@ -122,7 +118,6 @@ impl HeadlessDaemon {
             compiler,
             source_proxy: SourceProxy::System,
             first_sources: Vec::new(),
-            built_in_apps: Vec::new(),
             http_proxy: HttpProxy::System,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,

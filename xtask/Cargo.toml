@@ -12,20 +12,6 @@ wit-parser.workspace = true
 heck.workspace = true
 anyhow.workspace = true
 
-# The built-in apps (`built_in_apps`): their list and its entries, the packages they name, fetched
-# and checked as WaOS checks one, and their code compiled with the engine's own settings.
-serde.workspace = true
-serde_json.workspace = true
-toml.workspace = true
-toml_edit.workspace = true
-hex.workspace = true
-sha2.workspace = true
-tempfile.workspace = true
-reqwest = { workspace = true, features = ["blocking"] }
-waos-package.workspace = true
-waos-engine.workspace = true
-waos.workspace = true
-
 [dev-dependencies]
 # The folders a test's copies are made in, removed after it.
 tempfile.workspace = true

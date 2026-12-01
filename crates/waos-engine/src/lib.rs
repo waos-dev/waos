@@ -83,7 +83,6 @@ mod opener;
 mod os;
 mod part;
 mod permissions;
-mod prebuilt_code;
 mod program;
 mod reports;
 mod roles;
@@ -114,9 +113,7 @@ mod workers;
 pub use access::{TraceEvent, TraceKind, TraceStream};
 pub use cameras::{CameraOutputs, CaptureSessionReports};
 pub use clipboard::CopyOptions;
-pub use code_execution::{
-    AddressSpace, CodeExecution, CodeExecutionKind, CustomCodeMemory, native_code_execution,
-};
+pub use code_execution::{AddressSpace, CodeExecution, CodeExecutionKind, CustomCodeMemory};
 pub use compiler::Compiler;
 pub use device::Device;
 pub(crate) use engine::BufferKind;
@@ -130,7 +127,6 @@ pub use media_players::MediaPlayerReports;
 pub use menus::TrayIconReports;
 pub use network::HttpProxy;
 pub use notifications::{Notification, NotificationAction};
-pub use prebuilt_code::{PrebuiltApp, PrebuiltCode};
 pub use program::Program;
 /// What the user lets a program use, as its environment's grants give it and ask its user for.
 pub use roles::RoleNotGranted;

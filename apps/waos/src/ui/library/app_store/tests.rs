@@ -175,26 +175,6 @@ fn a_rows_button_installs_its_app_and_its_name_opens_its_page() {
     assert_eq!(opened.made(), [LibraryPage::App(id_of("Maps"))]);
 }
 
-/// A built-in app's row says so where Get, Update or Installed would be, and offers nothing to do.
-#[test]
-fn a_built_in_apps_row_says_built_in_and_offers_nothing_to_install() {
-    let places = StorePlaces {
-        discover: Discover {
-            apps: vec![store_app("Zed", RowAction::BuiltIn)],
-            ..Discover::default()
-        },
-        lists_apps: true,
-        ..StorePlaces::default()
-    };
-
-    let tester = desktop_store(places, ignoring());
-
-    assert_eq!(shown(&tester, words::BUILT_IN), 1);
-    for offered in [words::GET, words::UPDATE, words::INSTALLED] {
-        assert_eq!(shown(&tester, offered), 0, "{offered}");
-    }
-}
-
 /// What is typed in the field is searched for; a chip asks for its category alone; and a
 /// category chosen is a token, the chips gone, which Backspace in the empty field takes back.
 #[test]
