@@ -1,6 +1,7 @@
 //! A removal over WaOS's files: each owner forgets its part of the app, the record goes last, and
 //! the app's own settings take no change meanwhile. An install from a listing is under way from
-//! its call with the listing's name and icon.
+//! its call with the listing's name and icon. The apps WaOS carries are installed built in as it
+//! starts, and a start carrying another version replaces one.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -168,4 +169,59 @@ async fn an_install_from_a_listing_is_under_way_from_its_call_with_the_listings_
     assert_eq!(session.app, notes());
     assert_eq!(session.name.as_deref(), Some("Notes"));
     assert_eq!(session.icon.as_deref(), Some(&icon[..]));
+}
+
+/// A WaOS over files in `folder`, carrying `built_in`, the packages of its built-in apps.
+fn started_carrying(folder: &Path, built_in: Vec<PathBuf>) -> WaOS {
+    let mut setup = Setup::on_files(folder, tokio::runtime::Handle::current());
+    setup.config.built_in_apps = built_in;
+    testing::start_with_no_windows(setup)
+}
+
+/// Notes at `version`, as WaOS carries it, signed with `key`, written in `folder`.
+fn carried_notes(folder: &Path, version: &str, key: &SigningKey) -> PathBuf {
+    let packages = folder.join(format!("carried-{version}"));
+    fs::create_dir_all(&packages).unwrap();
+    write_package(
+        &packages,
+        NOTES,
+        "Notes",
+        version,
+        installs::EMPTY_COMPONENT,
+        key,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_waos_carries_is_installed_built_in_as_it_starts() {
+    let folder = tempfile::tempdir().unwrap();
+    let carried = carried_notes(folder.path(), "1.0.0", &SigningKey::generate());
+
+    let waos = started_carrying(folder.path(), vec![carried]);
+
+    let installed = waos.handle().packages().unwrap().get(&notes());
+    let installed = installed.expect("it is installed as WaOS starts");
+    assert!(installed.is_built_in());
+    assert_eq!(installed.manifest.version().to_string(), "1.0.0");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_carrying_another_version_of_a_built_in_app_replaces_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let key = SigningKey::generate();
+    let first = started_carrying(
+        folder.path(),
+        vec![carried_notes(folder.path(), "1.0.0", &key)],
+    );
+    first.shut_down().await;
+    drop(first);
+
+    let updated = started_carrying(
+        folder.path(),
+        vec![carried_notes(folder.path(), "1.1.0", &key)],
+    );
+
+    let installed = updated.handle().packages().unwrap().get(&notes()).unwrap();
+    assert!(installed.is_built_in());
+    assert_eq!(installed.manifest.version().to_string(), "1.1.0");
 }

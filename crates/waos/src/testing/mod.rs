@@ -48,6 +48,7 @@ impl Setup {
             install_compiler: Arc::new(installs::test_compiler()),
             source_proxy: SourceProxy::None,
             first_sources: Vec::new(),
+            built_in_apps: Vec::new(),
             http_proxy: HttpProxy::None,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,

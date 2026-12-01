@@ -130,6 +130,10 @@ pub struct Config {
     /// The sources WaOS comes with, the list the first time it starts; a list made already is
     /// kept as it is, so a source the user removed never comes back.
     pub first_sources: Vec<Source>,
+    /// The packages of the apps built into WaOS, which it carries: each is installed as it
+    /// starts, built in, where that version is not installed already
+    /// (`PackageManager::install_built_in`).
+    pub built_in_apps: Vec<PathBuf>,
     /// How the apps' HTTP reaches the network.
     pub http_proxy: HttpProxy,
     /// When the app instances freeze an app out of sight.
@@ -225,6 +229,7 @@ impl WaOS {
         if let Err(error) = domains.sources.start_with(&config.first_sources) {
             tracing::warn!("the sources WaOS comes with are not added: {error}");
         }
+        install_built_in_apps(&domains.packages, config.built_in_apps, &config.runtime);
         let audit_log = Arc::new(WaOSAuditLog::new(
             domains.activity.clone(),
             Arc::clone(&domains.packages),
@@ -481,6 +486,41 @@ pub(crate) fn open_domains(
         storage: AppStorage::new(app_folders),
         activity,
     })
+}
+
+/// Installs the built-in apps in `packages`, the packages WaOS carries, each unless that version is
+/// installed built in already, and waits for them, so WaOS starts with every app it carries
+/// installed: as Android installs its image's system apps as it boots. A package that does not
+/// install is said, and the rest go on. On a thread of its own over `runtime`, since a caller of
+/// [`WaOS::start`] may be on one of `runtime`'s.
+fn install_built_in_apps(
+    manager: &PackageManager,
+    packages: Vec<PathBuf>,
+    runtime: &tokio::runtime::Handle,
+) {
+    if packages.is_empty() {
+        return;
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            runtime.block_on(async {
+                for package in packages {
+                    let shown = package.display().to_string();
+                    match manager.install_built_in(package).await {
+                        Ok(Some(installed)) => tracing::info!(
+                            "built-in app {} {} installed",
+                            installed.program.manifest.id(),
+                            installed.program.manifest.version()
+                        ),
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!("the built-in app at {shown} is not installed: {error}")
+                        }
+                    }
+                }
+            });
+        });
+    });
 }
 
 /// The engine's compiler, as the package manager is handed it, since neither the engine nor the

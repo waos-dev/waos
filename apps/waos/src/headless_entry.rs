@@ -122,6 +122,7 @@ impl HeadlessDaemon {
             compiler,
             source_proxy: SourceProxy::System,
             first_sources: Vec::new(),
+            built_in_apps: Vec::new(),
             http_proxy: HttpProxy::System,
             freeze: FreezePolicy::default(),
             time: EngineTime::Real,
