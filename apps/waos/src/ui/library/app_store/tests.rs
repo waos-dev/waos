@@ -450,6 +450,7 @@ fn an_apps_page_says_what_its_source_does_and_gets_it() {
         on_back: back.listener(),
         on_open: opened.callback(),
         on_install: installed.callback(),
+        on_remove: ignored(),
     };
     let mut tester = desktop_tester();
     tester.pump_widget(in_fluent(page(RowAction::Get)));
@@ -475,6 +476,7 @@ fn on_a_phone_an_apps_page_says_what_its_source_does_and_gets_it() {
         on_back: back.listener(),
         on_open: ignored(),
         on_install: installed.callback(),
+        on_remove: ignored(),
     }));
     for said in SAID_OF_TRIANGLE {
         assert!(shown(&tester, said) >= 1, "{said}");
@@ -494,6 +496,46 @@ fn the_page_of_an_app_no_longer_listed_says_so() {
         on_back: Listener::new(|_| {}),
         on_open: ignored(),
         on_install: ignored(),
+        on_remove: ignored(),
     }));
     assert_eq!(shown(&tester, words::NO_LONGER_LISTED), 1);
+}
+
+/// An installed app's page offers to remove it beside Open and Update, in either layout; one not
+/// installed, or installing, offers no removal.
+#[test]
+fn an_installed_apps_page_offers_to_remove_it() {
+    for action in [RowAction::Get, RowAction::Installing] {
+        let mut tester = desktop_tester();
+        tester.pump_widget(in_fluent(FluentAppPage {
+            page: Some(triangle_page(action)),
+            on_back: Listener::new(|_| {}),
+            on_open: ignored(),
+            on_install: ignored(),
+            on_remove: ignored(),
+        }));
+        assert_eq!(shown(&tester, words::ASK_TO_REMOVE), 0, "{action:?}");
+    }
+    let removed = Calls::new();
+    for action in [RowAction::Installed, RowAction::Update] {
+        let mut tester = desktop_tester();
+        tester.pump_widget(in_fluent(FluentAppPage {
+            page: Some(triangle_page(action)),
+            on_back: Listener::new(|_| {}),
+            on_open: ignored(),
+            on_install: ignored(),
+            on_remove: removed.callback(),
+        }));
+        tester.tap(find::text(words::ASK_TO_REMOVE));
+        let mut tester = phone_tester();
+        tester.pump_widget(in_cupertino(CupertinoAppPage {
+            page: Some(triangle_page(action)),
+            on_back: Listener::new(|_| {}),
+            on_open: ignored(),
+            on_install: ignored(),
+            on_remove: removed.callback(),
+        }));
+        tester.tap(find::text(words::REMOVE));
+    }
+    assert_eq!(removed.made(), vec![id_of("Triangle"); 4]);
 }

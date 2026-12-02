@@ -183,7 +183,7 @@ impl LibraryPages {
                     on_open: library_call(&library, |library, id: ProgramId, cx| {
                         library.open(&id, cx);
                     }),
-                    on_long_press: Rc::new(move |app, id: ProgramId| {
+                    on_show_actions: Rc::new(move |app, id: ProgramId| {
                         show_icon_actions(app, context, &held, &id);
                     }),
                     on_show_page: library_call(&library, Library::show_page),
@@ -200,6 +200,9 @@ impl LibraryPages {
                 on_back: library_listener(&library, Library::go_back),
                 on_open: library_call(&library, |library, id: ProgramId, cx| library.open(&id, cx)),
                 on_install: install(&library),
+                on_remove: library_call(&library, |library, id: ProgramId, cx| {
+                    library.ask_to_remove(&id, cx);
+                }),
             }
             .into_widget(),
             LibraryPage::Settings(page) => self.settings(app, page),

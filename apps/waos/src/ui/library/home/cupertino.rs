@@ -1,11 +1,11 @@
-//! The home at a phone's size, in Cupertino's widgets, in the proportions of iOS's home screen:
-//! a navigation bar saying WaOS with a plus, which gets programs, and a gear, which opens every
+//! The home at a phone's size, in Cupertino's widgets, in the proportions of iOS's home screen: a
+//! navigation bar saying WaOS with a plus, which gets programs, and a gear, which opens every
 //! program's settings, at its trailing end; under it four columns of 60-point icons, each name on
 //! one line in the caption size, the apps used often in a row of their own over a hairline where
-//! the apps fill more than a row, each icon sliding to its place as the icons change
-//! (`icon_grid`), between the navigation bar and what the system keeps at the foot of the screen,
-//! its home indicator, as the other pages keep inside the view's safe area. A tap opens the
-//! program; holding it offers its actions (`icon_actions::cupertino`). While the user searches,
+//! the apps fill more than a row, each icon sliding to its place as the icons change (`icon_grid`),
+//! between the navigation bar and what the system keeps at the foot of the screen, its home
+//! indicator, as the other pages keep inside the view's safe area. A tap opens the program; holding
+//! it or a right click offers its actions (`icon_actions::cupertino`). While the user searches,
 //! only the programs searched for.
 //!
 //! It shows what it is handed and keeps nothing of its own.
@@ -14,9 +14,9 @@ use std::fmt;
 use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, Center, Column, EdgeInsetsGeometry, Expanded, Icon, IntoWidget, Listener,
-    MainAxisSize, Padding, Row, Size, SizedBox, StatelessWidget, Text, TextAlign, TextStyle,
-    ValueChanged, WidgetRef,
+    App, BuildContext, Center, Column, EdgeInsetsGeometry, Expanded, GestureDetector, Icon,
+    IntoWidget, Listener, MainAxisSize, Padding, Row, Size, SizedBox, StatelessWidget, Text,
+    TextAlign, TextStyle, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoColors, CupertinoDynamicColor, CupertinoIcons,
@@ -43,16 +43,16 @@ const TOP_MARGIN: f64 = 20.0;
 const NAME_GAP: f64 = 6.0;
 const NAME_SIZE: f64 = 12.0;
 const ROW_GAP: f64 = 28.0;
-
-/// The home, in Cupertino's widgets. A tap on an icon tells `on_open` its app, and holding it
-/// `on_long_press`; the plus, the gear and the button that gets programs tell `on_show_page`
+///  The home, in Cupertino's widgets. A tap on an icon tells `on_open` its app, and holding it or a
+/// right click `on_show_actions`; the plus, the gear and the button that gets programs tell
+/// `on_show_page`
 /// their page.
 pub(crate) struct CupertinoHome {
     pub(crate) apps: HomeApps,
     /// What the banner over the icons says of who records; none while nobody does.
     pub(crate) recording: Option<String>,
     pub(crate) on_open: ValueChanged<ProgramId>,
-    pub(crate) on_long_press: ValueChanged<ProgramId>,
+    pub(crate) on_show_actions: ValueChanged<ProgramId>,
     pub(crate) on_show_page: ValueChanged<LibraryPage>,
 }
 
@@ -193,12 +193,15 @@ impl CupertinoHome {
         }
         let (on_open, id) = (Rc::clone(&self.on_open), entry.id.clone());
         let open = Listener::new(move |app| on_open(app, id.clone()));
-        let (on_long_press, id) = (Rc::clone(&self.on_long_press), entry.id);
-        let hold = Listener::new(move |app| on_long_press(app, id.clone()));
-        CupertinoButton::new(tile.into_widget(), Some(open))
-            .on_long_press(hold)
+        let (on_show_actions, id) = (Rc::clone(&self.on_show_actions), entry.id);
+        let show_actions = Listener::new(move |app| on_show_actions(app, id.clone()));
+        let button = CupertinoButton::new(tile.into_widget(), Some(open))
+            .on_long_press(show_actions.clone())
             .padding(EdgeInsetsGeometry::all(CELL_PADDING))
-            .minimum_size(Size::new(0.0, 0.0))
+            .minimum_size(Size::new(0.0, 0.0));
+        GestureDetector::new()
+            .on_secondary_tap_up(Rc::new(move |app, _details| show_actions.call(app)))
+            .child(button)
             .into_widget()
     }
 

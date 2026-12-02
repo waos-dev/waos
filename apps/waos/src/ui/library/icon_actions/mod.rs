@@ -1,10 +1,10 @@
-//! What can be done to a program from its icon on the home, offered by holding the icon on a phone
-//! (`cupertino`, an action sheet) and by a right click on a desktop (`fluent`, a menu): putting it
-//! on the home screen where the launcher pins shortcuts, on Android, its settings, while it runs
-//! closing it where the library closes programs and force quitting it where it does not, and
-//! removing it, which still asks. What is shared between the layouts is here: which actions a
-//! program is offered now, their words, and carrying one out through the library, which whoever
-//! reads the library for the home does.
+//! What can be done to a program from its icon on the home, offered by holding the icon or a right
+//! click on it, at a phone's width as an action sheet (`cupertino`) and at a desktop's or a
+//! tablet's as a menu (`fluent`): putting it on the home screen where the launcher pins shortcuts,
+//! on Android, its settings, while it runs closing it where the library closes programs and force
+//! quitting it where it does not, and removing it, which still asks. What is shared between the
+//! layouts is here: which actions a program is offered now, their words, and carrying one out
+//! through the library, which whoever reads the library for the home does.
 //!
 //! The invariant: the sheet and the menu offer the actions they are handed, read from the library
 //! as they open, and an action carried out goes through the library's own calls, so removing asks

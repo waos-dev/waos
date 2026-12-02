@@ -164,6 +164,9 @@ impl LibraryPages {
                 on_back: library_listener(&library, Library::go_back),
                 on_open: library_call(&library, |library, id: ProgramId, cx| library.open(&id, cx)),
                 on_install: install(&library),
+                on_remove: library_call(&library, |library, id: ProgramId, cx| {
+                    library.ask_to_remove(&id, cx);
+                }),
             }
             .into_widget(),
             LibraryPage::Settings(page) => self.settings(app, page),

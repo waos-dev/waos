@@ -1,8 +1,9 @@
-//! A held icon's actions on a phone: a `CupertinoActionSheet` from the bottom of the screen,
-//! titled with the program's name and its version, with Settings, Close while it runs, and Remove
-//! in the destructive colour, and Cancel apart; a tap on one closes the sheet and does it. iOS's
-//! home screen shows a context menu over the held icon instead, which Waft has not ported
-//! (`CupertinoContextMenu`); the action sheet is the established pattern in its place.
+//! A held or right-clicked icon's actions at a phone's width: a `CupertinoActionSheet` from the
+//! bottom of the screen, titled with the program's name and its version, with Settings, Close
+//! while it runs, and Remove in the destructive colour, and Cancel apart; a tap on one closes the
+//! sheet and does it. iOS's home screen shows a context menu over the held icon instead, which
+//! Waft has not ported (`CupertinoContextMenu`); the action sheet is the established pattern in
+//! its place.
 //!
 //! The invariant: the sheet is built over what the library offers each time the library changes,
 //! so a program that ends while it shows loses Close, and one removed meanwhile closes the sheet.

@@ -4,8 +4,9 @@
 //! the desktop's launcher puts under its search row instead (`ui::launcher`): who records, then the
 //! icons, 64 points each as Finder shows them by default, in as many columns as fit, up to seven,
 //! each name on one line in the caption size, each icon a subtle button. A click opens the program;
-//! a right click offers its actions (`icon_actions::fluent`). With nothing installed, one line and
-//! a button that gets programs; with nothing found, one line.
+//! a right click, or holding it with a finger or a pen, offers its actions
+//! (`icon_actions::fluent`). With nothing installed, one line and a button that gets programs;
+//! with nothing found, one line.
 //!
 //! It shows what it is handed and keeps nothing of its own.
 

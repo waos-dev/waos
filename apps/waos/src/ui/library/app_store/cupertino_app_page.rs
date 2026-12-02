@@ -1,9 +1,9 @@
-//! An app's page in the app store at a phone's size, in Cupertino's widgets, as the App Store
-//! shows an app: Back to the store, named after it, then the app's icon beside its name, who
-//! publishes it and what can be done with it: Get or Update, Installing… while it is, and Open
-//! once it is installed. Under them what it is in a line, its screenshots in a strip that
-//! scrolls sideways, what its source says of it at length, and what else is known of it, as an
-//! inset list of labels and values.
+//! An app's page in the app store at a phone's size, in Cupertino's widgets, as the App Store shows
+//! an app: Back to the store, named after it, then the app's icon beside its name, who publishes it
+//! and what can be done with it: Get or Update, Installing… while it is, Open once it is installed,
+//! and beside it Remove, which asks first. Under them what it is in a line, its screenshots in a
+//! strip that scrolls sideways, what its source says of it at length, and what else is known of it,
+//! as an inset list of labels and values.
 //!
 //! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
@@ -47,12 +47,13 @@ const UNREAD_SCREENSHOT_SHAPE: f64 = 0.46;
 const PART_GAP: f64 = 20.0;
 
 /// An app's `page` in the store, in Cupertino's widgets; none for an app no source lists any
-/// more. Back tells `on_back`, Open `on_open` and Get or Update `on_install`.
+/// more. Back tells `on_back`, Open `on_open`, Get or Update `on_install` and Remove `on_remove`.
 pub(crate) struct CupertinoAppPage {
     pub(crate) page: Option<AppPage>,
     pub(crate) on_back: Listener,
     pub(crate) on_open: ValueChanged<ProgramId>,
     pub(crate) on_install: ValueChanged<CatalogApp>,
+    pub(crate) on_remove: ValueChanged<ProgramId>,
 }
 
 impl fmt::Debug for CupertinoAppPage {
@@ -68,7 +69,9 @@ impl StatelessWidget for CupertinoAppPage {
         let shown = Shown {
             on_open: Rc::clone(&self.on_open),
             on_install: Rc::clone(&self.on_install),
+            on_remove: Rc::clone(&self.on_remove),
             secondary: resolved(CupertinoColors::SECONDARY_LABEL, app, context),
+            destructive: resolved(CupertinoColors::SYSTEM_RED, app, context),
             unread: resolved(CupertinoColors::TERTIARY_SYSTEM_FILL, app, context),
         };
         let parts = match self.page.clone() {
@@ -93,8 +96,11 @@ impl StatelessWidget for CupertinoAppPage {
 struct Shown {
     on_open: ValueChanged<ProgramId>,
     on_install: ValueChanged<CatalogApp>,
+    on_remove: ValueChanged<ProgramId>,
     /// The colour of what the page says beside its main text.
     secondary: waft::Color,
+    /// The colour of Remove, which removes the app.
+    destructive: waft::Color,
     /// The colour of the frame a screenshot not read yet keeps.
     unread: waft::Color,
 }
@@ -156,7 +162,7 @@ impl Shown {
                     .cross_axis_alignment(CrossAxisAlignment::Start)
                     .children(named)
                     .into_widget(),
-                self.action(&page.app),
+                self.actions(&page.app),
             ]);
         Row::new()
             .spacing(16.0)
@@ -169,7 +175,32 @@ impl Shown {
     }
 
     /// What can be done with the app: Get or Update, which install what its source lists;
-    /// Installing… while that goes on; Open once it is installed.
+    /// Installing… while that goes on; Open once it is installed; and Remove beside Open or
+    /// Update.
+    fn actions(&self, app: &StoreApp) -> WidgetRef {
+        let main = self.action(app);
+        if !matches!(app.action, RowAction::Installed | RowAction::Update) {
+            return main;
+        }
+        Row::new()
+            .spacing(8.0)
+            .children([main, self.remove(&app.app.listed.id)])
+            .into_widget()
+    }
+
+    /// Remove, in the destructive colour, which asks to remove the app `id`.
+    fn remove(&self, id: &ProgramId) -> WidgetRef {
+        let (on_remove, id) = (Rc::clone(&self.on_remove), id.clone());
+        let label = Text::new(words::REMOVE).style(TextStyle::new().color(self.destructive));
+        CupertinoButton::new(
+            label.into_widget(),
+            Some(Listener::new(move |ui| on_remove(ui, id.clone()))),
+        )
+        .size_style(CupertinoButtonSize::Small)
+        .into_widget()
+    }
+
+    /// Get, Update, Open, or Installing… in their place.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let listed = app.app.clone();
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
