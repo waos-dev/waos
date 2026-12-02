@@ -7,8 +7,10 @@
 //! app again with that window as its first, or closes where no app is behind it, as an app's extra
 //! window, which has no state behind it; or, once the deck is shown, another window carrying
 //! nothing, which the user opened on an iPad as iPadOS's New Window does, and which closes, as
-//! WaOS shows its one deck in its first window. A window a running app asked for is its windows' (`ViewWindows`). What is built in
-//! each is `ui::every_window`'s. On Android, where the system keeps a window's card in Recents
+//! WaOS shows its one deck in its first window. A window WaOS closes so, which it does not use,
+//! brings the deck's window forward, so the user lands in WaOS rather than where the system puts
+//! them. A window a running app asked for is its windows' (`ViewWindows`). What is built in each
+//! is `ui::every_window`'s. On Android, where the system keeps a window's card in Recents
 //! after WaOS's process ended, the restored windows with no app behind them that an earlier run
 //! left are removed as WaOS starts, rather than each closing only once the user picks its card.
 //!
@@ -114,25 +116,19 @@ impl AddedViews {
                     library.open_restored(&id, view, &windows, cx);
                 });
             }
-            None => {
-                if let Some(window) = view.window() {
-                    window.close();
-                }
-            }
+            None => self.close_unused_window(app, view),
         }
     }
 
     /// A view carrying nothing arrived: WaOS's implicit view, which the deck is shown in; or, once
-    /// the deck is shown, another window of WaOS's own, which closes.
+    /// the deck is shown, another window of WaOS's own, which WaOS does not use.
     fn deck_view_arrived(&self, app: &mut App, view: &ViewRef) {
         if self.tabs.read(app).is_shown() {
             tracing::info!(
                 view = view.id().0,
                 "another window of WaOS's own closes: the deck stays in its first"
             );
-            if let Some(window) = view.window() {
-                window.close();
-            }
+            self.close_unused_window(app, view);
             return;
         }
         tracing::info!(
@@ -141,6 +137,16 @@ impl AddedViews {
         );
         let view = Rc::clone(view);
         self.tabs.update(app, |tabs, _| tabs.shown_in(view));
+    }
+
+    /// Closes the window of `view`, which WaOS does not use, bringing the deck's window forward
+    /// first, while the closing window is still in sight, as Android requires of an app that
+    /// brings its own task forward.
+    fn close_unused_window(&self, app: &App, view: &ViewRef) {
+        self.tabs.read(app).bring_forward();
+        if let Some(window) = view.window() {
+            window.close();
+        }
     }
 }
 
