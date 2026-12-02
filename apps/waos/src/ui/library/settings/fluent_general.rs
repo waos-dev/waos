@@ -2,7 +2,8 @@
 //! page and the page's title, then a settings card for each setting this system offers, its name
 //! over what it does and its control at the end: whether apps show inside WaOS, whether
 //! WaOS is kept in the Dock or the taskbar, whether WaOS reaches the phone's files, with
-//! the button that opens the system's page for it, and whether computers on the network may reach
+//! the button that opens the system's page for it, whether apps run interpreted where WaOS cannot
+//! sign their native code, and whether computers on the network may reach
 //! WaOS's dev server, with, while they may, the button that shows a code to pair one with and the
 //! computers paired, each with a button that removes it.
 //!
@@ -35,6 +36,7 @@ impl StatelessWidget for FluentGeneralSettings {
             shown.where_programs_open(),
             shown.where_waos_stays(app),
             shown.phone_files(),
+            shown.runs_interpreted(),
         ]
         .into_iter()
         .flatten();
@@ -93,6 +95,19 @@ impl Shown {
         };
         let button = card_button(words::OPEN_ANDROID_SETTINGS, open);
         Some(self.setting(words::PHONE_FILES, said, button))
+    }
+
+    /// Where WaOS cannot sign apps' native code, whether apps run interpreted, many times slower,
+    /// over what that does.
+    fn runs_interpreted(&self) -> Option<WidgetRef> {
+        let on = self.settings.runs_interpreted?;
+        let on_run_interpreted = std::rc::Rc::clone(&self.callbacks.on_run_interpreted);
+        let toggle = card_switch(on, move |app, on| on_run_interpreted(app, on));
+        Some(self.setting(
+            words::RUN_APPS_INTERPRETED,
+            words::RUN_APPS_INTERPRETED_DETAIL,
+            toggle,
+        ))
     }
 
     #[cfg(desktop)]
