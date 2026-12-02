@@ -93,6 +93,8 @@ pub(crate) struct ProgramMachines {
     program: AppInstance,
     /// The commands the program started, from any of its instances, which end with it.
     commands: StartedCommands,
+    /// The machines a process was added by its starter, which it holds beside its grants'.
+    added: Vec<Machine>,
 }
 
 impl ProgramMachines {
@@ -110,7 +112,13 @@ impl ProgramMachines {
             picker,
             program,
             commands,
+            added: Vec::new(),
         }
+    }
+
+    /// The same machines, and `added`, which a process's starter added to it.
+    pub(crate) fn with_added(self, added: Vec<Machine>) -> ProgramMachines {
+        ProgramMachines { added, ..self }
     }
 
     /// Where the program's uses of its machines are told, and what it holds of them kept.
@@ -118,21 +126,18 @@ impl ProgramMachines {
         &self.access
     }
 
-    /// Whether the program may be given any machine.
+    /// Whether the program may be given any machine, or holds one added.
     pub(crate) fn any_provided(&self) -> bool {
-        !self.providers.is_empty()
+        !self.providers.is_empty() || !self.added.is_empty()
     }
 
     /// The machines the user picked for the program, as its grants keep them now, each a
-    /// provider still offers.
+    /// provider still offers; and in a process, those its starter added.
     pub(crate) fn granted(&self) -> Vec<Machine> {
         let providers = self.providers.clone();
-        self.access
-            .grants()
-            .machines()
-            .iter()
-            .filter_map(|id| machine_of(&providers, id))
-            .collect()
+        let picked = self.access.grants().machines();
+        let picked = picked.iter().filter_map(|id| machine_of(&providers, id));
+        picked.chain(self.added.iter().cloned()).collect()
     }
 
     /// Asks the user to pick one of the machines the providers offer, or takes the one the user
@@ -297,7 +302,9 @@ fn machine_of(providers: &[Arc<dyn Provider>], id: &str) -> Option<Machine> {
 }
 
 impl Pipes {
-    fn new(
+    /// The pipes of a command: its `input`, and its `output` and `errors` until the program takes
+    /// them.
+    pub(crate) fn new(
         input: Box<dyn ChildInput>,
         output: BoxStream<'static, Vec<u8>>,
         errors: BoxStream<'static, Vec<u8>>,

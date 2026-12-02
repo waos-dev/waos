@@ -114,6 +114,7 @@ impl HeadlessDaemon {
         let waos_config = Config {
             app_folders: config.folders.store.clone(),
             temporary_folders: config.folders.temporary_folders.clone(),
+            command_code: config.folders.command_code.clone(),
             install_compiler: Arc::new(EngineCompiler(compiler.clone())),
             compiler,
             source_proxy: SourceProxy::System,
@@ -352,6 +353,7 @@ mod tests {
     fn test_folders(root: &Path) -> AppFolders {
         AppFolders {
             temporary_folders: root.join("tmp"),
+            command_code: root.join("commands"),
             package_copies: root.join("packages"),
             store: root.join("store"),
             preferences: root.join("preferences.toml"),

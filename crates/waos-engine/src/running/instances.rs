@@ -1,23 +1,29 @@
 //! What every instance of one program is made from: its code, linked once, and what serves its
 //! IO side, which its main instance and each of its workers share ([`ProgramInstances`]); and its
 //! user's side, the shell's parts that show the program, hear its user or ask its user, which its
-//! main instance alone reaches ([`UserSide`]).
+//! main instance alone reaches ([`UserSide`]). A process of the program is made from instances of
+//! its own ([`ProgramInstances::of_process`]): its command's code, and only what its starter
+//! added, under the program's access.
 //!
 //! The invariant: what one instance's store holds of the program's state is the program's own,
 //! shared by every instance (its access, through which its grants are read, the files handed to
 //! it, its clock, its lifecycle and stats through `program`), so a worker reaches what its program
-//! reaches; and a store made without the user's side answers each interface of it as a platform
+//! reaches, and a process what it was added, decided by the program's grants only where it was
+//! given them; and a store made without the user's side answers each interface of it as a platform
 //! without it does.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use tokio::sync::watch;
+
 use waos_capabilities::valo_fontmgr::FontManager;
-use waos_capabilities::{AudioDevices, ProgramEnvironment};
+use waos_capabilities::{AudioDevices, ProgramEnvironment, ProgramOutput};
 use wasmtime::Engine;
 use wasmtime::component::{Component, InstancePre};
 
+use super::runnable::Runnable;
 use super::{AppInstance, IncompatibleProgram, ProgramStart};
 use crate::access::{KeptIn, ProgramAccess, ShownRecordings};
 use crate::bindings::exports::wasdk::platform::worker_entry;
@@ -28,11 +34,12 @@ use crate::clock::Clock;
 use crate::files::HandedFiles;
 use crate::gpu::GpuInstance;
 use crate::inspection::host::InspectorReach;
-use crate::machines::StartedCommands;
+use crate::machines::{Machine, StartedCommands};
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::NothingGranted;
+use crate::processes::{CommandCode, ProcessStart};
 use crate::screens::Screens;
 use crate::shell::{
     DeviceCameras, DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers,
@@ -43,6 +50,8 @@ use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::views::ViewLayers;
 use crate::views::host::Compositor;
+use crate::wasi::StandardInput;
+use crate::workers::ProgramWorkers;
 
 /// One program's instances: its code, linked once to every interface, and what each instance's
 /// IO side is served from.
@@ -75,14 +84,29 @@ pub(crate) struct ProgramInstances {
     /// The files the user pastes, picks and opens the program with during its run, mounted for
     /// every instance: those picked through its grants where they keep them.
     pub(super) handed: HandedFiles,
-    /// The commands every instance started, which end as the program does.
+    /// The commands every instance started on machines, which end as the program does.
     pub(super) commands: StartedCommands,
-    /// How many workers have started, which numbers each as its instance.
-    workers_started: AtomicU32,
+    /// How many workers and processes of the program have started, which numbers each as its
+    /// instance: one count for the program, shared by its processes' instances.
+    instances_started: Arc<AtomicU32>,
     /// Where its `/tmp` is on the machine, where it has one.
     pub(super) temporary_folder: Option<PathBuf>,
     pub(super) clock: Clock,
     pub(super) program: AppInstance,
+    /// The roster its workers join: the program's, or a process's own within it.
+    pub(super) workers: ProgramWorkers,
+    /// Whether its instances may run their code: not while the program is frozen, nor while the
+    /// process they are part of is stopped.
+    pub(super) runnable: Runnable,
+    /// What it reads from its standard input: nothing for the program, what its starter gave a
+    /// process.
+    pub(super) input: StandardInput,
+    /// The folder it starts in, where its starter set one.
+    pub(super) working_directory: Option<String>,
+    /// The machines its starter added, beside those its grants hold: none for the program.
+    pub(super) added_machines: Vec<Machine>,
+    /// What turns a command's file into the code its process runs.
+    pub(crate) command_code: CommandCode,
 }
 
 impl ProgramInstances {
@@ -106,6 +130,8 @@ impl ProgramInstances {
             access: access.clone(),
         };
         let (shell, device) = (&start.shell, &start.device);
+        let runnable = Runnable::of_program(program.lifecycle_handle());
+        let workers = program.0.workers.clone();
         let user_side = UserSide {
             placement: ShellPart::of(shell, |shell| Some(&*shell.views)),
             compositor: start.compositor,
@@ -148,24 +174,99 @@ impl ProgramInstances {
             http_proxy: start.http_proxy,
             handed: program.handed(),
             commands: StartedCommands::default(),
-            workers_started: AtomicU32::new(0),
+            instances_started: Arc::default(),
             temporary_folder: start.temporary_folder,
             clock,
             program,
+            workers,
+            runnable,
+            input: StandardInput::none(),
+            working_directory: None,
+            added_machines: Vec::new(),
+            command_code: start.command_code,
         };
         Ok((instances, user_side))
     }
 
-    /// The program's access for an instance of `role`: the main one's, 0, or the next worker's,
-    /// numbered from 1 as they start.
+    /// The instances of a process this program's instance starts, `start` saying what its command
+    /// is and what it was added, its code linked by `linker`, stopped while `stopped` says so:
+    /// an [`IncompatibleProgram`] when one of its imports is not there in that shape. It joins
+    /// the program's access, deciding by nothing granted unless it was given the program's
+    /// grants, and runs its workers in `workers`, a roster of its own.
+    pub(super) fn of_process(
+        &self,
+        start: ProcessStart,
+        linker: &wasmtime::component::Linker<super::store::StoreData>,
+        stopped: watch::Receiver<bool>,
+        workers: ProgramWorkers,
+    ) -> wasmtime::Result<ProgramInstances> {
+        let linked = link(linker, &start.component)?;
+        let entry = run::GuestIndices::new(&linked)?;
+        let worker_entry = worker_entry::GuestIndices::new(&linked).ok();
+        let access = if start.inherits_grants {
+            self.access.clone()
+        } else {
+            self.access.deciding_by(Arc::new(NothingGranted))
+        };
+        let environment = ProgramEnvironment {
+            output: start.output,
+            grants: Some(access.clone_grants()),
+            folders: None,
+            machines: self.environment.machines.clone(),
+            variables: start.variables,
+            arguments: start.arguments,
+            inspected: None,
+        };
+        Ok(ProgramInstances {
+            engine: self.engine.clone(),
+            linked,
+            entry,
+            worker_entry,
+            gpu: Arc::clone(&self.gpu),
+            name: start.name,
+            file: start.file,
+            system_permissions: self.system_permissions.clone(),
+            fonts: self.fonts.clone(),
+            screens: self.screens.clone(),
+            settings: self.settings.clone(),
+            caption_settings: self.caption_settings.clone(),
+            media_assets: self.media_assets.clone(),
+            image_codecs: self.image_codecs.clone(),
+            environment,
+            inspector_reach: self.inspector_reach.clone(),
+            access,
+            http_proxy: self.http_proxy,
+            handed: start.folders,
+            commands: self.commands.clone(),
+            instances_started: Arc::clone(&self.instances_started),
+            temporary_folder: None,
+            clock: self.clock,
+            program: self.program.clone(),
+            workers,
+            runnable: Runnable::of_process(self.program.lifecycle_handle(), stopped),
+            input: start.input,
+            working_directory: start.working_directory,
+            added_machines: start.machines,
+            command_code: self.command_code.clone(),
+        })
+    }
+
+    /// The program's access for an instance of `role`: the main one's, 0, or the next worker's or
+    /// process's, numbered from 1 as they start.
     pub(super) fn access_of(&self, role: super::store::InstanceRole) -> ProgramAccess {
         match role {
             super::store::InstanceRole::Main => self.access.for_instance(0),
-            super::store::InstanceRole::Worker => {
-                let worker = self.workers_started.fetch_add(1, Ordering::Relaxed) + 1;
-                self.access.for_instance(worker)
+            super::store::InstanceRole::Worker | super::store::InstanceRole::Process => {
+                let started = self.instances_started.fetch_add(1, Ordering::Relaxed) + 1;
+                self.access.for_instance(started)
             }
         }
+    }
+
+    /// Its own standard input, and where its output goes, with none the log: what a process it
+    /// starts that inherits them shares.
+    pub(crate) fn standard_streams(&self) -> (StandardInput, Option<Arc<dyn ProgramOutput>>) {
+        (self.input.clone(), self.environment.output.clone())
     }
 
     /// Whether the program's code has workers: whether it exports `worker-entry`.

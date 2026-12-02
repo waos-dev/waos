@@ -199,14 +199,15 @@ pub fn this_computers_fonts() -> Box<dyn FontManager> {
 }
 
 /// How the tests' engines are set up unless a test says otherwise: no native unwind information, as an app has it, HTTP
-/// through no proxy, whatever the machine's settings, real time, and the programs' `/tmp` in a
-/// folder of the tests' own in the system's temporary folder.
+/// through no proxy, whatever the machine's settings, real time, and the programs' `/tmp` and the
+/// code of the commands they start in folders of the tests' own in the system's temporary folder.
 pub fn config() -> EngineConfig {
     EngineConfig {
         compiler: Compiler::new(waos_engine::CodeExecution::default(), false).unwrap(),
         http_proxy: HttpProxy::None,
         time: EngineTime::Real,
         temporary_folders: std::env::temp_dir().join("waos-tests"),
+        command_code: std::env::temp_dir().join("waos-tests-commands"),
         audit: None,
     }
 }

@@ -715,11 +715,24 @@ impl HandedFiles {
         writable: bool,
         kind: MountKind,
     ) -> Result<u64, ErrorCode> {
-        if !is_path_of_names(at) {
-            return Err(ErrorCode::Invalid);
-        }
         if [DATA, CACHE, TMP].iter().any(|own| at.starts_with(own)) {
             return Err(ErrorCode::NotPermitted);
+        }
+        self.mount_anywhere(host, at, writable, kind)
+    }
+
+    /// Mounts `host` at `at` as [`mount`](Self::mount) does, at a path of the program's own
+    /// folders too: for a process, whose files hold nothing of its own, only what its starter
+    /// added.
+    pub(crate) fn mount_anywhere(
+        &self,
+        host: &Path,
+        at: &Path,
+        writable: bool,
+        kind: MountKind,
+    ) -> Result<u64, ErrorCode> {
+        if !is_path_of_names(at) {
+            return Err(ErrorCode::Invalid);
         }
         let mut handed = locked(&self.0);
         if handed.mounted.iter().any(|(_, mounted)| *mounted.at == *at) {

@@ -5,7 +5,9 @@
 //!
 //! The invariant: each store lives on its instance's thread alone, and nothing of the program is
 //! touched from another thread but through its state (its views, its lifecycle, its stats, its
-//! workers, what the system says of its notifications) and the one stop. Dropping every handle
+//! workers and processes, what the system says of its notifications) and the one stop. A process
+//! the program starts (`process`) is an instance of another component run as part of it, on a
+//! thread of its own as a worker is, ended with the program as its workers are. Dropping every handle
 //! stops nothing: the main thread owns the program, and ends it when its `wasi:cli/run` returns,
 //! when it traps, or when `stop` is called, and every worker with it before the end is told. All
 //! of a program's instances run under its one span, read its one clock and are frozen by its one
@@ -17,7 +19,9 @@ mod held;
 mod incompatible;
 mod instances;
 mod limits;
+mod process;
 mod programs;
+mod runnable;
 mod store;
 mod worker;
 
@@ -55,6 +59,7 @@ use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
 use crate::permissions::NothingGranted;
+use crate::processes::CommandCode;
 use crate::screens::Screens;
 use crate::screenshots::Screenshots;
 use crate::service_extensions::ProgramServiceExtensions;
@@ -75,7 +80,9 @@ pub use held::HeldProgram;
 pub(crate) use held::{Hold, hold};
 pub use incompatible::IncompatibleProgram;
 pub(crate) use instances::ProgramInstances;
+pub(crate) use process::start_process;
 pub(crate) use programs::Programs;
+use runnable::Runnable;
 pub(crate) use worker::start_worker;
 
 /// How a program ended.
@@ -201,6 +208,8 @@ pub(crate) struct ProgramStart {
     pub(crate) http_proxy: HttpProxy,
     /// The programs it joins.
     pub(crate) programs: Programs,
+    /// What turns the file of a command it starts into the code its process runs.
+    pub(crate) command_code: CommandCode,
     /// The layers its views will hold, which its store keeps and its views let go of as they go.
     pub(crate) view_layers: Arc<ViewLayers>,
     /// What holds it before its first instruction, for a program started held.
@@ -630,8 +639,8 @@ async fn run_until_stopped(
 ) -> ExitStatus {
     let activity = Arc::clone(&program.0.activity);
     let sources = program.0.sources.clone();
-    let lifecycle = program.lifecycle_handle().clone();
-    let mut run = pin!(activity.watch(store::run(start, program, access, clock), &lifecycle));
+    let runnable = Runnable::of_program(program.lifecycle_handle());
+    let mut run = pin!(activity.watch(store::run(start, program, access, clock), &runnable));
     tokio::select! {
         end = &mut run => return end,
         () = stop_asked(stopped) => {}

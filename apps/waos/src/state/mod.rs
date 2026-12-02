@@ -445,6 +445,7 @@ fn desktop_config(
     Ok(Config {
         app_folders: folders.store.clone(),
         temporary_folders: folders.temporary_folders.clone(),
+        command_code: folders.command_code.clone(),
         install_compiler: Arc::new(EngineCompiler(compiler.clone())),
         compiler,
         source_proxy: SourceProxy::System,

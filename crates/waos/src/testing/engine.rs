@@ -80,6 +80,7 @@ fn config(time: EngineTime) -> EngineConfig {
         http_proxy: HttpProxy::None,
         time,
         temporary_folders: std::env::temp_dir().join("waos-tests"),
+        command_code: std::env::temp_dir().join("waos-tests-commands"),
         audit: None,
     }
 }

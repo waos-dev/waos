@@ -1,8 +1,9 @@
 //! The WASI a program's `std` imports on `wasm32-wasip3`, Preview 3, served by `wasmtime-wasi`
-//! with nothing of this machine in it: its standard output goes to the output chosen for it, or to
-//! `tracing` ([`output`]), its monotonic clock is the program's own ([`clock`]), its environment
-//! holds the variables whoever ran it gave it and the engine's own, `TMPDIR`, and its randomness
-//! is the system's. Its filesystem is not `wasmtime-wasi`'s: the engine
+//! with nothing of this machine in it: its standard input is what its starter gives it, nothing
+//! for an app ([`input`]), its standard output goes to the output chosen for it, or to `tracing`
+//! ([`output`]), its monotonic clock is the program's own ([`clock`]), its environment holds the
+//! variables whoever ran it gave it and the engine's own, `TMPDIR`, its working directory is the
+//! one its starter set, `/` unless set, and its randomness is the system's. Its filesystem is not `wasmtime-wasi`'s: the engine
 //! serves it from the program's mounts (`files`), and its sockets from the program's network
 //! (`network`). Preview 2 is not served: nothing a program is built with imports it.
 //!
@@ -11,6 +12,7 @@
 //! `network` and the other interfaces serve.
 
 mod clock;
+mod input;
 mod output;
 
 use std::sync::Arc;
@@ -22,6 +24,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiView};
 use crate::access::ProgramAccess;
 use crate::clock::Clock;
 use clock::MonotonicClock;
+pub(crate) use input::StandardInput;
 use output::StandardStream;
 
 /// Every WASI interface a program may import that `wasmtime-wasi` serves.
@@ -32,22 +35,42 @@ pub(crate) fn add_to_linker<T: WasiView + 'static>(linker: &mut Linker<T>) -> wa
     Ok(())
 }
 
-/// The WASI context the program `name` starts with: its standard streams to `output`, or to the
-/// log under its name, each write told through its `access`, the time on `clock`, its arguments
-/// `arguments`, the variables `variables` names, and, where it has a temporary folder, `TMPDIR`
-/// naming it, `/tmp`.
+/// How a program was started, as its WASI reads it: its name and its arguments after it, the
+/// variables whoever ran it gave it, the folder it starts in, where one was set, and its standard
+/// input and where its output goes, to the log under its name where nothing was chosen.
+pub(crate) struct Invocation<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) arguments: &'a [String],
+    pub(crate) variables: &'a [(String, String)],
+    pub(crate) working_directory: Option<&'a str>,
+    pub(crate) input: StandardInput,
+    pub(crate) output: Option<Arc<dyn ProgramOutput>>,
+}
+
+/// The WASI context a program starts with, as `invocation` says, each write to its standard
+/// streams told through its `access`, the time on `clock`, and, where it has a temporary folder,
+/// `TMPDIR` naming it, `/tmp`.
 pub(crate) fn context(
-    name: &str,
+    invocation: Invocation<'_>,
     clock: Clock,
-    output: Option<Arc<dyn ProgramOutput>>,
     access: &ProgramAccess,
     has_temporary_folder: bool,
-    arguments: &[String],
-    variables: &[(String, String)],
 ) -> WasiCtx {
+    let Invocation {
+        name,
+        arguments,
+        variables,
+        working_directory,
+        input,
+        output,
+    } = invocation;
     let mut wasi = WasiCtxBuilder::new();
     wasi.arg(name).args(arguments);
     set_variables(&mut wasi, variables, has_temporary_folder);
+    if let Some(folder) = working_directory {
+        wasi.initial_cwd(folder);
+    }
+    wasi.stdin(input);
     wasi.stdout(StandardStream::new(
         name,
         OutputStream::Stdout,

@@ -67,8 +67,8 @@ use wasmtime::component::{HasData, ResourceTable};
 use crate::access::{
     Asked, Cause, FileChange, Noted, ProgramAccess, Refused, Resolution, Resolved,
 };
-pub(crate) use descriptor::{Descriptor, OpenMode};
-use descriptor::{DirectoryEntry, Opened};
+use descriptor::DirectoryEntry;
+pub(crate) use descriptor::{Descriptor, OpenMode, Opened};
 pub(crate) use errors::ErrorCode;
 pub(crate) use handle_path::path_of;
 pub(crate) use held_folder::HeldFolder;

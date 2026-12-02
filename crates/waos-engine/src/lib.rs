@@ -83,6 +83,7 @@ mod opener;
 mod os;
 mod part;
 mod permissions;
+mod processes;
 mod program;
 mod reports;
 mod roles;

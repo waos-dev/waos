@@ -147,10 +147,29 @@ fn compile_now(keeping: Keeping<'_>, component: &Path, code: &Path) -> Result<()
         "compiling the component into its code folder"
     );
     let bytes = fs::read(component).with_context(|| format!("reading {}", component.display()))?;
+    write_compiled(keeping, &bytes, code)
+        .map_err(|error| error.context(format!("compiling {}", component.display())))
+}
+
+/// Compiles `component`, a component's bytes, into `code` as `keeping` says, in place of its code
+/// there if any, and removes the code other engines of its kind compiled there: for a component
+/// read from no path of its own, as a command an app holds.
+pub(crate) fn compile_bytes(
+    keeping: Keeping<'_>,
+    component: &[u8],
+    code: &Path,
+) -> Result<(), CodeError> {
+    in_turn(code, || {
+        tracing::info!(target: targets::CODE, code = %code.display(), "compiling a component into its code folder");
+        write_compiled(keeping, component, code)
+    })
+}
+
+/// Compiles `bytes` and writes the code into `code`, removing the others of its kind.
+fn write_compiled(keeping: Keeping<'_>, bytes: &[u8], code: &Path) -> Result<(), CodeError> {
     let compiled = (keeping.engine)
-        .precompile_component(&bytes)
-        .map_err(anyhow::Error::from)
-        .with_context(|| format!("compiling {}", component.display()))?;
+        .precompile_component(bytes)
+        .map_err(anyhow::Error::from)?;
     fs::create_dir_all(code).with_context(|| format!("making {}", code.display()))?;
     let file = file_of(keeping, code);
     let written = match keeping.signed {

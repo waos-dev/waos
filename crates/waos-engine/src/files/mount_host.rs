@@ -10,7 +10,7 @@ use std::path::Path;
 
 use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 
-use super::{Descriptor, ErrorCode, HandedFiles, HeldFolder};
+use super::{Descriptor, ErrorCode, HandedFiles, HeldFolder, MountKind};
 use crate::bindings::wasdk::platform::mounts::{self, HostMounted};
 use crate::files::p3::bindings::wasi::filesystem::types::ErrorCode as WasiErrorCode;
 
@@ -68,12 +68,31 @@ impl HostMounted for MountsCtx<'_> {
 /// Mounts the folder `descriptor` is on at `at` among `handed`: `not-directory` for a file and
 /// `unsupported` for a folder above the mounts, which is no folder of the machine.
 fn mount_held(descriptor: &Descriptor, handed: &HandedFiles, at: &Path) -> Result<u64, ErrorCode> {
-    let held = HeldFolder::of(descriptor)?;
-    let Descriptor::Dir(opened) = descriptor else {
-        return Err(ErrorCode::NotDirectory);
-    };
-    let writable = descriptor.flags().mutate_directory;
-    let kind = opened.mount().kind;
-    tracing::info!(folder = %held.path().display(), at = %at.display(), writable, "a folder mounted");
-    handed.mount(held.path(), at, writable, kind)
+    let held = FolderToMount::of(descriptor)?;
+    tracing::info!(folder = %held.folder.path().display(), at = %at.display(), writable = held.writable, "a folder mounted");
+    handed.mount(held.folder.path(), at, held.writable, held.kind)
+}
+
+/// A folder the program holds, as it is mounted elsewhere: where it is on the machine, whether
+/// the program may change what is in it, and what it is to the program.
+pub(crate) struct FolderToMount {
+    pub(crate) folder: HeldFolder,
+    pub(crate) writable: bool,
+    pub(crate) kind: MountKind,
+}
+
+impl FolderToMount {
+    /// The folder `descriptor` is on: `not-directory` for a file, `unsupported` for a folder above
+    /// the mounts, which is no folder of the machine.
+    pub(crate) fn of(descriptor: &Descriptor) -> Result<FolderToMount, ErrorCode> {
+        let folder = HeldFolder::of(descriptor)?;
+        let Descriptor::Dir(opened) = descriptor else {
+            return Err(ErrorCode::NotDirectory);
+        };
+        Ok(FolderToMount {
+            folder,
+            writable: descriptor.flags().mutate_directory,
+            kind: opened.mount().kind,
+        })
+    }
 }

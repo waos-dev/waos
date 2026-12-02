@@ -122,6 +122,9 @@ pub struct Config {
     pub app_folders: PathBuf,
     /// Where each running app's `/tmp` is made (`EngineConfig::temporary_folders`).
     pub temporary_folders: PathBuf,
+    /// Where the code of the commands apps start from their own files is compiled
+    /// (`EngineConfig::command_code`).
+    pub command_code: PathBuf,
     /// What compiles the apps' code, which the engine maps.
     pub compiler: Compiler,
     /// What the package manager compiles an install with: the engine's compiler
@@ -238,6 +241,7 @@ impl WaOS {
             http_proxy: config.http_proxy,
             time: config.time,
             temporary_folders: config.temporary_folders,
+            command_code: config.command_code,
             audit: Some(Arc::clone(&audit_log) as Arc<dyn waos_capabilities::AuditLog>),
         };
         let engine = Engine::new(engine_config, device).context("starting the engine")?;

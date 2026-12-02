@@ -9,10 +9,14 @@
 //! message is copied twice, out of one memory and into the other, which costs 0.7 ms for 16 MiB
 //! (measured at about 21 GiB/s).
 //!
+//! The roster that counts them ([`ProgramWorkers`]) counts the program's processes too, each an
+//! instance of the program on a thread of its own (`processes`), and a process's own workers are
+//! counted in a roster of the process's within the program's.
+//!
 //! The invariants: a message is taken from its writer only once the channel has room for it, so a
 //! reader that stops reading stops the writer, as one stream would on its own; a [`Worker`]
 //! dropped ends its instance; and every instance of a program ends before the program is told
-//! ended ([`ProgramWorkers::end_all`]), the workers' workers among them.
+//! ended ([`ProgramWorkers::end_all`]), the workers' workers and its processes among them.
 
 pub(crate) mod host;
 
@@ -25,10 +29,10 @@ use tokio::sync::watch;
 use crate::bindings::wasdk::platform::workers::WorkerError;
 use crate::stats::Stats;
 
-/// How many workers one program may run at once, its workers' workers among them: about four
-/// times the threads of a large machine, so a program that keeps every thread busy has room to
-/// spare, and one that starts workers without end is refused before it runs the machine out of
-/// threads.
+/// How many workers and processes one program may run at once, its workers' workers and its
+/// processes' workers among them, each on a thread of its own: about four times the threads of a
+/// large machine, so a program that keeps every thread busy has room to spare, and one that starts
+/// them without end is refused before it runs the machine out of threads.
 pub(crate) const WORKER_LIMIT: usize = 64;
 
 /// How many messages wait between a writer and its reader beyond the one each writer may always
@@ -91,14 +95,31 @@ impl Drop for Worker {
     }
 }
 
-/// Every worker one program runs now: how many, and whether the program is ending, which ends
-/// them all and starts no more. Every clone is the same.
+/// Every worker and process one program runs now, or one process of it: how many, and whether
+/// the program or the process is ending, which ends them all and starts no more. Every clone is
+/// the same.
 #[derive(Clone)]
 pub(crate) struct ProgramWorkers(Arc<Roster>);
 
 struct Roster {
     state: watch::Sender<RosterState>,
-    stats: Arc<Stats>,
+    counted: Counted,
+}
+
+/// Where a roster's instances are counted.
+enum Counted {
+    /// In the program's stats, by the program's own roster.
+    Stats(Arc<Stats>),
+    /// In the program's roster, which a process's own is within: its places hold one there too,
+    /// so the program's limit holds for them and its stats count them.
+    Within(ProgramWorkers),
+}
+
+/// What an instance in a roster is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstanceKind {
+    Worker,
+    Process,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -108,16 +129,38 @@ struct RosterState {
 }
 
 impl ProgramWorkers {
+    /// The program's roster, counted in its `stats`.
     pub(crate) fn new(stats: Arc<Stats>) -> ProgramWorkers {
+        ProgramWorkers::counted(Counted::Stats(stats))
+    }
+
+    /// A roster for one process of the program, within this one, the program's: its instances
+    /// hold a place here too, and end as the process does.
+    pub(crate) fn within(&self) -> ProgramWorkers {
+        ProgramWorkers::counted(Counted::Within(self.clone()))
+    }
+
+    fn counted(counted: Counted) -> ProgramWorkers {
         ProgramWorkers(Arc::new(Roster {
             state: watch::Sender::new(RosterState::default()),
-            stats,
+            counted,
         }))
     }
 
     /// A place for one more worker, held until the worker has ended; `refused` while the
     /// program runs as many as it may, or is ending.
     pub(crate) fn admit(&self) -> Result<WorkerPlace, WorkerError> {
+        self.admit_one(InstanceKind::Worker)
+            .map_err(WorkerError::Refused)
+    }
+
+    /// A place for one more instance of `kind`, held until it has ended; why not while the
+    /// program runs as many as it may, or is ending.
+    pub(crate) fn admit_one(&self, kind: InstanceKind) -> Result<WorkerPlace, String> {
+        let outer = match &self.0.counted {
+            Counted::Within(program) => Some(Box::new(program.admit_one(kind)?)),
+            Counted::Stats(_) => None,
+        };
         let mut refusal = None;
         self.0.state.send_if_modified(|state| {
             if state.ending {
@@ -126,7 +169,7 @@ impl ProgramWorkers {
             }
             if state.running >= WORKER_LIMIT {
                 refusal = Some(format!(
-                    "a program runs at most {WORKER_LIMIT} workers at once"
+                    "a program runs at most {WORKER_LIMIT} workers and processes at once"
                 ));
                 return false;
             }
@@ -134,10 +177,16 @@ impl ProgramWorkers {
             true
         });
         if let Some(why) = refusal {
-            return Err(WorkerError::Refused(why));
+            return Err(why);
         }
-        self.0.stats.worker_started();
-        Ok(WorkerPlace(self.clone()))
+        if let Counted::Stats(stats) = &self.0.counted {
+            stats.started(kind);
+        }
+        Ok(WorkerPlace {
+            roster: self.clone(),
+            kind,
+            _outer: outer,
+        })
     }
 
     /// Resolves once the program is ending: where every worker ends.
@@ -159,15 +208,22 @@ impl ProgramWorkers {
     }
 }
 
-/// One worker's place among its program's, given back as it is dropped, once its instance has
-/// ended.
-pub(crate) struct WorkerPlace(ProgramWorkers);
+/// One worker's or process's place among its program's, given back as it is dropped, once its
+/// instance has ended; and the place it holds in the program's roster too, where its own is a
+/// process's, given back after.
+pub(crate) struct WorkerPlace {
+    roster: ProgramWorkers,
+    kind: InstanceKind,
+    _outer: Option<Box<WorkerPlace>>,
+}
 
 impl Drop for WorkerPlace {
     fn drop(&mut self) {
-        let roster = &(self.0).0;
+        let roster = &self.roster.0;
         // Counted before the roster wakes `end_all`, so a program told ended counts no worker.
-        roster.stats.worker_ended();
+        if let Counted::Stats(stats) = &roster.counted {
+            stats.ended(self.kind);
+        }
         roster.state.send_modify(|state| state.running -= 1);
     }
 }

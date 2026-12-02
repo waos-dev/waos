@@ -65,6 +65,14 @@ impl Compiler {
         code_folder::compile(self.keeping(), component, code)
     }
 
+    /// Compiles `component`, a component's bytes, into `code`, its code folder, as
+    /// [`compile`](Self::compile) does a component's file: for a component that has no file of
+    /// its own, as a command an app holds, whose folder is named by its content. Blocks for
+    /// seconds.
+    pub(crate) fn compile_bytes(&self, component: &[u8], code: &Path) -> Result<(), CodeError> {
+        code_folder::compile_bytes(self.keeping(), component, code)
+    }
+
     /// The component whose code is in `code`, its code folder, loaded as this compiler keeps it:
     /// mapped from its file, or opened from its signed library; not compiled where `code` holds
     /// no current code.

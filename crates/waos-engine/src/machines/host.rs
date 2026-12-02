@@ -371,7 +371,7 @@ fn signal_of(signal: Signal) -> ProvidedSignal {
     }
 }
 
-fn exit_status_of(status: ProvidedExitStatus) -> ExitStatus {
+pub(crate) fn exit_status_of(status: ProvidedExitStatus) -> ExitStatus {
     match status {
         ProvidedExitStatus::Exited(code) => ExitStatus::Exited(code),
         ProvidedExitStatus::Signaled(name) => ExitStatus::Signaled(name),

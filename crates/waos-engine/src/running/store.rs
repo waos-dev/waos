@@ -1,6 +1,7 @@
 //! A program's store, one per instance of its code: what its imports read and write while it
 //! runs, and the run itself, from linking and instantiation to the return of `wasi:cli/run` in
-//! the main instance, and to the end of everything `worker-entry.run` started in a worker.
+//! the main instance and in a process, and to the end of everything `worker-entry.run` started in
+//! a worker.
 //!
 //! The invariant: every interface is served from the store's data through the view trait of
 //! the module that serves it, and the store's own business (its limits, its fuel, the epoch
@@ -18,11 +19,13 @@ use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
 use super::instances::{ProgramInstances, UserSide};
 use super::limits::Limits;
+use super::process::Started;
 use super::worker::WorkerRun;
 use super::{AppInstance, ExitStatus, ProgramStart};
 use crate::access::ProgramAccess;
 use crate::audio::ProgramAudio;
 use crate::audio::host::{AudioCtx, AudioCtxView};
+use crate::bindings::wasdk::platform::processes::StartError;
 use crate::bindings::wasdk::platform::workers::WorkerError;
 use crate::cameras::host::{CamerasCtx, CamerasCtxView};
 use crate::cameras::{CameraShells, ProgramCameras};
@@ -59,6 +62,8 @@ use crate::opener::host::{OpenerCtx, OpenerCtxView};
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::host::{PermissionsCtx, PermissionsCtxView};
 use crate::permissions::{ProgramPermissions, ProgramSystemPermissions};
+use crate::processes::ProcessStart;
+use crate::processes::host::{ProcessesCtx, ProcessesCtxView};
 use crate::roles;
 use crate::screens::Screens;
 use crate::screens::host::{ScreensCtx, ScreensCtxView};
@@ -80,8 +85,8 @@ use crate::views::host::Compositor;
 use crate::views::host::{ViewsCtx, ViewsCtxView};
 use crate::wasi;
 use crate::windows::host::{WindowsCtx, WindowsCtxView};
-use crate::workers::WorkerEnd;
 use crate::workers::host::{WorkersCtx, WorkersCtxView};
+use crate::workers::{ProgramWorkers, WorkerEnd};
 
 /// How many instances and how many memories one store may have. Its memory grows as far as
 /// wasm lets it.
@@ -198,6 +203,63 @@ fn worker_end_of_error(entry: &str, error: wasmtime::Error, file: &ComponentFile
     }
 }
 
+/// The instances of a process `starter`'s instance starts, as `start` says: its command's code
+/// linked to every interface a program may import, no role's among them, since a process holds
+/// none.
+pub(super) fn process_instances(
+    starter: &ProgramInstances,
+    start: ProcessStart,
+    stopped: tokio::sync::watch::Receiver<bool>,
+    workers: ProgramWorkers,
+) -> wasmtime::Result<ProgramInstances> {
+    let linker = linker(&starter.engine, &[])?;
+    starter.of_process(start, &linker, stopped, workers)
+}
+
+/// Runs a process to its end: instantiates its command's code in a store of its own, without the
+/// user's side, tells `started` it is about to run, and calls its `wasi:cli/run`. How it ended,
+/// as a machine's command says it: the code it exited with, 1 for a run that reported failure, and
+/// a trap as an abort, `ABRT`, said in the log with its backtrace.
+pub(super) async fn run_process(
+    instances: &Arc<ProgramInstances>,
+    started: Started,
+) -> waos_capabilities::ExitStatus {
+    use waos_capabilities::ExitStatus as Status;
+    match run_process_in_store(instances, started).await {
+        Ok(Ok(Ok(()))) => Status::Exited(0),
+        Ok(Ok(Err(()))) => Status::Exited(1),
+        Ok(Err(error)) | Err(error) => match error.downcast_ref::<I32Exit>() {
+            Some(I32Exit(code)) => Status::Exited(code.cast_unsigned()),
+            None => {
+                let error = source_lines::located(error.into(), &instances.file);
+                tracing::warn!(target: targets::PROGRAM, "the process failed: {error:?}");
+                Status::Signaled("ABRT".to_owned())
+            }
+        },
+    }
+}
+
+async fn run_process_in_store(
+    instances: &Arc<ProgramInstances>,
+    started: Started,
+) -> wasmtime::Result<wasmtime::Result<Result<(), ()>>> {
+    let mut store = store(instances, UserSide::none(), InstanceRole::Process);
+    arm(&mut store)?;
+    let instance = match instances.linked.instantiate_async(&mut store).await {
+        Ok(instance) => instance,
+        Err(error) => {
+            let _ = started.send(Err(StartError::Failed(format!("{error:#}"))));
+            return Err(error);
+        }
+    };
+    let entry = instances.entry.load(&mut store, &instance)?;
+    // Nobody waiting for the start is not an error: the process runs on.
+    let _ = started.send(Ok(()));
+    store
+        .run_concurrent(async move |store| entry.call_run(store).await)
+        .await
+}
+
 /// A program that exited with a code returned, with 0 for success; anything else failed, its
 /// backtrace located in the program's source (`file`).
 fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ExitStatus {
@@ -245,6 +307,7 @@ fn linker(engine: &Engine, held: &[Role]) -> wasmtime::Result<Linker<StoreData>>
     crate::image_codecs::host::add_to_linker(&mut linker)?;
     crate::cameras::host::add_to_linker(&mut linker)?;
     crate::workers::host::add_to_linker(&mut linker)?;
+    crate::processes::host::add_to_linker(&mut linker)?;
     if held.contains(&Role::Inspector) {
         crate::inspection::host::add_to_linker(&mut linker)?;
     }
@@ -258,6 +321,8 @@ pub(super) enum InstanceRole {
     Main,
     /// One `worker-entry.run` runs in.
     Worker,
+    /// The one a process's `wasi:cli/run` runs in, which hears none of the program's questions.
+    Process,
 }
 
 /// A store of `instances`' program, with its limits in force, its user's side `user_side`.
@@ -308,7 +373,8 @@ fn store_data(
         access.clone(),
         user_side.machine_picker,
         (program.clone(), instances.commands.clone()),
-    );
+    )
+    .with_added(instances.added_machines.clone());
     let system_permissions =
         ProgramSystemPermissions::new(instances.system_permissions.clone(), program.clone());
     let permissions = ProgramPermissions::new(access.clone(), system_permissions.clone());
@@ -333,13 +399,17 @@ fn store_data(
         handed: mounted,
         table: ResourceTable::new(),
         wasi: wasi::context(
-            &instances.name,
+            wasi::Invocation {
+                name: &instances.name,
+                arguments: &environment.arguments,
+                variables: &environment.variables,
+                working_directory: instances.working_directory.as_deref(),
+                input: instances.input.clone(),
+                output: environment.output.clone(),
+            },
             instances.clock,
-            environment.output.clone(),
             network.access(),
             instances.temporary_folder.is_some(),
-            &environment.arguments,
-            &environment.variables,
         ),
         gpu: Arc::clone(&instances.gpu),
         canvases: Canvases::default(),
@@ -381,10 +451,11 @@ fn store_data(
 }
 
 /// Arms the store's fuel and its epoch tick, at which the fuel it burned since the last tick is
-/// counted into the program's stats and a frozen program stops until its unfreeze.
+/// counted into the program's stats, and an instance that may not run, its program frozen or its
+/// process stopped, stops until it may.
 pub(super) fn arm(store: &mut Store<StoreData>) -> wasmtime::Result<()> {
     let stats = store.data().program.shared_stats();
-    let lifecycle = store.data().program.lifecycle_handle().clone();
+    let runnable = store.data().instances.runnable.clone();
     store.set_fuel(u64::MAX)?;
     store.fuel_async_yield_interval(Some(YIELD_INTERVAL))?;
     // A tick is where the fuel is read and where a freeze stops the program, not a deadline it
@@ -395,9 +466,9 @@ pub(super) fn arm(store: &mut Store<StoreData>) -> wasmtime::Result<()> {
         let burned = u64::MAX - store.as_context().get_fuel()?;
         stats.fuel_burned(burned - counted);
         counted = burned;
-        // A frozen program steps out of its code here: its thread does not come back in
-        // (`activity`).
-        Ok(if lifecycle.is_frozen() {
+        // A frozen program, or a stopped process, steps out of its code here: its thread does
+        // not come back in (`activity`).
+        Ok(if !runnable.may_run() {
             UpdateDeadline::Yield(1)
         } else {
             UpdateDeadline::Continue(1)
@@ -810,6 +881,15 @@ impl GpuInteropCtxView for StoreData {
 impl WorkersCtxView for StoreData {
     fn workers_ctx(&mut self) -> WorkersCtx<'_> {
         WorkersCtx {
+            table: &mut self.table,
+            instances: &self.instances,
+        }
+    }
+}
+
+impl ProcessesCtxView for StoreData {
+    fn processes_ctx(&mut self) -> ProcessesCtx<'_> {
+        ProcessesCtx {
             table: &mut self.table,
             instances: &self.instances,
         }

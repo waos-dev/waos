@@ -56,7 +56,7 @@ fn spawn(
     entry: String,
     inbox: mpsc::Receiver<Vec<u8>>,
 ) -> Result<(oneshot::Receiver<Result<(), WorkerError>>, Worker), WorkerError> {
-    let place = instances.program.0.workers.admit()?;
+    let place = instances.workers.admit()?;
     let (outbox, messages) = message_channel();
     let (accept, accepted) = oneshot::channel();
     let (stop, stopped) = oneshot::channel();
@@ -117,12 +117,12 @@ fn run_on_this_thread(
         Ok(runtime) => runtime,
         Err(error) => return Err(format!("no runtime for the worker: {error}")),
     };
-    let ending = program.0.workers.ending();
+    let ending = instances.workers.ending();
     let end = runtime.block_on(async {
-        let run = program.0.activity.watch(
-            store::run_worker(instances, run),
-            program.lifecycle_handle(),
-        );
+        let run = program
+            .0
+            .activity
+            .watch(store::run_worker(instances, run), &instances.runnable);
         tokio::select! {
             end = run => end,
             // Dropped, or never handed out: either way nobody holds the worker.
