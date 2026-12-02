@@ -101,6 +101,7 @@ fn ignoring() -> SettingsCallbacks {
         on_show_inside_waos: ignored(),
         on_keep_in_dock: ignored(),
         on_run_interpreted: ignored(),
+        on_learn_more: ignored(),
         #[cfg(desktop)]
         on_developer_access: ignored(),
         #[cfg(desktop)]
@@ -606,6 +607,45 @@ fn both_layouts_show_whether_apps_run_interpreted() {
 
     assert!(shown(&phone, words::RUN_APPS_INTERPRETED) > 0);
     assert_eq!(shown(&desktop, words::RUN_APPS_INTERPRETED), 1);
+}
+
+/// Under the certificate on the phone, and under running apps interpreted in either layout, a
+/// Learn More opens the page that says how apps run at full speed.
+#[test]
+fn learn_more_under_running_at_full_speed_opens_its_page() {
+    let interpreting = GeneralSettings {
+        runs_interpreted: Some(true),
+        ..GeneralSettings::default()
+    };
+    let signing = GeneralSettings {
+        signing_certificate: Some(None),
+        ..GeneralSettings::default()
+    };
+    let opened = Calls::new();
+    let callbacks = || SettingsCallbacks {
+        on_learn_more: opened.callback(),
+        ..ignoring()
+    };
+    for settings in [interpreting.clone(), signing] {
+        let mut phone = on_the_phone(
+            CupertinoGeneralSettings {
+                settings,
+                callbacks: callbacks(),
+            }
+            .into_widget(),
+        );
+        phone.tap(find::text(words::LEARN_MORE_FOOTER));
+    }
+    let mut desktop = on_the_desktop(
+        FluentGeneralSettings {
+            settings: interpreting,
+            callbacks: callbacks(),
+        }
+        .into_widget(),
+    );
+    desktop.tap(find::text(words::LEARN_MORE_LINK));
+
+    assert_eq!(opened.made(), [words::FULL_SPEED_HELP; 3]);
 }
 
 /// On a desktop, what a list gains is asked for in a dialog: Escape adds nothing and keeps what

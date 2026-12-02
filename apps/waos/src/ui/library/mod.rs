@@ -251,6 +251,9 @@ pub(crate) fn settings_callbacks(
         }),
         on_keep_in_dock: library_call(library, Library::keep_in_dock),
         on_run_interpreted: library_call(library, Library::run_interpreted),
+        on_learn_more: library_call(library, |library, link: &'static str, cx| {
+            library.open_help(link, cx);
+        }),
         #[cfg(desktop)]
         on_developer_access: library_call(library, Library::turn_developer_access),
         #[cfg(desktop)]

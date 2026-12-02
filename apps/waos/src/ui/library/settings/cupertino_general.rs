@@ -1,18 +1,19 @@
 //! WaOS's own settings at a phone's size, in Cupertino's widgets: Back to the settings' first
 //! page, then an inset list for each setting this system offers, under its name and over what
-//! it does: whether apps show inside WaOS, whether WaOS is kept in the Dock or the taskbar, and
+//! it does: whether apps show inside WaOS, whether WaOS is kept in the Dock or the taskbar,
 //! whether WaOS reaches the phone's files, with the button that opens the system's page for it,
-//! and whether computers on the network may reach WaOS's dev server, with, while they may, the
-//! button that shows a code to pair one with and the computers paired, each with a button that
-//! removes it.
+//! whether apps run interpreted or the certificate that signs them, each with the link to how
+//! apps run at full speed, and whether computers on the network may reach WaOS's dev server,
+//! with, while they may, the button that shows a code to pair one with and the computers paired,
+//! each with a button that removes it.
 //!
 //! It shows what it is handed and keeps nothing of its own.
 
 use std::rc::Rc;
 
 use waft::{
-    App, BuildContext, EdgeInsetsGeometry, IntoWidget, ListView, Listener, SizedBox,
-    StatelessWidget, Task, Text, ValueChanged, WidgetRef,
+    App, BuildContext, Column, CrossAxisAlignment, EdgeInsetsGeometry, IntoWidget, ListView,
+    Listener, Size, SizedBox, StatelessWidget, Task, Text, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoColors, CupertinoListSection, CupertinoListTile,
@@ -109,22 +110,24 @@ impl CupertinoGeneralSettings {
     }
 
     /// Where WaOS signs apps' native code, the certificate it signs with: its name and its team,
-    /// or that there is none.
+    /// or that there is none, and the link to how apps run at full speed.
     fn signing_certificate(&self) -> Option<WidgetRef> {
         let certificate = self.settings.signing_certificate.as_ref()?;
         let said = match certificate {
             Some(shown) => words::signed_with(&shown.name, &shown.team),
             None => words::NO_CERTIFICATE.to_owned(),
         };
-        Some(section(
+        Some(section_learning_more(
             words::CERTIFICATE,
             &said,
             info_row(words::CERTIFICATE_ROW),
+            self.learn_about_full_speed(),
         ))
     }
 
     /// Where WaOS cannot sign apps' native code, whether apps run interpreted, many times slower:
-    /// a row whose switch changes it, over what that does.
+    /// a row whose switch changes it, over what that does and the link to how apps run at full
+    /// speed.
     fn runs_interpreted(&self) -> Option<WidgetRef> {
         let on = self.settings.runs_interpreted?;
         let row = switch_row(
@@ -132,11 +135,18 @@ impl CupertinoGeneralSettings {
             on,
             Rc::clone(&self.callbacks.on_run_interpreted),
         );
-        Some(section(
+        Some(section_learning_more(
             words::RUN_APPS_INTERPRETED,
             words::RUN_APPS_INTERPRETED_DETAIL,
             row,
+            self.learn_about_full_speed(),
         ))
+    }
+
+    /// Opens the page that says how apps run at full speed.
+    fn learn_about_full_speed(&self) -> Listener {
+        let on_learn_more = Rc::clone(&self.callbacks.on_learn_more);
+        Listener::new(move |app| on_learn_more(app, words::FULL_SPEED_HELP))
     }
 
     #[cfg(desktop)]
@@ -241,9 +251,34 @@ fn switch_row(name: &str, on: bool, flip: ValueChanged<bool>) -> WidgetRef {
 
 /// An inset list of one `row`, under `title` and over `said`, what the setting does.
 fn section(title: &str, said: &str, row: WidgetRef) -> WidgetRef {
+    section_with_footer(title, Text::new(said).into_widget(), row)
+}
+
+/// [`section`], its footer ending with the link that does `learn_more`, as iOS's Settings ends
+/// a section's footer with "Learn more…".
+fn section_learning_more(
+    title: &str,
+    said: &str,
+    row: WidgetRef,
+    learn_more: Listener,
+) -> WidgetRef {
+    let link = CupertinoButton::new(
+        Text::new(words::LEARN_MORE_FOOTER).into_widget(),
+        Some(learn_more),
+    )
+    .padding(EdgeInsetsGeometry::all(0.0))
+    .minimum_size(Size::new(0.0, 0.0));
+    let footer = Column::new()
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children([Text::new(said).into_widget(), link.into_widget()]);
+    section_with_footer(title, footer.into_widget(), row)
+}
+
+/// An inset list of one `row`, under `title` and over `footer`.
+fn section_with_footer(title: &str, footer: WidgetRef, row: WidgetRef) -> WidgetRef {
     CupertinoListSection::inset_grouped()
         .header(Text::new(title))
-        .footer(Text::new(said))
+        .footer(footer)
         .children(vec![row])
         .into_widget()
 }

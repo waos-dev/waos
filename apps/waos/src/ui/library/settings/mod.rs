@@ -228,6 +228,8 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_keep_in_dock: ValueChanged<bool>,
     /// Whether apps run interpreted.
     pub(crate) on_run_interpreted: ValueChanged<bool>,
+    /// A Learn More, which opens the page on waos.app it links to.
+    pub(crate) on_learn_more: ValueChanged<&'static str>,
     /// Whether computers on the network may reach WaOS's dev server.
     #[cfg(desktop)]
     pub(crate) on_developer_access: ValueChanged<bool>,
