@@ -3,8 +3,7 @@
 # tag's GitHub release, where waos.app's Download points, each named
 # `WaOS-<version>-<system>-<arch>` (the name is the file's; `gh release upload`'s `#` only labels it):
 # - macOS: signed with the publisher's Developer ID, notarized and stapled, as a disk image; built ad
-#   hoc, as the job says, until the Apple secrets below are set. iOS is built for the simulator on
-#   the same machine, after the image, as a check that it still builds.
+#   hoc, as the job says, until the Apple secrets below are set.
 # - iOS: an `.ipa` signed ad hoc, `WaOS-<version>-ios.ipa`, for AltStore Classic and SideStore, which
 #   sign it again with their user's certificate, with the icon they show, `WaOS-<version>-icon.png`,
 #   and the AltStore source that lists both, `altstore.json` (`cargo xtask altstore-source`),
@@ -104,10 +103,6 @@ jobs:
           named="$RUNNER_TEMP/WaOS-${TAG#v}-macos-arm64.dmg"
           cp "$image" "$named"
           gh release upload "$TAG" "$named" --clobber
-      - name: iOS, for the simulator, as a check that it builds
-        run: |
-          rustup target add aarch64-apple-ios-sim
-          cargo waft build ios --simulator -p waos-app
 
   ios:
     runs-on: macos-15
