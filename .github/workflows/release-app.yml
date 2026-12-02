@@ -128,6 +128,7 @@ jobs:
         id: ipa
         run: |
           set -o pipefail
+          rustup target add aarch64-apple-ios
           built=$(cargo waft build ipa --no-codesign -p waos-app | tail -1)
           echo "path=$built" >> "$GITHUB_OUTPUT"
       - name: Attached to the release, with its icon and the AltStore source that lists them
