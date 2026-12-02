@@ -4,9 +4,10 @@
 //! none takes a tab; one opened again while it runs brings its window forward; a first window the
 //! system restores starts its app again in it, and an extra one closes; Back at an app's first
 //! screen asks the app to close the window, as a desktop's close button does, and goes to an app
-//! that handles it; a window swiped away ends its view, and the app with its last; and with tabs
+//! that handles it; a window swiped away ends its view, and the app with its last; with tabs
 //! chosen as the container, which the user's preferences keep, an app opened after takes a tab,
-//! as in the deck's own tests.
+//! as in the deck's own tests; and the container decides where all of an app's windows go, a
+//! window brought back closing where tabs are chosen, the app opening in tabs.
 //!
 //! What reaches an app through its window's widget, which a frame builds (a tap, and Back once the
 //! app handles it), is played on a phone that draws (`TestPhone`); the rest draws nothing.
@@ -17,7 +18,8 @@ use waos::testing::packages::{ICON_PIXEL, ICON_SIDE};
 use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::test_phone::{
-    BACK, SURVEY, TRIANGLE, TestPhone, android, app_views, open, start_opening, tab_kinds,
+    BACK, SURVEY, TRIANGLE, TWO_WINDOWS, TestPhone, android, app_views, first_window_of, open,
+    open_in_a_window, start_opening, tab_kinds,
 };
 use crate::logic::preferences::PreferencesFile;
 use crate::logic::window_manager::LaunchContainer;
@@ -25,22 +27,6 @@ use crate::state::test_shell::TestShell;
 
 fn with_triangle_installed() -> TestShell {
     android(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")])
-}
-
-/// Opens `id` from the library and waits for its first window to arrive.
-fn open_in_a_window(phone: &mut TestShell, id: &str) {
-    start_opening(phone, id);
-    phone.run_until("its window arrives", |phone| {
-        phone.runs(id) && !app_views(phone, id).is_empty()
-    });
-}
-
-fn first_window_of(id: &str) -> String {
-    WindowRestoration {
-        program: id.to_owned(),
-        role: WindowRole::First,
-    }
-    .initial_data()
 }
 
 #[test]
@@ -178,4 +164,51 @@ fn with_tabs_chosen_an_app_opened_takes_a_tab() {
     assert_eq!(tab_kinds(&phone), [TRIANGLE]);
     assert!(phone.windows_of(TRIANGLE).is_empty(), "no window asked for");
     assert_eq!(app_views(&phone, TRIANGLE)[0].request_id(), 1);
+}
+
+fn with_two_windows_installed() -> TestShell {
+    android(&[(waos_test_programs::TWO_WINDOWS, TWO_WINDOWS, "Two windows")])
+}
+
+fn until_both_windows_arrive(phone: &mut TestShell) {
+    phone.run_until("both of its windows arrive", |phone| {
+        phone.runs(TWO_WINDOWS) && app_views(phone, TWO_WINDOWS).len() == 2
+    });
+}
+
+#[test]
+fn with_tabs_chosen_a_window_brought_back_closes_and_its_app_opens_in_tabs() {
+    let mut phone = with_two_windows_installed();
+    phone.update_library(|library, cx| library.choose_container(LaunchContainer::Tab, cx));
+
+    let restored = phone.restore_window(&first_window_of(TWO_WINDOWS));
+    until_both_windows_arrive(&mut phone);
+
+    assert_eq!(restored.closes(), 1);
+    let tabs = tab_kinds(&phone);
+    assert_eq!(
+        tabs.iter().filter(|kind| *kind == TWO_WINDOWS).count(),
+        2,
+        "both in tabs: {tabs:?}"
+    );
+    assert!(
+        phone.windows_of(TWO_WINDOWS).is_empty(),
+        "no window asked for"
+    );
+}
+
+#[test]
+fn with_windows_chosen_a_window_brought_back_takes_its_apps_first_and_the_others_are_windows() {
+    let mut phone = with_two_windows_installed();
+
+    let restored = phone.restore_window(&first_window_of(TWO_WINDOWS));
+    until_both_windows_arrive(&mut phone);
+
+    assert_eq!(restored.closes(), 0);
+    assert_eq!(
+        phone.windows_of(TWO_WINDOWS).len(),
+        1,
+        "the other asked for one"
+    );
+    assert_eq!(tab_kinds(&phone), ["home"], "no tab of the app's");
 }

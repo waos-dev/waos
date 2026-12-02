@@ -414,18 +414,18 @@ impl WaOSHandle {
 
     /// The system suspends WaOS, as a phone's does an app sent to the background: every app's day
     /// is kept, and every app is frozen, at once or once the policy's grace period is over.
-    /// Resolves once the days are kept and the work the apps gave the GPU is done; at once where
-    /// WaOS has shut down.
+    /// Resolves once the days are kept and the work the apps gave the GPU is done; at once, doing
+    /// nothing, where WaOS is suspended already or has shut down.
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let services = self.inner.services().ok();
-        let suspended = services.map(|services| {
-            let gpu_work_done = services.app_instances.suspend();
+        let suspended = services.and_then(|services| {
+            let gpu_work_done = services.app_instances.suspend()?;
             let engine = Arc::clone(&services.engine);
             // Writes files.
             let kept = services
                 .runtime
                 .spawn_blocking(move || engine.keep_every_day());
-            (gpu_work_done, kept)
+            Some((gpu_work_done, kept))
         });
         async move {
             if let Some((gpu_work_done, kept)) = suspended {
@@ -437,7 +437,8 @@ impl WaOSHandle {
     }
 
     /// The system resumes WaOS: every app frozen by [`suspend`](Self::suspend) runs again, unless
-    /// the policy freezes it still, as one hidden long enough.
+    /// the policy freezes it still, as one hidden long enough. Nothing where WaOS is not
+    /// suspended.
     pub fn resume(&self) {
         if let Ok(services) = self.inner.services() {
             services.app_instances.resume();

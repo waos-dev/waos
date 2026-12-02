@@ -16,6 +16,7 @@ use waft::{AnyElement, App, Offset, Opacity, Text, WidgetsBinding, downcast_widg
 use waft_test::BarsShown;
 use waos_engine::{ExitStatus, ProgramView};
 use waos_package::ProgramId;
+use waos_program_window::{WindowRestoration, WindowRole};
 
 use super::tabs::{TabContent, TabStage, Tabs};
 use crate::state::test_shell::{
@@ -39,6 +40,12 @@ pub(crate) fn iphone(installed: &[(&'static str, &'static str, &'static str)]) -
     TestShell::start(Environment::phone(TargetPlatform::IOS, installed))
 }
 
+/// An iPad with `installed`, its apps in window scenes of their own, until the user shows apps inside
+/// WaOS.
+pub(crate) fn ipad(installed: &[(&'static str, &'static str, &'static str)]) -> TestShell {
+    TestShell::start(Environment::ipad(installed))
+}
+
 /// An Android phone with `installed`, its apps in windows of their own, as Android's tasks are,
 /// until the user chooses tabs.
 pub(crate) fn android(installed: &[(&'static str, &'static str, &'static str)]) -> TestShell {
@@ -49,6 +56,24 @@ pub(crate) fn android(installed: &[(&'static str, &'static str, &'static str)]) 
 pub(crate) fn start_opening(phone: &mut TestShell, id: &str) {
     let id: ProgramId = id.parse().unwrap();
     phone.update_library(|library, cx| library.open(&id, cx));
+}
+
+/// Opens `id` from the library and waits for its first window to arrive, on a phone that makes a
+/// window for each request.
+pub(crate) fn open_in_a_window(phone: &mut TestShell, id: &str) {
+    start_opening(phone, id);
+    phone.run_until("its window arrives", |phone| {
+        phone.runs(id) && !app_views(phone, id).is_empty()
+    });
+}
+
+/// What the first window of `id` carries, by which the system restores it.
+pub(crate) fn first_window_of(id: &str) -> String {
+    WindowRestoration {
+        program: id.to_owned(),
+        role: WindowRole::First,
+    }
+    .initial_data()
 }
 
 /// Opens the app `id` through the library, and waits until it runs in its tab.

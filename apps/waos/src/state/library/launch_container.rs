@@ -2,10 +2,14 @@
 //! a window, each a task of its own, by default, or a tab of the deck, the choice kept in WaOS's
 //! preferences and holding for apps opened after it, which the shell's placement policy follows
 //! (`logic::window_manager`). And an app's restored window, its first, which Android restores
-//! from Recents after the process died: the app starts again, its first view in that window.
+//! from Recents after the process died and iPadOS at launch: where apps open in windows, the app
+//! starts again, its first view in that window; where they open in tabs, the window closes and the
+//! app opens in tabs.
 //!
-//! The invariant: what the user chose is kept in WaOS's preferences before it holds
-//! (`logic::preferences`), so a WaOS started again opens apps as the user last saw it do.
+//! The invariants: what the user chose is kept in WaOS's preferences before it holds
+//! (`logic::preferences`), so a WaOS started again opens apps as the user last saw it do; and the
+//! choice decides where all of an app's windows go, so a restored window is kept only where apps
+//! open in windows, and an app is never split between a window and tabs.
 
 use waft::ui::ViewRef;
 use waft::{Context, Entity};
@@ -46,11 +50,13 @@ impl Library {
     }
 
     /// Starts the installed program `id` again with `view`, its restored window, which the platform
-    /// restored to a WaOS started afresh, as Android does a card from Recents: the window waits
-    /// in `windows` for the program's first view, however long that takes. Where the program
-    /// runs already, the window closes and the running program comes forward. One no longer
-    /// installed, as a tap on a removed program's home-screen icon asks for before WaOS disabled
-    /// it, closes the window, brings WaOS's own forward to say so, and disables the icon.
+    /// restored to a WaOS started afresh, as Android does a card from Recents: where apps open in
+    /// windows, the window waits in `windows` for the program's first view, however long that
+    /// takes; where they open in tabs, the window closes and the program opens in tabs, WaOS's own
+    /// brought forward. Where the program runs already, the window closes and the running program
+    /// comes forward. One no longer installed, as a tap on a removed program's home-screen icon
+    /// asks for before WaOS disabled it, closes the window, brings WaOS's own forward to say so,
+    /// and disables the icon.
     pub(crate) fn open_restored(
         &mut self,
         id: &ProgramId,
@@ -76,11 +82,16 @@ impl Library {
             });
             return;
         }
+        if self.policy.container() == LaunchContainer::Tab {
+            close_window_of(&view);
+            // Brought forward while the window is in sight, which Android requires of an app.
+            cx.emit(WantsToBeSeen);
+            return self.open(id, cx);
+        }
         let face = self.face_of(id);
         windows.update(cx, |windows, _| {
             windows.add_restored(view, id.as_str(), &face)
         });
-        self.policy.task_restored(id.as_str());
         self.add_recent(id, cx);
         let opening = self.open_now(id, OpenConfiguration::new(OpenedFor::User));
         let (name, windows) = (id.as_str().to_owned(), windows.clone());

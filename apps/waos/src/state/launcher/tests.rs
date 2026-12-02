@@ -1,11 +1,12 @@
 //! The launcher's window and what summons it, on a desktop's shell of the tests' own
 //! (`state::test_shell`) whose one screen leaves a menu bar and a Dock out of its visible frame,
-//! drawing nothing: summoned at launch, the launcher's window is a borderless, see-through card
-//! with a shadow in the middle of the screen; started closed it has no window until it is summoned,
-//! or on Linux is minimized from the start; the system's close command hides it and keeps its
-//! window; dismissed, it comes back on the library's grid with nothing searched; a package opened with WaOS summons it
-//! with the question; and WaOS kept in the Dock has no icon in the menu bar, and not kept there it
-//! has one, whose click summons the launcher, and whose menu has Quit WaOS on Windows and Linux.
+//! drawing nothing: summoned at launch, the launcher's window is asked for as a borderless,
+//! see-through card with a shadow, shown in the middle of the screen; started closed it has no
+//! window until it is summoned, or on Linux is minimized from the start; the system's close command
+//! hides it and keeps its window; dismissed, it comes back on the library's grid with nothing
+//! searched; a package opened with WaOS summons it with the question; and WaOS kept in the Dock has
+//! no icon in the menu bar, and not kept there it has one, whose click summons the launcher, and
+//! whose menu has Quit WaOS on Windows and Linux.
 //!
 //! What the launcher shows and does at a key is `ui::launcher`'s tests'.
 
@@ -64,7 +65,7 @@ fn dismiss(desktop: &mut TestShell) {
 }
 
 #[test]
-fn summoned_at_launch_the_launcher_is_a_floating_card_in_the_middle_of_the_screen() {
+fn summoned_at_launch_the_launcher_asks_for_a_floating_card_shown_in_the_middle_of_the_screen() {
     let desktop = desktop(LibraryPlace::Launcher);
     let window = launcher_window(&desktop);
     let config = window.config();
@@ -75,8 +76,16 @@ fn summoned_at_launch_the_launcher_is_a_floating_card_in_the_middle_of_the_scree
         window.test_view().initial_data().as_deref(),
         Some(crate::state::launcher::LAUNCHER_VIEW)
     );
-    assert!(window.is_shown());
-    assert_eq!(window.frame().center(), Offset::new(864.0, 540.0));
+    assert!(
+        config.visible,
+        "made shown, it shows with its first frame drawn"
+    );
+    let [left, top] = config.position.expect("placed as it is made");
+    let [width, height] = config.size;
+    assert_eq!(
+        Offset::new(left + width / 2.0, top + height / 2.0),
+        Offset::new(864.0, 540.0)
+    );
 }
 
 #[test]

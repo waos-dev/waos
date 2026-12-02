@@ -26,7 +26,9 @@ pub(crate) const SIMULATED_CAMERA: bool = false;
 
 /// Whether each app may have a place of its own beside WaOS's, so where apps open is the user's
 /// choice: no, an app's windows are WaOS's own.
-pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
+pub(crate) fn apps_open_as_chosen(_app: &App) -> bool {
+    false
+}
 
 /// WaOS's shell on Windows: from now on each app `shared`'s package manager installs has its
 /// Start menu shortcut among `shared`'s folders; the engine's shell is `shared`'s, with the apps'

@@ -81,3 +81,56 @@ pub(super) async fn route(
         }),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::access::ProgramAccess;
+    use crate::network::Resolver;
+    use crate::network::http::proxies::ProxySettings;
+    use crate::network::test_grants::{TestGrants, any};
+
+    /// A resolver that fails the test if it is asked anything.
+    fn never_asked() -> Resolver {
+        Arc::new(|name: &str| panic!("the resolver was asked for {name}"))
+    }
+
+    /// The way a request for `url` goes through `proxy` on `network`.
+    fn route_of(network: &ProgramNetwork, proxy: &str, url: &str) -> Route {
+        let proxies = Proxies::listed(ProxySettings::through(proxy));
+        let uri: Uri = url.parse().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(route(network, &proxies, &uri)).unwrap()
+    }
+
+    #[test]
+    fn under_a_proxy_a_localhost_name_goes_directly_to_this_computer_s_loopback_addresses() {
+        let network = ProgramNetwork::resolving_with(
+            ProgramAccess::new(TestGrants::new(any(), true)),
+            never_asked(),
+        );
+
+        let route = route_of(
+            &network,
+            "http://proxy.test:8080",
+            "http://app.localhost:3000/",
+        );
+
+        let Route::Direct { answered } = route else {
+            panic!("through the proxy: {route:?}");
+        };
+        let loopback: Vec<IpAddr> = vec!["::1".parse().unwrap(), "127.0.0.1".parse().unwrap()];
+        assert_eq!(
+            answered,
+            Some(Answered {
+                host: "app.localhost".to_owned(),
+                addresses: loopback,
+            })
+        );
+    }
+}

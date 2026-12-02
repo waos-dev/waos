@@ -54,7 +54,9 @@ pub(crate) const SIMULATED_CAMERA: bool = true;
 
 /// Whether each app may have a place of its own beside WaOS's, so where apps open is the user's
 /// choice: no, an app's windows are its window process's.
-pub(crate) const APPS_OPEN_AS_CHOSEN: bool = false;
+pub(crate) fn apps_open_as_chosen(_app: &App) -> bool {
+    false
+}
 
 /// WaOS's shell on macOS: the window processes of the apps `shared`'s package manager installs,
 /// each lasting while its app's instance runs, as WaOS tells, their bundles among

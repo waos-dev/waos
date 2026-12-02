@@ -3,9 +3,12 @@
 //!
 //! Its window is a view WaOS asks for like any other: asked with `request_view` the first time the
 //! launcher is summoned, carrying [`LAUNCHER_VIEW`] as its initial data, which WaOS's one builder
-//! shows the launcher in (`ui::every_window`, `ui::launcher`). The launcher keeps the window as its
-//! view arrives and does to it what it decides: shows it in the middle of the screen and focused,
-//! minimizes it or hides it; what it decides before the window comes is done as the window comes.
+//! shows the launcher in (`ui::every_window`, `ui::launcher`). Asked for as the launcher is
+//! summoned, the window is made visible in the middle of the screen the user is on, so it shows
+//! with its first frame drawn, as Waft shows a window made visible, never see-through before it.
+//! The launcher keeps the window as its view arrives and does to it what it decides: shows it in
+//! the middle of the screen and focused, minimizes it or hides it; what it decides before the
+//! window comes is done as the window comes.
 //! Nothing of this waits for the window's content, which is not built while the window is out of
 //! sight. What is the app's and not the window's is done here as well: WaOS hidden to hand the
 //! focus back on macOS, unless a program's window is on screen to take it, and the library put
@@ -16,10 +19,11 @@
 //! It is summoned at a click on WaOS's Dock icon (macOS reports it as a reopen), at a click on its
 //! icon in the menu bar or the tray (`state::waos_tray`), whenever the library asks to be seen, a
 //! second start of WaOS among it, and at launch unless WaOS started with it closed; dismissed as a
-//! program opens from it, and at Escape, the system's close command or the window losing the
-//! focus, unless to the file picker the library opened for a package. Dismissed, it is minimized on Windows and Linux while WaOS is kept in the taskbar, and
-//! hidden otherwise, as the user's choice is from the next dismissal on. A minimized launcher the
-//! user restores from the taskbar takes the focus, and is summoned by that.
+//! program opens from it, and at Escape, the system's close command or the window losing the focus,
+//! unless to the file picker the library opened for a package. Dismissed, it is minimized on
+//! Windows and Linux while WaOS is kept in the taskbar, and hidden otherwise, as the user's choice
+//! is from the next dismissal on. A minimized launcher the user restores from the taskbar takes the
+//! focus, and is summoned by that.
 //!
 //! The invariant: only the launcher shows, minimizes or hides its window, so whether the rules hold
 //! the launcher shown is whether it is on screen.
@@ -30,8 +34,8 @@ use waft::ui::{
     RequestId, TargetPlatform, ViewError, ViewFocusEvent, ViewFocusState, ViewId, ViewRef,
 };
 use waft::{
-    App, Context, Entity, EventEmitter, Size, WeakEntity, WidgetsBinding, WidgetsBindingObserver,
-    WindowBackground, WindowConfig, WindowLevel, WindowRef,
+    App, Context, Entity, EventEmitter, Rect, Size, WeakEntity, WidgetsBinding,
+    WidgetsBindingObserver, WindowBackground, WindowConfig, WindowLevel, WindowRef,
 };
 use waft_embedder_winit::MacOs;
 
@@ -53,6 +57,15 @@ const LAUNCHER_SIZE: Size = Size::new(680.0, 460.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LauncherShown;
 
+/// The request for the launcher's window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WindowRequest {
+    id: RequestId,
+    /// Whether the window was asked for shown, in the middle of the screen, which it shows as its
+    /// first frame is drawn.
+    shown: bool,
+}
+
 /// What the launcher's window does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowStep {
@@ -69,7 +82,7 @@ pub(crate) const CARD_CORNER_RADIUS: f64 = 12.0;
 pub(crate) struct Launcher {
     rules: LauncherRules,
     /// The request for the window, while it is on its way.
-    asked: Option<RequestId>,
+    asked: Option<WindowRequest>,
     /// The window, once it has come.
     window: Option<WindowRef>,
     /// Whether the system shows its blur or glass behind the window, where the card is tinted
@@ -117,7 +130,7 @@ impl Launcher {
     /// the taskbar from the start.
     pub(crate) fn started_closed(&mut self, cx: &mut Context<Launcher>) {
         if self.rules.when_dismissed() == WhenDismissed::Minimized {
-            self.ask_for_window(cx);
+            self.ask_for_window(false, cx);
             self.take_step(
                 WindowStep::Go(Dismissal::Minimize),
                 "WaOS started with it closed",
@@ -168,7 +181,7 @@ impl Launcher {
         let window_step = match step {
             LauncherStep::Keep => return,
             LauncherStep::Summon => {
-                self.ask_for_window(cx);
+                self.ask_for_window(true, cx);
                 WindowStep::Show
             }
             LauncherStep::Dismiss(dismissal) => {
@@ -217,17 +230,23 @@ impl Launcher {
         }
     }
 
-    /// Asks for the window, unless it was asked for already or has come. It arrives as every view
-    /// does, and does what was decided for it as it comes.
-    fn ask_for_window(&mut self, cx: &mut Context<Launcher>) {
+    /// Asks for the window, unless it was asked for already or has come: `shown` in the middle of
+    /// the screen the user is on, or hidden. It arrives as every view does, and does what was
+    /// decided for it as it comes.
+    fn ask_for_window(&mut self, shown: bool, cx: &mut Context<Launcher>) {
         if self.asked.is_some() || self.window.is_some() {
             return;
         }
+        let config = if shown {
+            shown_launcher_config(middle_of_the_screen(cx))
+        } else {
+            launcher_config()
+        };
         match cx
             .platform()
-            .request_view(launcher_config(), Some(LAUNCHER_VIEW.to_owned()))
+            .request_view(config, Some(LAUNCHER_VIEW.to_owned()))
         {
-            Ok(asked) => self.asked = Some(asked),
+            Ok(id) => self.asked = Some(WindowRequest { id, shown }),
             Err(error) => {
                 tracing::warn!("this host makes no windows, so the launcher cannot show: {error}");
             }
@@ -245,14 +264,18 @@ impl Launcher {
         if view.initial_data().as_deref() != Some(LAUNCHER_VIEW) {
             return;
         }
-        self.asked = None;
+        let asked = self.asked.take();
         let Some(window) = view.window() else {
             tracing::warn!("the launcher's view came in no window, so the launcher cannot show");
             return;
         };
         self.backdrop_behind = show_backdrop_behind(&window, cx);
-        if let Some(step) = self.waiting.take() {
-            do_step(&window, step, cx);
+        let made_shown = asked.is_some_and(|asked| asked.shown);
+        match self.waiting.take() {
+            // Made shown, the window shows as its first frame is drawn.
+            Some(WindowStep::Show) if made_shown => cx.emit(LauncherShown),
+            Some(step) => do_step(&window, step, cx),
+            None => {}
         }
         self.window = Some(window);
         cx.notify();
@@ -274,7 +297,7 @@ impl Launcher {
     /// The host made no window for `request`: where it was the launcher's, the next summons asks
     /// again.
     fn view_request_failed(&mut self, request: RequestId, error: &ViewError) {
-        if self.asked == Some(request) {
+        if self.asked.is_some_and(|asked| asked.id == request) {
             tracing::warn!("no window for the launcher: {error}");
             self.asked = None;
         }
@@ -299,20 +322,27 @@ fn do_step(window: &WindowRef, step: WindowStep, cx: &mut Context<Launcher>) {
 }
 
 /// Shows `window` in the middle of the screen the user is on and activates it: displayed, restored
-/// where it was minimized, and brought to the front with the focus as far as the system lets.
+/// where it was minimized, and brought to the front with the focus as far as the system lets; on
+/// macOS WaOS comes forward with it, as a summons from the menu bar leaves another app in front.
 fn show_in_the_middle(app: &App, window: &WindowRef) {
-    let frame = app.platform().screens().and_then(|screens| {
-        launcher_frame(
-            LAUNCHER_SIZE,
-            &screens.screens(),
-            screens.pointer_location(),
-        )
-    });
-    if let Some(frame) = frame {
+    if let Some(frame) = middle_of_the_screen(app) {
         window.set_frame(frame, None);
     }
     window.show();
     window.activate();
+    with_macos(app, MacOs::activate_application);
+}
+
+/// The launcher's frame in the middle of the screen the user is on, as the platform's screens and
+/// pointer say; none where the platform has no screens to say it.
+fn middle_of_the_screen(app: &App) -> Option<Rect> {
+    let platform = app.platform();
+    let screens = platform.screens()?;
+    launcher_frame(
+        LAUNCHER_SIZE,
+        &screens.screens(),
+        screens.pointer_location(),
+    )
 }
 
 /// How the launcher goes on a desktop of `platform`, with WaOS kept in its Dock or taskbar where
@@ -420,7 +450,7 @@ fn summon_on_reopen(app: &App, launcher: &Entity<Launcher>) {
 }
 
 /// A floating card: no border, see-through around its rounded corners, with the system's shadow,
-/// above ordinary windows on whichever desktop the user is on, hidden until it is placed.
+/// above ordinary windows on whichever desktop the user is on, made hidden.
 fn launcher_config() -> WindowConfig {
     WindowConfig {
         title: String::from("WaOS"),
@@ -433,6 +463,15 @@ fn launcher_config() -> WindowConfig {
         shadow: true,
         visible: false,
         ..WindowConfig::default()
+    }
+}
+
+/// The launcher's card made visible at `frame`, where the system places it where there is none.
+fn shown_launcher_config(frame: Option<Rect>) -> WindowConfig {
+    WindowConfig {
+        visible: true,
+        position: frame.map(|frame| [frame.left, frame.top]),
+        ..launcher_config()
     }
 }
 

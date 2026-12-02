@@ -9015,9 +9015,9 @@ dependencies = [
 
 [[package]]
 name = "waft"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dfaff1f22f03a213b64d46a939e9d7a15dc9bc50a822639a117c2708e66b631"
+checksum = "be6095e282ca3e89a0bee3ff2e7b402fb0a61978a06d5d548c10c80390404ef0"
 dependencies = [
  "waft-embedder",
  "waft-embedder-default",
@@ -9032,9 +9032,9 @@ dependencies = [
 
 [[package]]
 name = "waft-animation"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3fc0da88b7fb80288c72d8aca08ae0438ea6ee2a2f6c43db0f03b88d2959d6d"
+checksum = "9f011ebf075252d93d348602a17c08766c831e21d1fdfffcc4a3e69ac0c28b2f"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -9057,9 +9057,9 @@ dependencies = [
 
 [[package]]
 name = "waft-cupertino"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be8bdb12b8499607ffac9094b36be5256237588aeb57997a6708db8de400f3ab"
+checksum = "a678b42faa62a02675220caaad16c7a235c0e9dbfd6de46b99d0aaa1c3f06913"
 dependencies = [
  "indexmap",
  "waft-animation",
@@ -9076,9 +9076,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d05d4bc356a709e1a3e6ad6c6bc04f387c3368451f9d5cb42a0c4fc57abe53d1"
+checksum = "4e0c426bae605d55418db1e4aa0320ff05f1897454453864be9eb11a3b967bda"
 dependencies = [
  "bytes",
  "http",
@@ -9098,9 +9098,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-android"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78cef004769567843447063b41b7142f9ab49ebf0a1c977d1a6d40bdb2af8311"
+checksum = "e8c42ed090f69663fea9d6504e4e212de56631b2caeea2ba266184c1980f48c4"
 dependencies = [
  "ash",
  "jni",
@@ -9121,9 +9121,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-apple"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b9c04a9e680fea729490ee3414fe732b7d6cc9571f9843a1f219ada3b0a9850"
+checksum = "8dad0729f6992fcefddf221568f3b10a61a247b661765a8e0d41cadba6611be1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -9157,9 +9157,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-default"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5143b14fc6fc357b9ac2c4acb7c183fa377ee589576a18cbf2a91d46a10bf8bb"
+checksum = "cc2d7f2999e4cfe8775d486974c85f0e27430d7f41773c2f25525320b73bb7ae"
 dependencies = [
  "waft-embedder",
  "waft-embedder-android",
@@ -9170,9 +9170,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-ios"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f95f500d6ad0526fe6f1ec76f2191c809c7d0f0d6b94a147f19f39a1b3c32e8"
+checksum = "f8e7e9343c67ff0f3e1836a093fb42c3a27544674063ba547438da60d49c6a92"
 dependencies = [
  "block2",
  "dispatch2",
@@ -9194,9 +9194,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-web"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2372dce7890b21d67aea43265c623a1528a269d15a84860e5b7e3bf57c433ff"
+checksum = "8eefa8a1ed4d46dd0da273bfefc1b34d4d00dbcd159bb9a02eb1ffff0ecc0a63"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -9213,9 +9213,9 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-winit"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d0fcd952e8a090c4f97feaa8e3f5f9987c29c6c8937faf73a4ad6d0aede50c"
+checksum = "3ca146cc7fdd663054abadae8638f15f557d2c302954104f76e51b8065a2b778"
 dependencies = [
  "arboard",
  "ash",
@@ -9256,9 +9256,9 @@ dependencies = [
 
 [[package]]
 name = "waft-foundation"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0eb0df01a4b7a243a801eb4c71bbdf5ab19ad438bf3386117a3bdd1cd60cfd94"
+checksum = "6c0aaf6677c4662cf4972de4f9170aa986f5ad9f83c565403cd2332a64aa4b2a"
 dependencies = [
  "async-task",
  "indexmap",
@@ -9270,9 +9270,9 @@ dependencies = [
 
 [[package]]
 name = "waft-gestures"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4673bed98ca24442269d9532d62bff2d961e3f39abbadcbbee6f5fbfc0fb0f6"
+checksum = "4097029930051978ac10777d7a3685c75f4ee7cfcd553e2c0cddb737c7e9a35b"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -9318,9 +9318,9 @@ dependencies = [
 
 [[package]]
 name = "waft-macros"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debb0fc0aae09bf2a6851cf3c49fb82b50b3d23e0142ca51f3d2bb6e50404532"
+checksum = "b73cbf7b2d93edb3ca9a25eb6c34daac25126746909d44f067a1255abb83befc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9342,9 +9342,9 @@ dependencies = [
 
 [[package]]
 name = "waft-painting"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e637b915fa804828b58cd210c567dd106c0d6bb9cfd0887e65ff64b91cdba1c3"
+checksum = "601d013c724cd488bbd99c8272ba571777ccc1604f59394be5fc8a7c8fbbc9fd"
 dependencies = [
  "http",
  "indexmap",
@@ -9358,18 +9358,18 @@ dependencies = [
 
 [[package]]
 name = "waft-physics"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56749776ff6e8635603a182ef37cadd1d7f295107da70bb9ca1d4bfcf8d75b85"
+checksum = "927b263835506fbe34498e386df698d05255d380d5e8e49582242a697b4636dd"
 dependencies = [
  "waft-embedder",
 ]
 
 [[package]]
 name = "waft-rendering"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21059867d62b29921818606f09bc3546822415fe315910696ba92a9607e2878f"
+checksum = "34de2f24fd09406267af3b9c9dd72485e7d64749a47ee4e0ba47bf232ef5e99f"
 dependencies = [
  "indexmap",
  "unicode-general-category",
@@ -9384,9 +9384,9 @@ dependencies = [
 
 [[package]]
 name = "waft-scheduler"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc03bd12ef71ac6d2c7237047b34d4ceeec960503e26783c56718e06c4e8560a"
+checksum = "515ae456043afb1b0bea7503de7f68ff83756e1723eebd299551588c3229600c"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -9395,9 +9395,9 @@ dependencies = [
 
 [[package]]
 name = "waft-service-protocol"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0f50dbaeb57c3e7b788f9e2ca13b54dc75253b12c150e14067be7d6a9c08451"
+checksum = "0b0fa51cb9d5288446e94a05d632afbc3d2ce7880072352d27b6b98ca1e6689b"
 dependencies = [
  "serde",
  "serde_json",
@@ -9405,9 +9405,9 @@ dependencies = [
 
 [[package]]
 name = "waft-services"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb8abe5e61f1c85aa5207d554ed0f9b199c398ee17bc4bb7142d79cf2634f85c"
+checksum = "7bed4da9424e2e1eb78fe9c37167caf4cd34db688c2ab43a5e8cad9da2cfd1ba"
 dependencies = [
  "indexmap",
  "unicode-segmentation",
@@ -9419,9 +9419,9 @@ dependencies = [
 
 [[package]]
 name = "waft-shell"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9f754fd294db7e27c36c9380fb00125ff5411d3ab34c9d5c4051879d6cdb984"
+checksum = "d648438a3cf1edf88cf7ceb8c0b3cf532041de532069c2e8a4ec26e91b175a4a"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -9434,9 +9434,9 @@ dependencies = [
 
 [[package]]
 name = "waft-single-instance"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f5ef91e47981eeba9d58256f18ae8823c2cc805e7ca891bf3587f520d6d9abb"
+checksum = "96aa0b1a864571044c13c6a5bbdad069d5377ac4445810875189769443294bab"
 dependencies = [
  "windows-sys 0.60.2",
  "zbus",
@@ -9444,9 +9444,9 @@ dependencies = [
 
 [[package]]
 name = "waft-test"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9443c7e5a0eeb068e156c695b1a93003fda46abda91f75a919183c9e775a6ecb"
+checksum = "35d8f809506e73e6d96eee37ecb742db0b72a432fff44c1e574ffe5fb11b12b4"
 dependencies = [
  "http",
  "valo-system-fonts",
@@ -9468,9 +9468,9 @@ dependencies = [
 
 [[package]]
 name = "waft-video-codecs"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f801b7f83f715f3f44daa5229ed617d28560e6a7d0e14ebd2a0e18dbcaa01561"
+checksum = "333fdf9855c114eb8332ce3a56a442c4ef95b71c54cb84874fa3069e9c5c7ec3"
 dependencies = [
  "h264-reader",
  "scuffle-av1",
@@ -9482,9 +9482,9 @@ dependencies = [
 
 [[package]]
 name = "waft-widgets"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5739305556410f066a0a9de07a92566870bd01ab779801f12ad3e8e01cb9ad88"
+checksum = "494026e4c8154c219cc3a8b0987bb173f436e0c9a09a17ebbed393daeacc0e08"
 dependencies = [
  "base64 0.22.1",
  "cssparser",
@@ -9507,9 +9507,9 @@ dependencies = [
 
 [[package]]
 name = "waft-winui"
-version = "0.18.0"
+version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7493a22d7b7acde64f764391fe6c9746266761ffca3a9a0b7fd490dda29dfc89"
+checksum = "928d731ad65a46d770b32a4075528ed250cfb75b45c4fc6e8d118fa228a9282c"
 dependencies = [
  "waft-animation",
  "waft-embedder",

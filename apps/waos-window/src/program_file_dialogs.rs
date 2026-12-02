@@ -1,7 +1,7 @@
 //! The program's file dialogs in its app: each the system's own panel, opened through the window
 //! process's Waft host as a sheet on the window WaOS names, the one made for the view the program
 //! named, and on its own where WaOS names none or that window is gone, as WaOS's own dialogs open;
-//! showing it brings the app forward (`os::come_forward`), since the user must see it, and WaOS
+//! showing it brings the app forward (`activate_application`), since the user must see it, and WaOS
 //! launches the app in the background. The paths on the machine the user picked go back to WaOS
 //! once it closes, and WaOS mounts them for the program: the window process decides nothing of what
 //! the program may reach, the user picks and the program names no path.
@@ -20,13 +20,12 @@ use waft::{App, Entity};
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_engine::bindings::wasdk::platform::views::RequestId;
 use waos_program_window::{
-    PickedPaths, ViewWindows, picked_file_paths, picked_folder_path, waft_folder_options,
-    waft_open_options, waft_save_options,
+    PickedPaths, ViewWindows, activate_application, picked_file_paths, picked_folder_path,
+    waft_folder_options, waft_open_options, waft_save_options,
 };
 use waos_window_messages::{FileDialog, FileDialogId, FromWindow};
 
 use crate::connection::Connection;
-use crate::os::come_forward;
 use crate::program_link::WaosProgram;
 
 /// The file dialogs currently open in the window process, so WaOS can close one if its wait is
@@ -65,7 +64,7 @@ pub(crate) fn open_file_dialog(
     let parent = sheet_parent(app, view_windows, asked.parent);
     let shown = show(app, parent, asked.kind);
     if shown.is_ok() {
-        come_forward();
+        activate_application(app);
     }
     answer_when_closed(app, open_dialogs, connection, asked.dialog, shown);
 }

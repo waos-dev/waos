@@ -2,11 +2,15 @@
 //! by whose it is, as its initial data says (`WindowRestoration`): WaOS's own implicit view, as
 //! Flutter calls the view an embedder makes without the app asking, which carries none and is
 //! where the deck is, on Android the launcher's and on a desktop the window of a phone's size;
-//! another of WaOS's own windows, which its own state answers for; or an app's window that Android
-//! restored from Recents to a WaOS started afresh, which starts its app again with that window as
-//! its first, or closes where no app is behind it, as an app's extra window, which has no state
-//! behind it. A window a running app asked for is its windows' (`ViewWindows`). What is built in
-//! each is `ui::every_window`'s. On Android, where the system keeps a window's card in Recents
+//! another of WaOS's own windows, which its own state answers for; an app's window that Android
+//! restored from Recents or iPadOS restored at launch to a WaOS started afresh, which starts its
+//! app again with that window as its first, or closes where no app is behind it, as an app's extra
+//! window, which has no state behind it; or, once the deck is shown, another window carrying
+//! nothing, which the user opened on an iPad as iPadOS's New Window does, and which closes, as
+//! WaOS shows its one deck in its first window. A window WaOS closes so, which it does not use,
+//! brings the deck's window forward, so the user lands in WaOS rather than where the system puts
+//! them. A window a running app asked for is its windows' (`ViewWindows`). What is built in each
+//! is `ui::every_window`'s. On Android, where the system keeps a window's card in Recents
 //! after WaOS's process ended, the restored windows with no app behind them that an earlier run
 //! left are removed as WaOS starts, rather than each closing only once the user picks its card.
 //!
@@ -93,12 +97,7 @@ impl AddedViews {
             return;
         }
         let Some(data) = view.initial_data() else {
-            tracing::info!(
-                view = view.id().0,
-                "the platform added WaOS's implicit view"
-            );
-            let view = Rc::clone(view);
-            self.tabs.update(app, |tabs, _| tabs.shown_in(view));
+            self.deck_view_arrived(app, view);
             return;
         };
         // Another of WaOS's own windows, which its state answers for, unless it is an app's.
@@ -117,11 +116,36 @@ impl AddedViews {
                     library.open_restored(&id, view, &windows, cx);
                 });
             }
-            None => {
-                if let Some(window) = view.window() {
-                    window.close();
-                }
-            }
+            None => self.close_unused_window(app, view),
+        }
+    }
+
+    /// A view carrying nothing arrived: WaOS's implicit view, which the deck is shown in; or, once
+    /// the deck is shown, another window of WaOS's own, which WaOS does not use.
+    fn deck_view_arrived(&self, app: &mut App, view: &ViewRef) {
+        if self.tabs.read(app).is_shown() {
+            tracing::info!(
+                view = view.id().0,
+                "another window of WaOS's own closes: the deck stays in its first"
+            );
+            self.close_unused_window(app, view);
+            return;
+        }
+        tracing::info!(
+            view = view.id().0,
+            "the platform added WaOS's implicit view"
+        );
+        let view = Rc::clone(view);
+        self.tabs.update(app, |tabs, _| tabs.shown_in(view));
+    }
+
+    /// Closes the window of `view`, which WaOS does not use, bringing the deck's window forward
+    /// first, while the closing window is still in sight, as Android requires of an app that
+    /// brings its own task forward.
+    fn close_unused_window(&self, app: &App, view: &ViewRef) {
+        self.tabs.read(app).bring_forward(app);
+        if let Some(window) = view.window() {
+            window.close();
         }
     }
 }

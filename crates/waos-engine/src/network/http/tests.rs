@@ -4,12 +4,12 @@
 //! way picked by where it lands: a name the domain rule refuses, let through for its local
 //! addresses alone, never reaches the proxy with an internet answer; this computer is reached
 //! directly, at the address the lookup answered; an internet name the rule allows goes through
-//! the proxy, an HTTP one or a SOCKS one, which is asked for the name. A localhost name is this
-//! computer, under the local-network switch whatever the rule, with a proxy or without, and is
-//! never resolved. The system's resolver
-//! cannot be made to change its answer here, so these tests give the network a resolver of their
-//! own, and send through no proxy or through one of their own, never the machine's, which would
-//! resolve the host itself.
+//! the proxy, an HTTP one or a SOCKS one, which is asked for the name. A localhost name with the
+//! local-network switch off is refused. That a localhost name is this computer, never resolved, is
+//! the network's tests' (`network::tests`), and that it goes directly under a proxy, the route's
+//! (`route`): neither needs a connection. The system's resolver cannot be made to change its answer
+//! here, so these tests give the network a resolver of their own, and send through no proxy or
+//! through one of their own, never the machine's, which would resolve the host itself.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
@@ -192,28 +192,6 @@ fn through_a_socks_proxy_a_name_the_rule_allows_on_the_internet_is_asked_for_by_
 }
 
 #[test]
-fn a_localhost_name_reaches_this_computer_under_the_local_network_whatever_the_rule() {
-    let server = Server::start();
-    let answers = Answers::first_then(DOCUMENTATION, DOCUMENTATION);
-    let network = ProgramNetwork::resolving_with(
-        ProgramAccess::new(TestGrants::new(only(&["example.com"]), true)),
-        answers.resolver(),
-    );
-    let sent = send(
-        network,
-        HttpProxy::None,
-        &format!("app.localhost:{}", server.port),
-    );
-    assert!(matches!(sent, Ok(200)), "{sent:?}");
-    assert_eq!(
-        answers.calls(),
-        0,
-        "answered by the engine, not the resolver"
-    );
-    assert_eq!(server.connections(), 1);
-}
-
-#[test]
 fn a_localhost_name_is_refused_with_the_local_network_switch_off() {
     let server = Server::start();
     let answers = Answers::first_then(LOOPBACK, LOOPBACK);
@@ -228,33 +206,6 @@ fn a_localhost_name_is_refused_with_the_local_network_switch_off() {
     );
     assert!(matches!(sent, Err(Error::HttpRequestDenied)), "{sent:?}");
     assert_eq!(server.connections(), 0);
-}
-
-#[test]
-fn through_a_proxy_a_localhost_name_is_reached_directly() {
-    let proxy = Server::start_answering(FROM_THE_PROXY);
-    let server = Server::start();
-    let answers = Answers::first_then(DOCUMENTATION, DOCUMENTATION);
-    let network = ProgramNetwork::resolving_with(
-        ProgramAccess::new(TestGrants::new(any(), true)),
-        answers.resolver(),
-    );
-    let sent = send(
-        network,
-        HttpProxy::Test {
-            scheme: "http",
-            port: proxy.port,
-        },
-        &format!("app.localhost:{}", server.port),
-    );
-    assert!(matches!(sent, Ok(200)), "{sent:?}");
-    assert_eq!(
-        answers.calls(),
-        0,
-        "answered by the engine, not the resolver"
-    );
-    assert_eq!(server.connections(), 1);
-    assert_eq!(proxy.connections(), 0, "the proxy was not reached");
 }
 
 /// Sends a request for `http://{authority}/` through `network` and `proxy`, on a runtime as a

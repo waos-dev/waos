@@ -8,6 +8,8 @@
 //! `tabs` states.
 
 pub(crate) mod home;
+#[cfg(test)]
+mod ipad_tests;
 pub(crate) mod tab_view;
 pub(crate) mod tabs;
 #[cfg(test)]

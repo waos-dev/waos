@@ -1,6 +1,6 @@
 //! The window process: one program's windows, an Waft app of its own. It shows
 //! `waos-program-window`'s windows for the program, linked to the program through WaOS
-//! (`program_link`), a window shown as it opens bringing the app forward (`os::come_forward`), the
+//! (`program_link`), a window shown as it opens bringing the app forward (`activate_application`), the
 //! program's menu bar and its context menus (`program_menus`), its file dialogs
 //! (`program_file_dialogs`), its notifications (`program_notifications`), and WaOS's prompts for
 //! the program in dialogs of their own (`prompt_dialogs`); finds WaOS (`finding_waos`) on a thread
@@ -30,14 +30,16 @@ use waft::{
     App, DefaultEmbedder, Entity, IntoWidget, MultiViewApp, Shell, SizedBox, WidgetRef, run_widget,
 };
 use waos_engine::OpenRequest;
-use waos_program_window::{ProgramFace, ProgramLink, ProgramWindows, ViewWindows, WindowRequest};
+use waos_program_window::{
+    ProgramFace, ProgramLink, ProgramWindows, ViewWindows, WindowRequest, activate_application,
+};
 use waos_window_messages::bundle::LAUNCHED_BY_WAOS;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};
 use waos_window_messages::{FromWindow, Hello, PROTOCOL, ToWindow, bootstrap_name, decode, encode};
 
 use crate::connection::{Carried, Connection};
 use crate::finding_waos::{Launcher, find_or_start_waos};
-use crate::os::{BundleInfo, check_layer_hosts, come_forward};
+use crate::os::{BundleInfo, check_layer_hosts};
 use crate::program_file_dialogs::{OpenFileDialogs, open_file_dialog};
 use crate::program_link::WaosProgram;
 use crate::program_menus::{open_context_menu, send_menu_choices, show_menu_bar};
@@ -348,7 +350,7 @@ impl WindowProcess {
             Carried::Done => true,
             Carried::WindowAsked(request) => {
                 if request.config.visible {
-                    come_forward();
+                    activate_application(app);
                 }
                 let program = WaosProgram::new(Rc::clone(connection), Rc::clone(&self.platform));
                 // macOS shows the app's icon for every window, and no window's own; the app is the

@@ -1,6 +1,6 @@
 # Phone
 
-- **On a phone, each app gets its own place where the platform allows it:** on Android a task of its own, with its own Recents card, unless the user chooses tabs; tabs inside WaOS where the platform allows only one app, as iOS does. Installed apps get shortcuts on Android's home screen and on WaOS's icon's menu. ([launch_container.rs](/apps/waos/src/state/library/launch_container.rs), [program_shortcuts.rs](/apps/waos/src/logic/program_shortcuts.rs))
+- **On a phone, each app gets its own place where the platform allows it:** on Android a task of its own, with its own Recents card, and on an iPad a window of its own, unless the user chooses tabs; tabs inside WaOS on an iPhone, which allows only one app. Installed apps get shortcuts on Android's home screen and on WaOS's icon's menu. ([launch_container.rs](/apps/waos/src/state/library/launch_container.rs), [program_shortcuts.rs](/apps/waos/src/logic/program_shortcuts.rs))
 - **In tabs, WaOS is one screen:** the home, and each app opened from it. ([deck](/apps/waos/src/state/deck/mod.rs))
 - **In tabs, an app's tab opens at once and waits for the app.** It shows the app starting until the app's first window fills it. If the app ends, the tab keeps its last picture and says how it ended, until the user closes it. ([tabs.rs](/apps/waos/src/state/deck/tabs.rs))
 - **In tabs, each further window is a tab of its own, and closing an app's last tab ends the app** without asking, as a phone's app switcher does. ([tabs.rs](/apps/waos/src/state/deck/tabs.rs))

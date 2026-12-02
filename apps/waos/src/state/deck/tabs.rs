@@ -42,7 +42,7 @@ use waos_engine::{
     AppInstance, ExitStatus, PlacedView, Presence, ProgramView, ViewPlacement, ViewRequest,
 };
 use waos_package::ProgramId;
-use waos_program_window::ShownView;
+use waos_program_window::{ShownView, activate_application};
 
 use super::tab_view::TabView;
 use crate::logic::tab_list::{TabId, TabKind, TabList};
@@ -234,18 +234,24 @@ impl Tabs {
         cx.notify();
     }
 
-    /// Brings the deck's window forward, as Android brings WaOS's own task forward while a
-    /// window of WaOS's is in sight; nothing before the platform gives the deck its view, nor
-    /// where the deck's view is in no window the app manages, as an iPhone's screen.
-    pub(crate) fn bring_forward(&self) {
+    /// Brings the deck's window forward, and WaOS with it, as Android brings WaOS's own task
+    /// forward while a window of WaOS's is in sight; nothing before the platform gives the deck
+    /// its view, nor where the deck's view is in no window the app manages, as an iPhone's screen.
+    pub(crate) fn bring_forward(&self, app: &App) {
         if let Some(window) = self.view.as_ref().and_then(|view| view.window()) {
             window.activate();
+            activate_application(app);
         }
     }
 
     /// The deck is shown in `view`, which its tabs' pages are measured in.
     pub(crate) fn shown_in(&mut self, view: ViewRef) {
         self.view = Some(view);
+    }
+
+    /// Whether the platform has given the deck its view.
+    pub(crate) fn is_shown(&self) -> bool {
+        self.view.is_some()
     }
 
     /// Each tab, in order.

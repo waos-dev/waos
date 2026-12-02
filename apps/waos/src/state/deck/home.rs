@@ -36,7 +36,7 @@ fn show_what_the_library_wants_seen(app: &mut App, library: &Entity<Library>, ta
         let (Some(library), Some(tabs)) = (asked.upgrade(), tabs.upgrade()) else {
             return;
         };
-        tabs.read(app).bring_forward();
+        tabs.read(app).bring_forward(app);
         if library.read(app).switch_asked().is_some() {
             tabs.update(app, |tabs, cx| {
                 tabs.go_home(cx);
