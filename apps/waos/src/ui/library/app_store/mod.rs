@@ -270,6 +270,7 @@ pub(crate) fn app_page(library: &Library, id: &ProgramId) -> Option<AppPage> {
                 .map(|category| words::category(category).to_owned()),
         ),
         (words::SOURCE, source),
+        (words::PUBLISHER_KEY, publisher_key(library, id)),
     ];
     Some(AppPage {
         summary: listed.summary.clone(),
@@ -282,6 +283,13 @@ pub(crate) fn app_page(library: &Library, id: &ProgramId) -> Option<AppPage> {
             .collect(),
         app: store_app(&app, library),
     })
+}
+
+/// The fingerprint of the key the installed app `id`'s updates must be signed with; none where
+/// it is not installed from a package.
+fn publisher_key(library: &Library, id: &ProgramId) -> Option<String> {
+    let installed = (library.installed().iter()).find(|installed| installed.manifest.id() == id)?;
+    Some(installed.publisher()?.fingerprint())
 }
 
 /// A source as the store's third place shows it: its logo, what it calls itself and how many

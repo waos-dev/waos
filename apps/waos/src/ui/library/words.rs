@@ -39,9 +39,8 @@ pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str = "This copy of WaOS can't si
      full speed, so they run interpreted, many times slower. Off, apps don't run.";
 /// What approves running apps interpreted, where WaOS cannot sign their native code, and why.
 pub(crate) const RUN_INTERPRETED: &str = "Run Slowly";
-pub(crate) const RUN_INTERPRETED_DETAIL: &str = "This copy of WaOS can't run apps at full speed: \
-     it wasn't installed by AltStore or SideStore, which hand over the certificate that signs \
-     them. Apps run many times slower. You can turn this off in WaOS's settings.";
+pub(crate) const RUN_INTERPRETED_DETAIL: &str =
+    "WaOS can't run apps at full speed without your certificate.";
 /// On a program's icon, which asks the launcher to put the program on the home screen.
 pub(crate) const ADD_TO_HOME_SCREEN: &str = "Add to Home Screen";
 /// On a running program's icon, which stops it.
@@ -104,21 +103,16 @@ pub(crate) fn asked(question: &Question) -> Asked {
                 .unwrap_or_default();
             Asked {
                 title: format!("Install {}?", manifest.name()),
-                message: format!(
-                    "{} {} from {file}, signed by publisher {}.",
-                    manifest.id(),
-                    manifest.version(),
-                    package.publisher().fingerprint()
-                ),
+                message: format!("Version {}, from {file}.", manifest.version()),
                 yes: INSTALL,
                 no: "Don't install",
             }
         }
         Question::Remove { name, .. } => Asked {
             title: format!("Remove {name}?"),
-            message: "Its files are deleted.".to_owned(),
+            message: "Its data is deleted too.".to_owned(),
             yes: REMOVE,
-            no: "Keep",
+            no: CANCEL,
         },
         Question::RunInterpreted { name, .. } => Asked {
             title: format!("Run {name} slowly?"),
@@ -559,6 +553,8 @@ pub(crate) const RUNNING: &str = "Running";
 pub(crate) const RELEASED: &str = "Released";
 pub(crate) const CATEGORY: &str = "Category";
 pub(crate) const SOURCE: &str = "Source";
+/// On an installed app's page: the key its updates must be signed with, as a fingerprint.
+pub(crate) const PUBLISHER_KEY: &str = "Publisher key";
 pub(crate) const UP_TO_DATE: &str = "Every app is up to date.";
 pub(crate) const NO_APPS_LISTED: &str = "No apps to get yet. Add a source in Sources.";
 

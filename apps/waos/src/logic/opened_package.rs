@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use waft::ui::FileType;
-use waos_package::{Manifest, Package, PublisherKey};
+use waos_package::{Manifest, Package};
 
 /// The extension of WaOS's packages.
 const PACKAGE_EXTENSION: &str = "wapk";
@@ -72,11 +72,6 @@ impl OpenedPackage {
     /// Its icon, a PNG, as its signature vouches.
     pub(crate) fn icon(&self) -> &Arc<[u8]> {
         &self.icon
-    }
-
-    /// The key it is signed with: its publisher's.
-    pub(crate) fn publisher(&self) -> &PublisherKey {
-        self.package.publisher()
     }
 }
 

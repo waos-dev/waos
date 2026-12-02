@@ -130,8 +130,11 @@ impl StatelessWidget for QuestionAlert {
             .collect::<Vec<_>>();
         let alert = CupertinoAlertDialog::new()
             .title(Text::new(self.words.title.clone()))
-            .content(Text::new(self.words.detail))
             .actions(actions);
+        let alert = match self.words.detail {
+            Some(detail) => alert.content(Text::new(detail)),
+            None => alert,
+        };
         let alert = PopScope::new(alert).can_pop(false);
         Localizations::new(
             Locale::new("en"),
@@ -173,13 +176,12 @@ impl StatelessWidget for QuestionSheet {
                         .text_style(&resources, resources.text_fill_color_primary),
                 )
                 .into_widget(),
-            Text::new(words.detail)
-                .style(
-                    TextBlockStyle::Body
-                        .text_style(&resources, resources.text_fill_color_secondary),
-                )
-                .into_widget(),
         ];
+        if let Some(detail) = words.detail {
+            let style =
+                TextBlockStyle::Body.text_style(&resources, resources.text_fill_color_secondary);
+            children.push(Text::new(detail).style(style).into_widget());
+        }
         if !words.choices.is_empty() {
             let buttons = (words.choices.iter())
                 .map(|choice| self.button(choice))
@@ -225,7 +227,8 @@ impl QuestionSheet {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct QuestionWords {
     pub(crate) title: String,
-    pub(crate) detail: &'static str,
+    /// What it says beneath the title, where the title alone does not say enough.
+    pub(crate) detail: Option<&'static str>,
     /// What to pick from, a reply each: the outputs or the machines.
     pub(crate) choices: Vec<ReplyChoice>,
     /// The replies it ends with: Allow and Don't allow, Cancel or OK.
@@ -274,7 +277,7 @@ impl SheetQuestion {
             },
             SheetQuestion::Output(outputs) => QuestionWords {
                 title: picking(name),
-                detail: PICKED_DETAIL,
+                detail: None,
                 choices: (outputs.iter())
                     .map(|output| {
                         let reply = Reply::Output(output.id.clone());
@@ -284,8 +287,8 @@ impl SheetQuestion {
                 answers: cancel(),
             },
             SheetQuestion::Machine(machines) => QuestionWords {
-                title: format!("Pick a machine for {name}"),
-                detail: MACHINE_DETAIL,
+                title: format!("Where should {name} work?"),
+                detail: Some(MACHINE_DETAIL),
                 choices: (machines.iter())
                     .map(|machine| {
                         let reply = Reply::Machine(machine.id.clone());
@@ -296,7 +299,7 @@ impl SheetQuestion {
             },
             SheetQuestion::PhoneFilesOff => QuestionWords {
                 title: PHONE_FILES_OFF_TITLE.to_owned(),
-                detail: PHONE_FILES_OFF_DETAIL,
+                detail: Some(PHONE_FILES_OFF_DETAIL),
                 choices: Vec::new(),
                 answers: vec![ReplyChoice::new(OK, None).preferred()],
             },
@@ -323,9 +326,8 @@ const OK: &str = "OK";
 const PHONE_FILES_OFF_TITLE: &str = "All files access is off";
 const PHONE_FILES_OFF_DETAIL: &str =
     "WaOS can't read the files on this phone until you turn it on for WaOS in Android's settings.";
-const PICKED_DETAIL: &str = "It may play there until it quits.";
-const INSPECTOR_DETAIL: &str = "It sees the sites they reach, the files they open and change, when they use the camera and the microphone, and what they run, and it can start and end them. You can change this in its settings in WaOS's library.";
-const MACHINE_DETAIL: &str = "It acts on the machine you pick as you: it can run any command there and read and change any file you can, until you remove the machine in its settings in WaOS's library.";
+const INSPECTOR_DETAIL: &str = "It sees what they open and record, and can stop them.";
+const MACHINE_DETAIL: &str = "It can run commands and change files there as you.";
 
 /// What the user is asked, `name` being the program's.
 fn asked(name: &str, question: &ProgramQuestion) -> String {
@@ -334,17 +336,16 @@ fn asked(name: &str, question: &ProgramQuestion) -> String {
         ProgramQuestion::Permission(Question::Camera) => "use the camera".to_owned(),
         ProgramQuestion::Permission(Question::Microphone) => "use the microphone".to_owned(),
         ProgramQuestion::LinkScheme(scheme) => format!("open {scheme} links"),
-        ProgramQuestion::Role(Role::Inspector) => "see what your other programs do".to_owned(),
+        ProgramQuestion::Role(Role::Inspector) => "see what your other apps do".to_owned(),
     };
     format!("Allow {name} to {what}?")
 }
 
 /// What the user is told beneath the question.
-fn detail(question: &ProgramQuestion) -> &'static str {
+fn detail(question: &ProgramQuestion) -> Option<&'static str> {
     match question {
-        ProgramQuestion::Permission(_) => "You can change this in its settings in WaOS's library.",
-        ProgramQuestion::LinkScheme(_) => "They open in another app. WaOS keeps your answer.",
-        ProgramQuestion::Role(Role::Inspector) => INSPECTOR_DETAIL,
+        ProgramQuestion::Permission(_) | ProgramQuestion::LinkScheme(_) => None,
+        ProgramQuestion::Role(Role::Inspector) => Some(INSPECTOR_DETAIL),
     }
 }
 
@@ -456,7 +457,7 @@ mod tests {
         let question = ProgramQuestion::Role(Role::Inspector);
         let mut tester = asking(SheetQuestion::Question(question), &replies);
         assert_eq!(
-            shown(&tester, "Allow Forever to see what your other programs do?"),
+            shown(&tester, "Allow Forever to see what your other apps do?"),
             1
         );
         assert_eq!(shown(&tester, INSPECTOR_DETAIL), 1);
@@ -497,7 +498,7 @@ mod tests {
             name: "This computer".to_owned(),
         }];
         let mut tester = asking(SheetQuestion::Machine(machines), &replies);
-        assert_eq!(shown(&tester, "Pick a machine for Forever"), 1);
+        assert_eq!(shown(&tester, "Where should Forever work?"), 1);
         tester.tap(find::text("This computer"));
         tester.tap(find::text(CANCEL));
         assert_eq!(
@@ -522,7 +523,7 @@ mod tests {
             on_reply: replies.callback(),
         };
         tester.pump_widget(alert.into_widget());
-        assert_eq!(shown(&tester, "Pick a machine for Forever"), 1);
+        assert_eq!(shown(&tester, "Where should Forever work?"), 1);
         tester.tap(find::text("This computer"));
         assert_eq!(
             replies.made(),
