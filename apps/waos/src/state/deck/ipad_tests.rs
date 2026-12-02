@@ -3,8 +3,8 @@
 //! an app opened from the library asks for its window and takes no tab, until the user shows apps
 //! inside WaOS, after which an app opened takes a tab; a first window iPadOS restores at launch
 //! starts its app again in it, as Android's Recents does; another window of WaOS's own the user
-//! opens closes, the deck staying in its first. An iPhone, which makes no window on request, opens
-//! every app in a tab and offers no choice.
+//! opens closes, the deck staying in its first, whose window comes forward. An iPhone, which makes
+//! no window on request, opens every app in a tab and offers no choice.
 
 use super::test_phone::{
     TRIANGLE, app_views, first_window_of, ipad, iphone, open, open_in_a_window, tab_kinds,
@@ -58,8 +58,9 @@ fn on_an_ipad_a_first_window_restored_at_launch_starts_its_app_again_in_it() {
 }
 
 #[test]
-fn on_an_ipad_another_window_of_waos_the_user_opens_closes() {
+fn on_an_ipad_another_window_of_waos_the_user_opens_closes_and_waos_comes_forward() {
     let mut ipad = with_triangle_installed();
+    let before = ipad.waos_window().activations();
 
     let another = ipad.open_another_waos_window();
 
@@ -67,6 +68,11 @@ fn on_an_ipad_another_window_of_waos_the_user_opens_closes() {
         another.closes(),
         1,
         "WaOS shows its one deck in its first window"
+    );
+    assert_eq!(
+        ipad.waos_window().activations(),
+        before + 1,
+        "WaOS's own window came forward"
     );
 }
 

@@ -34,7 +34,7 @@ use waft::ui::{
     Offset, PickedFile, Placement, Platform, PlatformRef, PopupMenus, Rect, RequestId, Scene,
     Screen, ScreenId, Screens, ShortcutModifiers, TargetPlatform, TrayIconEvent, TrayIconId,
     TrayIcons, View, ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewHost,
-    ViewId, ViewMetrics, ViewPadding, ViewRef, VsyncObserver, VsyncWaiter, WindowConfig,
+    ViewId, ViewMetrics, ViewPadding, ViewRef, VsyncObserver, VsyncWaiter, WindowConfig, WindowRef,
 };
 use waft::{Context, Entity, Shell, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
@@ -771,6 +771,20 @@ impl TestShell {
         window
     }
 
+    /// WaOS's own window, the deck's, which counts what WaOS asks of it: on Android and an iPad,
+    /// whose screen is in one; panics on an iPhone or a desktop, which give it none.
+    pub(crate) fn waos_window(&self) -> Rc<TestWindow> {
+        let screen = self
+            .platform
+            .phone_screen
+            .as_ref()
+            .expect("a phone's screen");
+        screen
+            .view
+            .test_window()
+            .expect("WaOS's view is in a window here")
+    }
+
     /// The user opens another window of WaOS's own, as iPadOS's New Window does: a view the
     /// platform gives carrying nothing.
     pub(crate) fn open_another_waos_window(&mut self) -> Rc<TestWindow> {
@@ -824,6 +838,9 @@ pub(crate) struct ShellPlatform {
     pub(crate) windows: Rc<TestWindows>,
     /// The phone's screen, on a phone.
     pub(crate) phone_screen: Option<Rc<PhoneScreen>>,
+    /// The window the phone's screen is in, where the phone gives WaOS's view one, which the
+    /// platform keeps as a host keeps its windows; the screen's view answers it.
+    _phone_window: Option<Rc<TestWindow>>,
     pub(crate) compositor: Arc<TestCompositor>,
     pub(crate) vsync: Arc<TestVsync>,
     pub(crate) clipboard: MockClipboard,
@@ -870,7 +887,12 @@ impl ShellPlatform {
             .with_tray_icons(Rc::new(tray.clone()))
             .with_file_dialogs(Rc::new(file_dialogs.clone()))
             .with_opener(Rc::new(MockOpener::new()));
-        let phone_screen = (!desktop).then(|| Rc::new(PhoneScreen::new()));
+        let (phone_screen, phone_window) = if desktop {
+            (None, None)
+        } else {
+            let (screen, window) = PhoneScreen::new(environment.windows_on_request);
+            (Some(Rc::new(screen)), window)
+        };
         if let Some(screen) = &phone_screen {
             inner = inner.with_view(Rc::clone(screen) as ViewRef);
         }
@@ -889,6 +911,7 @@ impl ShellPlatform {
             inner,
             windows,
             phone_screen,
+            _phone_window: phone_window,
             compositor,
             vsync,
             clipboard,
@@ -1021,7 +1044,9 @@ impl Screens for ShellPlatform {
 /// A phone's screen: a test view whose size, and what the system covers of it and takes swipes
 /// on, the test sets.
 pub(crate) struct PhoneScreen {
-    pub(crate) view: TestView,
+    /// The screen's view, in a window where the phone gives WaOS's view one, as Android's task
+    /// and an iPad's window scene are; in none on an iPhone.
+    pub(crate) view: Rc<TestView>,
     /// In points: the system's bars at the top and the bottom, and the keyboard.
     pub(crate) top_padding: Cell<f64>,
     pub(crate) bottom_padding: Cell<f64>,
@@ -1031,18 +1056,28 @@ pub(crate) struct PhoneScreen {
 }
 
 impl PhoneScreen {
-    fn new() -> PhoneScreen {
-        PhoneScreen {
-            view: TestView::with_pixel_ratio(
-                PHONE_SCREEN[0] * PHONE_PIXEL_RATIO,
-                PHONE_SCREEN[1] * PHONE_PIXEL_RATIO,
-                PHONE_PIXEL_RATIO,
-            ),
+    /// A phone's screen, and the window its view is in where `in_a_window`, which whoever keeps
+    /// the screen keeps.
+    fn new(in_a_window: bool) -> (PhoneScreen, Option<Rc<TestWindow>>) {
+        let view = TestView::with_pixel_ratio(
+            PHONE_SCREEN[0] * PHONE_PIXEL_RATIO,
+            PHONE_SCREEN[1] * PHONE_PIXEL_RATIO,
+            PHONE_PIXEL_RATIO,
+        );
+        let (view, window) = if in_a_window {
+            let window = TestWindow::around(view, WindowConfig::default());
+            (Rc::clone(window.test_view()), Some(window))
+        } else {
+            (Rc::new(view), None)
+        };
+        let screen = PhoneScreen {
+            view,
             top_padding: Cell::new(STATUS_BAR),
             bottom_padding: Cell::new(HOME_INDICATOR),
             keyboard: Cell::new(0.0),
             bottom_gesture_inset: Cell::new(0.0),
-        }
+        };
+        (screen, window)
     }
 }
 
@@ -1087,6 +1122,10 @@ impl View for PhoneScreen {
 
     fn host(&self) -> &dyn ViewHost {
         self.view.host()
+    }
+
+    fn window(&self) -> Option<WindowRef> {
+        self.view.window()
     }
 }
 
