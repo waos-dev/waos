@@ -1,0 +1,17 @@
+package wasdk:platform@2.4.0;
+
+/// What a process on a terminal does with it: the part WASI's `terminal-*` interfaces leave empty.
+/// Each answers none, or does nothing, for a process whose input is not a terminal.
+@since(version = 2.4.0)
+interface terminal-control {
+  use machines.{terminal-size};
+
+  size: func() -> option<terminal-size>;
+  /// Each new size, from now on.
+  size-changes: func() -> option<stream<terminal-size>>;
+  /// Whether the terminal hands over a line once it is typed, edited with Backspace (on, as it
+  /// starts), or each key as it is typed.
+  set-line-editing: func(on: bool);
+  /// Whether what is typed shows (on, as it starts).
+  set-echo: func(on: bool);
+}

@@ -1,4 +1,4 @@
-package wasdk:program@2.3.0;
+package wasdk:program@2.4.0;
 
 /// A program the platform runs. Its world is a package of its own above the two it imports from:
 /// `wasdk:platform`, and `wasdk:media`, the media interfaces, versioned apart from the rest.
@@ -49,45 +49,53 @@ package wasdk:program@2.3.0;
 /// started at an entry its `worker-entry` export runs, with the IO side and none of the user's.
 /// A program written with wasdk exports it whether or not it has workers, and answers an entry it
 /// does not have as unknown.
+///
+/// Other components it starts are `processes`: commands, each a file, started as processes of
+/// their own that run as part of the program, reaching only what it adds; and what a process on a
+/// terminal does with it is `terminal-control`.
 world program-base {
   include wasdk:gpu/imports@1.0.0;
   import wasi:clocks/monotonic-clock@0.3.0;
   include wasi:sockets/imports@0.3.0;
   import wasi:http/client@0.3.0;
   import wasi:filesystem/preopens@0.3.0;
-  import wasdk:platform/views@2.3.0;
-  import wasdk:platform/screens@2.3.0;
-  import wasdk:platform/windows@2.3.0;
-  import wasdk:platform/system@2.3.0;
-  import wasdk:platform/lifecycle@2.3.0;
+  import wasdk:platform/views@2.4.0;
+  import wasdk:platform/screens@2.4.0;
+  import wasdk:platform/windows@2.4.0;
+  import wasdk:platform/system@2.4.0;
+  import wasdk:platform/lifecycle@2.4.0;
   @since(version = 2.1.0)
-  import wasdk:platform/service-extensions@2.3.0;
-  import wasdk:platform/fonts@2.3.0;
-  import wasdk:platform/permissions@2.3.0;
-  import wasdk:platform/trust@2.3.0;
-  import wasdk:platform/clipboard@2.3.0;
-  import wasdk:platform/menus@2.3.0;
-  import wasdk:platform/audio@2.3.0;
-  import wasdk:platform/file-dialogs@2.3.0;
-  import wasdk:platform/opener@2.3.0;
-  import wasdk:platform/notifications@2.3.0;
-  import wasdk:platform/machines@2.3.0;
-  import wasdk:platform/file-watching@2.3.0;
-  import wasdk:platform/mounts@2.3.0;
-  import wasdk:platform/hardware-buffers@2.3.0;
-  import wasdk:platform/gpu-interop@2.3.0;
-  import wasdk:media/video-frames@2.3.0;
+  import wasdk:platform/service-extensions@2.4.0;
+  import wasdk:platform/fonts@2.4.0;
+  import wasdk:platform/permissions@2.4.0;
+  import wasdk:platform/trust@2.4.0;
+  import wasdk:platform/clipboard@2.4.0;
+  import wasdk:platform/menus@2.4.0;
+  import wasdk:platform/audio@2.4.0;
+  import wasdk:platform/file-dialogs@2.4.0;
+  import wasdk:platform/opener@2.4.0;
+  import wasdk:platform/notifications@2.4.0;
+  import wasdk:platform/machines@2.4.0;
+  import wasdk:platform/file-watching@2.4.0;
+  import wasdk:platform/mounts@2.4.0;
+  import wasdk:platform/hardware-buffers@2.4.0;
+  import wasdk:platform/gpu-interop@2.4.0;
+  import wasdk:media/video-frames@2.4.0;
   @since(version = 2.2.0)
-  import wasdk:media/video-streams@2.3.0;
+  import wasdk:media/video-streams@2.4.0;
   @since(version = 2.2.0)
-  import wasdk:media/video-decoders@2.3.0;
-  import wasdk:media/media-players@2.3.0;
-  import wasdk:media/media-assets@2.3.0;
-  import wasdk:media/image-codecs@2.3.0;
-  import wasdk:media/cameras@2.3.0;
-  import wasdk:media/caption-settings@2.3.0;
-  import wasdk:platform/workers@2.3.0;
-  export wasdk:platform/worker-entry@2.3.0;
+  import wasdk:media/video-decoders@2.4.0;
+  import wasdk:media/media-players@2.4.0;
+  import wasdk:media/media-assets@2.4.0;
+  import wasdk:media/image-codecs@2.4.0;
+  import wasdk:media/cameras@2.4.0;
+  import wasdk:media/caption-settings@2.4.0;
+  import wasdk:platform/workers@2.4.0;
+  @since(version = 2.4.0)
+  import wasdk:platform/processes@2.4.0;
+  @since(version = 2.4.0)
+  import wasdk:platform/terminal-control@2.4.0;
+  export wasdk:platform/worker-entry@2.4.0;
 }
 
 /// A program as the engine runs it: `program-base` and its entry.

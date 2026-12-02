@@ -1,0 +1,87 @@
+package wasdk:platform@2.4.0;
+
+/// Starting commands as processes of their own, which run as part of the app.
+///
+/// **A command is a file**, as `execve` starts one: an installed tool's command is a file in
+/// `/bin`. Finding a name along `PATH` is the library's, as `execvp` and Rust's `std` find it.
+///
+/// **A command reaches nothing unless added**, as Fuchsia's launcher starts a process: its
+/// arguments, its variables, the folders and machines the app adds, and the app's grants once
+/// `inherit-grants` is called. A starter adds only what it holds, so a command never reaches more
+/// than its app, and what it uses shows as the app's. A command that needs grants of its own is an
+/// app of its own.
+@since(version = 2.4.0)
+interface processes {
+  use wasi:filesystem/types@0.3.0.{descriptor};
+  use machines.{machine, terminal-size, exit-status, pipes};
+
+  /// What to start, and what it reaches: nothing unless added, as Fuchsia's launcher starts a
+  /// process. A command runs as part of its app: it never reaches more than the app, and what it
+  /// uses shows as the app's. Each new kind of thing a command can be given arrives as a method
+  /// of its own, so older apps keep linking.
+  resource command {
+    /// The command in `file`, as `execve` starts one: an installed command from `/bin`.
+    constructor(file: borrow<descriptor>);
+    /// An argument after its name, passed as it is.
+    add-argument: func(argument: string);
+    /// A variable; set again, the last value holds (Rust's `Command::env`).
+    set-variable: func(name: string, value: string);
+    /// The folder it starts in, a path among its folders (`posix_spawn`'s `addchdir`).
+    set-working-directory: func(path: string);
+    /// Everything the user granted the app, live, as the app reaches it: the network, the camera,
+    /// notifications, and what later versions grant (`fdio_spawn`'s `CLONE_ALL`).
+    inherit-grants: func();
+    /// A folder the app holds, which the command sees at `path` (Fuchsia's `ADD_NS_ENTRY`),
+    /// writable only where the app's is.
+    add-folder: func(path: string, folder: borrow<descriptor>);
+    /// A machine the app holds (Fuchsia's `ADD_HANDLE`).
+    add-machine: func(machine: borrow<machine>);
+  }
+
+  /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it,
+  /// as Ctrl-Z and `fg` do.
+  enum process-signal { hangup, interrupt, terminate, kill, stop, continue }
+
+  /// A started command. Dropping it leaves it running until the app ends.
+  resource process {
+    /// How it ended, once it has (`waitpid`); stopped processes have not ended.
+    wait: async func() -> exit-status;
+    signal: func(signal: process-signal);
+  }
+
+  /// A terminal WaOS keeps: what is typed goes to the process in front, edited a line at a time
+  /// unless it turned that off, and Ctrl-C and Ctrl-Z signal it.
+  resource terminal {
+    constructor(size: terminal-size);
+    /// Writes `data` as typed.
+    write: async func(data: list<u8>);
+    /// Everything written to the terminal; one reader, as `pipes.output`.
+    output: func() -> option<stream<u8>>;
+    resize: func(size: terminal-size);
+    /// The process in front: the one typing goes to and Ctrl-C signals (`tcsetpgrp`).
+    set-foreground: func(process: borrow<process>);
+  }
+
+  /// Where a command's input and output go (Rust's and Deno's `Stdio`).
+  variant stdio {
+    /// Pipes of its own, as `machines.pipes`.
+    piped,
+    /// The app's own.
+    inherit,
+    /// Nowhere; what it writes goes to the app's log.
+    null,
+    /// A terminal: the app's own, as a shell starts its commands, or a new one.
+    terminal(borrow<terminal>),
+  }
+
+  /// Why a command did not start.
+  variant start-error {
+    /// The file is no command WaOS can run.
+    not-a-command(string),
+    /// Something it was given is gone, or WaOS failed starting it.
+    failed(string),
+  }
+
+  /// Starts `command`; its pipes where `stdio` is `piped`.
+  start: async func(command: borrow<command>, stdio: stdio) -> result<tuple<process, option<pipes>>, start-error>;
+}

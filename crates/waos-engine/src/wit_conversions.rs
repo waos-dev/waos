@@ -6036,6 +6036,86 @@ impl From<crate::bindings::wasdk::platform::workers::WorkerError>
         }
     }
 }
+impl From<waos_capabilities::wit::wasdk::platform::processes::ProcessSignal>
+    for crate::bindings::wasdk::platform::processes::ProcessSignal
+{
+    fn from(value: waos_capabilities::wit::wasdk::platform::processes::ProcessSignal) -> Self {
+        match value {
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Hangup => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Hangup
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Interrupt => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Interrupt
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Terminate => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Terminate
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Kill => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Kill
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Stop => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Stop
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Continue => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Continue
+            }
+        }
+    }
+}
+impl From<crate::bindings::wasdk::platform::processes::ProcessSignal>
+    for waos_capabilities::wit::wasdk::platform::processes::ProcessSignal
+{
+    fn from(value: crate::bindings::wasdk::platform::processes::ProcessSignal) -> Self {
+        match value {
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Hangup => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Hangup
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Interrupt => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Interrupt
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Terminate => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Terminate
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Kill => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Kill
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Stop => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Stop
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Continue => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Continue
+            }
+        }
+    }
+}
+impl From<waos_capabilities::wit::wasdk::platform::processes::StartError>
+    for crate::bindings::wasdk::platform::processes::StartError
+{
+    fn from(value: waos_capabilities::wit::wasdk::platform::processes::StartError) -> Self {
+        match value {
+            waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::NotACommand(value)
+            }
+            waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::Failed(value)
+            }
+        }
+    }
+}
+impl From<crate::bindings::wasdk::platform::processes::StartError>
+    for waos_capabilities::wit::wasdk::platform::processes::StartError
+{
+    fn from(value: crate::bindings::wasdk::platform::processes::StartError) -> Self {
+        match value {
+            crate::bindings::wasdk::platform::processes::StartError::NotACommand(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value)
+            }
+            crate::bindings::wasdk::platform::processes::StartError::Failed(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value)
+            }
+        }
+    }
+}
 impl From<waos_capabilities::wit::wasdk::inspect::devices::Program>
     for crate::inspection::bindings::wasdk::inspect::devices::Program
 {

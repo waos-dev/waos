@@ -18,6 +18,7 @@
 //! - `wasdk:platform/gpu-interop.texture-plane`
 //! - `wasdk:media/video-frames.video-output`
 //! - `wasdk:media/media-players.video-output`
+//! - `wasdk:platform/processes.stdio`
 //!
 //! Left out, as each holds a type of `wasdk:gpu` or WASI, which is not here:
 //!
@@ -2082,6 +2083,31 @@ pub mod wasdk {
                 Denied,
             }
         }
+        pub mod processes {
+            pub type TerminalSize = crate::wit::wasdk::platform::machines::TerminalSize;
+            pub type ExitStatus = crate::wit::wasdk::platform::machines::ExitStatus;
+            /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it,
+            /// as Ctrl-Z and `fg` do.
+            #[derive(
+                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+            )]
+            pub enum ProcessSignal {
+                Hangup,
+                Interrupt,
+                Terminate,
+                Kill,
+                Stop,
+                Continue,
+            }
+            /// Why a command did not start.
+            #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+            pub enum StartError {
+                /// The file is no command WaOS can run.
+                NotACommand(String),
+                /// Something it was given is gone, or WaOS failed starting it.
+                Failed(String),
+            }
+        }
         pub mod screens {
             pub type Rect = crate::wit::wasdk::platform::windows::Rect;
             /// Names a screen for as long as the system has it; a screen that comes back after being
@@ -2146,6 +2172,9 @@ pub mod wasdk {
                 /// The user's time zone, by its IANA name; none where the system has none.
                 TimeZone(Option<String>),
             }
+        }
+        pub mod terminal_control {
+            pub type TerminalSize = crate::wit::wasdk::platform::machines::TerminalSize;
         }
         pub mod trust {
             /// Why a chain is not trusted, in the system's words.
