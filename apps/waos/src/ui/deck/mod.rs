@@ -104,7 +104,7 @@ use crate::ui::certificate_dialog::certificate_dialog;
 use crate::ui::dialog_over::DialogOver;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::questions::cupertino::CupertinoAsked;
-use crate::ui::library::questions::{confirm, dismiss, said_now};
+use crate::ui::library::questions::{confirm, dismiss, learn_more, said_now};
 use cards::CardMotions;
 use frames::PlacedTab;
 use grip::Grip;
@@ -866,11 +866,12 @@ impl State for DeckViewState {
         let deck = self.widget(app);
         let library = deck.library.clone();
         let native_code = deck.native_code.clone();
-        let (yes, no) = (library.clone(), library.clone());
+        let (yes, no, more) = (library.clone(), library.clone(), library.clone());
         let deck = CupertinoAsked {
             said: said_now(library.read(app)),
             on_dismiss: Listener::new(move |app| dismiss(&no, app)),
             on_confirm: Listener::new(move |app| confirm(&yes, app)),
+            on_learn_more: Listener::new(move |app| learn_more(&more, app)),
             child: Stack::new()
                 .fit(StackFit::Expand)
                 .clip_behavior(Clip::None)

@@ -17,17 +17,19 @@ use waft_cupertino::{CupertinoAlertDialog, CupertinoDialogAction};
 use super::Said;
 use crate::ui::dialog_over::DialogOver;
 use crate::ui::library::program_icon::ProgramIcon;
+use crate::ui::library::words;
 
 /// The side of the program's icon over an install question.
 const ICON_SIDE: f64 = 60.0;
 
 /// `child`, with what is `said` shown as an alert over it, and over all else under the root
-/// navigator: its dismissing button tells `on_dismiss`, and the one that does what it asks
-/// `on_confirm`.
+/// navigator: its dismissing button tells `on_dismiss`, the one that does what it asks
+/// `on_confirm`, and Learn More, where it has a page that says more, `on_learn_more`.
 pub(crate) struct CupertinoAsked {
     pub(crate) said: Option<Said>,
     pub(crate) on_dismiss: Listener,
     pub(crate) on_confirm: Listener,
+    pub(crate) on_learn_more: Listener,
     pub(crate) child: WidgetRef,
 }
 
@@ -46,6 +48,7 @@ impl StatelessWidget for CupertinoAsked {
                 said: Some(said),
                 on_dismiss: self.on_dismiss.clone(),
                 on_confirm: self.on_confirm.clone(),
+                on_learn_more: self.on_learn_more.clone(),
             }
             .into_widget()
         });
@@ -62,6 +65,7 @@ struct AskedAlert {
     said: Option<Said>,
     on_dismiss: Listener,
     on_confirm: Listener,
+    on_learn_more: Listener,
 }
 
 impl fmt::Debug for AskedAlert {
@@ -89,6 +93,13 @@ impl StatelessWidget for AskedAlert {
                     .on_pressed(self.on_confirm.clone())
                     .is_default_action(!yes.destructive)
                     .is_destructive_action(yes.destructive)
+                    .into_widget(),
+            );
+        }
+        if said.help.is_some() {
+            actions.push(
+                CupertinoDialogAction::new(Text::new(words::LEARN_MORE))
+                    .on_pressed(self.on_learn_more.clone())
                     .into_widget(),
             );
         }

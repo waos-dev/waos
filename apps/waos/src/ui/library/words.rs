@@ -39,6 +39,10 @@ pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str = "This copy of WaOS can't si
      full speed, so they run interpreted, many times slower. Off, apps don't run.";
 /// What approves running apps interpreted, where WaOS cannot sign their native code, and why.
 pub(crate) const RUN_INTERPRETED: &str = "Run Slowly";
+/// The page on waos.app that says how apps run at full speed on an iPhone or an iPad.
+pub(crate) const FULL_SPEED_HELP: &str = "https://waos.app/help/full-speed";
+/// The button of a dialog that opens the page that says more.
+pub(crate) const LEARN_MORE: &str = "Learn More";
 pub(crate) const RUN_INTERPRETED_DETAIL: &str =
     "WaOS can't run apps at full speed without your certificate.";
 /// On a program's icon, which asks the launcher to put the program on the home screen.
@@ -89,6 +93,8 @@ pub(crate) struct Asked {
     pub(crate) message: String,
     pub(crate) yes: &'static str,
     pub(crate) no: &'static str,
+    /// The page that says more, where a line cannot say it all.
+    pub(crate) help: Option<&'static str>,
 }
 
 /// `question` in words.
@@ -106,6 +112,7 @@ pub(crate) fn asked(question: &Question) -> Asked {
                 message: format!("Version {}, from {file}.", manifest.version()),
                 yes: INSTALL,
                 no: "Don't install",
+                help: None,
             }
         }
         Question::Remove { name, .. } => Asked {
@@ -113,12 +120,14 @@ pub(crate) fn asked(question: &Question) -> Asked {
             message: "Its data is deleted too.".to_owned(),
             yes: REMOVE,
             no: CANCEL,
+            help: None,
         },
         Question::RunInterpreted { name, .. } => Asked {
             title: format!("Run {name} slowly?"),
             message: RUN_INTERPRETED_DETAIL.to_owned(),
             yes: RUN_INTERPRETED,
-            no: "Cancel",
+            no: CANCEL,
+            help: Some(FULL_SPEED_HELP),
         },
     }
 }

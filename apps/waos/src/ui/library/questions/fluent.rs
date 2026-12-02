@@ -20,6 +20,7 @@ use waft_winui::{ContentDialog, ContentDialogButton};
 
 use super::Said;
 use crate::ui::library::program_icon::ProgramIcon;
+use crate::ui::library::words;
 
 /// The side of the program's icon over an install question.
 const ICON_SIDE: f64 = 64.0;
@@ -30,6 +31,8 @@ pub(crate) struct FluentAsked {
     pub(crate) said: Option<Said>,
     pub(crate) on_dismiss: Listener,
     pub(crate) on_confirm: Listener,
+    /// What Learn More tells, where what is said has a page that says more.
+    pub(crate) on_learn_more: Listener,
     pub(crate) child: WidgetRef,
 }
 
@@ -73,6 +76,10 @@ impl State for FluentAskedState {
         dialog.close_button_click(app, move |app, args| {
             args.set_cancel(true);
             self.widget(app).on_dismiss.clone().call(app);
+        });
+        dialog.secondary_button_click(app, move |app, args| {
+            args.set_cancel(true);
+            self.widget(app).on_learn_more.clone().call(app);
         });
         app.get_mut(self).dialog = Some(dialog);
     }
@@ -150,6 +157,7 @@ fn set_to(dialog: Handle<ContentDialog>, said: &Said, app: &mut App) {
     dialog.title(app, title);
     dialog.content(app, Text::new(said.message.clone()));
     dialog.primary_button_text(app, confirm);
+    dialog.secondary_button_text(app, said.help.map_or("", |_| words::LEARN_MORE));
     dialog.close_button_text(app, said.dismiss);
     dialog.default_button(app, default);
 }

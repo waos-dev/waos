@@ -24,7 +24,7 @@ use super::home::HomeApps;
 use super::home::cupertino::CupertinoHome;
 use super::icon_actions::cupertino::show_icon_actions;
 use super::questions::cupertino::CupertinoAsked;
-use super::questions::{confirm, dismiss, said_now};
+use super::questions::{confirm, dismiss, learn_more, said_now};
 use super::recording::recording_said;
 use super::settings::cupertino::CupertinoSettings;
 use super::settings::cupertino_general::CupertinoGeneralSettings;
@@ -83,11 +83,16 @@ impl StatelessWidget for LibraryPages {
         if !self.questions_here {
             return pages.into_widget();
         }
-        let (yes, no) = (self.library.clone(), self.library.clone());
+        let (yes, no, more) = (
+            self.library.clone(),
+            self.library.clone(),
+            self.library.clone(),
+        );
         CupertinoAsked {
             said: said_now(self.library.read(app)),
             on_dismiss: Listener::new(move |app| dismiss(&no, app)),
             on_confirm: Listener::new(move |app| confirm(&yes, app)),
+            on_learn_more: Listener::new(move |app| learn_more(&more, app)),
             child: pages.into_widget(),
         }
         .into_widget()
