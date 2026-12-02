@@ -140,6 +140,7 @@ pub(crate) fn tab_kinds(phone: &TestShell) -> Vec<String> {
             .map(|tab| match tab.content {
                 TabContent::Home => "home".to_owned(),
                 TabContent::Program { id, .. } => id.to_string(),
+                TabContent::Prompt { id } => format!("the prompt of {id}"),
             })
             .collect()
     })

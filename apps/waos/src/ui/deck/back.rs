@@ -78,12 +78,12 @@ impl DeckViewState {
         true
     }
 
-    /// Whether the current page is a program's, starting, running or ended.
+    /// Whether the current page is a program's, starting, running or ended, or its prompt's own.
     fn on_a_programs_page(self: Handle<Self>, app: &App) -> bool {
         let tabs = self.tabs(app);
         matches!(
             tabs.read(app).current_tab().content,
-            TabContent::Program { .. }
+            TabContent::Program { .. } | TabContent::Prompt { .. }
         )
     }
 

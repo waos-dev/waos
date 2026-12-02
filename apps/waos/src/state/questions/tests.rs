@@ -2,9 +2,10 @@
 //! windows over the one startup kept in memory (`state::test_shell`): an app's questions are
 //! asked one at a time, the next once the first is replied to; the question of an app with a
 //! window is put over that window, and one of an app with none has a window of its own, closed
-//! once it is replied to; and a question whose asker stops waiting goes, its prompt with it. Where
-//! WaOS has one window, a phone's, a question shows as a dialog over the deck, read on a phone
-//! that draws (`state::deck::test_phone`). The sheet's words and buttons are
+//! once it is replied to; and a question whose asker stops waiting goes, its prompt with it. On a
+//! phone, read as it draws (`state::deck::test_phone`), the question of an app in a tab shows over
+//! that tab, and one of an app with no view has a tab of its own; on an iPad, the question of an
+//! app in its window shows over that window, not in WaOS's. The sheet's words and buttons are
 //! `ui::question_sheet`'s tests'.
 
 use std::rc::Rc;
@@ -16,7 +17,7 @@ use waos_engine::{Answer, Question};
 use waos_package::ProgramId;
 
 use crate::logic::prompts::{Asking, ProgramQuestion, Reply};
-use crate::state::deck::test_phone::TestPhone;
+use crate::state::deck::test_phone::{TestPhone, ipad, open_in_a_window, tab_kinds};
 use crate::state::test_shell::{Environment, TestShell};
 use crate::state::test_system::Lines;
 
@@ -125,13 +126,40 @@ fn a_question_whose_asker_stops_waiting_goes_with_its_prompt() {
 }
 
 #[test]
-fn a_question_asked_in_waos_one_window_shows_as_a_dialog_over_the_deck_and_its_answer_reaches_the_app()
- {
+fn on_a_phone_the_question_of_an_app_in_a_tab_shows_over_that_tab() {
+    let mut phone =
+        TestPhone::iphone(&[(waos_test_programs::PERMISSIONS, PERMISSIONS, "Permissions")]);
+    phone.open(PERMISSIONS);
+    let id: ProgramId = PERMISSIONS.parse().unwrap();
+    phone.settle_until("its question", |phone| {
+        asked_now(phone, &id) == Some(Question::Notifications)
+    });
+    assert!(phone.shows("Allow Permissions to show notifications?"));
+    assert_eq!(
+        tab_kinds(&phone.shell),
+        [PERMISSIONS],
+        "no tab of the question's own"
+    );
+    phone.show(None);
+    assert!(
+        !phone.shows("Allow Permissions to show notifications?"),
+        "not over the home"
+    );
+    phone.show(Some(PERMISSIONS));
+
+    phone.tap("Allow");
+    phone.settle();
+
+    assert_eq!(asked_now(&phone.shell, &id), None, "answered");
+    assert!(!phone.shows("Allow"), "the sheet is gone");
+}
+
+#[test]
+fn on_a_phone_the_question_of_an_app_with_no_view_has_a_tab_of_its_own_closed_once_replied_to() {
     let mut phone = TestPhone::iphone(&[]);
     let mut camera = phone.shell.prompts.ask(&forever(), Question::Camera);
-    phone.settle_until("the question is asked", |phone| {
-        let app = phone.shell.app();
-        phone.questions.read(&app).oldest().is_some()
+    phone.settle_until("the question's tab", |phone| {
+        tab_kinds(phone) == ["the prompt of dev.example.forever"]
     });
     assert!(phone.shows("Allow dev.example.forever to use the camera?"));
 
@@ -139,5 +167,28 @@ fn a_question_asked_in_waos_one_window_shows_as_a_dialog_over_the_deck_and_its_a
     phone.settle();
 
     assert_eq!(camera.as_mut().now_or_never(), Some(Some(Answer::Granted)));
-    assert!(!phone.shows("Allow"), "the dialog is gone");
+    assert_eq!(
+        tab_kinds(&phone.shell),
+        ["home"],
+        "the question's tab closed"
+    );
+}
+
+#[test]
+fn on_an_ipad_the_question_of_an_app_in_its_window_shows_over_that_window() {
+    let mut ipad = ipad(&[(waos_test_programs::PERMISSIONS, PERMISSIONS, "Permissions")]);
+    open_in_a_window(&mut ipad, PERMISSIONS);
+    let windows = ipad.windows_made();
+    let id: ProgramId = PERMISSIONS.parse().unwrap();
+
+    ipad.run_until("its question", |ipad| {
+        asked_now(ipad, &id) == Some(Question::Notifications)
+    });
+
+    assert_eq!(
+        ipad.windows_made(),
+        windows,
+        "no window of the question's own"
+    );
+    assert_eq!(tab_kinds(&ipad), ["home"], "nothing of it in WaOS's deck");
 }

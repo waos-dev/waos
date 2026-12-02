@@ -101,7 +101,7 @@ use waos_engine::{
 };
 use waos_local::LocalCapabilities;
 use waos_package::ProgramId;
-use waos_program_window::{PromptWindows, WaftCompositor};
+use waos_program_window::{PromptPlacement, PromptWindows, WaftCompositor};
 
 use crate::logic::asking_now::AskingNow;
 use crate::logic::command_line::LibraryPlace;
@@ -151,7 +151,7 @@ use notifications::Notifications;
 use opener::Opener;
 use phone_files::{PhoneFiles, PhoneFilesPermission, follow_phone_files, phone_files_on_request};
 use phone_window::in_phone_window;
-use questions::Questions;
+use questions::{AppPromptPlacement, Questions};
 use recordings::{RecordingIndicator, Recordings};
 use shells::{AppPrompts, SharedParts, this_system};
 use video_decoders::VideoDecoders;
@@ -358,19 +358,28 @@ pub(crate) fn start(
     if let Some(phone_files) = phone_files.clone() {
         show_phone_files(app, &library, phone_files);
     }
-    // A question shows by its app's windows, or as a dialog in WaOS's one window.
-    let (placement, prompt_views) = match prompts.filter(|_| !in_one_window(place)) {
-        Some(AppPrompts { placement, views }) => (Some(placement), views),
-        None => (None, None),
+    let tabs = in_one_window(place)
+        .then(|| Tabs::listen(app, handle.clone(), policy.clone(), tab_requests));
+    let app_prompts = Rc::new(AppPromptPlacement::new(
+        app,
+        Rc::clone(&prompt_windows),
+        view_windows.clone(),
+        tabs.clone(),
+        policy.clone(),
+    ));
+    // A question shows where its app's views are: the system's own placement, where it has one,
+    // else over the views in WaOS's own.
+    let (placement, prompt_views) = match prompts {
+        Some(AppPrompts { placement, views }) => (placement, views),
+        None => (Rc::clone(&app_prompts) as Rc<dyn PromptPlacement>, None),
     };
-    let questions = Questions::listen(app, prompted.questions, placement, handle.clone());
+    Questions::listen(app, prompted.questions, placement, handle.clone());
     let library_window = library_window(
         app,
-        place,
-        (library.clone(), recordings, questions, native_code.clone()),
-        &preferences,
-        handle.clone(),
-        (policy, tab_requests),
+        (library.clone(), recordings, native_code.clone()),
+        (place, &preferences),
+        tabs,
+        &prompt_windows,
         &view_windows,
     );
     // Once the panel follows the library: a click on a program's notification that started WaOS
@@ -382,7 +391,6 @@ pub(crate) fn start(
         keep_system_shortcuts(app, &library, shortcuts);
     }
     let program_windows = program_windows(&view_windows, &prompt_windows);
-    let prompt_windows_for_dialogs = Rc::clone(&prompt_windows);
     let windows = every_window(
         Some(library_window),
         program_windows,
@@ -394,14 +402,7 @@ pub(crate) fn start(
     install_icon_font(app);
     install_cupertino_icon_font(app);
     if let Some(file_dialogs) = file_dialogs {
-        // A phone shows a dialog only over a screen; a desktop's floats where its program has none.
-        let screens_of_their_own = cfg!(mobile).then(|| Rc::clone(&prompt_windows_for_dialogs));
-        file_dialogs.serve(
-            app,
-            view_windows.clone(),
-            screens_of_their_own,
-            phone_storage,
-        );
+        file_dialogs.serve(app, view_windows.clone(), app_prompts, phone_storage);
     }
     if let Some(opener) = opener {
         opener.serve(app);
@@ -606,7 +607,6 @@ fn shell(
         asking: Arc::clone(&asking),
         folders,
         waos: waos.clone(),
-        prompt_windows: Rc::clone(&prompt_windows),
         notification_permissions: notification_permissions.clone(),
     };
     let built = this_system::shell(app, shared);
@@ -744,21 +744,22 @@ fn local_capabilities(home: Option<ThisComputerHome>) -> LocalCapabilities {
     }
 }
 
-/// Whether WaOS in `place` has one window, the deck's, where its apps open in tabs and their
-/// questions show as dialogs: a phone's place, and any on Android and iOS, which have no desktop,
-/// whose launcher WaOS is elsewhere.
+/// Whether WaOS's own window in `place` is one, the deck's, rather than a desktop's launcher: in a
+/// phone's place, and in any on Android and iOS, which have no desktop. Where each app's views
+/// are is the shell's placement's, not this.
 pub(crate) fn in_one_window(place: LibraryPlace) -> bool {
     place == LibraryPlace::Phone || cfg!(mobile)
 }
 
-/// WaOS's own window, the library shown in it with the programs recording, in `place`: the
-/// launcher's, shown from launch or closed, which hands the focus back to the programs' windows
-/// among `view_windows`, or, where WaOS has one window, the deck, with its tabs, whose closing
-/// stops a program in `waos`, the apps' questions and what WaOS says of the certificate that signs
-/// their code over it, and the programs' windows the platform
-/// gives WaOS kept among `view_windows`.
+/// WaOS's own window, the library shown in it with the programs recording: the launcher's, shown
+/// from launch or closed as `place` says, which hands the focus back to the programs' windows
+/// among `view_windows` and goes as `preferences` say; or, where WaOS has one window, the deck,
+/// with its `tabs`, the apps' prompts of `prompt_windows` over their pages and what WaOS says of
+/// the certificate that signs their code over it, and the programs' windows the platform gives
+/// WaOS kept among `view_windows`.
 fn library_window(
     app: &mut App,
+    (library, recordings, native_code): (Entity<Library>, Entity<Recordings>, Entity<NativeCode>),
     #[cfg_attr(
         mobile,
         expect(
@@ -766,23 +767,9 @@ fn library_window(
             reason = "Android and iOS have no launcher: one window is all"
         )
     )]
-    place: LibraryPlace,
-    (library, recordings, questions, native_code): (
-        Entity<Library>,
-        Entity<Recordings>,
-        Entity<Questions>,
-        Entity<NativeCode>,
-    ),
-    #[cfg_attr(
-        mobile,
-        expect(
-            unused_variables,
-            reason = "the launcher alone follows WaOS's preferences here"
-        )
-    )]
-    preferences: &Entity<Preferences>,
-    waos: WaOSHandle,
-    (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
+    (place, preferences): (LibraryPlace, &Entity<Preferences>),
+    tabs: Option<Entity<Tabs>>,
+    prompt_windows: &Rc<PromptWindows>,
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     #[cfg(desktop)]
@@ -798,12 +785,11 @@ fn library_window(
         WaosTray::follow(app, preferences, &launcher);
         return launcher_window(&launcher, &library, &recordings);
     }
-    let tabs = Tabs::listen(app, waos, policy, tab_requests);
     let deck = Deck {
-        tabs,
+        tabs: tabs.expect("the deck's tabs, made where WaOS has one window"),
         library,
         recordings,
-        questions,
+        prompts: Rc::clone(prompt_windows),
         native_code,
     };
     phone_deck(app, deck, view_windows)

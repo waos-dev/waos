@@ -1,4 +1,6 @@
-//! What a program asks its user, as a plain sheet in Fluent's controls: the question on Fluent's
+//! What a program asks its user, in the design of the system's own prompts: on a phone's systems,
+//! an alert as an iOS app presents one ([`QuestionAlert`]), as WaOS's phone pages are Cupertino's;
+//! on a desktop, a plain sheet in Fluent's controls ([`QuestionSheet`]): the question on Fluent's
 //! solid background, as tall as its content within what its placement gives it, as a macOS
 //! dialog's view lays out at its content's height, and scrolling past it, with its replies: a question's two
 //! answers, Allow and Don't allow; or the outputs its sound may play on, or the machines it may act
@@ -14,10 +16,11 @@ use std::rc::Rc;
 
 use waft::{
     App, BoxConstraints, BuildContext, ColoredBox, Column, ConstrainedBox, CrossAxisAlignment,
-    Directionality, EdgeInsetsGeometry, Entity, IntoWidget, Listener, MainAxisAlignment,
-    MainAxisSize, Padding, Row, SingleChildScrollView, SizedBox, StatelessWidget, Text,
-    TextDirection, ValueChanged, WidgetRef,
+    DefaultWidgetsLocalizations, Directionality, EdgeInsetsGeometry, Entity, IntoWidget, Listener,
+    Locale, Localizations, MainAxisAlignment, MainAxisSize, Padding, PopScope, Row,
+    SingleChildScrollView, SizedBox, StatelessWidget, Text, TextDirection, ValueChanged, WidgetRef,
 };
+use waft_cupertino::{CupertinoAlertDialog, CupertinoDialogAction, DefaultCupertinoLocalizations};
 use waft_winui::{Button, ButtonStyle, TextBlockStyle, ThemeResources};
 use waos_engine::{Answer, AudioOutput, MachineChoice, Question, Role};
 use waos_package::ProgramId;
@@ -76,13 +79,68 @@ impl StatelessWidget for QuestionSheetReader {
             return SizedBox::shrink().into_widget();
         };
         let (questions, asking_app) = (self.questions.clone(), self.app.clone());
-        QuestionSheet {
-            name: pending.name.clone(),
-            question: SheetQuestion::of(&pending.asking),
-            on_reply: Rc::new(move |app, reply: Option<Reply>| {
-                questions.update(app, |questions, cx| questions.reply(&asking_app, reply, cx));
-            }),
+        let on_reply: ValueChanged<Option<Reply>> = Rc::new(move |app, reply| {
+            questions.update(app, |questions, cx| questions.reply(&asking_app, reply, cx));
+        });
+        let question = SheetQuestion::of(&pending.asking);
+        if cfg!(mobile) {
+            let words = question.words(&pending.name);
+            QuestionAlert { words, on_reply }.into_widget()
+        } else {
+            let name = pending.name.clone();
+            QuestionSheet {
+                name,
+                question,
+                on_reply,
+            }
+            .into_widget()
         }
+    }
+}
+
+/// What an app asks its user as an iOS alert: its title is what is asked, which names the app,
+/// its message says the rest, and each reply is an action, the one offered first in bold; the
+/// system's Back does not dismiss it, since a question is answered. It brings the localizations
+/// and the direction it reads, as the Fluent sheet brings its direction: it shows over an app's
+/// view as well as in WaOS's own, and an app's view has no app of WaOS's above it.
+pub(crate) struct QuestionAlert {
+    pub(crate) words: QuestionWords,
+    pub(crate) on_reply: ValueChanged<Option<Reply>>,
+}
+
+impl fmt::Debug for QuestionAlert {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QuestionAlert")
+            .field("words", &self.words)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatelessWidget for QuestionAlert {
+    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
+        let actions = (self.words.choices.iter())
+            .chain(&self.words.answers)
+            .map(|choice| {
+                let (on_reply, reply) = (Rc::clone(&self.on_reply), choice.reply.clone());
+                CupertinoDialogAction::new(Text::new(choice.label.clone()))
+                    .on_pressed(Listener::new(move |app| on_reply(app, reply.clone())))
+                    .is_default_action(choice.preferred)
+                    .into_widget()
+            })
+            .collect::<Vec<_>>();
+        let alert = CupertinoAlertDialog::new()
+            .title(Text::new(self.words.title.clone()))
+            .content(Text::new(self.words.detail))
+            .actions(actions);
+        let alert = PopScope::new(alert).can_pop(false);
+        Localizations::new(
+            Locale::new("en"),
+            vec![
+                DefaultWidgetsLocalizations::delegate(),
+                DefaultCupertinoLocalizations::delegate(),
+            ],
+        )
+        .child(Directionality::new(TextDirection::Ltr, alert))
         .into_widget()
     }
 }
@@ -163,8 +221,7 @@ impl QuestionSheet {
     }
 }
 
-/// What a question says to its user and the replies it offers, whichever way it is shown: as the
-/// sheet, or as a dialog in WaOS's one window (`ui::question_dialog`).
+/// What a question says to its user and the replies it offers, as the sheet shows them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct QuestionWords {
     pub(crate) title: String,
@@ -304,8 +361,8 @@ mod tests {
     use waos_engine::{Answer, AudioOutput, MachineChoice, Role};
 
     use super::{
-        ALLOW, CANCEL, DONT_ALLOW, INSPECTOR_DETAIL, MARGIN, OK, QuestionSheet, SheetQuestion,
-        asked,
+        ALLOW, CANCEL, DONT_ALLOW, INSPECTOR_DETAIL, MARGIN, OK, QuestionAlert, QuestionSheet,
+        SheetQuestion, asked,
     };
     use crate::logic::prompts::{ProgramQuestion, Reply};
     use crate::ui::test_pages::{Calls, desktop_tester, ignored, in_fluent};
@@ -446,6 +503,30 @@ mod tests {
         assert_eq!(
             replies.made(),
             [Some(Reply::Machine("this-computer".to_owned())), None]
+        );
+    }
+
+    /// The alert of a phone's systems shows over an app's view, which has no app of WaOS's above
+    /// it, and answers the reply tapped.
+    #[test]
+    fn an_alert_over_an_app_s_view_answers_the_reply_tapped() {
+        let replies = Calls::new();
+        let machines = vec![MachineChoice {
+            id: "this-computer".to_owned(),
+            name: "This computer".to_owned(),
+        }];
+        let words = SheetQuestion::Machine(machines).words("Forever");
+        let mut tester = desktop_tester();
+        let alert = QuestionAlert {
+            words,
+            on_reply: replies.callback(),
+        };
+        tester.pump_widget(alert.into_widget());
+        assert_eq!(shown(&tester, "Pick a machine for Forever"), 1);
+        tester.tap(find::text("This computer"));
+        assert_eq!(
+            replies.made(),
+            [Some(Reply::Machine("this-computer".to_owned()))]
         );
     }
 

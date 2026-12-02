@@ -5,7 +5,8 @@
 //! them, whose closing dismisses the prompt, which Waft is
 //! asked for, noted by what Waft answers, and which arrives as every view does, carrying
 //! [`PROMPT_WINDOW`] as its initial data. Whoever builds the process's views puts the prompt in it
-//! ([`PromptWindows::content_of`]). A prompt is taken away, and its window of its own closed, on
+//! ([`PromptWindows::content_of`]), and over the views of the app's that are not WaOS's windows,
+//! as a tab of a deck is, the app's prompt ([`PromptWindows::over_app`]). A prompt is taken away, and its window of its own closed, on
 //! the main thread once its answer is dropped, wherever that happens.
 //!
 //! The invariant: a window of a prompt's own is open exactly while its prompt is shown, one that
@@ -41,6 +42,7 @@ pub const PROMPT_WINDOW: &str = "waos-prompt";
 const PROMPT_WINDOW_HEIGHT: f64 = 320.0;
 
 /// The placement of the prompts in WaOS's own windows.
+#[derive(Debug)]
 pub struct PromptWindows {
     shown: Entity<ShownPrompts>,
     /// Where an answer dropped says which prompt to take away.
@@ -135,17 +137,30 @@ impl PromptWindows {
         (shown, arrived)
     }
 
+    /// Shows `prompt` for the app `id` over each of the app's views, as [`PromptPlacement::show`]
+    /// does, but in no window of its own where the app has none of WaOS's windows: for an app
+    /// whose views are elsewhere, as in a deck's tabs, or whose place of its own is.
+    pub fn show_over_views(&self, app: &mut App, id: &ProgramId, prompt: WidgetRef) -> ShownPrompt {
+        let shown_id = self
+            .shown
+            .update(app, |shown, cx| shown.add(id, prompt, None, cx));
+        let hidden = self.hidden.clone();
+        ShownPrompt::new(move || {
+            let _ = hidden.unbounded_send(shown_id);
+        })
+    }
+
     /// What `ProgramWindows` puts over each of an app's windows: its prompt shown, if any, found
     /// by the name its instance runs under.
     pub fn over_window(&self) -> OverWindow<AppInstance> {
         let shown = self.shown.clone();
-        Rc::new(move |_app, program| {
-            PromptOver {
-                shown: shown.clone(),
-                app: program.name().to_owned(),
-            }
-            .into_widget()
-        })
+        Rc::new(move |_app, program| over_app_named(&shown, program.name()))
+    }
+
+    /// What goes over a view of the app `id` that is not one of WaOS's windows, as a tab of a
+    /// deck: its prompt shown, if any, as over its windows.
+    pub fn over_app(&self, id: &ProgramId) -> WidgetRef {
+        over_app_named(&self.shown, id.as_str())
     }
 
     /// What goes in the window of `view`, where it is a prompt's window of its own: the prompt;
@@ -170,6 +185,15 @@ impl PromptWindows {
         }
         dismissed.is_some()
     }
+}
+
+/// The prompt shown for the app running as `name`, as it goes over the app's views.
+fn over_app_named(shown: &Entity<ShownPrompts>, name: &str) -> WidgetRef {
+    PromptOver {
+        shown: shown.clone(),
+        app: name.to_owned(),
+    }
+    .into_widget()
 }
 
 impl PromptPlacement for PromptWindows {
@@ -228,12 +252,23 @@ impl ShownPrompts {
         arrival: Option<oneshot::Sender<ViewId>>,
         cx: &mut Context<ShownPrompts>,
     ) -> PromptId {
-        self.last_id += 1;
         let window = if self.view_windows.read(cx).has_screen(app.as_str()) {
             None
         } else {
             self.open_window(app, dismissed, arrival, cx)
         };
+        self.add(app, prompt, window, cx)
+    }
+
+    /// Adds `prompt` for the app `app`, in `window`, its own, where it has one.
+    fn add(
+        &mut self,
+        app: &ProgramId,
+        prompt: WidgetRef,
+        window: Option<OwnWindow>,
+        cx: &mut Context<ShownPrompts>,
+    ) -> PromptId {
+        self.last_id += 1;
         self.prompts.push(Shown {
             id: self.last_id,
             app: app.clone(),

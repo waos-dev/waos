@@ -48,8 +48,8 @@
 //!
 //! What the library asks or says shows as an alert over the whole deck, the home or a program's
 //! tab alike, and so does what WaOS says of the certificate that signs apps' code
-//! (`ui::certificate_dialog`), and each question an app asks, the oldest first
-//! (`ui::question_dialog`).
+//! (`ui::certificate_dialog`). What an app asks shows over its own pages, and over the page of its
+//! prompt's tab of its own (`state::questions`).
 //!
 //! The invariants: a tab's page is laid out at the box `logic::tab_page` measures, the size its
 //! program is told, and only ever moved, scaled and clipped; a program's page takes every touch
@@ -78,6 +78,7 @@ mod touch_layer;
 mod words;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use waft::{
     Animation, AnimationBehavior, AnimationController, App, BuildContext, Clip, ColoredBox,
@@ -89,20 +90,21 @@ use waft::{
 };
 use waft_cupertino::{CupertinoApp, CupertinoColors};
 
+use waos_package::ProgramId;
+use waos_program_window::PromptWindows;
+
 use crate::logic::deck_geometry::{CardPosition, DeckLayout, DeckPosition};
 use crate::logic::tab_list::TabId;
 use crate::logic::tab_page::beneath_the_bar;
 use crate::state::deck::tabs::{TabContent, Tabs};
 use crate::state::library::Library;
 use crate::state::native_code::NativeCode;
-use crate::state::questions::Questions;
 use crate::state::recordings::Recordings;
 use crate::ui::certificate_dialog::certificate_dialog;
 use crate::ui::dialog_over::DialogOver;
 use crate::ui::library::home::cupertino::resolved;
 use crate::ui::library::questions::cupertino::CupertinoAsked;
 use crate::ui::library::questions::{confirm, dismiss, said_now};
-use crate::ui::question_dialog::oldest_question;
 use cards::CardMotions;
 use frames::PlacedTab;
 use grip::Grip;
@@ -118,7 +120,8 @@ pub(crate) struct Deck {
     pub(crate) tabs: Entity<Tabs>,
     pub(crate) library: Entity<Library>,
     pub(crate) recordings: Entity<Recordings>,
-    pub(crate) questions: Entity<Questions>,
+    /// The prompts the apps ask their user through, shown over their pages.
+    pub(crate) prompts: Rc<PromptWindows>,
     pub(crate) native_code: Entity<NativeCode>,
 }
 
@@ -130,7 +133,7 @@ impl StatelessWidget for Deck {
                 tabs: self.tabs.clone(),
                 library: self.library.clone(),
                 recordings: self.recordings.clone(),
-                questions: self.questions.clone(),
+                prompts: Rc::clone(&self.prompts),
                 native_code: self.native_code.clone(),
             })
             .into_widget()
@@ -143,7 +146,7 @@ pub(crate) struct DeckView {
     tabs: Entity<Tabs>,
     library: Entity<Library>,
     recordings: Entity<Recordings>,
-    questions: Entity<Questions>,
+    prompts: Rc<PromptWindows>,
     native_code: Entity<NativeCode>,
 }
 
@@ -208,6 +211,8 @@ struct ShownTab {
     shown: PageShown,
     /// The tab's program; none for the home.
     program: Option<NamedProgram>,
+    /// The tab's program, by its id; none for the home.
+    app: Option<ProgramId>,
 }
 
 /// A tab's page, with what it was built for, so it is built again only when the tab shows
@@ -629,18 +634,24 @@ impl DeckViewState {
         let mut shown: Vec<ShownTab> = tabs
             .tabs()
             .map(|tab| {
-                let program = match &tab.content {
+                let app = match &tab.content {
                     TabContent::Home => None,
-                    TabContent::Program { id, .. } => Some(NamedProgram::of(id, library)),
+                    TabContent::Program { id, .. } | TabContent::Prompt { id } => {
+                        Some((*id).clone())
+                    }
                 };
+                let program = (app.as_ref()).map(|id| NamedProgram::of(id, library));
                 ShownTab {
                     tab: Some(tab.id),
                     key: match tab.content {
                         TabContent::Home => FrameKey::Home,
-                        TabContent::Program { .. } => FrameKey::Program(tab.id),
+                        TabContent::Program { .. } | TabContent::Prompt { .. } => {
+                            FrameKey::Program(tab.id)
+                        }
                     },
                     shown: PageShown::of(&tab.content, program.as_ref()),
                     program,
+                    app,
                 }
             })
             .collect();
@@ -650,6 +661,7 @@ impl DeckViewState {
                 key: FrameKey::Home,
                 shown: PageShown::Home,
                 program: None,
+                app: None,
             });
         }
         shown
@@ -660,6 +672,7 @@ impl DeckViewState {
     fn provide_pages(self: Handle<Self>, app: &mut App, tabs: &[ShownTab]) {
         let widget = self.widget(app);
         let (library, recordings) = (widget.library.clone(), widget.recordings.clone());
+        let prompts = Rc::clone(&widget.prompts);
         let pages = &mut app.get_mut(self).pages;
         pages.retain(|key, _| tabs.iter().any(|tab| tab.key == *key));
         for tab in tabs {
@@ -672,6 +685,7 @@ impl DeckViewState {
             let page = TabPage {
                 shown: tab.shown.clone(),
                 program: tab.program.clone(),
+                prompt: tab.app.as_ref().map(|id| prompts.over_app(id)),
                 library: library.clone(),
                 recordings: recordings.clone(),
             };
@@ -850,7 +864,7 @@ impl State for DeckViewState {
         children.extend(toolbar.map(|toolbar| DeckPart::Toolbar.keyed(toolbar)));
         children.push(DeckPart::Bar.keyed(self.bottom_bar(app, context, &placed)));
         let deck = self.widget(app);
-        let (library, questions) = (deck.library.clone(), deck.questions.clone());
+        let library = deck.library.clone();
         let native_code = deck.native_code.clone();
         let (yes, no) = (library.clone(), library.clone());
         let deck = CupertinoAsked {
@@ -863,11 +877,8 @@ impl State for DeckViewState {
                 .children(children)
                 .into_widget(),
         };
-        // What WaOS says of the certificate comes before what an app asks.
-        let dialog =
-            certificate_dialog(app, &native_code).or_else(|| oldest_question(app, &questions));
         DialogOver {
-            dialog,
+            dialog: certificate_dialog(app, &native_code),
             child: deck.into_widget(),
         }
         .into_widget()
