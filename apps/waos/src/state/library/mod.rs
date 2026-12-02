@@ -82,7 +82,7 @@ use crate::logic::often_used::{most_started, starts_lately};
 use crate::logic::opened_package::OpenedPackage;
 use crate::logic::opening;
 use crate::logic::package_copies::{PackageCopies, document_name};
-use crate::logic::preferences::{KeptPreferences, Preferences, PreferencesFile};
+use crate::logic::preferences::{Preference, Preferences};
 use crate::logic::program_faces::program_face;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::setting_changes::Offered;
@@ -93,8 +93,10 @@ use crate::state::native_code::NativeCode;
 use crate::state::phone_files::PhoneFiles;
 #[cfg(desktop)]
 pub(crate) use developer_access::offer_developer_access;
+pub(crate) use launch_container::CHOSEN_CONTAINER;
 pub(crate) use package_picker::picks_packages;
 pub(crate) use phone_files::show_phone_files;
+use serde::Serialize;
 pub(crate) use settings::{
     AppDetail, DeniedBySystem, LeftSettings, LibraryPage, SettingsPage, SwitchAsked,
     follow_notification_permissions, open_settings_when_asked,
@@ -138,15 +140,14 @@ pub(crate) struct Library {
     /// The deck's tabs, whose closing stops a program, on a phone; none on a desktop, where a
     /// program closes its own windows.
     tabs: Option<Entity<Tabs>>,
-    /// WaOS's own preferences, where it keeps them.
-    preferences: Option<KeptPreferences>,
+    /// WaOS's preferences, which keep the choices the library's settings make: where apps open,
+    /// whether WaOS is kept in the Dock, and developer access.
+    preferences: Entity<Preferences>,
     /// Where the store reads sources and installs from them, and programs load: reqwest needs
     /// tokio.
     work: Arc<Runtime>,
     /// How apps' native code runs here, which an open consults first.
     native_code: Entity<NativeCode>,
-    /// Whether this install interprets apps' code.
-    interprets: bool,
     installed: Vec<InstalledProgram>,
     /// The store's count of changes to what is installed that `installed` was read at, so a
     /// change the library made itself is not read twice.
@@ -277,12 +278,14 @@ pub(crate) struct OpenAnswered {
 
 impl EventEmitter<OpenAnswered> for Library {}
 
-/// The user changed WaOS's own preferences, which hold from now on.
-pub(crate) struct PreferencesChosen;
-
-impl EventEmitter<PreferencesChosen> for Library {}
-
 impl EventEmitter<ProgramOpened> for Library {}
+
+/// Whether WaOS is kept in a desktop's Dock or taskbar, which the launcher and the tray follow: on
+/// until the user chooses otherwise, and off, WaOS has only an icon in the menu bar or the tray.
+pub(crate) const KEPT_IN_DOCK: Preference<bool> = Preference {
+    key: "kept_in_dock",
+    default: true,
+};
 
 /// How many threads the library's runtime reads, downloads and loads on.
 const WORK_THREADS: usize = 2;
@@ -313,26 +316,24 @@ pub(crate) fn work() -> Result<Arc<Runtime>> {
 }
 
 /// The library over `waos`, telling `policy`, the shell's, the container the user chooses,
-/// copying the packages handed without a path into `package_copies`, with WaOS's own preferences in `preferences`, where it
-/// keeps them, on `work`, made by [`work`], opening apps as `native_code` says they run; none where
-/// WaOS has shut down already.
+/// copying the packages handed without a path into `package_copies`, keeping the choices its
+/// settings make in `preferences`, on `work`, made by [`work`], opening apps as `native_code` says
+/// they run; none where WaOS has shut down already.
 pub(crate) fn open_library(
     app: &mut App,
     waos: WaOSHandle,
     package_copies: PackageCopies,
     policy: PlacementPolicy,
-    preferences: Option<PreferencesFile>,
+    preferences: Entity<Preferences>,
     work: Arc<Runtime>,
     native_code: Entity<NativeCode>,
 ) -> Result<Entity<Library>, ShutDown> {
-    let interprets = native_code.read(app).interprets();
     let config = LibraryConfig {
         package_copies,
         policy,
-        preferences: preferences.map(KeptPreferences::of),
+        preferences,
         work,
         native_code,
-        interprets,
     };
     let packages = waos.packages()?;
     let apps = waos.apps()?;
@@ -342,15 +343,14 @@ pub(crate) fn open_library(
     Ok(app.new_entity(made))
 }
 
-/// How the library opens: where it copies packages, the shell's placement policy, WaOS's own preferences and
-/// where it works.
+/// How the library opens: where it copies packages, the shell's placement policy, WaOS's
+/// preferences and where it works.
 struct LibraryConfig {
     package_copies: PackageCopies,
     policy: PlacementPolicy,
-    preferences: Option<KeptPreferences>,
+    preferences: Entity<Preferences>,
     work: Arc<Runtime>,
     native_code: Entity<NativeCode>,
-    interprets: bool,
 }
 
 impl Library {
@@ -371,7 +371,6 @@ impl Library {
             preferences,
             work,
             native_code,
-            interprets,
         } = config;
         let installed_at = *packages.changes().borrow();
         let installed = packages.installed();
@@ -389,7 +388,6 @@ impl Library {
             preferences,
             work,
             native_code,
-            interprets,
             sessions,
             removing,
             #[cfg(test)]
@@ -834,8 +832,7 @@ impl Library {
             cx.emit(WantsToBeSeen);
             return;
         };
-        let approved = self.runs_interpreted();
-        match before_opening(self.native_code.read(cx).way(approved)) {
+        match before_opening(self.native_code.read(cx).way(cx)) {
             BeforeOpening::Open => {}
             BeforeOpening::AskForCertificate => {
                 self.native_code
@@ -1208,7 +1205,7 @@ impl Library {
             (Question::Remove { id, .. }, true) => self.remove(&id, cx),
             (Question::Remove { .. }, false) => {}
             (Question::RunInterpreted { id, .. }, true) => {
-                self.choose_preferences(|chosen| chosen.runs_interpreted = true, cx);
+                self.run_interpreted(true, cx);
                 self.open(&id, cx);
             }
             (Question::RunInterpreted { .. }, false) => {}
@@ -1363,36 +1360,36 @@ impl Library {
         cx.notify();
     }
 
-    /// Whether WaOS is kept in the Dock or the taskbar; none where WaOS is no desktop's launcher,
-    /// as where programs do not open in windows of their own, or keeps no preferences.
-    pub(crate) fn kept_in_dock(&self) -> Option<bool> {
+    /// Whether WaOS is kept in the Dock or the taskbar, which the launcher and the tray follow;
+    /// none where WaOS is no desktop's launcher, as where apps do not open in windows of their own.
+    pub(crate) fn kept_in_dock(&self, app: &App) -> Option<bool> {
         if self.policy.system_container() != Some(LaunchContainer::Window) {
             return None;
         }
-        let preferences = self.preferences.as_ref()?;
-        Some(preferences.chosen().kept_in_dock)
+        Some(self.preferences.read(app).get(&KEPT_IN_DOCK))
     }
 
     /// WaOS is kept in the Dock or the taskbar from now on, or else has only an icon in the menu
     /// bar or the tray, as `kept` says, kept in WaOS's preferences; where it cannot be kept,
     /// nothing changes, and that is the library's problem.
     pub(crate) fn keep_in_dock(&mut self, kept: bool, cx: &mut Context<Library>) {
-        if self.kept_in_dock().is_some() {
-            self.choose_preferences(|chosen| chosen.kept_in_dock = kept, cx);
+        if self.kept_in_dock(cx).is_some() {
+            self.choose(&KEPT_IN_DOCK, kept, cx);
         }
     }
 
     /// Whether apps run interpreted where this install interprets them, as the user approved
     /// and may turn off again in WaOS's settings; none where it signs or the system runs them.
-    pub(crate) fn runs_interpreted_on(&self) -> Option<bool> {
-        self.interprets.then(|| self.runs_interpreted())
+    pub(crate) fn runs_interpreted_on(&self, app: &App) -> Option<bool> {
+        self.native_code.read(app).runs_interpreted(app)
     }
 
-    /// Apps run interpreted from now on, or not, as `on` says, kept in WaOS's preferences.
+    /// Apps run interpreted from now on, or not, as `on` says, kept in WaOS's preferences; where
+    /// it cannot be kept, nothing changes, and that is the library's problem.
     pub(crate) fn run_interpreted(&mut self, on: bool, cx: &mut Context<Library>) {
-        if self.interprets {
-            self.choose_preferences(|chosen| chosen.runs_interpreted = on, cx);
-        }
+        let kept =
+            (self.native_code).update(cx, |native_code, cx| native_code.run_interpreted(on, cx));
+        self.kept_or_failed(kept, cx);
     }
 
     /// The certificate that signs apps' code, where this install signs it: none outside, and
@@ -1402,32 +1399,29 @@ impl Library {
         native_code.certificate().map(|shown| shown.cloned())
     }
 
-    /// Whether the user approved running apps interpreted.
-    fn runs_interpreted(&self) -> bool {
-        (self.preferences.as_ref()).is_some_and(|preferences| preferences.chosen().runs_interpreted)
-    }
-
     /// An install or an open needed the user's certificate, which WaOS asks for.
     fn certificate_needed(&mut self, cx: &mut Context<Library>) {
         self.native_code
             .update(cx, |native_code, cx| native_code.certificate_needed(cx));
     }
 
-    /// WaOS's own preferences as `change` makes them, once they are kept; where they cannot be,
-    /// nothing changes, and that is the library's problem.
-    fn choose_preferences(
+    /// The user chose `value` of `preference`, once WaOS's preferences keep it; where they
+    /// cannot, nothing changes, and that is the library's problem.
+    fn choose<T: Serialize>(
         &mut self,
-        change: impl FnOnce(&mut Preferences),
+        preference: &Preference<T>,
+        value: T,
         cx: &mut Context<Library>,
     ) {
-        let Some(preferences) = &mut self.preferences else {
-            return;
-        };
-        match preferences.choose(change) {
-            Ok(()) => {
-                self.succeeded(cx);
-                cx.emit(PreferencesChosen);
-            }
+        let kept =
+            (self.preferences).update(cx, |preferences, cx| preferences.set(preference, value, cx));
+        self.kept_or_failed(kept, cx);
+    }
+
+    /// A choice the preferences kept, or why they could not, which is the library's problem.
+    fn kept_or_failed(&mut self, kept: anyhow::Result<()>, cx: &mut Context<Library>) {
+        match kept {
+            Ok(()) => self.succeeded(cx),
             Err(error) => self.failed(format!("{error:#}"), cx),
         }
     }

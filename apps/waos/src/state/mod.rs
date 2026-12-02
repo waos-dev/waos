@@ -117,7 +117,7 @@ use crate::logic::notification_permissions::{
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::phone_files::{PhoneFilesAccess, ThisComputerHome};
 use crate::logic::placement::WaosWindows;
-use crate::logic::preferences::PreferencesFile;
+use crate::logic::preferences::Preferences;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::program_shortcuts::SystemShortcuts;
 use crate::logic::vsync_waiter::WaftVsync;
@@ -140,9 +140,9 @@ use launcher::Launcher;
 #[cfg(desktop)]
 use library::offer_developer_access;
 use library::{
-    Library, OpenAnswered, ProgramOpened, follow_notification_permissions, keep_system_shortcuts,
-    open_library, open_settings_when_asked, request_to_open_with_waos, show_phone_files,
-    take_files_opened_with_waos, take_notification_clicks,
+    CHOSEN_CONTAINER, Library, OpenAnswered, ProgramOpened, follow_notification_permissions,
+    keep_system_shortcuts, open_library, open_settings_when_asked, request_to_open_with_waos,
+    show_phone_files, take_files_opened_with_waos, take_notification_clicks,
 };
 use media_assets::MediaAssets;
 use media_players::MediaPlayers;
@@ -235,7 +235,7 @@ pub(crate) fn start(
 ) -> Result<()> {
     let apps_open_as_chosen = this_system::apps_open_as_chosen(app);
     let system_container = system_container(place, apps_open_as_chosen);
-    let preferences = own_preferences(place, &folders, apps_open_as_chosen);
+    let preferences = app.new_entity(|_| Preferences::open(folders.preferences.clone()));
     let package_copies =
         PackageCopies::clear(folders.package_copies.clone()).with_context(|| {
             format!(
@@ -248,8 +248,8 @@ pub(crate) fn start(
     let (recording_indicator, recording_changes) = RecordingIndicator::new();
     let (prompts, prompted) = WaosPrompts::new();
     let prompts = Arc::new(prompts);
-    let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
-    let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
+    let chosen = preferences.read(app).get(&CHOSEN_CONTAINER);
+    let policy = PlacementPolicy::new(system_container, chosen);
     let phone_files = reach_phone_files(app, phone_files, &prompts);
     let capabilities = local_capabilities(phone_files.home(app));
     let certificate = crate::os::signing_certificate();
@@ -321,13 +321,13 @@ pub(crate) fn start(
     listen_for_the_command(app, waos, handle.clone(), asking, developer_access.clone())?;
     let recordings = Recordings::listen(app, recording_changes, handle.clone());
     let interprets = matches!(execution_kind, CodeExecution::Interpreted);
-    let native_code = NativeCode::follow(app, certificate, interprets);
+    let native_code = NativeCode::follow(app, certificate, interprets, preferences.clone());
     let library = open_library(
         app,
         handle.clone(),
         package_copies,
         policy.clone(),
-        preferences,
+        preferences.clone(),
         work,
         native_code.clone(),
     )?;
@@ -368,6 +368,7 @@ pub(crate) fn start(
         app,
         place,
         (library.clone(), recordings, questions, native_code.clone()),
+        &preferences,
         handle.clone(),
         (policy, tab_requests),
         &view_windows,
@@ -709,19 +710,6 @@ fn system_container(place: LibraryPlace, apps_open_as_chosen: bool) -> Option<La
     }
 }
 
-/// The file of WaOS's own preferences among `folders`, where WaOS shown in `place` offers a
-/// choice of its own: where `apps_open_as_chosen`, on Android and an iPad, the container apps open
-/// in, and in a desktop's launcher, whether WaOS is kept in the Dock or the taskbar; none in a
-/// phone's window on a desktop, nor on an iPhone.
-fn own_preferences(
-    place: LibraryPlace,
-    folders: &AppFolders,
-    apps_open_as_chosen: bool,
-) -> Option<PreferencesFile> {
-    let offers_a_choice = apps_open_as_chosen || place != LibraryPlace::Phone;
-    offers_a_choice.then(|| PreferencesFile::at(folders.preferences.clone()))
-}
-
 /// A program opened from `library` that has windows of its own among `windows` brings its front
 /// one forward, as its task comes forward on Android, with the activation token of the launch that
 /// opened it, which a program with no window yet shows its next one with.
@@ -785,13 +773,21 @@ fn library_window(
         Entity<Questions>,
         Entity<NativeCode>,
     ),
+    #[cfg_attr(
+        mobile,
+        expect(
+            unused_variables,
+            reason = "the launcher alone follows WaOS's preferences here"
+        )
+    )]
+    preferences: &Entity<Preferences>,
     waos: WaOSHandle,
     (policy, tab_requests): (PlacementPolicy, ThreadBoundCalls<AppEntity<Tabs>>),
     view_windows: &Entity<ViewWindows>,
 ) -> LibraryWindow {
     #[cfg(desktop)]
     if !in_one_window(place) {
-        let launcher = Launcher::new(app, &library, view_windows.clone());
+        let launcher = Launcher::new(app, &library, preferences, view_windows.clone());
         launcher.update(app, |launcher, cx| {
             if place == LibraryPlace::Launcher {
                 launcher.summoned("WaOS started", cx);
@@ -799,7 +795,7 @@ fn library_window(
                 launcher.started_closed(cx);
             }
         });
-        WaosTray::follow(app, &library, &launcher);
+        WaosTray::follow(app, preferences, &launcher);
         return launcher_window(&launcher, &library, &recordings);
     }
     let tabs = Tabs::listen(app, waos, policy, tab_requests);

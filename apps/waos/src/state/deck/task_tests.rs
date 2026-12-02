@@ -21,8 +21,9 @@ use super::test_phone::{
     BACK, SURVEY, TRIANGLE, TWO_WINDOWS, TestPhone, android, app_views, first_window_of, open,
     open_in_a_window, start_opening, tab_kinds,
 };
-use crate::logic::preferences::PreferencesFile;
+use crate::logic::preferences::Preferences;
 use crate::logic::window_manager::LaunchContainer;
+use crate::state::library::CHOSEN_CONTAINER;
 use crate::state::test_shell::TestShell;
 
 fn with_triangle_installed() -> TestShell {
@@ -92,7 +93,7 @@ fn an_extra_window_brought_back_closes_at_once() {
     };
     let restored = phone.restore_window(&extra.initial_data());
     phone.run_until("the library's work", |phone| {
-        phone.read_library(|library| library.is_idle())
+        phone.read_library(|library, _| library.is_idle())
     });
     assert_eq!(restored.closes(), 1);
     assert!(!phone.runs(TRIANGLE), "nothing started for it");
@@ -146,7 +147,8 @@ fn an_apps_last_window_swiped_away_ends_it() {
 #[test]
 fn with_tabs_chosen_an_app_opened_takes_a_tab() {
     let mut phone = with_triangle_installed();
-    let chosen = |phone: &TestShell| phone.read_library(|library| library.chosen_container());
+    let chosen =
+        |phone: &TestShell| phone.read_library(|library, app| library.chosen_container(app));
     assert_eq!(
         chosen(&phone),
         Some(LaunchContainer::Window),
@@ -154,9 +156,9 @@ fn with_tabs_chosen_an_app_opened_takes_a_tab() {
     );
     phone.update_library(|library, cx| library.choose_container(LaunchContainer::Tab, cx));
     assert_eq!(chosen(&phone), Some(LaunchContainer::Tab));
-    let kept = PreferencesFile::at(phone.folder.path().join("preferences.toml")).read();
+    let kept = Preferences::open(phone.folder.path().join("preferences.toml"));
     assert_eq!(
-        kept.chosen_container,
+        kept.get(&CHOSEN_CONTAINER),
         LaunchContainer::Tab,
         "kept in the preferences"
     );

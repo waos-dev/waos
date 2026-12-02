@@ -132,7 +132,8 @@ mod tests {
             "one file of WaOS's packages, over the library's window"
         );
         desktop.run_until("the question", |desktop| {
-            desktop.read_library(|library| matches!(library.question(), Some(Question::Install(_))))
+            desktop
+                .read_library(|library, _| matches!(library.question(), Some(Question::Install(_))))
         });
     }
 
@@ -142,7 +143,7 @@ mod tests {
 
         pick_package(&mut desktop);
 
-        desktop.read_library(|library| {
+        desktop.read_library(|library, _| {
             assert!(!library.is_picking(), "the picker answered");
             assert!(library.question().is_none());
             assert_eq!(library.problem(), None);
@@ -159,10 +160,13 @@ mod tests {
         });
 
         assert!(
-            desktop.read_library(Library::is_picking),
+            desktop.read_library(|library, _| library.is_picking()),
             "until it answers"
         );
         desktop.turn();
-        assert!(!desktop.read_library(Library::is_picking), "cancelled");
+        assert!(
+            !desktop.read_library(|library, _| library.is_picking()),
+            "cancelled"
+        );
     }
 }

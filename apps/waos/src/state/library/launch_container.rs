@@ -1,6 +1,6 @@
 //! The container the apps the user opens show in, as the library's settings choose it: on Android
 //! a window, each a task of its own, by default, or a tab of the deck, the choice kept in WaOS's
-//! preferences and holding for apps opened after it, which the shell's placement policy follows
+//! preferences ([`CHOSEN_CONTAINER`]) and holding for apps opened after it, which the shell's placement policy follows
 //! (`logic::window_manager`). And an app's restored window, its first, which Android restores
 //! from Recents after the process died and iPadOS at launch: where apps open in windows, the app
 //! starts again, its first view in that window; where they open in tabs, the window closes and the
@@ -12,24 +12,31 @@
 //! open in windows, and an app is never split between a window and tabs.
 
 use waft::ui::ViewRef;
-use waft::{Context, Entity};
+use waft::{App, Context, Entity};
 use waos::{OpenConfiguration, OpenedFor};
 use waos_engine::AppInstance;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};
+use crate::logic::preferences::Preference;
 use crate::logic::window_manager::LaunchContainer;
 use crate::state::ViewWindows;
+
+/// The container apps open in where the user chooses: a window, each a task of its own, until
+/// they choose otherwise.
+pub(crate) const CHOSEN_CONTAINER: Preference<LaunchContainer> = Preference {
+    key: "chosen_container",
+    default: LaunchContainer::Window,
+};
 
 impl Library {
     /// The container the user chose for apps opened from now on; none where WaOS offers no
     /// choice.
-    pub(crate) fn chosen_container(&self) -> Option<LaunchContainer> {
+    pub(crate) fn chosen_container(&self, app: &App) -> Option<LaunchContainer> {
         if self.policy.system_container().is_some() {
             return None;
         }
-        let preferences = self.preferences.as_ref()?;
-        Some(preferences.chosen().chosen_container)
+        Some(self.preferences.read(app).get(&CHOSEN_CONTAINER))
     }
 
     /// Apps opened from now on open in `container`, kept in WaOS's preferences, then followed by
@@ -41,8 +48,8 @@ impl Library {
         cx: &mut Context<Library>,
     ) {
         if self.policy.system_container().is_none() {
-            self.choose_preferences(|chosen| chosen.chosen_container = container, cx);
-            if let Some(container) = self.chosen_container() {
+            self.choose(&CHOSEN_CONTAINER, container, cx);
+            if let Some(container) = self.chosen_container(cx) {
                 self.policy.choose_container(container);
             }
             self.match_shortcuts(cx);

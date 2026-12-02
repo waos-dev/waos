@@ -5,17 +5,18 @@
 //! a right click on Windows. Where Waft's platform has no tray, there is no icon, which is said. On macOS WaOS keeps its Dock icon meanwhile: the design has it go,
 //! WaOS becoming an accessory app, which Waft's host offers no way to make it yet.
 //!
-//! The invariant: the icon is in the tray exactly while the library says WaOS is not kept in the
-//! Dock; an icon Waft makes after the choice changed back is let go at once.
+//! The invariant: the icon is in the tray exactly while WaOS's preferences say WaOS is not kept in
+//! the Dock; an icon Waft makes after the choice changed back is let go at once.
 
 use std::rc::Rc;
 
 use waft::ui::{MenuEntry, MenuId, MenuItem, TrayIcon, TrayIconError, TrayIconEvent};
 use waft::{App, Context, Entity, WeakEntity, WidgetsBinding};
 
+use crate::logic::preferences::Preferences;
 use crate::logic::tray_image::waos_tray_image;
 use crate::state::launcher::Launcher;
-use crate::state::library::{Library, PreferencesChosen};
+use crate::state::library::KEPT_IN_DOCK;
 use crate::state::quitting::{ask_to_quit, offers_quit};
 use crate::ui::library::words;
 
@@ -38,32 +39,35 @@ pub(crate) struct WaosTray {
 }
 
 impl WaosTray {
-    /// WaOS's icon in the tray, there while `library` says WaOS is not kept in the Dock, for as
+    /// WaOS's icon in the tray, there while `preferences` say WaOS is not kept in the Dock, for as
     /// long as the app runs; a click on it summons `launcher`.
-    pub(crate) fn follow(app: &mut App, library: &Entity<Library>, launcher: &Entity<Launcher>) {
+    pub(crate) fn follow(
+        app: &mut App,
+        preferences: &Entity<Preferences>,
+        launcher: &Entity<Launcher>,
+    ) {
         let tray = app.new_entity(|_| WaosTray {
             icon: None,
             asked: 0,
             wanted: false,
             launcher: launcher.downgrade(),
         });
-        let kept = library.read(app).kept_in_dock();
+        let kept = preferences.read(app).get(&KEPT_IN_DOCK);
         tray.update(app, |tray, cx| tray.follow_choice(kept, cx));
-        // The subscription holds the tray for as long as the library lives, which is the app's.
-        let read = library.downgrade();
-        app.subscribe(library, move |app, _: &PreferencesChosen| {
-            if let Some(library) = read.upgrade() {
-                let kept = library.read(app).kept_in_dock();
+        // The observation holds the tray for as long as the preferences live, which is the app's.
+        let read = preferences.downgrade();
+        app.observe(preferences, move |app| {
+            if let Some(preferences) = read.upgrade() {
+                let kept = preferences.read(app).get(&KEPT_IN_DOCK);
                 tray.update(app, |tray, cx| tray.follow_choice(kept, cx));
             }
         })
         .detach();
     }
 
-    /// The icon is in the tray where WaOS is not `kept` in the Dock, and not otherwise; none
-    /// where WaOS offers no such choice.
-    fn follow_choice(&mut self, kept: Option<bool>, cx: &mut Context<WaosTray>) {
-        let wanted = kept == Some(false);
+    /// The icon is in the tray where WaOS is not `kept` in the Dock, and not otherwise.
+    fn follow_choice(&mut self, kept: bool, cx: &mut Context<WaosTray>) {
+        let wanted = !kept;
         if wanted == self.wanted {
             return;
         }

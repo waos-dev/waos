@@ -53,7 +53,7 @@ struct Shared {
     /// The container every app opens in on this system; none where the user chooses.
     system_container: Option<LaunchContainer>,
     /// The container the user chose, which apps opened from now on open in where the user
-    /// chooses: set as the library's preferences keep it.
+    /// chooses: set as WaOS's preferences keep it (`state::library::launch_container`).
     chosen: Mutex<LaunchContainer>,
     placements: Mutex<Placements>,
 }

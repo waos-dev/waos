@@ -92,21 +92,24 @@ impl GeneralSettings {
     /// What `library` has WaOS's own settings page show.
     pub(crate) fn of(library: &Library, app: &App) -> GeneralSettings {
         GeneralSettings {
-            in_tabs: (library.chosen_container()).map(|chosen| chosen == LaunchContainer::Tab),
-            kept_in_dock: library.kept_in_dock(),
+            in_tabs: (library.chosen_container(app)).map(|chosen| chosen == LaunchContainer::Tab),
+            kept_in_dock: library.kept_in_dock(app),
             phone_files_reachable: library.phone_files_reachable(app),
-            runs_interpreted: library.runs_interpreted_on(),
+            runs_interpreted: library.runs_interpreted_on(app),
             signing_certificate: library.signing_certificate(app),
             #[cfg(desktop)]
-            developer_access: library.developer_access_on(),
+            developer_access: library.developer_access_on(app),
             #[cfg(desktop)]
-            developer_access_said: developer_access_said(library.developer_listening()),
+            developer_access_said: developer_access_said(library.developer_listening(app)),
             #[cfg(desktop)]
-            pairing_code: (library.pairing_code()).map(|code| code.as_str().to_owned()),
+            pairing_code: (library.pairing_code(app)).map(|code| code.as_str().to_owned()),
             #[cfg(desktop)]
-            paired_computers: (library.paired_computers().unwrap_or_default().into_iter())
-                .map(|computer| computer.name)
-                .collect(),
+            paired_computers: (library
+                .paired_computers(app)
+                .unwrap_or_default()
+                .into_iter())
+            .map(|computer| computer.name)
+            .collect(),
         }
     }
 }
@@ -477,21 +480,21 @@ pub(crate) fn reset_permissions() -> Vec<SettingChange> {
 /// phone's files, whether apps run interpreted, or developer access, each only where this system
 /// offers the choice.
 fn waos_has_settings(library: &Library, app: &App) -> bool {
-    library.chosen_container().is_some()
-        || library.kept_in_dock().is_some()
+    library.chosen_container(app).is_some()
+        || library.kept_in_dock(app).is_some()
         || library.phone_files_reachable(app).is_some()
-        || library.runs_interpreted_on().is_some()
+        || library.runs_interpreted_on(app).is_some()
         || library.signing_certificate(app).is_some()
-        || developer_access_offered(library)
+        || developer_access_offered(library, app)
 }
 
 #[cfg(desktop)]
-fn developer_access_offered(library: &Library) -> bool {
-    library.developer_access_on().is_some()
+fn developer_access_offered(library: &Library, app: &App) -> bool {
+    library.developer_access_on(app).is_some()
 }
 
 #[cfg(mobile)]
-fn developer_access_offered(_library: &Library) -> bool {
+fn developer_access_offered(_library: &Library, _app: &App) -> bool {
     false
 }
 

@@ -41,11 +41,10 @@ use waft_embedder_winit::MacOs;
 
 use crate::logic::launcher_placement::launcher_frame;
 use crate::logic::launcher_rules::{Dismissal, LauncherRules, LauncherStep, WhenDismissed};
+use crate::logic::preferences::Preferences;
 use crate::state::ViewWindows;
 use crate::state::desktop_host::with_macos;
-use crate::state::library::{
-    Library, LibraryPage, PreferencesChosen, ProgramOpened, WantsToBeSeen,
-};
+use crate::state::library::{KEPT_IN_DOCK, Library, LibraryPage, ProgramOpened, WantsToBeSeen};
 
 /// The initial data of the launcher's view, which names it to WaOS's one builder.
 pub(crate) const LAUNCHER_VIEW: &str = "waos-launcher";
@@ -97,15 +96,17 @@ pub(crate) struct Launcher {
 }
 
 impl Launcher {
-    /// The launcher, not shown, going as the desktop it is on has it go: it is summoned at a click
-    /// on WaOS's Dock icon and whenever `library` asks to be seen, and dismissed when a program is
-    /// opened from it. Its window is asked for when it is first summoned.
+    /// The launcher, not shown, going as the desktop it is on and `preferences` have it go: it is
+    /// summoned at a click on WaOS's Dock icon and whenever `library` asks to be seen, and
+    /// dismissed when a program is opened from it. Its window is asked for when it is first
+    /// summoned.
     pub(crate) fn new(
         app: &mut App,
         library: &Entity<Library>,
+        preferences: &Entity<Preferences>,
         view_windows: Entity<ViewWindows>,
     ) -> Entity<Launcher> {
-        let kept_in_dock = library.read(app).kept_in_dock();
+        let kept_in_dock = preferences.read(app).get(&KEPT_IN_DOCK);
         let when_dismissed = when_dismissed_on(app.platform().target_platform(), kept_in_dock);
         let launcher = app.new_entity(|_| Launcher {
             rules: LauncherRules::new(when_dismissed),
@@ -117,6 +118,7 @@ impl Launcher {
             library: library.downgrade(),
         });
         follow_library(app, library, &launcher);
+        follow_kept_in_dock(app, preferences, &launcher);
         let watcher = Rc::new(LauncherViewWatcher {
             launcher: launcher.downgrade(),
         });
@@ -346,23 +348,26 @@ fn middle_of_the_screen(app: &App) -> Option<Rect> {
 }
 
 /// How the launcher goes on a desktop of `platform`, with WaOS kept in its Dock or taskbar where
-/// `kept_in_dock` says, as it is where WaOS offers no choice: minimized on Windows and Linux, which
-/// show a running app in the taskbar or the dock only through its windows, so WaOS keeps its
-/// button there; hidden on macOS, whose Dock shows WaOS whether or not it has a window, and
-/// wherever WaOS is not kept there, its icon in the menu bar or the tray summoning it.
-fn when_dismissed_on(platform: TargetPlatform, kept_in_dock: Option<bool>) -> WhenDismissed {
+/// `kept_in_dock` says: minimized on Windows and Linux, which show a running app in the taskbar or
+/// the dock only through its windows, so WaOS keeps its button there; hidden on macOS, whose Dock
+/// shows WaOS whether or not it has a window, and wherever WaOS is not kept there, its icon in the
+/// menu bar or the tray summoning it.
+fn when_dismissed_on(platform: TargetPlatform, kept_in_dock: bool) -> WhenDismissed {
     let apps_shown_by_windows = matches!(platform, TargetPlatform::Windows | TargetPlatform::Linux);
-    WhenDismissed::on_desktop(apps_shown_by_windows, kept_in_dock.unwrap_or(true))
+    WhenDismissed::on_desktop(apps_shown_by_windows, kept_in_dock)
 }
 
-/// The launcher is summoned whenever `library` asks to be seen, dismissed when a program is
-/// opened from it, and goes as the user chose WaOS to stay on the desktop; `library` reads again
-/// which apps are used often as the launcher shows.
-fn follow_library(app: &mut App, library: &Entity<Library>, launcher: &Entity<Launcher>) {
-    let (read, choosing) = (library.downgrade(), launcher.downgrade());
-    app.subscribe(library, move |app, _: &PreferencesChosen| {
-        if let (Some(library), Some(launcher)) = (read.upgrade(), choosing.upgrade()) {
-            let kept_in_dock = library.read(app).kept_in_dock();
+/// The launcher goes as the user chose WaOS to stay on the desktop, in `preferences`, from the
+/// next dismissal on.
+fn follow_kept_in_dock(
+    app: &mut App,
+    preferences: &Entity<Preferences>,
+    launcher: &Entity<Launcher>,
+) {
+    let (read, choosing) = (preferences.downgrade(), launcher.downgrade());
+    app.observe(preferences, move |app| {
+        if let (Some(preferences), Some(launcher)) = (read.upgrade(), choosing.upgrade()) {
+            let kept_in_dock = preferences.read(app).get(&KEPT_IN_DOCK);
             let when_dismissed = when_dismissed_on(app.platform().target_platform(), kept_in_dock);
             launcher.update(app, |launcher, _| {
                 launcher.rules.go_when_dismissed(when_dismissed)
@@ -370,6 +375,11 @@ fn follow_library(app: &mut App, library: &Entity<Library>, launcher: &Entity<La
         }
     })
     .detach();
+}
+
+/// The launcher is summoned whenever `library` asks to be seen and dismissed when a program is
+/// opened from it; `library` reads again which apps are used often as the launcher shows.
+fn follow_library(app: &mut App, library: &Entity<Library>, launcher: &Entity<Launcher>) {
     let summoned = launcher.downgrade();
     app.subscribe(library, move |app, _: &WantsToBeSeen| {
         if let Some(launcher) = summoned.upgrade() {

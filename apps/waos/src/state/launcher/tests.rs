@@ -128,7 +128,7 @@ fn a_dismissed_launcher_comes_back_on_the_librarys_grid_with_nothing_searched() 
     dismiss(&mut desktop);
     summon(&mut desktop);
     assert!(is_on_screen(&desktop));
-    desktop.read_library(|library| {
+    desktop.read_library(|library, _| {
         assert_eq!(library.page(), &LibraryPage::Home);
         assert_eq!(library.search(), "");
         assert_eq!(library.category(), None, "every app, under no chip");
@@ -147,7 +147,7 @@ fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
     );
     desktop.update_library(|library, cx| library.open_files(vec![package], cx));
     desktop.run_until("the question", |desktop| {
-        desktop.read_library(|library| matches!(library.question(), Some(Question::Install(_))))
+        desktop.read_library(|library, _| matches!(library.question(), Some(Question::Install(_))))
     });
     assert!(is_on_screen(&desktop));
 }
@@ -156,7 +156,7 @@ fn a_package_opened_with_waos_summons_the_launcher_with_the_question() {
 fn waos_is_kept_in_the_dock_with_no_tray_icon_by_default() {
     let desktop = desktop(LibraryPlace::Launcher);
     assert_eq!(
-        desktop.read_library(|library| library.kept_in_dock()),
+        desktop.read_library(|library, app| library.kept_in_dock(app)),
         Some(true)
     );
     assert!(desktop.platform.tray.icons().is_empty());
