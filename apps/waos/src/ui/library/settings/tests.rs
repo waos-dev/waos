@@ -581,6 +581,33 @@ fn waos_own_page_says_whether_it_reaches_the_phones_files() {
     assert_eq!(shown(&tester, words::PHONE_FILES), 0);
 }
 
+/// Where WaOS cannot sign apps' native code, both layouts of its own page show the switch that
+/// runs apps interpreted.
+#[test]
+fn both_layouts_show_whether_apps_run_interpreted() {
+    let interpreting = GeneralSettings {
+        runs_interpreted: Some(true),
+        ..GeneralSettings::default()
+    };
+    let phone = on_the_phone(
+        CupertinoGeneralSettings {
+            settings: interpreting.clone(),
+            callbacks: ignoring(),
+        }
+        .into_widget(),
+    );
+    let desktop = on_the_desktop(
+        FluentGeneralSettings {
+            settings: interpreting,
+            callbacks: ignoring(),
+        }
+        .into_widget(),
+    );
+
+    assert!(shown(&phone, words::RUN_APPS_INTERPRETED) > 0);
+    assert_eq!(shown(&desktop, words::RUN_APPS_INTERPRETED), 1);
+}
+
 /// On a desktop, what a list gains is asked for in a dialog: Escape adds nothing and keeps what
 /// was typed, and Enter adds it.
 #[test]

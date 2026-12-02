@@ -1,12 +1,13 @@
 //! The app store in the desktop's panel, in Fluent's controls: Back and the page's title, a
 //! selector bar of its three places, and the place it is on. Discover: a field that searches the
-//! apps, with a token before what is typed for the source shown alone and for the category
-//! chosen, a chip a category while none is chosen, the apps the sources put forward as cards, and every app as a row, its icon, name and line, and Get or Update as a
-//! button, or Installing… or Installed as a caption. Updates: the apps with a newer version, and
-//! Update all. Sources: the field that adds a source with Add and, where the system has a file
-//! picker, Install from file… beside it, then each source with its logo, its name and how many
-//! apps it lists, or what it says while it is read or could not be, and Show apps; a row opens
-//! on the source's address and Remove.
+//! apps, with a token before what is typed for the source shown alone and for the category chosen,
+//! a chip a category while none is chosen, the apps the sources put forward as cards, and every app
+//! as a row, its icon, name and line, and Get or Update as a button, filling with how far its
+//! install is while it installs ([`InstallProgressButton`]), or Installed as a caption. Updates:
+//! the apps with a newer version, and Update all. Sources: the field that adds a source with Add
+//! and, where the system has a file picker, Install from file… beside it, then each source with its
+//! logo, its name and how many apps it lists, or what it says while it is read or could not be, and
+//! Show apps; a row opens on the source's address and Remove.
 //!
 //! What the page keeps of its own is the text being typed, a search or a source to add; what it
 //! shows is what it is handed (`StorePlaces`), and what its controls do its callbacks
@@ -17,16 +18,17 @@ use std::sync::Arc;
 
 use waft::ui::TargetPlatform;
 use waft::{
-    AnyModalRoute, App, BorderRadiusGeometry, BoxDecoration, BuildContext, Center, Column,
-    CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, Focus, FocusNode,
-    FocusNodeLeaf, FrameCallback, Handle, IntoWidget, KeyEventResult, ListView, Listenable,
-    Listener, MainAxisSize, Padding, Ref, Row, SchedulerBinding, SizedBox, State, StateData,
-    StatefulWidget, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow,
-    WidgetRef,
+    Alignment, AnyModalRoute, App, Border, BorderRadiusGeometry, BorderSide, BorderStyle,
+    BoxDecoration, BuildContext, Center, ClipRRect, Color, Column, CrossAxisAlignment,
+    DecoratedBox, EdgeInsetsGeometry, Expanded, Focus, FocusNode, FocusNodeLeaf, FrameCallback,
+    Handle, IntoWidget, KeyEventResult, LayoutBuilder, ListView, Listenable, Listener,
+    MainAxisSize, Padding, Positioned, Ref, Row, SchedulerBinding, SizedBox, Stack, State,
+    StateData, StatefulWidget, StatelessWidget, Text, TextEditingController,
+    TextEditingControllerLeaf, TextOverflow, Visibility, WidgetRef,
 };
 use waft_winui::{
-    Button, ButtonStyle, Expander, FluentSymbol, FontIcon, InfoBadge, SelectorBar, SelectorBarItem,
-    TextBlockStyle, TextBox, ThemeResources,
+    Button, ButtonStyle, Expander, FluentSymbol, FontIcon, InfoBadge, ProgressBar, SelectorBar,
+    SelectorBarItem, TextBlockStyle, TextBox, ThemeResources,
 };
 
 use super::{Discover, RowAction, SourceRow, StoreApp, StoreCallbacks, StorePlaces};
@@ -34,6 +36,7 @@ use crate::logic::app_store::AppStorePlace;
 use crate::state::library::LibraryPage;
 use crate::ui::library::category_chips::category_chips;
 use crate::ui::library::home::fluent::MARGIN;
+use crate::ui::library::install_progress::Progress;
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::search_field::{search_token, takes_back_a_token, with_no_box};
 use crate::ui::library::words;
@@ -513,11 +516,18 @@ impl Page {
             .into_widget()
     }
 
-    /// What can be done with `app`: Get or Update as a button; Installing… or Installed as a
+    /// What can be done with `app`: Get or Update as a button, how far its install is in the
+    /// button's place; Installed as a
     /// caption.
     fn action(&self, app: &StoreApp) -> WidgetRef {
-        let label = match app.action {
-            RowAction::Installing => return self.caption(words::INSTALLING),
+        let label = match &app.action {
+            RowAction::Installing { progress, status } => {
+                return InstallProgressButton {
+                    progress: *progress,
+                    status: status.clone(),
+                }
+                .into_widget();
+            }
             RowAction::Installed => return self.caption(words::INSTALLED),
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
@@ -671,6 +681,85 @@ impl Page {
             .overflow(TextOverflow::Ellipsis)
             .style(
                 TextBlockStyle::Caption.text_style(resources, resources.text_fill_color_secondary),
+            )
+            .into_widget()
+    }
+}
+
+/// How round the button's corners are, and how strong the fill of its progress is over its face,
+/// faint enough for its words to read on it.
+const BUTTON_CORNER_RADIUS: f64 = 4.0;
+const PROGRESS_FILL_ALPHA: i32 = 0x55;
+
+/// What stands in an app's button while it installs: the button's face, which fills from its
+/// leading edge with what is downloaded, as WinUI's progress bar fills, and shows the bar's
+/// indeterminate motion while how long it takes is not known, installing above all; with
+/// Downloading… and how far, or Installing…, on it, as wide as the widest of them throughout. It does nothing at a click: WaOS has no way to
+/// stop an install.
+#[derive(Clone, Debug)]
+pub(crate) struct InstallProgressButton {
+    pub(crate) progress: Progress,
+    /// Downloading… and how far, or Installing… (`words::status`).
+    pub(crate) status: String,
+}
+
+impl StatelessWidget for InstallProgressButton {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let resources = ThemeResources::of(app, context);
+        let fill = resources
+            .accent_fill_color_default_brush
+            .with_alpha(PROGRESS_FILL_ALPHA);
+        let progress = self.progress;
+        let bar = LayoutBuilder::new(move |_app, _context, constraints| {
+            let bar = match progress {
+                Progress::Determinate(share) => ProgressBar::new().value(share * 100.0),
+                Progress::Indeterminate => ProgressBar::new().is_indeterminate(true),
+            };
+            bar.min_height(constraints.max_height)
+                .border_thickness([0.0; 4])
+                .corner_radius(0.0)
+                .foreground(fill)
+                .background(Color::new(0))
+                .into_widget()
+        });
+        let [left, top, right, bottom] = resources.button_padding;
+        let style = TextBlockStyle::Body.text_style(&resources, resources.text_fill_color_primary);
+        let widest = Text::new(words::widest_install_status())
+            .max_lines(1)
+            .style(style.clone());
+        let widest = Visibility::maintain(widest)
+            .visible(false)
+            .maintain_semantics(false)
+            .maintain_interactivity(false);
+        let shown = Text::new(self.status.as_str()).max_lines(1).style(style);
+        let label = Stack::new()
+            .alignment(Alignment::CENTER.into())
+            .children([widest.into_widget(), shown.into_widget()]);
+        let corners = BorderRadiusGeometry::circular(BUTTON_CORNER_RADIUS);
+        let face = BoxDecoration {
+            color: Some(resources.control_fill_color_default.into()),
+            border: Some(
+                Border::all(
+                    resources.control_stroke_color_default,
+                    1.0,
+                    BorderStyle::Solid,
+                    BorderSide::STROKE_ALIGN_INSIDE,
+                )
+                .into(),
+            ),
+            border_radius: Some(corners),
+            ..BoxDecoration::default()
+        };
+        DecoratedBox::new(face)
+            .child(
+                ClipRRect::new().border_radius(corners).child(
+                    Stack::new().children([
+                        Positioned::fill(bar).into_widget(),
+                        Padding::new(EdgeInsetsGeometry::from_ltrb(left, top, right, bottom))
+                            .child(label)
+                            .into_widget(),
+                    ]),
+                ),
             )
             .into_widget()
     }

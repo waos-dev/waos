@@ -1,8 +1,9 @@
 //! An app's page in the app store, in the desktop's panel, in Fluent's controls: Back, then the
 //! app's icon, its name, who publishes it and what it is in a line, beside what can be done with
-//! it: Get or Update, Installing… while it is, and Open once it is installed. Under them its
-//! screenshots, side by side in a strip that scrolls, what its source says of it at length, and
-//! what else is known of it, each under its label.
+//! it: Get or Update, filling with how far its install is while it installs, Open once it is
+//! installed, and before Open or Update Remove…, which asks first. Under them its screenshots, side
+//! by side in a strip that scrolls, what its source says of it at length, and what else is known of
+//! it, each under its label.
 //!
 //! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
@@ -19,6 +20,7 @@ use waft::{
 use waft_winui::{Button, ButtonStyle, FluentSymbol, FontIcon, TextBlockStyle, ThemeResources};
 use waos_package::ProgramId;
 
+use super::fluent::InstallProgressButton;
 use super::{AppPage, RowAction, StoreApp};
 use crate::logic::app_store::CatalogApp;
 use crate::ui::library::home::fluent::MARGIN;
@@ -42,12 +44,13 @@ const LINE_GAP: f64 = 8.0;
 const LABEL_WIDTH: f64 = 96.0;
 
 /// An app's `page` in the store, in Fluent's controls; none for an app no source lists any
-/// more. Back tells `on_back`, Open `on_open` and Get or Update `on_install`.
+/// more. Back tells `on_back`, Open `on_open`, Get or Update `on_install` and Remove… `on_remove`.
 pub(crate) struct FluentAppPage {
     pub(crate) page: Option<AppPage>,
     pub(crate) on_back: Listener,
     pub(crate) on_open: ValueChanged<ProgramId>,
     pub(crate) on_install: ValueChanged<CatalogApp>,
+    pub(crate) on_remove: ValueChanged<ProgramId>,
 }
 
 impl fmt::Debug for FluentAppPage {
@@ -63,6 +66,7 @@ impl StatelessWidget for FluentAppPage {
         let shown = Shown {
             on_open: Rc::clone(&self.on_open),
             on_install: Rc::clone(&self.on_install),
+            on_remove: Rc::clone(&self.on_remove),
             resources: ThemeResources::of(app, context),
         };
         let parts = match self.page.clone() {
@@ -83,6 +87,7 @@ impl StatelessWidget for FluentAppPage {
 struct Shown {
     on_open: ValueChanged<ProgramId>,
     on_install: ValueChanged<CatalogApp>,
+    on_remove: ValueChanged<ProgramId>,
     resources: Rc<ThemeResources>,
 }
 
@@ -151,18 +156,42 @@ impl Shown {
             .children([
                 icon.into_widget(),
                 Expanded::new(text).into_widget(),
-                self.action(&page.app),
+                self.actions(&page.app),
             ])
             .into_widget()
     }
 
-    /// What can be done with the app: Get or Update, which install what its source lists;
-    /// Installing… while that goes on; Open once it is installed.
+    /// What can be done with the app: Get or Update, which install what its source lists, filling
+    /// with how far that is while it goes on; Open once it is installed; and Remove… before Open or
+    /// Update, as a store puts Uninstall before Open.
+    fn actions(&self, app: &StoreApp) -> WidgetRef {
+        let main = self.action(app);
+        if !matches!(app.action, RowAction::Installed | RowAction::Update) {
+            return main;
+        }
+        let (on_remove, id) = (Rc::clone(&self.on_remove), app.app.listed.id.clone());
+        let remove = Button::text(
+            words::ASK_TO_REMOVE,
+            Listener::new(move |ui| on_remove(ui, id.clone())),
+        );
+        Row::new()
+            .spacing(8.0)
+            .children([remove.into_widget(), main])
+            .into_widget()
+    }
+
+    /// Get, Update, Open, or how far its install is in their place.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let listed = app.app.clone();
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
-        let (label, style, does): (_, _, Listener) = match app.action {
-            RowAction::Installing => return self.said(words::INSTALLING),
+        let (label, style, does): (_, _, Listener) = match &app.action {
+            RowAction::Installing { progress, status } => {
+                return InstallProgressButton {
+                    progress: *progress,
+                    status: status.clone(),
+                }
+                .into_widget();
+            }
             RowAction::Installed => (
                 words::OPEN,
                 ButtonStyle::Default,

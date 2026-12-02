@@ -347,7 +347,7 @@ mod tests {
             let questions = Questions::listen(
                 &mut cell.borrow_mut(),
                 prompted.questions,
-                Some(Rc::new(Unshown)),
+                Rc::new(Unshown),
                 started.handle(),
             );
             cell.checkpoint();

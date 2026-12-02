@@ -1,183 +1,127 @@
-//! WaOS's own preferences, kept in a small file of its own in its data folder, apart from the
-//! store's settings, which are what programs are granted: the container apps open in, a tab of the
-//! deck or a task of their own, which Android alone offers a choice of, and whether WaOS is kept in a desktop's Dock or taskbar, or else only has an icon in the
-//! menu bar or the tray, and whether computers on the network may reach WaOS's dev server
-//! (`logic::developer_access`), and whether apps run interpreted where WaOS cannot sign their
-//! native code (`logic::native_code`); and the preferences as chosen, each kept in the file before it
-//! holds (`KeptPreferences`).
+//! WaOS's own preferences: a few of the user's choices it remembers across restarts, in a small
+//! file of its own in its data folder, apart from the store's settings, which are what apps are
+//! granted. The store knows no feature: each feature declares the [`Preference`] it keeps beside
+//! its own code, with its default, and decides itself whether it offers the choice here, as
+//! Chromium's features register their prefs with the `PrefService` and Android's read their
+//! `SharedPreferences` with a default.
 //!
 //! The invariant: a file that is missing or cannot be read gives the defaults, which is said, so
-//! WaOS always starts; a preference the file does not name takes its default, so a file written by
-//! an older WaOS still reads; a choice holds only once the file keeps it, so a WaOS started again
+//! WaOS always starts; a preference the file does not name, or names with a value that does not
+//! read, takes its default; a choice holds only once the file keeps it, so a WaOS started again
 //! behaves as the user last saw it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context as _, Result};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use waft::Context;
 
-use crate::logic::window_manager::LaunchContainer;
+/// A choice a feature keeps in WaOS's preferences, under `key`, which is `default` until the user
+/// chooses.
+pub(crate) struct Preference<T> {
+    pub(crate) key: &'static str,
+    pub(crate) default: T,
+}
 
-/// What the user chose of WaOS's own behaviour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+/// The preferences as the file keeps them. Made once as WaOS starts; those observing it hear each
+/// choice once it is kept.
 pub(crate) struct Preferences {
-    /// The container apps opened from now on open in, where the user chooses: a window, each a
-    /// task of its own, by default.
-    pub(crate) chosen_container: LaunchContainer,
-    /// Whether WaOS is kept in a desktop's Dock or taskbar; on by default, and off, WaOS has only
-    /// an icon in the menu bar or the tray.
-    pub(crate) kept_in_dock: bool,
-    /// Whether computers on the network may reach WaOS's dev server, once paired; off by
-    /// default.
-    pub(crate) developer_access: bool,
-    /// Whether apps run interpreted, many times slower, where this install cannot sign their
-    /// native code: off until the user approves it.
-    pub(crate) runs_interpreted: bool,
+    file: PathBuf,
+    values: toml::Table,
 }
 
-impl Default for Preferences {
-    fn default() -> Preferences {
-        Preferences {
-            chosen_container: LaunchContainer::Window,
-            kept_in_dock: true,
-            developer_access: false,
-            runs_interpreted: false,
-        }
-    }
-}
-
-/// The preferences as the user last chose them, and the file that keeps them.
-#[derive(Clone, Debug)]
-pub(crate) struct KeptPreferences {
-    file: PreferencesFile,
-    chosen: Preferences,
-}
-
-impl KeptPreferences {
-    /// The preferences `file` keeps.
-    pub(crate) fn of(file: PreferencesFile) -> KeptPreferences {
-        let chosen = file.read();
-        KeptPreferences { file, chosen }
+impl Preferences {
+    /// The preferences `file` keeps; none where it is missing or does not read, which is said.
+    pub(crate) fn open(file: PathBuf) -> Preferences {
+        let values = read(&file);
+        Preferences { file, values }
     }
 
-    pub(crate) fn chosen(&self) -> Preferences {
-        self.chosen
+    /// What the user chose of `preference`; its default where they have not chosen.
+    pub(crate) fn get<T: DeserializeOwned + Clone>(&self, preference: &Preference<T>) -> T {
+        let Some(value) = self.values.get(preference.key) else {
+            return preference.default.clone();
+        };
+        value.clone().try_into().unwrap_or_else(|error| {
+            tracing::warn!(key = preference.key, %error, "a preference does not read: its default holds");
+            preference.default.clone()
+        })
     }
 
-    /// The preferences `change` makes of those chosen, once the file keeps them; where it cannot,
-    /// they stay as they were, and why is answered.
-    pub(crate) fn choose(&mut self, change: impl FnOnce(&mut Preferences)) -> Result<()> {
-        let mut chosen = self.chosen;
-        change(&mut chosen);
-        self.file.write(&chosen)?;
-        self.chosen = chosen;
+    /// The user chose `value` of `preference`, which holds once the file keeps it; where it
+    /// cannot, nothing changes, and why is answered.
+    pub(crate) fn set<T: Serialize>(
+        &mut self,
+        preference: &Preference<T>,
+        value: T,
+        cx: &mut Context<Preferences>,
+    ) -> Result<()> {
+        self.keep(preference, value)?;
+        cx.notify();
+        Ok(())
+    }
+
+    /// Keeps `value` of `preference` in the file, then holds it.
+    fn keep<T: Serialize>(&mut self, preference: &Preference<T>, value: T) -> Result<()> {
+        let value = toml::Value::try_from(value).context("writing the preference as TOML")?;
+        let mut values = self.values.clone();
+        values.insert(preference.key.to_owned(), value);
+        write(&self.file, &values)?;
+        self.values = values;
         Ok(())
     }
 }
 
-/// The file the preferences are kept in.
-#[derive(Clone, Debug)]
-pub(crate) struct PreferencesFile {
-    path: PathBuf,
+/// What `file` keeps; nothing where it is missing or does not read.
+fn read(file: &Path) -> toml::Table {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return toml::Table::new(),
+        Err(error) => {
+            tracing::warn!(path = %file.display(), %error, "WaOS's preferences cannot be read: the defaults hold");
+            return toml::Table::new();
+        }
+    };
+    text.parse().unwrap_or_else(|error| {
+        tracing::warn!(path = %file.display(), %error, "WaOS's preferences do not read: the defaults hold");
+        toml::Table::new()
+    })
 }
 
-impl PreferencesFile {
-    pub(crate) fn at(path: PathBuf) -> PreferencesFile {
-        PreferencesFile { path }
+/// Keeps `values` in `file`, its folder made where it is missing.
+fn write(file: &Path, values: &toml::Table) -> Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
     }
-
-    /// The preferences the file holds; the defaults where it holds none, or none that reads.
-    pub(crate) fn read(&self) -> Preferences {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Preferences::default();
-            }
-            Err(error) => {
-                tracing::warn!(path = %self.path.display(), %error, "WaOS's preferences cannot be read: the defaults hold");
-                return Preferences::default();
-            }
-        };
-        toml::from_str(&text).unwrap_or_else(|error| {
-            tracing::warn!(path = %self.path.display(), %error, "WaOS's preferences do not read: the defaults hold");
-            Preferences::default()
-        })
-    }
-
-    /// Keeps `preferences` in the file, its folder made where it is missing.
-    pub(crate) fn write(&self, preferences: &Preferences) -> Result<()> {
-        if let Some(folder) = self.path.parent() {
-            std::fs::create_dir_all(folder)
-                .with_context(|| format!("making {}", folder.display()))?;
-        }
-        let text = toml::to_string(preferences).context("writing the preferences as TOML")?;
-        std::fs::write(&self.path, text).with_context(|| format!("writing {}", self.path.display()))
-    }
+    let text = toml::to_string(values).context("writing the preferences as TOML")?;
+    std::fs::write(file, text).with_context(|| format!("writing {}", file.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn apps_open_in_windows_until_the_user_says_otherwise() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = PreferencesFile::at(folder.path().join("preferences.toml"));
-        assert_eq!(file.read().chosen_container, LaunchContainer::Window);
-    }
+    const SWITCHED_ON: Preference<bool> = Preference {
+        key: "switched_on",
+        default: true,
+    };
 
     #[test]
-    fn waos_is_kept_in_the_dock_until_the_user_says_otherwise() {
+    fn a_preference_is_its_default_until_the_user_chooses() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("preferences.toml");
-        assert!(PreferencesFile::at(path.clone()).read().kept_in_dock);
-        std::fs::write(&path, "chosen_container = \"tab\"").unwrap();
-        assert!(
-            PreferencesFile::at(path).read().kept_in_dock,
-            "a file from before the choice"
-        );
-    }
-
-    #[test]
-    fn computers_on_the_network_are_kept_out_until_the_user_says_otherwise() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = PreferencesFile::at(folder.path().join("preferences.toml"));
-        assert!(!file.read().developer_access);
-        std::fs::write(
-            folder.path().join("preferences.toml"),
-            "kept_in_dock = false\n",
-        )
-        .unwrap();
-        assert!(
-            !file.read().developer_access,
-            "a file from before the choice"
-        );
-    }
-
-    #[test]
-    fn what_is_written_reads_back() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = PreferencesFile::at(folder.path().join("waos").join("preferences.toml"));
-        let chosen = Preferences {
-            chosen_container: LaunchContainer::Tab,
-            kept_in_dock: false,
-            developer_access: true,
-            runs_interpreted: true,
-        };
-        file.write(&chosen).unwrap();
-        assert_eq!(file.read(), chosen);
+        let preferences = Preferences::open(folder.path().join("preferences.toml"));
+        assert!(preferences.get(&SWITCHED_ON));
     }
 
     #[test]
     fn a_choice_holds_once_the_file_keeps_it() {
         let folder = tempfile::tempdir().unwrap();
-        let file = PreferencesFile::at(folder.path().join("preferences.toml"));
-        let mut kept = KeptPreferences::of(file.clone());
-        kept.choose(|chosen| chosen.chosen_container = LaunchContainer::Tab)
-            .unwrap();
-        assert_eq!(kept.chosen().chosen_container, LaunchContainer::Tab);
-        assert_eq!(file.read(), kept.chosen());
+        let file = folder.path().join("waos").join("preferences.toml");
+        let mut preferences = Preferences::open(file.clone());
+        preferences.keep(&SWITCHED_ON, false).unwrap();
+        assert!(!preferences.get(&SWITCHED_ON));
+        assert!(!Preferences::open(file).get(&SWITCHED_ON), "read again");
     }
 
     #[test]
@@ -185,19 +129,24 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let blocked = folder.path().join("a file");
         std::fs::write(&blocked, "").unwrap();
-        let mut kept = KeptPreferences::of(PreferencesFile::at(blocked.join("preferences.toml")));
-        assert!(
-            kept.choose(|chosen| chosen.chosen_container = LaunchContainer::Tab)
-                .is_err()
-        );
-        assert_eq!(kept.chosen(), Preferences::default());
+        let mut preferences = Preferences::open(blocked.join("preferences.toml"));
+        assert!(preferences.keep(&SWITCHED_ON, false).is_err());
+        assert!(preferences.get(&SWITCHED_ON));
     }
 
     #[test]
     fn a_file_that_does_not_read_gives_the_defaults() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("preferences.toml");
-        std::fs::write(&path, "chosen_container = \"perhaps\"").unwrap();
-        assert_eq!(PreferencesFile::at(path).read(), Preferences::default());
+        let file = folder.path().join("preferences.toml");
+        std::fs::write(&file, "switched_on = ").unwrap();
+        assert!(Preferences::open(file).get(&SWITCHED_ON));
+    }
+
+    #[test]
+    fn a_value_that_does_not_read_gives_its_default() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("preferences.toml");
+        std::fs::write(&file, "switched_on = \"perhaps\"").unwrap();
+        assert!(Preferences::open(file).get(&SWITCHED_ON));
     }
 }

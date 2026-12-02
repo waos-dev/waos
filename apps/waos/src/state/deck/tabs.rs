@@ -11,7 +11,9 @@
 //! it ended, until the user closes it. Each view the program asks for after its first is a tab of
 //! its own, beside its others; each tab is a window: closing one takes its view away, and closing
 //! a program's last tab stops the program without asking, as a phone's switcher ends an app. A
-//! program opened again has the deck head to its tab.
+//! program opened again has the deck head to its tab. A prompt of an app with no view is a tab of
+//! its own while it is shown, as a window of its own is on a desktop: closing it dismisses the
+//! prompt.
 //!
 //! The tabs know nothing of how the deck moves: whoever moves it says where it heads
 //! (`show_page`, `set_overview_open`, `go_home`) and that it got there (`arrived`).
@@ -53,6 +55,9 @@ use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
 use waos_program_window::{AppEntity, serve_on_main_thread};
 
+/// What dismisses a prompt shown in a tab of its own, as closing the tab does.
+type Dismissal = Rc<dyn Fn(&mut App)>;
+
 pub(crate) struct Tabs {
     list: TabList,
     /// How far the program of each program's tab got.
@@ -70,6 +75,8 @@ pub(crate) struct Tabs {
     policy: PlacementPolicy,
     /// The programs whose tab the user closed while WaOS opened them, stopped once it answers.
     unwanted: HashSet<ProgramId>,
+    /// What closing each prompt's tab of its own does: dismisses the prompt.
+    prompts: HashMap<TabId, Dismissal>,
     /// What runs, which a tab closed stops.
     waos: WaOSHandle,
 }
@@ -89,6 +96,8 @@ pub(crate) enum TabContent<'a> {
         id: &'a ProgramId,
         stage: &'a TabStage,
     },
+    /// The prompt of a program with no view to show it over.
+    Prompt { id: &'a ProgramId },
 }
 
 /// How far a program's tab got, its view shown in the deck.
@@ -113,6 +122,7 @@ impl Tabs {
             screens: HashMap::new(),
             policy,
             unwanted: HashSet::new(),
+            prompts: HashMap::new(),
             waos,
         });
         let reports = Rc::new(DeckViewReports {
@@ -254,6 +264,34 @@ impl Tabs {
         self.view.is_some()
     }
 
+    /// The Waft view the deck is in, once the platform has given it.
+    pub(crate) fn view(&self) -> Option<&ViewRef> {
+        self.view.as_ref()
+    }
+
+    /// The prompt of the program `id`, which has no view, is shown: in a tab of its own, which
+    /// the deck heads to, closing which is `dismissed`. Answers the tab.
+    pub(crate) fn open_prompt(
+        &mut self,
+        id: &ProgramId,
+        dismissed: Dismissal,
+        cx: &mut Context<Tabs>,
+    ) -> TabId {
+        let tab = self.list.open_prompt(id);
+        self.prompts.insert(tab, dismissed);
+        tracing::info!(%id, ?tab, "its prompt, in a tab of its own");
+        self.changed(cx);
+        tab
+    }
+
+    /// The prompt of `tab`, its own, was taken away: the tab closes.
+    pub(crate) fn prompt_taken_away(&mut self, tab: TabId, cx: &mut Context<Tabs>) {
+        if self.prompts.remove(&tab).is_some() {
+            self.list.close(tab);
+            self.changed(cx);
+        }
+    }
+
     /// Each tab, in order.
     pub(crate) fn tabs(&self) -> impl Iterator<Item = Tab<'_>> {
         self.list.tabs().iter().map(|listed| Tab {
@@ -267,6 +305,7 @@ impl Tabs {
                         .get(listed.id)
                         .expect("a program's tab has a stage"),
                 },
+                TabKind::Prompt(id) => TabContent::Prompt { id },
             },
         })
     }
@@ -389,12 +428,24 @@ impl Tabs {
     }
 
     /// Closes `tab`, as a window closes: its program's view goes, and its program, where this was
-    /// its last tab, is stopped without asking; the home alone stays.
+    /// its last tab, is stopped without asking; a prompt's tab of its own dismisses its prompt; the
+    /// home alone stays.
     pub(crate) fn close(&mut self, tab: TabId, cx: &mut Context<Tabs>) {
-        let Some(TabKind::Program(id)) = self.list.close(tab) else {
-            self.changed(cx);
-            return;
-        };
+        match self.list.close(tab) {
+            Some(TabKind::Program(id)) => self.program_tab_closed(tab, id, cx),
+            Some(TabKind::Prompt(_)) => {
+                if let Some(dismissed) = self.prompts.remove(&tab) {
+                    dismissed(cx);
+                }
+                self.changed(cx);
+            }
+            Some(TabKind::Home) | None => self.changed(cx),
+        }
+    }
+
+    /// `tab`, of the program `id`, was closed: its view goes, and its program, where this was its
+    /// last tab, is stopped without asking.
+    fn program_tab_closed(&mut self, tab: TabId, id: ProgramId, cx: &mut Context<Tabs>) {
         let stage = self.stages.remove(tab);
         let view = self.views.remove(&tab);
         self.screens.remove(&tab);

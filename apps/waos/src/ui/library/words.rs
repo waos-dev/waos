@@ -39,9 +39,12 @@ pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str = "This copy of WaOS can't si
      full speed, so they run interpreted, many times slower. Off, apps don't run.";
 /// What approves running apps interpreted, where WaOS cannot sign their native code, and why.
 pub(crate) const RUN_INTERPRETED: &str = "Run Slowly";
-pub(crate) const RUN_INTERPRETED_DETAIL: &str = "This copy of WaOS can't run apps at full speed: \
-     it wasn't installed by AltStore or SideStore, which hand over the certificate that signs \
-     them. Apps run many times slower. You can turn this off in WaOS's settings.";
+/// The page on waos.app that says how apps run at full speed on an iPhone or an iPad.
+pub(crate) const FULL_SPEED_HELP: &str = "https://waos.app/help/full-speed";
+/// The button of a dialog that opens the page that says more.
+pub(crate) const LEARN_MORE: &str = "Learn More";
+pub(crate) const RUN_INTERPRETED_DETAIL: &str =
+    "WaOS can't run apps at full speed without your certificate.";
 /// On a program's icon, which asks the launcher to put the program on the home screen.
 pub(crate) const ADD_TO_HOME_SCREEN: &str = "Add to Home Screen";
 /// On a running program's icon, which stops it.
@@ -90,6 +93,8 @@ pub(crate) struct Asked {
     pub(crate) message: String,
     pub(crate) yes: &'static str,
     pub(crate) no: &'static str,
+    /// The page that says more, where a line cannot say it all.
+    pub(crate) help: Option<&'static str>,
 }
 
 /// `question` in words.
@@ -104,27 +109,25 @@ pub(crate) fn asked(question: &Question) -> Asked {
                 .unwrap_or_default();
             Asked {
                 title: format!("Install {}?", manifest.name()),
-                message: format!(
-                    "{} {} from {file}, signed by publisher {}.",
-                    manifest.id(),
-                    manifest.version(),
-                    package.publisher().fingerprint()
-                ),
+                message: format!("Version {}, from {file}.", manifest.version()),
                 yes: INSTALL,
                 no: "Don't install",
+                help: None,
             }
         }
         Question::Remove { name, .. } => Asked {
             title: format!("Remove {name}?"),
-            message: "Its files are deleted.".to_owned(),
+            message: "Its data is deleted too.".to_owned(),
             yes: REMOVE,
-            no: "Keep",
+            no: CANCEL,
+            help: None,
         },
         Question::RunInterpreted { name, .. } => Asked {
             title: format!("Run {name} slowly?"),
             message: RUN_INTERPRETED_DETAIL.to_owned(),
             yes: RUN_INTERPRETED,
-            no: "Cancel",
+            no: CANCEL,
+            help: Some(FULL_SPEED_HELP),
         },
     }
 }
@@ -559,6 +562,8 @@ pub(crate) const RUNNING: &str = "Running";
 pub(crate) const RELEASED: &str = "Released";
 pub(crate) const CATEGORY: &str = "Category";
 pub(crate) const SOURCE: &str = "Source";
+/// On an installed app's page: the key its updates must be signed with, as a fingerprint.
+pub(crate) const PUBLISHER_KEY: &str = "Publisher key";
 pub(crate) const UP_TO_DATE: &str = "Every app is up to date.";
 pub(crate) const NO_APPS_LISTED: &str = "No apps to get yet. Add a source in Sources.";
 
@@ -620,6 +625,13 @@ pub(crate) fn status(
         (None, Some(OpenStage::Starting) | None) => return None,
     };
     Some(said.to_owned())
+}
+
+/// The widest of what an install says while under way, a download at its end: what its button is
+/// as wide as throughout, so it does not change width as the words change, as Microsoft Store's
+/// button keeps its width.
+pub(crate) fn widest_install_status() -> String {
+    downloaded(1, 1)
 }
 
 /// A download `received` bytes into `total`: "Downloading… 45%".

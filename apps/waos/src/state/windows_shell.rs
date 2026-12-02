@@ -38,7 +38,7 @@ pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> SystemShell {
         folder: shared.folders.start_menu.clone(),
     };
     ProgramEntries::follow_installed(Box::new(start_menu), shared.folders, &shared.waos);
-    SystemShell::in_own_windows(shared.shell, shared.prompt_windows)
+    SystemShell::new(shared.shell)
 }
 
 /// What each app's windows carry as the app's identity, their icons among `folders`.

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use waos::WaOSHandle;
 use waos_engine::Shell;
-use waos_program_window::{PromptPlacement, PromptWindows};
+use waos_program_window::PromptPlacement;
 
 use crate::logic::asking_now::AskingNow;
 use crate::logic::folders::AppFolders;
@@ -59,16 +59,14 @@ pub(crate) struct SharedParts<'a> {
     /// What is installed, which the system lists, and what opens an app the user opens through
     /// the system, and tells which apps run.
     pub(crate) waos: WaOSHandle,
-    /// The apps' prompts in WaOS's own windows.
-    pub(crate) prompt_windows: Rc<PromptWindows>,
     /// Where the shell tells what the system says of each app's notifications.
     pub(crate) notification_permissions: NotificationPermissions,
 }
 
-/// A system's shell, as its module builds it: the engine's `Shell`, where the apps' prompts are
-/// shown, none where WaOS has one window, whose deck asks the apps' questions, and the system's
-/// shortcuts of the installed apps, where it has them, which the library keeps matching what is
-/// installed and whose taps it opens.
+/// A system's shell, as its module builds it: the engine's `Shell`, where the system shows the
+/// apps' prompts itself, none where WaOS shows them over the apps' views in its own
+/// (`state::questions`), and the system's shortcuts of the installed apps, where it has them,
+/// which the library keeps matching what is installed and whose taps it opens.
 pub(crate) struct SystemShell {
     pub(crate) shell: Shell,
     pub(crate) prompts: Option<AppPrompts>,
@@ -76,43 +74,23 @@ pub(crate) struct SystemShell {
 }
 
 impl SystemShell {
-    /// `shell` of a system where WaOS has one window, the deck's, which asks the apps' questions
-    /// itself, and no shortcuts.
-    #[cfg(mobile)]
-    pub(crate) fn in_one_window(shell: Shell) -> SystemShell {
+    /// `shell`, the apps' prompts in WaOS's own views, and no shortcuts.
+    pub(crate) fn new(shell: Shell) -> SystemShell {
         SystemShell {
             shell,
             prompts: None,
             shortcuts: None,
         }
     }
-
-    /// `shell`, the apps' prompts in `prompt_windows`, and no shortcuts.
-    #[cfg(desktop)]
-    pub(crate) fn in_own_windows(shell: Shell, prompt_windows: Rc<PromptWindows>) -> SystemShell {
-        SystemShell {
-            shell,
-            prompts: Some(AppPrompts::in_own_windows(prompt_windows)),
-            shortcuts: None,
-        }
-    }
 }
 
-/// Where the apps' prompts are shown, and what goes in the views of WaOS's own that showing them
-/// adds, where it adds any.
+/// Where the system shows the apps' prompts, and what goes in the views of WaOS's own that
+/// showing them adds, where it adds any.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "macOS alone shows the apps' prompts itself")
+)]
 pub(crate) struct AppPrompts {
     pub(crate) placement: Rc<dyn PromptPlacement>,
     pub(crate) views: Option<ViewContent>,
-}
-
-impl AppPrompts {
-    /// The apps' prompts in WaOS's own windows, by `prompt_windows`, which add no views of their
-    /// own.
-    #[cfg(desktop)]
-    pub(crate) fn in_own_windows(prompt_windows: Rc<PromptWindows>) -> AppPrompts {
-        AppPrompts {
-            placement: prompt_windows,
-            views: None,
-        }
-    }
 }

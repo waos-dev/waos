@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
-use waft::testing::find;
+use waft::testing::{TestPointer, find};
 use waft::ui::ViewPadding;
 use waft::{CustomScrollView, Offset, Opacity};
+use waft_gestures::K_SECONDARY_MOUSE_BUTTON;
 use waft_widgets::testing::WidgetTester;
 use waos::packages::{Caller, InstallProgress, InstallSessionInfo};
 use waos_package::{Category, ProgramId};
@@ -17,7 +18,8 @@ use super::icon_grid::SectionLine;
 use super::{HomeApps, HomeEntry, is_searched_for};
 use crate::state::library::LibraryPage;
 use crate::ui::library::icon_actions::IconAction;
-use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
+use crate::ui::library::install_progress::Progress;
+use crate::ui::library::program_icon::{ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 use crate::ui::test_pages::{
     Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester,
@@ -71,7 +73,7 @@ fn cupertino_home(apps: HomeApps) -> CupertinoHome {
         apps,
         recording: None,
         on_open: ignored(),
-        on_long_press: ignored(),
+        on_show_actions: ignored(),
         on_show_page: ignored(),
     }
 }
@@ -256,20 +258,23 @@ fn the_empty_homes_button_asks_for_the_store() {
     assert_eq!(shown.made(), [LibraryPage::AppStore]);
 }
 
-/// A tap on an icon asks to open its app; holding it, for its actions.
+/// A tap on an icon asks to open its app; holding it or a right click, for its actions.
 #[test]
 fn a_tap_on_an_icon_opens_its_app_and_holding_it_asks_for_its_actions() {
     let mut tester = phone_tester();
     let (opened, held) = (Calls::new(), Calls::new());
     tester.pump_widget(in_cupertino(CupertinoHome {
         on_open: opened.callback(),
-        on_long_press: held.callback(),
+        on_show_actions: held.callback(),
         ..cupertino_home(installed(&["Triangle"]))
     }));
     tester.tap(find::text("Triangle"));
     tester.long_press(find::text("Triangle"));
+    let at = tester.get_center(find::text("Triangle"));
+    let pointer = TestPointer::mouse(tester.next_pointer(), K_SECONDARY_MOUSE_BUTTON);
+    tester.tap_at(at, pointer);
     assert_eq!(opened.made(), [id_of("Triangle")]);
-    assert_eq!(held.made(), [id_of("Triangle")]);
+    assert_eq!(held.made(), [id_of("Triangle"), id_of("Triangle")]);
 }
 
 /// An app's first install, as its session is under way: its tile keeps the name the install was
@@ -293,7 +298,7 @@ fn an_apps_first_install_shows_its_name_and_its_progress_on_its_icon_and_opens_n
     let (opened, held) = (Calls::new(), Calls::new());
     tester.pump_widget(in_cupertino(CupertinoHome {
         on_open: opened.callback(),
-        on_long_press: held.callback(),
+        on_show_actions: held.callback(),
         ..cupertino_home(HomeApps {
             installing: vec![HomeEntry::installing(&session)],
             ..installed(&["Triangle"])
@@ -302,7 +307,7 @@ fn an_apps_first_install_shows_its_name_and_its_progress_on_its_icon_and_opens_n
     assert_eq!(find::text("Notes").evaluate(&tester).len(), 1);
     let progress = find::by_widget_predicate("the icon's progress", |_app, widget| {
         waft::downcast_widget::<ProgressOverIcon>(widget)
-            .is_some_and(|over| over.progress == IconProgress::Determinate(0.45))
+            .is_some_and(|over| over.progress == Progress::Determinate(0.45))
     });
     assert_eq!(progress.evaluate(&tester).len(), 1);
 

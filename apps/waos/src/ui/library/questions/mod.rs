@@ -32,6 +32,8 @@ pub(crate) struct Said {
     pub(crate) dismiss: &'static str,
     /// What answers yes; none for what only tells.
     pub(crate) confirm: Option<Confirm>,
+    /// The page that says more, which Learn More opens; none where the dialog says it all.
+    pub(crate) help: Option<&'static str>,
 }
 
 /// The answer that does what the question asks.
@@ -54,6 +56,7 @@ pub(crate) fn said_now(library: &Library) -> Option<Said> {
         icon: None,
         dismiss: words::OK,
         confirm: None,
+        help: None,
     })
 }
 
@@ -72,6 +75,7 @@ fn asked(question: &Question) -> Said {
             label: asked.yes,
             destructive: matches!(question, Question::Remove { .. }),
         }),
+        help: asked.help,
     }
 }
 
@@ -85,6 +89,15 @@ pub(crate) fn dismiss(library: &Entity<Library>, app: &mut App) {
             library.dismiss_problem(cx);
         }
     });
+}
+
+/// Opens the page that says more of what the library says now, where it has one; the question
+/// stays asked.
+pub(crate) fn learn_more(library: &Entity<Library>, app: &mut App) {
+    let Some(help) = said_now(library.read(app)).and_then(|said| said.help) else {
+        return;
+    };
+    library.update(app, |library, cx| library.open_help(help, cx));
 }
 
 /// Yes to the question asked now.

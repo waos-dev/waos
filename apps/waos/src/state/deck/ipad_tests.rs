@@ -29,7 +29,7 @@ fn on_an_ipad_an_app_opened_gets_a_window_of_its_own_and_no_tab() {
 #[test]
 fn on_an_ipad_with_apps_shown_inside_waos_an_app_opened_takes_a_tab() {
     let mut ipad = with_triangle_installed();
-    let chosen = |ipad: &TestShell| ipad.read_library(|library| library.chosen_container());
+    let chosen = |ipad: &TestShell| ipad.read_library(|library, app| library.chosen_container(app));
     assert_eq!(
         chosen(&ipad),
         Some(LaunchContainer::Window),
@@ -80,7 +80,7 @@ fn on_an_ipad_another_window_of_waos_the_user_opens_closes_and_waos_comes_forwar
 fn an_iphone_offers_no_choice_and_opens_apps_in_tabs() {
     let mut phone = iphone(&[(waos_test_programs::TRIANGLE, TRIANGLE, "Triangle")]);
     assert_eq!(
-        phone.read_library(|library| library.chosen_container()),
+        phone.read_library(|library, app| library.chosen_container(app)),
         None
     );
 

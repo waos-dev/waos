@@ -30,9 +30,9 @@ pub(crate) fn apps_open_as_chosen(app: &App) -> bool {
         .any(|view| view.window().is_some())
 }
 
-/// WaOS's shell on iOS: `shared`'s, in WaOS's one window.
+/// WaOS's shell on iOS: `shared`'s.
 pub(crate) fn shell(_app: &mut App, shared: SharedParts<'_>) -> SystemShell {
-    SystemShell::in_one_window(shared.shell)
+    SystemShell::new(shared.shell)
 }
 
 /// None: an app's windows are WaOS's own, tabs of its deck or its window scenes.

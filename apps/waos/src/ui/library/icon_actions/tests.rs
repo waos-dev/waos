@@ -1,5 +1,5 @@
-//! An icon's actions over values: the sheet held open on a phone and the menu at a right click
-//! offer what they are handed, and the one chosen is told.
+//! An icon's actions over values: the sheet held open on a phone and the menu at a right click or
+//! a finger's hold offer what they are handed, and the one chosen is told.
 
 use std::rc::Rc;
 
@@ -12,7 +12,9 @@ use super::IconAction;
 use super::cupertino::IconActionSheet;
 use super::fluent::IconMenu;
 use crate::ui::library::words;
-use crate::ui::test_pages::{Calls, desktop_tester, in_cupertino, in_fluent, phone_tester};
+use crate::ui::test_pages::{
+    Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester, tablet_tester,
+};
 
 /// A button saying Open that shows `sheet` from the bottom, as holding an icon does.
 fn opening(sheet: IconActionSheet) -> WidgetRef {
@@ -82,4 +84,19 @@ fn a_right_clicked_icons_menu_offers_its_actions_and_tells_the_one_clicked() {
     tester.tap(find::text(words::ASK_TO_REMOVE));
     tester.pump_and_settle();
     assert_eq!(chosen.made(), [IconAction::Remove]);
+}
+
+/// On a tablet, holding an icon with a finger opens the same menu, as a right click does.
+#[test]
+fn a_held_icons_menu_offers_its_actions() {
+    let mut tester = tablet_tester();
+    tester.pump_widget(in_fluent(IconMenu {
+        actions: vec![IconAction::Settings, IconAction::Remove],
+        on_action: ignored(),
+        child: Text::new("Triangle").into_widget(),
+    }));
+    tester.long_press(find::text("Triangle"));
+    tester.pump_and_settle();
+    assert_eq!(find::text(words::SETTINGS).evaluate(&tester).len(), 1);
+    assert_eq!(find::text(words::ASK_TO_REMOVE).evaluate(&tester).len(), 1);
 }

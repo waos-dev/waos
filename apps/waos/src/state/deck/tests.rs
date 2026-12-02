@@ -142,7 +142,7 @@ fn an_app_opened_again_while_it_starts_keeps_running_in_its_tab() {
         stage(phone, TRIANGLE) == Some("running")
     });
     phone.run_until("the library's work", |phone| {
-        phone.read_library(|library| library.is_idle())
+        phone.read_library(|library, _| library.is_idle())
     });
     assert_eq!(stage(&phone, TRIANGLE), Some("running"));
 }
@@ -150,7 +150,7 @@ fn an_app_opened_again_while_it_starts_keeps_running_in_its_tab() {
 /// What triangle's icon offers now, as its held icon's sheet shows it.
 fn triangle_offered(phone: &TestShell) -> Vec<IconAction> {
     let id: ProgramId = TRIANGLE.parse().unwrap();
-    phone.read_library(|library| actions_offered(library, &id))
+    phone.read_library(|library, _| actions_offered(library, &id))
 }
 
 /// A program in a tab hides the phone's bars while its tab is in front: they show again on the

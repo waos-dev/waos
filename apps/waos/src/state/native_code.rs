@@ -3,7 +3,9 @@
 //! that signs it now, which the iOS shell keeps (`os::ios::signing`), or interprets it, as an
 //! install from AltStore PAL or the App Store does; which stores can hand a certificate over; and
 //! what WaOS asks of the certificate now: at start, before the library, where a sideloaded install
-//! has none (`logic::native_code`), and again once an install or an open needs one.
+//! has none (`logic::native_code`), and again once an install or an open needs one; and, where
+//! this install interprets apps' code, whether the user approved running it so, many times slower,
+//! which WaOS's preferences keep ([`RUNS_INTERPRETED`]).
 //!
 //! The invariants: a store's callback is taken here before anything logs it, since it carries
 //! the certificate and its password; and the certificate's name follows the shell's, whoever
@@ -11,11 +13,20 @@
 
 use std::sync::Arc;
 
+use anyhow::Result;
 use waft::{App, Context, Entity};
 
 use crate::logic::certificate_link::{self, Store};
 use crate::logic::native_code::{CertificateShown, CodeWay, asks_for_certificate_at_start};
+use crate::logic::preferences::{Preference, Preferences};
 use crate::os::SigningCertificate;
+
+/// Whether the user approved running apps interpreted, where this install cannot sign their native
+/// code: not until they do.
+pub(crate) const RUNS_INTERPRETED: Preference<bool> = Preference {
+    key: "runs_interpreted",
+    default: false,
+};
 
 /// How apps' native code runs here.
 pub(crate) struct NativeCode {
@@ -25,6 +36,8 @@ pub(crate) struct NativeCode {
     shown: Option<CertificateShown>,
     /// Whether this install interprets apps' code.
     interprets: bool,
+    /// WaOS's preferences, which keep whether the user approved running apps interpreted.
+    preferences: Entity<Preferences>,
     /// The stores installed that can hand a certificate over.
     stores: Vec<Store>,
     /// What WaOS asks of the certificate now.
@@ -44,11 +57,13 @@ pub(crate) enum CertificateAsked {
 
 impl NativeCode {
     /// How native code runs here, signed by `certificate` where this install signs, or
-    /// interpreted where `interprets`, following the certificate's changes from now on.
+    /// interpreted where `interprets`, as the user approved in `preferences`, following the
+    /// certificate's changes from now on.
     pub(crate) fn follow(
         app: &mut App,
         certificate: Option<Arc<SigningCertificate>>,
         interprets: bool,
+        preferences: Entity<Preferences>,
     ) -> Entity<NativeCode> {
         let stores = installed_stores(app);
         let names = certificate.as_ref().map(|certificate| certificate.watch());
@@ -58,11 +73,12 @@ impl NativeCode {
                 shown,
                 certificate,
                 interprets,
+                preferences,
                 stores,
                 asking: None,
                 refused: None,
             };
-            if asks_for_certificate_at_start(native_code.way(false)) {
+            if asks_for_certificate_at_start(native_code.way_approved(false)) {
                 native_code.asking = Some(CertificateAsked::AtStart);
             }
             native_code
@@ -83,8 +99,13 @@ impl NativeCode {
         native_code
     }
 
+    /// How this install runs apps' code.
+    pub(crate) fn way(&self, app: &App) -> CodeWay {
+        self.way_approved(self.approved_interpreted(app))
+    }
+
     /// How this install runs apps' code, the user having `approved_interpreted` code or not.
-    pub(crate) fn way(&self, approved_interpreted: bool) -> CodeWay {
+    fn way_approved(&self, approved_interpreted: bool) -> CodeWay {
         if self.certificate.is_some() {
             CodeWay::Signed {
                 certificate: self.shown.is_some(),
@@ -98,9 +119,26 @@ impl NativeCode {
         }
     }
 
-    /// Whether this install interprets apps' code.
-    pub(crate) fn interprets(&self) -> bool {
-        self.interprets
+    /// Whether apps run interpreted, as the user approved and may turn off again; none where this
+    /// install signs their code or the system runs it.
+    pub(crate) fn runs_interpreted(&self, app: &App) -> Option<bool> {
+        self.interprets.then(|| self.approved_interpreted(app))
+    }
+
+    /// Apps run interpreted from now on, or not, as `on` says, once WaOS's preferences keep it;
+    /// where they cannot, nothing changes, and why is answered. Nothing changes where this install
+    /// does not interpret.
+    pub(crate) fn run_interpreted(&mut self, on: bool, cx: &mut Context<NativeCode>) -> Result<()> {
+        if !self.interprets {
+            return Ok(());
+        }
+        (self.preferences).update(cx, |preferences, cx| {
+            preferences.set(&RUNS_INTERPRETED, on, cx)
+        })
+    }
+
+    fn approved_interpreted(&self, app: &App) -> bool {
+        self.preferences.read(app).get(&RUNS_INTERPRETED)
     }
 
     /// The certificate that signs apps' code now, where this install signs it: none outside,

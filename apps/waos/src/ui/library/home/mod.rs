@@ -32,12 +32,13 @@ use waft::{
     CrossAxisAlignment, DecoratedBox, Expanded, IntoWidget, MainAxisSize, Opacity, Row, Semantics,
     SizedBox, Stack, StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
-use waos::packages::{InstallProgress, InstallSessionInfo};
+use waos::packages::InstallSessionInfo;
 use waos_package::{Category, ProgramId};
 
 use crate::state::library::{Library, PackageOperation};
 use crate::ui::library::icon_actions::{IconAction, actions_offered};
-use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
+use crate::ui::library::install_progress::Progress;
+use crate::ui::library::program_icon::{ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 
 /// One program as its icon on the home shows it, with what its icon offers: an installed one, or
@@ -55,7 +56,7 @@ pub(crate) struct HomeEntry {
     pub(crate) status: Option<String>,
     /// How far its first install is, which its icon shows over itself; none for an installed
     /// app.
-    pub(crate) progress: Option<IconProgress>,
+    pub(crate) progress: Option<Progress>,
     /// What can be done to it from its icon now (`icon_actions`).
     pub(crate) actions: Vec<IconAction>,
 }
@@ -169,15 +170,6 @@ impl HomeEntry {
     /// how far the install is, on its icon and in words.
     pub(crate) fn installing(session: &InstallSessionInfo) -> HomeEntry {
         let operation = PackageOperation::of(session.progress);
-        let progress = match session.progress {
-            InstallProgress::Receiving {
-                received,
-                total: Some(total),
-            } if total > 0 => IconProgress::Determinate(received as f64 / total as f64),
-            InstallProgress::Receiving { .. } | InstallProgress::Installing => {
-                IconProgress::Indeterminate
-            }
-        };
         HomeEntry {
             id: session.app.clone(),
             name: (session.name.clone()).unwrap_or_else(|| session.app.to_string()),
@@ -186,7 +178,7 @@ impl HomeEntry {
             category: None,
             running: false,
             status: words::status(Some(operation), None),
-            progress: Some(progress),
+            progress: Progress::of(operation),
             actions: Vec::new(),
         }
     }
@@ -236,7 +228,7 @@ pub(crate) struct IconTile {
     /// What WaOS is doing to the program (`words::status`).
     pub(crate) status: Option<String>,
     /// How far the program's first install is, which its icon shows.
-    pub(crate) progress: Option<IconProgress>,
+    pub(crate) progress: Option<Progress>,
     pub(crate) look: TileLook,
 }
 

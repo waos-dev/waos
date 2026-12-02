@@ -34,7 +34,7 @@ use crate::logic::program_shortcuts::{
     KeptShortcut, ProgramShortcut, ShortcutOpens, SystemShortcuts,
 };
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
-use crate::state::native_code::NativeCode;
+use crate::state::native_code::{NativeCode, RUNS_INTERPRETED};
 use crate::state::test_turns::{Turn, turn_until};
 use crate::ui::certificate_dialog;
 use waos_headless::testing::poll_until;
@@ -68,7 +68,13 @@ impl TestLibrary {
 
     /// The library with the apps `apps` makes in the test's folder installed.
     fn with(apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>) -> TestLibrary {
-        TestLibrary::opening(Some(LaunchContainer::Window), |_| None, apps, |_| {})
+        TestLibrary::opening(Some(LaunchContainer::Window), false, apps, |_| {})
+    }
+
+    /// The library with the apps `apps` makes installed, as an install that interprets apps'
+    /// code has it, as one from the App Store does.
+    fn interpreting(apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>) -> TestLibrary {
+        TestLibrary::opening(Some(LaunchContainer::Tab), true, apps, |_| {})
     }
 
     /// The library with the apps `apps` makes installed, their code compiled into signed
@@ -76,29 +82,25 @@ impl TestLibrary {
     fn signing_without_certificate(
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
     ) -> TestLibrary {
-        TestLibrary::opening(
-            Some(LaunchContainer::Window),
-            |_| None,
-            apps,
-            |setup| {
-                let compiler = installs::compiler_without_certificate();
-                setup.config.compiler = compiler.clone();
-                setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
-            },
-        )
+        TestLibrary::opening(Some(LaunchContainer::Window), false, apps, |setup| {
+            let compiler = installs::compiler_without_certificate();
+            setup.config.compiler = compiler.clone();
+            setup.config.install_compiler = Arc::new(EngineCompiler(compiler));
+        })
     }
 
     /// The library, opening apps in `system_container`, or where the user chooses where it is
-    /// none, with the preferences file `preferences` names in the test's folder, if any, and the
-    /// apps `apps` makes there installed, WaOS's setup as `set_up` leaves it.
+    /// none, interpreting apps' code where `interprets` says, with WaOS's preferences kept in the
+    /// test's folder and the apps `apps` makes there installed, WaOS's setup as `set_up` leaves
+    /// it.
     fn opening(
         system_container: Option<LaunchContainer>,
-        preferences: impl FnOnce(&std::path::Path) -> Option<PreferencesFile>,
+        interprets: bool,
         apps: impl FnOnce(&std::path::Path) -> Vec<AppInMemory>,
         set_up: impl FnOnce(&mut Setup),
     ) -> TestLibrary {
         let folder = tempfile::tempdir().unwrap();
-        let preferences = preferences(folder.path());
+        let preferences_file = folder.path().join("preferences.toml");
         let apps = apps(folder.path());
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let work = work().unwrap();
@@ -108,9 +110,14 @@ impl TestLibrary {
         let started = owner.handle();
         let platform = Rc::new(TestPlatform::new());
         let cell = AppCell::with_platform(Rc::clone(&platform) as PlatformRef);
-        let chosen = (preferences.as_ref()).map(|file| file.read().chosen_container);
-        let policy = PlacementPolicy::new(system_container, chosen.unwrap_or_default());
-        let native_code = NativeCode::follow(&mut cell.borrow_mut(), None, false);
+        let preferences = (cell.borrow_mut()).new_entity(|_| Preferences::open(preferences_file));
+        let policy = PlacementPolicy::new(system_container, LaunchContainer::Window);
+        let native_code = NativeCode::follow(
+            &mut cell.borrow_mut(),
+            None,
+            interprets,
+            preferences.clone(),
+        );
         let library = open_library(
             &mut cell.borrow_mut(),
             started.clone(),
@@ -989,9 +996,7 @@ fn a_program_only_among_the_recent_ones_is_offered_the_home_screen_when_installe
 
 #[test]
 fn choosing_tabs_points_the_shortcuts_at_waos() {
-    let preferences =
-        |folder: &std::path::Path| Some(PreferencesFile::at(folder.join("preferences.toml")));
-    let library = TestLibrary::opening(None, preferences, |_| Vec::new(), |_| {});
+    let library = TestLibrary::opening(None, false, |_| Vec::new(), |_| {});
     library.installs_after_yes(library.package(
         TRIANGLE,
         "1.0.0",
@@ -1038,4 +1043,27 @@ fn an_open_with_no_certificate_to_sign_its_code_asks_for_one() {
         None,
         "nothing else said"
     );
+}
+
+#[test]
+fn once_approved_apps_run_interpreted_and_the_approval_is_kept() {
+    let library = TestLibrary::interpreting(|_| {
+        vec![installs::built_app(
+            waos_test_programs::TRIANGLE,
+            TRIANGLE,
+            "Triangle",
+        )]
+    });
+    let triangle: ProgramId = TRIANGLE.parse().unwrap();
+    library.update(|library, cx| library.open(&triangle, cx));
+    assert_eq!(
+        library.read(question),
+        Some(format!("run {TRIANGLE} (Triangle) interpreted"))
+    );
+
+    library.answers_yes();
+
+    library.wait_until("Triangle runs", |library| library.is_running(&triangle));
+    let kept = Preferences::open(library.folder.path().join("preferences.toml"));
+    assert!(kept.get(&RUNS_INTERPRETED), "kept for WaOS's next start");
 }

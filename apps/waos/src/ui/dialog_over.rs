@@ -1,5 +1,5 @@
-//! A dialog over everything under the root navigator, shown while there is one to show: the
-//! library's questions and the apps' questions in WaOS's one window are each an iOS alert, which
+//! A dialog over everything under the root navigator, shown while there is one to show: what the
+//! deck says of the certificate that signs apps' code is an iOS alert, which
 //! the app pushes as a `CupertinoDialogRoute` and takes away once there is nothing to ask.
 //!
 //! The invariant: the dialog's route is pushed once there is a dialog and removed once there is

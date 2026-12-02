@@ -5,7 +5,8 @@
 //! The rules. A tab is the home until a program is opened, and then that tab is the program's; a
 //! program that has a tab is brought into sight instead of opened again, its first. Each view a
 //! program asks for after its first is a tab of its own, beside its others, as each window is on a
-//! desktop. There is one home at
+//! desktop. A prompt of an app with no view is a tab of its own, as its window of its own is on a
+//! desktop, taking the home's tab as a program opened does. There is one home at
 //! most: going home goes to it where it exists and makes it at the end where it does not, so the
 //! home is the last tab whenever it is open. There is always a tab: closing the last one leaves a
 //! home, and the home alone cannot be closed.
@@ -32,6 +33,8 @@ pub(crate) enum TabKind {
     Home,
     /// The program opened in it.
     Program(ProgramId),
+    /// The prompt of the program, which has no view to show it over.
+    Prompt(ProgramId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +165,21 @@ impl TabList {
         };
         self.head_for(opened.tab(), false);
         opened
+    }
+
+    /// A prompt of `program`, which has no view: the deck heads to its tab of its own, the home's
+    /// where the home is open, else a new one at the end.
+    pub(crate) fn open_prompt(&mut self, program: &ProgramId) -> TabId {
+        let kind = TabKind::Prompt(program.clone());
+        let tab = match self.home() {
+            Some(home) => {
+                self.set_kind(home, kind);
+                home
+            }
+            None => self.add(kind),
+        };
+        self.head_for(tab, false);
+        tab
     }
 
     /// Another view of `program`, which has a tab: a tab of its own after the program's last, which

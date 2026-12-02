@@ -1,8 +1,10 @@
 //! The programs' file dialogs on the main thread, over Waft's: each shown as a sheet on the window
 //! of the program's view it names, or, where it names none, over the program's own screen, its
-//! front window or the window reserved for its first request, never over a screen Waft would pick;
-//! and answered with the paths the user chose, which the engine mounts. The dialogs are the
-//! engine's shell's only where Waft's platform has them.
+//! front window or the window reserved for its first request, or the deck's where it shows in a
+//! tab, never over a screen Waft would pick; where it has none, on a phone, which shows a dialog
+//! only over a screen, over a place of its own, as its prompt would have (`state::questions`); and
+//! answered with the paths the user chose, which the engine mounts. The dialogs are the engine's
+//! shell's only where Waft's platform has them.
 //!
 //! The invariant: every dialog arriving is answered, with the paths chosen or with why none were,
 //! so no program waits for an answer that cannot come.
@@ -21,13 +23,14 @@ use waos_engine::{
 };
 use waos_package::ProgramId;
 use waos_program_window::{
-    PromptWindows, ShownPrompt, picked_file_paths, picked_folder_path, waft_folder_options,
-    waft_open_options, waft_save_options,
+    ShownPrompt, picked_file_paths, picked_folder_path, waft_folder_options, waft_open_options,
+    waft_save_options,
 };
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
 use crate::state::ViewWindows;
+use crate::state::questions::AppPromptPlacement;
 use waos_program_window::serve_on_main_thread;
 
 /// Waft's file dialogs, served to the engine as its shell's.
@@ -52,22 +55,22 @@ impl FileDialogs {
     }
 
     /// From now on, each dialog a program asks for is shown through Waft's, on the window of
-    /// the program's view in `view_windows` it names, or over the program's own screen; and, where
-    /// `screens_of_their_own` places prompts in windows of their own, a phone's, over a screen
-    /// opened for the dialog where the program has none, closed once the dialog is answered. A
-    /// pick Android gives without a path is answered by where it is on the phone's storage, shared
-    /// at `phone_storage`; none where the system's picks are paths.
+    /// the program's view in `view_windows` it names, or over the program's own screen, where
+    /// `places` says it is; and, on a phone, over a place of its own `places` opens for the dialog
+    /// where the program has none, closed once the dialog is answered. A pick Android gives
+    /// without a path is answered by where it is on the phone's storage, shared at
+    /// `phone_storage`; none where the system's picks are paths.
     pub(crate) fn serve(
         self,
         app: &mut App,
         view_windows: Entity<ViewWindows>,
-        screens_of_their_own: Option<Rc<PromptWindows>>,
+        places: Rc<AppPromptPlacement>,
         phone_storage: Option<PathBuf>,
     ) {
         let open = OpenDialogs {
             app: app.to_async(),
             view_windows,
-            screens_of_their_own,
+            places,
             phone_storage,
         };
         serve_on_main_thread(app, self.calls, open);
@@ -82,11 +85,16 @@ enum Dialog {
     SaveFile(ui::SaveOptions),
 }
 
+/// Whether a dialog shows only over a screen, as on a phone, where a dialog of a program with none
+/// needs one opened for it; a desktop's floats.
+const SHOWN_ONLY_OVER_A_SCREEN: bool = cfg!(mobile);
+
 /// What the dialogs are shown over, on the main thread.
 struct OpenDialogs {
     app: AsyncApp,
     view_windows: Entity<ViewWindows>,
-    screens_of_their_own: Option<Rc<PromptWindows>>,
+    /// Where each program's views are, and its place of its own.
+    places: Rc<AppPromptPlacement>,
     phone_storage: Option<PathBuf>,
 }
 
@@ -119,9 +127,11 @@ impl OpenDialogs {
         dialog: Dialog,
         mut chosen: oneshot::Sender<DialogAnswer>,
     ) {
-        let over = parent_view(app, &self.view_windows, &program, parent);
-        let screen = match (over, &self.screens_of_their_own) {
-            (None, Some(prompt_windows)) => Some(screen_of_its_own(app, prompt_windows, &program)),
+        let over = parent_view(app, &self.view_windows, &self.places, &program, parent);
+        let screen = match over {
+            None if SHOWN_ONLY_OVER_A_SCREEN => {
+                Some(screen_of_its_own(app, &self.places, &program))
+            }
             _ => None,
         };
         let phone_storage = self.phone_storage.clone();
@@ -217,10 +227,11 @@ impl ShellFileDialogs for WaftFileDialogs {
 }
 
 /// The Waft view a dialog of `program` is shown over: the window of its view `parent` names, or
-/// else its own screen; none where it has neither.
+/// else its own screen, as `places` find it; none where it has neither.
 fn parent_view(
     app: &App,
     view_windows: &Entity<ViewWindows>,
+    places: &AppPromptPlacement,
     program: &AppInstance,
     parent: Option<views::ViewId>,
 ) -> Option<ViewId> {
@@ -231,15 +242,15 @@ fn parent_view(
         })?;
         Some(waft_view)
     });
-    named.or_else(|| windows.screen_of(program))
+    named.or_else(|| places.screen_of(app, program))
 }
 
-/// A screen opened for a dialog of `program`, which has none of its own: a window of its own
+/// A screen opened for a dialog of `program`, which has none of its own: a place of its own
 /// saying whose dialog it is, and what resolves with its view once it arrives; none for a program
-/// the engine runs under no app's id, whose window would name no app.
+/// the engine runs under no app's id, whose place would name no app.
 fn screen_of_its_own(
     app: &mut App,
-    prompt_windows: &PromptWindows,
+    places: &AppPromptPlacement,
     program: &AppInstance,
 ) -> (ShownPrompt, oneshot::Receiver<ViewId>) {
     let Ok(id) = program.name().parse::<ProgramId>() else {
@@ -249,7 +260,7 @@ fn screen_of_its_own(
     let name = Center::new().child(Text::new(program.name().to_owned()));
     // A window of its own has no app's reading direction; a name reads the same either way.
     let words = Directionality::new(TextDirection::Ltr, name).into_widget();
-    prompt_windows.show_on_a_screen_of_its_own(app, &id, words, Rc::new(|_app| {}))
+    places.show_on_a_screen_of_its_own(app, &id, words)
 }
 
 /// Shows `dialog` through Waft's, over the view `parent`, and answers the paths chosen, a pick
@@ -306,7 +317,9 @@ mod tests {
     use super::*;
     use crate::logic::placement::WaosWindows;
     use crate::logic::program_faces::ProgramFaces;
+    use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
     use crate::state::listen_for_windows;
+    use crate::state::questions;
 
     #[derive(Clone, Default)]
     struct PendingWaftDialogs {
@@ -387,7 +400,16 @@ mod tests {
             let dialogs = FileDialogs::of(&*app.platform()).expect("waft file dialogs");
             let windows = listen_for_windows(app, requests);
             *kept.borrow_mut() = Some(dialogs.shell());
-            dialogs.serve(app, windows, None, None);
+            let prompt_windows = questions::prompt_windows(
+                app,
+                windows.clone(),
+                ProgramFaces::new(waos.handle(), None),
+            );
+            let desktop =
+                PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window);
+            let places =
+                AppPromptPlacement::new(app, prompt_windows, windows.clone(), None, desktop);
+            dialogs.serve(app, windows, Rc::new(places), None);
         });
         let dialogs_shell = served.borrow_mut().take().unwrap();
         let future = dialogs_shell.open_file(&running, None, OpenOptions::default());

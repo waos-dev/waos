@@ -24,7 +24,7 @@ use super::app_store::fluent_app_page::FluentAppPage;
 use super::app_store::{StorePlaces, app_page};
 use super::home::fluent::FluentHome;
 use super::questions::fluent::FluentAsked;
-use super::questions::{confirm, dismiss, said_now};
+use super::questions::{confirm, dismiss, learn_more, said_now};
 use super::settings::fluent::FluentSettings;
 use super::settings::fluent_general::FluentGeneralSettings;
 use super::settings::fluent_root::{FluentPermissions, FluentSettingsRoot};
@@ -98,11 +98,16 @@ impl StatelessWidget for LibraryPages {
         if !self.questions_here {
             return pages;
         }
-        let (yes, no) = (self.library.clone(), self.library.clone());
+        let (yes, no, more) = (
+            self.library.clone(),
+            self.library.clone(),
+            self.library.clone(),
+        );
         FluentAsked {
             said: said_now(self.library.read(app)),
             on_dismiss: Listener::new(move |app| dismiss(&no, app)),
             on_confirm: Listener::new(move |app| confirm(&yes, app)),
+            on_learn_more: Listener::new(move |app| learn_more(&more, app)),
             child: pages,
         }
         .into_widget()
@@ -164,6 +169,9 @@ impl LibraryPages {
                 on_back: library_listener(&library, Library::go_back),
                 on_open: library_call(&library, |library, id: ProgramId, cx| library.open(&id, cx)),
                 on_install: install(&library),
+                on_remove: library_call(&library, |library, id: ProgramId, cx| {
+                    library.ask_to_remove(&id, cx);
+                }),
             }
             .into_widget(),
             LibraryPage::Settings(page) => self.settings(app, page),

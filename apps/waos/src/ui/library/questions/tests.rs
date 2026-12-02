@@ -24,6 +24,7 @@ fn install_question() -> Said {
             label: words::INSTALL,
             destructive: false,
         }),
+        help: None,
     }
 }
 
@@ -35,6 +36,22 @@ fn problem() -> Said {
         icon: None,
         dismiss: words::OK,
         confirm: None,
+        help: None,
+    }
+}
+
+/// A question to run Triangle slowly, with a page that says more.
+fn run_slowly() -> Said {
+    Said {
+        title: "Run Triangle slowly?".to_owned(),
+        message: words::RUN_INTERPRETED_DETAIL.to_owned(),
+        icon: None,
+        dismiss: words::CANCEL,
+        confirm: Some(Confirm {
+            label: words::RUN_INTERPRETED,
+            destructive: false,
+        }),
+        help: Some(words::FULL_SPEED_HELP),
     }
 }
 
@@ -43,6 +60,7 @@ fn alert(said: Option<Said>, on_dismiss: Listener, on_confirm: Listener) -> Cupe
         said,
         on_dismiss,
         on_confirm,
+        on_learn_more: Listener::new(|_| {}),
         child: SizedBox::expand().into_widget(),
     }
 }
@@ -96,6 +114,7 @@ fn a_dialog_says_what_it_is_handed_and_escape_dismisses_it() {
             said,
             on_dismiss: dismissed.listener(),
             on_confirm: confirmed.listener(),
+            on_learn_more: Listener::new(|_| {}),
             child: SizedBox::expand().into_widget(),
         })
     };
@@ -126,6 +145,7 @@ fn back_neither_dismisses_the_alert_nor_leaves_what_is_under_it() {
         said: Some(install_question()),
         on_dismiss: dismissed.listener(),
         on_confirm: confirmed.listener(),
+        on_learn_more: Listener::new(|_| {}),
         child: Text::new("A tab").into_widget(),
     }));
     tester.pump_and_settle();
@@ -135,4 +155,55 @@ fn back_neither_dismisses_the_alert_nor_leaves_what_is_under_it() {
     assert_eq!(find::text("Install Triangle?").evaluate(&tester).len(), 1);
     assert_eq!(find::text("A tab").evaluate(&tester).len(), 1, "under it");
     assert!(dismissed.made().is_empty() && confirmed.made().is_empty());
+}
+
+/// Learn More shows only where what is said has a page that says more, in both designs, and
+/// tells its callback, leaving the question asked.
+#[test]
+fn learn_more_shows_where_there_is_more_to_read_and_leaves_the_question() {
+    let learned = Calls::new();
+    let cupertino = |said| {
+        in_cupertino(CupertinoAsked {
+            said: Some(said),
+            on_dismiss: Listener::new(|_| {}),
+            on_confirm: Listener::new(|_| {}),
+            on_learn_more: learned.listener(),
+            child: SizedBox::expand().into_widget(),
+        })
+    };
+    let fluent = |said| {
+        in_fluent(FluentAsked {
+            said: Some(said),
+            on_dismiss: Listener::new(|_| {}),
+            on_confirm: Listener::new(|_| {}),
+            on_learn_more: learned.listener(),
+            child: SizedBox::expand().into_widget(),
+        })
+    };
+    for (mut tester, design) in [(phone_tester(), "Cupertino"), (desktop_tester(), "Fluent")] {
+        let shown = |said| {
+            if design == "Cupertino" {
+                cupertino(said)
+            } else {
+                fluent(said)
+            }
+        };
+        tester.pump_widget(shown(install_question()));
+        tester.pump_and_settle();
+        let learn_more = || find::text(words::LEARN_MORE);
+        assert!(
+            learn_more().evaluate(&tester).is_empty(),
+            "{design}: nothing more"
+        );
+        tester.pump_widget(shown(run_slowly()));
+        tester.pump_and_settle();
+        tester.tap(learn_more());
+        tester.pump_and_settle();
+        assert_eq!(
+            find::text("Run Triangle slowly?").evaluate(&tester).len(),
+            1,
+            "{design}: still asked"
+        );
+    }
+    assert_eq!(learned.made().len(), 2);
 }

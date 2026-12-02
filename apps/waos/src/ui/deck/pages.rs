@@ -3,7 +3,8 @@
 //! touch on it, while it runs, and, once it ended on its own, its last picture dimmed under its
 //! icon, its name and how it ended: a plain line, and beneath it, for a failure, the engine's own
 //! words, smaller and in gray, whole, for the user to read and report, the page scrolling where
-//! they are longer than it.
+//! they are longer than it. A program's prompt shows over each of its pages; a prompt's tab of its
+//! own, for a program with no view, is the program's icon and name under its prompt.
 //!
 //! The picture of a program that ended is dimmed by a colour painted over it, never by an
 //! opacity: a program's picture is the system's layer beneath WaOS's, showing through a clear
@@ -46,6 +47,8 @@ pub(super) enum PageShown {
     /// The program's view, which keeps its last picture, where it asked for one, and how it
     /// ended, in words.
     Ended(Option<Entity<ShownView>>, Ending),
+    /// The prompt of the program, which has no view.
+    Prompt(ProgramId),
 }
 
 /// A program as its tab names it.
@@ -83,8 +86,10 @@ impl NamedProgram {
 impl PageShown {
     /// What the page of a tab holding `content` shows, its program named `program`.
     pub(super) fn of(content: &TabContent, program: Option<&NamedProgram>) -> PageShown {
-        let TabContent::Program { id, stage } = content else {
-            return PageShown::Home;
+        let (id, stage) = match content {
+            TabContent::Home => return PageShown::Home,
+            TabContent::Prompt { id } => return PageShown::Prompt((*id).clone()),
+            TabContent::Program { id, stage } => (id, stage),
         };
         match stage {
             TabStage::Starting | TabStage::Waiting => PageShown::Starting((*id).clone()),
@@ -107,12 +112,28 @@ pub(super) struct TabPage {
     pub(super) shown: PageShown,
     /// The tab's program; none for the home.
     pub(super) program: Option<NamedProgram>,
+    /// What goes over the page: its program's prompt, while it has one; none for the home.
+    pub(super) prompt: Option<WidgetRef>,
     pub(super) library: Entity<Library>,
     pub(super) recordings: Entity<Recordings>,
 }
 
 impl StatelessWidget for TabPage {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let page = self.page(app, context);
+        let Some(prompt) = &self.prompt else {
+            return page;
+        };
+        Stack::new()
+            .fit(StackFit::Expand)
+            .children([page, prompt.clone()])
+            .into_widget()
+    }
+}
+
+impl TabPage {
+    /// The page itself, under its program's prompt.
+    fn page(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         match &self.shown {
             PageShown::Home => LaidOutLibrary {
                 library: self.library.clone(),
@@ -123,11 +144,20 @@ impl StatelessWidget for TabPage {
             PageShown::Starting(_) => self.starting(app, context),
             PageShown::Running(shown) => ProgramCanvas::new(shown.clone()).into_widget(),
             PageShown::Ended(shown, how) => self.ended(shown, how, app, context),
+            PageShown::Prompt(_) => self.prompts_own(app, context),
         }
     }
-}
 
-impl TabPage {
+    /// The program's icon and name in the middle of the page's background, which its prompt
+    /// shows over.
+    fn prompts_own(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let background = resolved(CupertinoColors::SYSTEM_BACKGROUND, app, context);
+        let lines = self.identity(app, context);
+        ColoredBox::new(background)
+            .child(Center::new().child(padded(lines)))
+            .into_widget()
+    }
+
     /// The program's icon and name in the middle of the page's background, over a word that it
     /// starts.
     fn starting(&self, app: &mut App, context: BuildContext) -> WidgetRef {

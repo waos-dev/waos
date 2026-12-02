@@ -29,12 +29,12 @@ pub(crate) fn apps_open_as_chosen(_app: &App) -> bool {
     true
 }
 
-/// WaOS's shell on Android: `shared`'s, in WaOS's one window, and the launcher shortcuts of
-/// `app`'s platform, where Waft's Android host gives them.
+/// WaOS's shell on Android: `shared`'s, and the launcher shortcuts of `app`'s platform, where
+/// Waft's Android host gives them.
 pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     SystemShell {
         shortcuts: crate::os::system_shortcuts(app.platform().as_ref()),
-        ..SystemShell::in_one_window(shared.shell)
+        ..SystemShell::new(shared.shell)
     }
 }
 

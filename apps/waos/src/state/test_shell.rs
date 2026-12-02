@@ -36,7 +36,7 @@ use waft::ui::{
     TrayIcons, View, ViewError, ViewFocusDirection, ViewFocusEvent, ViewFocusState, ViewHost,
     ViewId, ViewMetrics, ViewPadding, ViewRef, VsyncObserver, VsyncWaiter, WindowConfig, WindowRef,
 };
-use waft::{Context, Entity, Shell, run_widget};
+use waft::{App, Context, Entity, Shell, run_widget};
 use waft_cupertino::install_cupertino_icon_font;
 use waft_test::{
     MockClipboard, MockFileDialogs, MockMenuBar, MockOpener, MockPopupMenus, MockTrayIcons,
@@ -64,7 +64,7 @@ use super::library::{Library, open_library, open_settings_when_asked, work};
 use super::menus::Menus;
 use super::native_code::NativeCode;
 use super::prompts::WaosPrompts;
-use super::questions::{self, Questions};
+use super::questions::{self, AppPromptPlacement, Questions};
 use super::recordings::{RecordingIndicator, Recordings};
 use super::test_system::{Lines, run_heard};
 use super::test_turns::{Turn, turn_until};
@@ -76,7 +76,7 @@ use crate::logic::command_line::LibraryPlace;
 use crate::logic::machine_facts::{brightness, locales, screens};
 use crate::logic::package_copies::PackageCopies;
 use crate::logic::placement::WaosWindows;
-use crate::logic::preferences::PreferencesFile;
+use crate::logic::preferences::Preferences;
 use crate::logic::program_faces::ProgramFaces;
 use crate::logic::test_outputs::StatedOutputs;
 use crate::logic::vsync_waiter::WaftVsync;
@@ -222,16 +222,6 @@ impl Environment {
             _ => Some(LaunchContainer::Window),
         }
     }
-
-    /// Whether WaOS keeps preferences of its own, as the app's `own_preferences` says it: on
-    /// Android and an iPad, and in a desktop's launcher.
-    fn own_preferences(&self) -> bool {
-        let in_launcher = matches!(
-            self.library,
-            LibraryPlacement::At(LibraryPlace::Launcher | LibraryPlace::ClosedLauncher)
-        );
-        self.apps_open_as_chosen() || in_launcher
-    }
 }
 
 /// The app's state as it starts in a test's [`Environment`], with the app's tasks run as a host
@@ -334,8 +324,7 @@ impl TestShell {
             ..engine::shell(Arc::new(NoWindows))
         };
         owner.set_shell(shell).expect("WaOS's one shell");
-        let preferences = (environment.own_preferences())
-            .then(|| PreferencesFile::at(folder.path().join("preferences.toml")));
+        let preferences_file = folder.path().join("preferences.toml");
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
         let kept = Rc::new(RefCell::new(None));
         let (started, opened_over) = (Rc::clone(&kept), waos.clone());
@@ -353,18 +342,27 @@ impl TestShell {
             );
             let in_one_window =
                 matches!(library_shown, LibraryPlacement::At(place) if in_one_window(place));
-            let placement =
-                (!in_one_window).then(|| Rc::clone(&prompt_windows) as Rc<dyn PromptPlacement>);
+            let deck_tabs = in_one_window
+                .then(|| Tabs::listen(app, opened_over.clone(), policy.clone(), tab_requests));
+            let places = Rc::new(AppPromptPlacement::new(
+                app,
+                Rc::clone(&prompt_windows),
+                view_windows.clone(),
+                deck_tabs.clone(),
+                policy.clone(),
+            ));
+            let placement = Rc::clone(&places) as Rc<dyn PromptPlacement>;
             let questions =
                 Questions::listen(app, prompted.questions, placement, opened_over.clone());
             let recordings = Recordings::listen(app, recording_changes, opened_over.clone());
-            let native_code = NativeCode::follow(app, None, false);
+            let preferences = app.new_entity(|_| Preferences::open(preferences_file));
+            let native_code = NativeCode::follow(app, None, false, preferences.clone());
             let library = open_library(
                 app,
                 opened_over.clone(),
                 copies,
                 policy.clone(),
-                preferences,
+                preferences.clone(),
                 library_work,
                 native_code.clone(),
             )
@@ -376,20 +374,19 @@ impl TestShell {
             let library_window = match library_shown {
                 LibraryPlacement::Nowhere => None,
                 LibraryPlacement::At(LibraryPlace::Phone) => {
-                    let deck_tabs = Tabs::listen(app, opened_over, policy, tab_requests);
-                    tabs = Some(deck_tabs.clone());
+                    tabs = deck_tabs.clone();
                     let deck = Deck {
-                        tabs: deck_tabs,
+                        tabs: deck_tabs.expect("the deck's tabs, in a phone's place"),
                         library: library.clone(),
                         recordings,
-                        questions: questions.clone(),
+                        prompts: Rc::clone(&prompt_windows),
                         native_code,
                     };
                     Some(phone_deck(app, deck, &view_windows))
                 }
                 LibraryPlacement::At(place) => {
-                    let shown = Launcher::new(app, &library, view_windows.clone());
-                    WaosTray::follow(app, &library, &shown);
+                    let shown = Launcher::new(app, &library, &preferences, view_windows.clone());
+                    WaosTray::follow(app, &preferences, &shown);
                     shown.update(app, |shown, cx| {
                         if place == LibraryPlace::Launcher {
                             shown.summoned("WaOS started", cx);
@@ -410,7 +407,7 @@ impl TestShell {
             install_cupertino_icon_font(app);
             menus.serve(app, view_windows.clone());
             if let Some(file_dialogs) = file_dialogs {
-                file_dialogs.serve(app, view_windows.clone(), None, None);
+                file_dialogs.serve(app, view_windows.clone(), places, None);
             }
             *started.borrow_mut() = Some(Started {
                 view_windows,
@@ -476,9 +473,10 @@ impl TestShell {
         answer
     }
 
-    /// What `read` answers of the library.
-    pub(crate) fn read_library<R>(&self, read: impl FnOnce(&Library) -> R) -> R {
-        self.read(&self.library, read)
+    /// What `read` answers of the library, which reads what it holds of the app's in `App`.
+    pub(crate) fn read_library<R>(&self, read: impl FnOnce(&Library, &App) -> R) -> R {
+        let app = self.shell.app();
+        read(self.library.read(&app), &app)
     }
 
     /// `act` on the library, as the user does on its pages.

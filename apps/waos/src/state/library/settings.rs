@@ -317,6 +317,18 @@ impl Library {
         self.fail_if_not_opened(opening, cx);
     }
 
+    /// Opens `link`, a page that says more of what the library asks, in the system's browser.
+    /// One that does not open is the library's problem.
+    pub(crate) fn open_help(&mut self, link: &str, cx: &mut Context<Library>) {
+        tracing::info!(link, "opening a page that says more");
+        let opening = cx.platform().opener().map(|opener| opener.open_link(link));
+        let Some(opening) = opening else {
+            self.failed("the system has no opener for links".to_owned(), cx);
+            return;
+        };
+        self.fail_if_not_opened(opening, cx);
+    }
+
     /// Makes `opening` the library's problem if it does not open.
     fn fail_if_not_opened(&self, opening: OpenFuture, cx: &mut Context<Library>) {
         let library = cx.weak_entity();

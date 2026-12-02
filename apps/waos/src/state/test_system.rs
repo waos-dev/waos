@@ -6,6 +6,7 @@
 //! on time that stands still, with no windows and nobody to ask. The test plays the host: it
 //! runs the app's tasks, and reports through Waft's client what the system does.
 
+use crate::logic::preferences::Preferences;
 use crate::logic::window_manager::{LaunchContainer, PlacementPolicy};
 use crate::state::native_code::NativeCode;
 use crate::state::test_turns::{Turn, turn_until, wake_once};
@@ -93,6 +94,7 @@ impl TestSystem {
     pub(crate) fn new(platform: TestPlatform) -> TestSystem {
         let folder = tempfile::tempdir().unwrap();
         let copies = PackageCopies::clear(folder.path().join("package-copies")).unwrap();
+        let preferences_file = folder.path().join("preferences.toml");
         let opener = Opener::of(&platform);
         let notifications = Notifications::of(&platform);
         let shell_notifications = (notifications.as_ref())
@@ -161,13 +163,14 @@ impl TestSystem {
             if let Some(cameras) = cameras {
                 cameras.serve(app);
             }
-            let native_code = NativeCode::follow(app, None, false);
+            let preferences = app.new_entity(|_| Preferences::open(preferences_file));
+            let native_code = NativeCode::follow(app, None, false, preferences.clone());
             let library = open_library(
                 app,
                 served,
                 copies,
                 PlacementPolicy::new(Some(LaunchContainer::Window), LaunchContainer::Window),
-                None,
+                preferences,
                 work,
                 native_code,
             )

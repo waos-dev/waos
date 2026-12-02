@@ -29,7 +29,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver};
 use waft::ui::CompositionLayer;
 use waft::{App, AppLifecycleListener};
 use waos_engine::{DeviceCameras, DeviceImageCodecs, Shell, ShellFileDialogs, ViewRequest};
-use waos_program_window::{CanvasLayer, PromptWindows};
+use waos_program_window::CanvasLayer;
 use waos_window_messages::HostedLayers;
 use waos_window_messages::os::macos::SendRight;
 
@@ -41,7 +41,7 @@ use crate::logic::macos_shell::{
 use crate::logic::noted_file_dialogs::NotedFileDialogs;
 use crate::logic::program_identities::Identities;
 use crate::logic::simulated_cameras::SimulatedCameras;
-use crate::logic::window_manager::WindowManager;
+use crate::logic::window_manager::{LaunchContainer, WindowManager};
 use crate::os::LayerContext;
 use crate::state::app_nap_exemption;
 use crate::state::desktop_host::with_macos;
@@ -65,9 +65,9 @@ pub(crate) fn apps_open_as_chosen(_app: &App) -> bool {
 /// main thread, what macOS says of their notifications told to `shared`'s record of it, and the
 /// activity macOS must not throttle WaOS under held while an app's window is in sight, while an
 /// app is installed or optimized and while one opens; the apps' prompts in dialogs of their window
-/// processes. Where there can be no window processes, every window an app asks for fails with
-/// why, none of their parts is there, and the prompts are in WaOS's own windows. The rest of the
-/// engine's shell is `shared`'s.
+/// processes, where apps open in windows. Where there can be no window processes, every window an
+/// app asks for fails with why, none of their parts is there, and the prompts are in WaOS's own
+/// views. The rest of the engine's shell is `shared`'s.
 pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
     let (canvases, canvas_calls) = CanvasesOnRequest::new();
     keep_canvases(app, canvas_calls);
@@ -105,12 +105,10 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
         shared.notification_permissions.clone(),
     ));
     read_system_permissions_at_the_front(app, Arc::clone(&notifications));
-    let prompts = prompts_in_apps(
-        app,
-        &window_processes,
-        dialog_reports,
-        shared.prompt_windows,
-    );
+    let in_windows = shared.policy.system_container() == Some(LaunchContainer::Window);
+    let prompts = in_windows
+        .then(|| prompts_in_apps(app, &window_processes, dialog_reports))
+        .flatten();
     let file_dialogs = NotedFileDialogs {
         dialogs: Box::new(Arc::clone(&window_processes)),
         asking: Arc::clone(&shared.asking),
@@ -130,14 +128,13 @@ pub(crate) fn shell(app: &mut App, shared: SharedParts<'_>) -> SystemShell {
         ..shared.shell
     };
     SystemShell {
-        shell,
-        prompts: Some(prompts),
-        shortcuts: None,
+        prompts,
+        ..SystemShell::new(shell)
     }
 }
 
 /// The shell where there can be no window processes, for `why`: every window an app asks for
-/// fails with it, none of their parts is there, and the apps' prompts are in WaOS's own windows.
+/// fails with it, none of their parts is there, and the apps' prompts are in WaOS's own views.
 fn without_window_processes(why: String, shared: SharedParts<'_>) -> SystemShell {
     let views = WindowManager {
         policy: shared.policy,
@@ -153,7 +150,7 @@ fn without_window_processes(why: String, shared: SharedParts<'_>) -> SystemShell
         notifications: None,
         ..shared.shell
     };
-    SystemShell::in_own_windows(shell, shared.prompt_windows)
+    SystemShell::new(shell)
 }
 
 /// None: an app's windows are its window process's, which has its bundle's identity.
@@ -178,24 +175,21 @@ fn read_system_permissions_at_the_front(app: &mut App, notifications: Arc<AppNot
 }
 
 /// The programs' prompts in dialogs of their apps, as `window_processes` reach them, drawn on
-/// Waft's compositor, their dialogs reporting on `reports`; by `own_windows` where Waft's platform
-/// has no compositor, as where there are no apps, since no layer of WaOS's can reach an app.
+/// Waft's compositor, their dialogs reporting on `reports`; none where Waft's platform has no
+/// compositor, as where there are no apps, since no layer of WaOS's can reach an app.
 fn prompts_in_apps(
     app: &mut App,
     window_processes: &Arc<WindowProcesses>,
     reports: UnboundedReceiver<DialogReport>,
-    own_windows: Rc<PromptWindows>,
-) -> AppPrompts {
-    let Some(compositor) = app.platform().compositor() else {
-        return AppPrompts::in_own_windows(own_windows);
-    };
+) -> Option<AppPrompts> {
+    let compositor = app.platform().compositor()?;
     let dialogs = PromptDialogs::new(app, Arc::clone(window_processes), compositor, reports);
     let shown = dialogs.shown();
     let views: ViewContent = Rc::new(move |app, view| shown.read(app).content_of(view));
-    AppPrompts {
+    Some(AppPrompts {
         placement: Rc::new(dialogs),
         views: Some(views),
-    }
+    })
 }
 
 /// Places `layer` in `context`'s root at `place`, as a view's frame places a layer in its
