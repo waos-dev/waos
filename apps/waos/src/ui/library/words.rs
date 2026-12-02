@@ -25,8 +25,8 @@ pub(crate) const REMOVE: &str = "Remove";
 /// The certificate that signs apps' code, as WaOS's settings show it.
 pub(crate) const CERTIFICATE: &str = "Certificate";
 pub(crate) const CERTIFICATE_ROW: &str = "Signs apps to run at full speed";
-pub(crate) const NO_CERTIFICATE: &str = "None: apps don't run until WaOS has your developer \
-     certificate. Open an app to get it from AltStore or SideStore.";
+pub(crate) const NO_CERTIFICATE: &str =
+    "None yet. Open an app to get it from AltStore or SideStore.";
 
 /// What the certificate section says of the certificate named `name`, of team `team`.
 pub(crate) fn signed_with(name: &str, team: &str) -> String {
@@ -35,14 +35,20 @@ pub(crate) fn signed_with(name: &str, team: &str) -> String {
 
 /// The setting of whether apps run interpreted, and what it does.
 pub(crate) const RUN_APPS_INTERPRETED: &str = "Run apps interpreted";
-pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str = "This copy of WaOS can't sign apps to run at \
-     full speed, so they run interpreted, many times slower. Off, apps don't run.";
+pub(crate) const RUN_APPS_INTERPRETED_DETAIL: &str =
+    "Apps run many times slower. Off, they don't run.";
 /// What approves running apps interpreted, where WaOS cannot sign their native code, and why.
 pub(crate) const RUN_INTERPRETED: &str = "Run Slowly";
 /// The page on waos.app that says how apps run at full speed on an iPhone or an iPad.
 pub(crate) const FULL_SPEED_HELP: &str = "https://waos.app/help/full-speed";
 /// The button of a dialog that opens the page that says more.
 pub(crate) const LEARN_MORE: &str = "Learn More";
+/// The link under a setting in Fluent's layout that opens the page that says more, as a link
+/// in Windows's Settings says it.
+pub(crate) const LEARN_MORE_LINK: &str = "Learn more";
+/// The same at the foot of a section in Cupertino's layout, with the ellipsis iOS's Settings
+/// ends such a link with.
+pub(crate) const LEARN_MORE_FOOTER: &str = "Learn more…";
 pub(crate) const RUN_INTERPRETED_DETAIL: &str =
     "WaOS can't run apps at full speed without your certificate.";
 /// On a program's icon, which asks the launcher to put the program on the home screen.

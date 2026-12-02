@@ -21,7 +21,7 @@ use waft::{
 use waft_winui::{
     BreadcrumbBar, BreadcrumbBarItem, Button, ButtonStyle,
     CLICKABLE_SETTINGS_EXPANDER_ITEM_PADDING, ComboBox, ComboBoxItem, FluentSymbol, FontIcon,
-    SETTINGS_CARD_HEADER_ICON_MAX_SIZE, SETTINGS_EXPANDER_ITEM_BORDER_THICKNESS,
+    HyperlinkButton, SETTINGS_CARD_HEADER_ICON_MAX_SIZE, SETTINGS_EXPANDER_ITEM_BORDER_THICKNESS,
     SETTINGS_EXPANDER_ITEM_MIN_HEIGHT, SettingsCard, SettingsExpander, TextBlockStyle,
     ThemeResources, ThemeScope, ToggleSwitch, right_aligned_compact_toggle_switch_style,
 };
@@ -370,6 +370,30 @@ pub(crate) fn setting_card(
     control: Option<WidgetRef>,
 ) -> WidgetRef {
     spaced(card(start, name, detail, control))
+}
+
+/// One setting, as [`setting_card`] over `detail`, its description ending with the link that
+/// does `learn_more`, as the Toolkit's settings card puts a hyperlink button under a description.
+pub(crate) fn setting_card_learning_more(
+    start: Start,
+    name: &str,
+    detail: &str,
+    learn_more: Listener,
+    control: WidgetRef,
+) -> WidgetRef {
+    // The link's words start where the description's do: WinUI's way to restyle one control is
+    // the resources its template reads.
+    let link = ThemeScope::overriding(HyperlinkButton::text(words::LEARN_MORE_LINK, learn_more))
+        .any(|resources| {
+            let [_, top, _, bottom] = resources.button_padding;
+            resources.button_padding = [0.0, top, 0.0, bottom];
+        });
+    let description = Column::new()
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .children([Text::new(detail).into_widget(), link.into_widget()]);
+    let mut card = card(start, name, None, Some(control));
+    card.description = Some(description.into_widget());
+    spaced(card)
 }
 
 /// A settings card to click that leads to `page`: `name` over what it holds where that is said,

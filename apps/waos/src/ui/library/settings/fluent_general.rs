@@ -3,18 +3,20 @@
 //! over what it does and its control at the end: whether apps show inside WaOS, whether
 //! WaOS is kept in the Dock or the taskbar, whether WaOS reaches the phone's files, with
 //! the button that opens the system's page for it, whether apps run interpreted where WaOS cannot
-//! sign their native code, and whether computers on the network may reach
+//! sign their native code, with the link to how apps run at full speed, and whether computers on the network may reach
 //! WaOS's dev server, with, while they may, the button that shows a code to pair one with and the
 //! computers paired, each with a button that removes it.
 //!
 //! It shows what it is handed and keeps nothing of its own.
 
-use waft::{App, BuildContext, StatelessWidget, WidgetRef};
+use waft::{App, BuildContext, Listener, StatelessWidget, WidgetRef};
 use waft_winui::ThemeResources;
 
 #[cfg(desktop)]
 use super::fluent_page::{ListRow, list_block};
-use super::fluent_page::{Start, card_button, card_switch, page, setting_card};
+use super::fluent_page::{
+    Start, card_button, card_switch, page, setting_card, setting_card_learning_more,
+};
 use super::{GeneralSettings, SettingsCallbacks};
 use crate::ui::library::words;
 
@@ -98,14 +100,18 @@ impl Shown {
     }
 
     /// Where WaOS cannot sign apps' native code, whether apps run interpreted, many times slower,
-    /// over what that does.
+    /// over what that does and the link to how apps run at full speed.
     fn runs_interpreted(&self) -> Option<WidgetRef> {
         let on = self.settings.runs_interpreted?;
         let on_run_interpreted = std::rc::Rc::clone(&self.callbacks.on_run_interpreted);
         let toggle = card_switch(on, move |app, on| on_run_interpreted(app, on));
-        Some(self.setting(
+        let on_learn_more = std::rc::Rc::clone(&self.callbacks.on_learn_more);
+        let learn_more = Listener::new(move |app| on_learn_more(app, words::FULL_SPEED_HELP));
+        Some(setting_card_learning_more(
+            Start::Edge,
             words::RUN_APPS_INTERPRETED,
             words::RUN_APPS_INTERPRETED_DETAIL,
+            learn_more,
             toggle,
         ))
     }
