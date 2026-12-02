@@ -268,9 +268,10 @@ impl PromptDialogs {
         }
     }
 
-    /// The window of the dialog at `index` arrived as `view`'s: it is centred and activated, in
-    /// front with the focus so the user answers it where macOS lets the app come forward, the
-    /// user's attention asked for while the app is in the background, and WaOS hears it is shown.
+    /// The window of the dialog at `index` arrived as `view`'s: it is centred and activated, the
+    /// app's key window in front, which the user answers once the app is in front, the app left
+    /// where it is and the user's attention asked for while it is in the background, and WaOS
+    /// hears it is shown.
     fn open(&mut self, index: usize, view: &ViewRef, cx: &mut Context<PromptDialogs>) {
         let Some(window) = view.window() else {
             tracing::warn!("Waft gave a prompt's dialog no window");

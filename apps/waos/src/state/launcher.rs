@@ -322,13 +322,15 @@ fn do_step(window: &WindowRef, step: WindowStep, cx: &mut Context<Launcher>) {
 }
 
 /// Shows `window` in the middle of the screen the user is on and activates it: displayed, restored
-/// where it was minimized, and brought to the front with the focus as far as the system lets.
+/// where it was minimized, and brought to the front with the focus as far as the system lets; on
+/// macOS WaOS comes forward with it, as a summons from the menu bar leaves another app in front.
 fn show_in_the_middle(app: &App, window: &WindowRef) {
     if let Some(frame) = middle_of_the_screen(app) {
         window.set_frame(frame, None);
     }
     window.show();
     window.activate();
+    with_macos(app, MacOs::activate_application);
 }
 
 /// The launcher's frame in the middle of the screen the user is on, as the platform's screens and

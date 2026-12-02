@@ -38,6 +38,11 @@ objc2-core-foundation = { workspace = true, features = ["std"] }
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 waft-embedder-winit.workspace = true
 
+# Waft's desktop host on macOS, which brings a program's app forward as the program asks for the
+# focus (`MacOs::activate_application`).
+[target.'cfg(target_os = "macos")'.dependencies]
+waft-embedder-winit.workspace = true
+
 # Waft's buffer over an `AHardwareBuffer`, which a program's hardware buffers are shown as on a
 # Waft composition layer on Android, and the system's buffer a layer shows, which the engine is
 # handed.

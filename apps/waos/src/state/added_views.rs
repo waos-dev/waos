@@ -143,7 +143,7 @@ impl AddedViews {
     /// first, while the closing window is still in sight, as Android requires of an app that
     /// brings its own task forward.
     fn close_unused_window(&self, app: &App, view: &ViewRef) {
-        self.tabs.read(app).bring_forward();
+        self.tabs.read(app).bring_forward(app);
         if let Some(window) = view.window() {
             window.close();
         }

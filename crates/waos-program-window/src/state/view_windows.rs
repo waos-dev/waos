@@ -64,6 +64,7 @@ use crate::logic::restoration::{WindowRestoration, WindowRole};
 use crate::logic::title_bar::title_bar_action_of;
 use crate::logic::view_calls::view_call_queue;
 use crate::logic::window_config::window_config_of;
+use crate::state::activation::activate_application;
 use crate::state::shown_view::ShownView;
 
 pub struct ViewWindows<P: ProgramLink> {
@@ -686,8 +687,12 @@ impl<P: ProgramLink> ShownWindow<P> {
                     .set_fullscreen(*fullscreen, screen.map(waft::ui::ScreenId));
                 self.window_changed(app);
             }
-            // The system decides by its own rule; the outcome arrives as the window's focus.
-            WindowCall::Activate => self.window.activate(),
+            // The system decides by its own rule; the outcome arrives as the window's focus. On
+            // macOS the focus is the active app's, so the app is asked forward too.
+            WindowCall::Activate => {
+                self.window.activate();
+                activate_application(app);
+            }
         }
     }
 
