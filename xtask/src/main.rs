@@ -5,18 +5,25 @@
 //!   engine's conversions to its own (`wit_types`), after any change to `wit/`.
 //! - `check-wit-versions` fails when a WIT package changed since the last release under the
 //!   same version, which CI runs on every change.
+//! - `altstore-source` writes WaOS's AltStore source for a release, from its `.ipa`
+//!   (`altstore_source`), which the release workflow attaches to the release.
 
 use std::process::ExitCode;
 
-use xtask::wit_copies::COPIES;
-use xtask::{wit_types, wit_versions};
+use std::path::PathBuf;
 
-const USAGE: &str = "usage: cargo xtask sync-wit | check-wit-versions";
+use xtask::wit_copies::COPIES;
+use xtask::{altstore_source, wit_types, wit_versions};
+
+const USAGE: &str = "usage: cargo xtask sync-wit | check-wit-versions \
+    | altstore-source --ipa <file> --tag <tag> --date <ISO 8601> --out <file>";
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("sync-wit") => sync_wit(),
-        Some("check-wit-versions") => check_wit_versions(),
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.split_first() {
+        Some((task, [])) if task == "sync-wit" => sync_wit(),
+        Some((task, [])) if task == "check-wit-versions" => check_wit_versions(),
+        Some((task, options)) if task == "altstore-source" => write_altstore_source(options),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::FAILURE
@@ -45,6 +52,34 @@ fn sync_wit() -> ExitCode {
         wit_types::CONVERSIONS
     );
     ExitCode::SUCCESS
+}
+
+/// Writes the AltStore source of the release `options` name: `--ipa`, `--tag`, `--date`, `--out`.
+fn write_altstore_source(options: &[String]) -> ExitCode {
+    let value = |name: &str| {
+        let at = options.iter().position(|option| option == name)?;
+        options.get(at + 1)
+    };
+    let (Some(ipa), Some(tag), Some(date), Some(out)) = (
+        value("--ipa"),
+        value("--tag"),
+        value("--date"),
+        value("--out"),
+    ) else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let out = PathBuf::from(out);
+    match altstore_source::write(&PathBuf::from(ipa), tag, date, &out) {
+        Ok(()) => {
+            println!("wrote {}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("writing the AltStore source: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Names every WIT package that changed since the last release under the same version, and fails

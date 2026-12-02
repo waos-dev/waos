@@ -4,6 +4,10 @@
 # with its tag once its files are attached, whether the tag's push or a run by hand started it;
 # and it runs by hand for a tag (`gh workflow run mirror-release.yml -f tag=v0.4.0`).
 #
+# The latest release's AltStore source is also put at download.waos.app/altstore.json, the URL
+# AltStore Classic and SideStore add, so that path always lists the newest WaOS; mirroring an older
+# tag again leaves it, and each release's own copy stays under its tag.
+#
 # Secrets: CLOUDFLARE_API_TOKEN (R2 write) and CLOUDFLARE_ACCOUNT_ID.
 name: Mirror a release to R2
 
@@ -40,3 +44,12 @@ jobs:
           for file in files/*; do
             npx --yes wrangler@4 r2 object put "waos-releases/$TAG/$(basename "$file")" --file "$file" --remote
           done
+      - name: The AltStore source, at altstore.json, when this is the latest release
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          if [ "$latest" != "$TAG" ] || [ ! -f files/altstore.json ]; then
+            echo "the AltStore source stays: $TAG is not the latest release ($latest), or has none"
+            exit 0
+          fi
+          npx --yes wrangler@4 r2 object put "waos-releases/altstore.json" --file files/altstore.json \
+            --content-type application/json --cache-control "public, max-age=300" --remote
