@@ -5,11 +5,10 @@
 //! each app did as it is suspended. A desktop never reports `paused`, so there WaOS is told
 //! nothing, nothing is suspended, and switching windows, hiding WaOS or covering it writes nothing.
 //!
-//! The invariant: WaOS is told on the main thread as the state changes, once per change, before
-//! the system takes the app's time away; and what waits for the days to be kept and the GPU's work
-//! in flight runs off the main thread, since it blocks.
+//! The invariant: WaOS is told on the main thread of each state as it comes, before the system
+//! takes the app's time away, and acts only where its own state changes; and what waits for the
+//! days to be kept and the GPU's work in flight runs off the main thread, since it blocks.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use waft::{App, AppLifecycleListener, AppLifecycleState};
@@ -18,19 +17,10 @@ use waos::WaOSHandle;
 /// From now on, `waos` is suspended as the system takes the app to the background and resumed as
 /// it brings it back.
 pub(crate) fn follow_app_suspension(app: &mut App, waos: WaOSHandle) {
-    let suspended = Cell::new(false);
-    let follow = move |app: &mut App, state: AppLifecycleState| {
-        let in_background = matches!(
-            state,
-            AppLifecycleState::Paused | AppLifecycleState::Detached
-        );
-        if suspended.replace(in_background) == in_background {
-            return;
-        }
-        if in_background {
-            suspend(app, &waos);
-        } else {
-            waos.resume();
+    let follow = move |app: &mut App, state: AppLifecycleState| match state {
+        AppLifecycleState::Paused | AppLifecycleState::Detached => suspend(app, &waos),
+        AppLifecycleState::Resumed | AppLifecycleState::Inactive | AppLifecycleState::Hidden => {
+            waos.resume()
         }
     };
     AppLifecycleListener::new(app).on_state_change(app, Rc::new(follow));

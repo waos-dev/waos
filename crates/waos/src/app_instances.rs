@@ -336,20 +336,26 @@ impl AppInstances {
     }
 
     /// The system suspends WaOS: every instance is paused and draws nothing from now, and is
-    /// frozen as the policy says, at once or once its grace period is over. Resolves once none of
-    /// their GPU work is in flight.
-    pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
-        self.suspended.store(true, Ordering::SeqCst);
+    /// frozen as the policy says, at once or once its grace period is over. Answers the wait until
+    /// none of their GPU work is in flight; none where WaOS is suspended already, which this
+    /// leaves as it is.
+    pub fn suspend(&self) -> Option<impl Future<Output = ()> + Send + 'static + use<>> {
+        if self.suspended.swap(true, Ordering::SeqCst) {
+            return None;
+        }
         let gpu_work_done = self.engine.suspend();
         apply_freeze_policy(&self.list, &self.freeze);
-        gpu_work_done
+        Some(gpu_work_done)
     }
 
     /// The system resumes WaOS: every instance is back in the state its views give, and runs
-    /// unless the policy freezes it still, as one hidden long enough.
+    /// unless the policy freezes it still, as one hidden long enough. Nothing where WaOS is not
+    /// suspended.
     pub fn resume(&self) {
+        if !self.suspended.swap(false, Ordering::SeqCst) {
+            return;
+        }
         self.engine.resume();
-        self.suspended.store(false, Ordering::SeqCst);
         apply_freeze_policy(&self.list, &self.freeze);
     }
 

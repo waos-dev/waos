@@ -141,6 +141,14 @@ async fn counts_on(output: &Frames) {
         .expect("forever says its count");
 }
 
+/// Suspends WaOS, which runs, answering the wait until none of the apps' GPU work is in flight.
+fn suspend(freezing: &Freezing) -> impl Future<Output = ()> + use<> {
+    freezing
+        .instances
+        .suspend()
+        .expect("WaOS runs until a test suspends it")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_app_is_frozen_once_the_delay_is_over_and_runs_again_once_shown() {
     let freezing = Freezing::new(FreezePolicy {
@@ -189,7 +197,7 @@ async fn waos_suspended_freezes_every_app_at_once_and_resumed_lets_it_run() {
     freezing.view().await;
     counts_on(&output).await;
 
-    tokio::time::timeout(WITHIN, freezing.instances.suspend())
+    tokio::time::timeout(WITHIN, suspend(&freezing))
         .await
         .expect("no GPU work is left in flight");
     frozen(&instance).await;
@@ -210,7 +218,7 @@ async fn with_a_grace_period_a_suspended_app_runs_on_and_is_frozen_once_it_is_ov
     let (instance, output) = freezing.start().await;
     freezing.view().await;
 
-    tokio::time::timeout(WITHIN, freezing.instances.suspend())
+    tokio::time::timeout(WITHIN, suspend(&freezing))
         .await
         .expect("no GPU work is left in flight");
     freezing.time.elapse(GRACE_PERIOD - TICK);
