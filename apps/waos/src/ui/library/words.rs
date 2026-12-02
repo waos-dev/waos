@@ -622,6 +622,13 @@ pub(crate) fn status(
     Some(said.to_owned())
 }
 
+/// The widest of what an install says while under way, a download at its end: what its button is
+/// as wide as throughout, so it does not change width as the words change, as Microsoft Store's
+/// button keeps its width.
+pub(crate) fn widest_install_status() -> String {
+    downloaded(1, 1)
+}
+
 /// A download `received` bytes into `total`: "Downloading… 45%".
 fn downloaded(received: u64, total: u64) -> String {
     let percent = received.saturating_mul(100) / total;

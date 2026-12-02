@@ -3,8 +3,9 @@
 //! own, with a submodule per control set and what is not about controls shared above them: the
 //! home of program icons (`home`), an icon's actions (`icon_actions`), getting programs
 //! (`app_store`), what the library asks or says, as a dialog over what shows (`questions`), and
-//! the settings pages (`settings`); with a program's icon (`program_icon`), the banner of who
-//! records (`recording`), and the words every layout says (`words`).
+//! the settings pages (`settings`); with a program's icon (`program_icon`), how far an install is
+//! (`install_progress`), the banner of who records (`recording`), and the words every layout says
+//! (`words`).
 //!
 //! Each page takes the values it shows and callbacks for what it does, as a Flutter widget takes
 //! its data and `onPressed`; the widget that holds the library's pages in a layout reads the
@@ -21,6 +22,7 @@ pub(crate) mod cupertino;
 pub(crate) mod fluent;
 pub(crate) mod home;
 pub(crate) mod icon_actions;
+pub(crate) mod install_progress;
 pub(crate) mod program_icon;
 pub(crate) mod questions;
 pub(crate) mod recording;

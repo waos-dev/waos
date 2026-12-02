@@ -18,7 +18,8 @@ use super::icon_grid::SectionLine;
 use super::{HomeApps, HomeEntry, is_searched_for};
 use crate::state::library::LibraryPage;
 use crate::ui::library::icon_actions::IconAction;
-use crate::ui::library::program_icon::{IconProgress, ProgramIcon, ProgressOverIcon};
+use crate::ui::library::install_progress::Progress;
+use crate::ui::library::program_icon::{ProgramIcon, ProgressOverIcon};
 use crate::ui::library::words;
 use crate::ui::test_pages::{
     Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester,
@@ -306,7 +307,7 @@ fn an_apps_first_install_shows_its_name_and_its_progress_on_its_icon_and_opens_n
     assert_eq!(find::text("Notes").evaluate(&tester).len(), 1);
     let progress = find::by_widget_predicate("the icon's progress", |_app, widget| {
         waft::downcast_widget::<ProgressOverIcon>(widget)
-            .is_some_and(|over| over.progress == IconProgress::Determinate(0.45))
+            .is_some_and(|over| over.progress == Progress::Determinate(0.45))
     });
     assert_eq!(progress.evaluate(&tester).len(), 1);
 

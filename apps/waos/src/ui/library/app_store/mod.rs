@@ -6,8 +6,8 @@
 //! controls are each layout's.
 //!
 //! The invariant: an app's row offers exactly what the library offers for it (`logic::offers`),
-//! and Installing… while the library installs it, whatever the offer, until its code is ready, as
-//! the home says.
+//! and how far its install is while the library installs it, whatever the offer, until its code is
+//! ready, as its icon on the home shows (`install_progress`).
 
 pub(crate) mod cupertino;
 pub(crate) mod cupertino_app_page;
@@ -25,10 +25,10 @@ use waft::{App, Listener, ValueChanged};
 use waos::sources::Source;
 use waos_package::{Category, ProgramId};
 
+use super::install_progress::Progress;
 use super::words;
 use crate::logic::app_store::{AppStorePlace, CatalogApp, categories, looked_for};
 use crate::logic::offers::Offer;
-use crate::state::library::PackageOperation;
 use crate::state::library::{Library, LibraryPage, Listing, SourceListing};
 
 /// What the store shows: the place it is on, and what each of its three places shows.
@@ -114,11 +114,16 @@ impl fmt::Debug for StoreCallbacks {
 }
 
 /// What a listed program's row offers, or says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RowAction {
     Get,
     Update,
-    Installing,
+    /// Its install is under way, which its button shows in its place.
+    Installing {
+        progress: Progress,
+        /// What is read aloud of it: Downloading… and how far, or Installing… (`words::status`).
+        status: String,
+    },
     Installed,
 }
 
@@ -190,14 +195,13 @@ fn store_app(app: &CatalogApp, library: &Library) -> StoreApp {
             RowAction::Installed,
         ),
     };
-    let installing = matches!(
-        library.operation(&listed.id),
-        Some(PackageOperation::Downloading { .. } | PackageOperation::Installing)
-    );
-    let action = if installing {
-        RowAction::Installing
-    } else {
-        action
+    let operation = library.operation(&listed.id);
+    let action = match operation.and_then(Progress::of) {
+        Some(progress) => RowAction::Installing {
+            progress,
+            status: words::status(operation, None).unwrap_or_default(),
+        },
+        None => action,
     };
     let listed_icon = listed
         .icon

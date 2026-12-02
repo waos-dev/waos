@@ -8,19 +8,22 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use waft::testing::{WidgetTester, find};
-use waft::{EditableText, Listener};
+use waft::{Center, EditableText, Listener};
+use waft_cupertino::CupertinoActivityIndicator;
 use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey};
+use waft_winui::ProgressBar;
 use waos::sources::Source;
 use waos_package::{Category, ListedProgram, ProgramId};
 
 use super::cupertino::CupertinoAppStore;
 use super::cupertino_app_page::CupertinoAppPage;
-use super::fluent::FluentAppStore;
+use super::fluent::{FluentAppStore, InstallProgressButton};
 use super::fluent_app_page::FluentAppPage;
 use super::{AppPage, Discover, RowAction, SourceRow, StoreApp, StoreCallbacks, StorePlaces};
 use crate::logic::app_store::{AppStorePlace, CatalogApp};
 use crate::logic::offers::Offer;
-use crate::state::library::LibraryPage;
+use crate::state::library::{LibraryPage, PackageOperation};
+use crate::ui::library::install_progress::{Progress, ProgressRing};
 use crate::ui::library::words;
 use crate::ui::test_pages::{
     Calls, desktop_tester, ignored, in_cupertino, in_fluent, phone_tester, tablet_tester,
@@ -55,6 +58,21 @@ fn store_app(name: &str, action: RowAction) -> StoreApp {
         icon: None,
         line: format!("What {name} does"),
         action,
+    }
+}
+
+/// An install at `progress`, as a row shows it: Installing…, or Downloading… and how far.
+fn installing(progress: Progress) -> RowAction {
+    let operation = match progress {
+        Progress::Determinate(share) => PackageOperation::Downloading {
+            received: (share * 100.0) as u64,
+            total: Some(100),
+        },
+        Progress::Indeterminate => PackageOperation::Installing,
+    };
+    RowAction::Installing {
+        progress,
+        status: words::status(Some(operation), None).expect("words for an install"),
     }
 }
 
@@ -140,7 +158,7 @@ fn a_rows_button_installs_its_app_and_its_name_opens_its_page() {
         discover: Discover {
             apps: vec![
                 store_app("Maps", RowAction::Get),
-                store_app("Notes", RowAction::Installing),
+                store_app("Notes", installing(Progress::Indeterminate)),
                 store_app("Triangle", RowAction::Installed),
                 StoreApp {
                     line: words::update_detail("2.0.0", "1.0.0"),
@@ -505,10 +523,10 @@ fn the_page_of_an_app_no_longer_listed_says_so() {
 /// installed, or installing, offers no removal.
 #[test]
 fn an_installed_apps_page_offers_to_remove_it() {
-    for action in [RowAction::Get, RowAction::Installing] {
+    for action in [RowAction::Get, installing(Progress::Indeterminate)] {
         let mut tester = desktop_tester();
         tester.pump_widget(in_fluent(FluentAppPage {
-            page: Some(triangle_page(action)),
+            page: Some(triangle_page(action.clone())),
             on_back: Listener::new(|_| {}),
             on_open: ignored(),
             on_install: ignored(),
@@ -520,7 +538,7 @@ fn an_installed_apps_page_offers_to_remove_it() {
     for action in [RowAction::Installed, RowAction::Update] {
         let mut tester = desktop_tester();
         tester.pump_widget(in_fluent(FluentAppPage {
-            page: Some(triangle_page(action)),
+            page: Some(triangle_page(action.clone())),
             on_back: Listener::new(|_| {}),
             on_open: ignored(),
             on_install: ignored(),
@@ -538,4 +556,86 @@ fn an_installed_apps_page_offers_to_remove_it() {
         tester.tap(find::text(words::REMOVE));
     }
     assert_eq!(removed.made(), vec![id_of("Triangle"); 4]);
+}
+
+/// How many of the widgets `T` shown `matches`.
+fn shown_where<T: 'static>(tester: &WidgetTester, matches: impl Fn(&T) -> bool + 'static) -> usize {
+    find::by_widget_predicate("a widget that matches", move |_app, widget| {
+        waft::downcast_widget::<T>(widget).is_some_and(&matches)
+    })
+    .evaluate(tester)
+    .len()
+}
+
+/// In Fluent's layout an install's button keeps its width as its words change, from the first
+/// percent of the download to installing.
+#[test]
+fn an_install_s_button_keeps_its_width_as_its_words_change() {
+    let width_at = |progress| {
+        let RowAction::Installing { progress, status } = installing(progress) else {
+            unreachable!("an install's action");
+        };
+        let mut tester = desktop_tester();
+        let button = InstallProgressButton { progress, status };
+        tester.pump_widget(in_fluent(Center::new().child(button)));
+        tester
+            .get_size(find::by_type::<InstallProgressButton>())
+            .width()
+    };
+    let first_percent = width_at(Progress::Determinate(0.01));
+    assert_eq!(width_at(Progress::Determinate(0.45)), first_percent);
+    assert_eq!(width_at(Progress::Indeterminate), first_percent);
+}
+
+/// While an app installs, its button's place shows how far: in Fluent's layout the button fills
+/// with the download and says how far, then moves without end while the app installs; in
+/// Cupertino's, a ring fills with the download, then spins.
+#[test]
+fn while_an_app_installs_its_buttons_place_shows_how_far() {
+    let downloading = installing(Progress::Determinate(0.45));
+    let in_a_row = |action| StorePlaces {
+        discover: Discover {
+            apps: vec![store_app("Maps", action)],
+            ..Discover::default()
+        },
+        lists_apps: true,
+        ..StorePlaces::default()
+    };
+    let tester = desktop_store(in_a_row(downloading.clone()), ignoring());
+    let said = words::status(
+        Some(PackageOperation::Downloading {
+            received: 45,
+            total: Some(100),
+        }),
+        None,
+    );
+    assert_eq!(shown(&tester, &said.expect("words for a download")), 1);
+    let filled = |bar: &ProgressBar| !bar.is_indeterminate && (bar.value - 45.0).abs() < 1e-9;
+    assert_eq!(shown_where(&tester, filled), 1);
+    let tester = desktop_store(in_a_row(installing(Progress::Indeterminate)), ignoring());
+    assert_eq!(shown(&tester, words::INSTALLING), 1);
+    assert_eq!(
+        shown_where(&tester, |bar: &ProgressBar| bar.is_indeterminate),
+        1
+    );
+
+    let page = |action| {
+        let mut tester = phone_tester();
+        tester.pump_widget(in_cupertino(CupertinoAppPage {
+            page: Some(triangle_page(action)),
+            on_back: Listener::new(|_| {}),
+            on_open: ignored(),
+            on_install: ignored(),
+            on_remove: ignored(),
+        }));
+        tester
+    };
+    let tester = page(downloading);
+    let ring = |ring: &ProgressRing| ring.progress == Progress::Determinate(0.45);
+    assert_eq!(shown_where(&tester, ring), 1);
+    let tester = page(installing(Progress::Indeterminate));
+    assert_eq!(
+        shown_where(&tester, |_: &CupertinoActivityIndicator| true),
+        1
+    );
 }

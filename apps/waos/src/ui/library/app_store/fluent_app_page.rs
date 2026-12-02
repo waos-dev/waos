@@ -1,8 +1,9 @@
 //! An app's page in the app store, in the desktop's panel, in Fluent's controls: Back, then the
 //! app's icon, its name, who publishes it and what it is in a line, beside what can be done with
-//! it: Get or Update, Installing… while it is, Open once it is installed, and before Open or Update
-//! Remove…, which asks first. Under them its screenshots, side by side in a strip that scrolls,
-//! what its source says of it at length, and what else is known of it, each under its label.
+//! it: Get or Update, filling with how far its install is while it installs, Open once it is
+//! installed, and before Open or Update Remove…, which asks first. Under them its screenshots, side
+//! by side in a strip that scrolls, what its source says of it at length, and what else is known of
+//! it, each under its label.
 //!
 //! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
@@ -19,6 +20,7 @@ use waft::{
 use waft_winui::{Button, ButtonStyle, FluentSymbol, FontIcon, TextBlockStyle, ThemeResources};
 use waos_package::ProgramId;
 
+use super::fluent::InstallProgressButton;
 use super::{AppPage, RowAction, StoreApp};
 use crate::logic::app_store::CatalogApp;
 use crate::ui::library::home::fluent::MARGIN;
@@ -159,8 +161,8 @@ impl Shown {
             .into_widget()
     }
 
-    /// What can be done with the app: Get or Update, which install what its source lists;
-    /// Installing… while that goes on; Open once it is installed; and Remove… before Open or
+    /// What can be done with the app: Get or Update, which install what its source lists, filling
+    /// with how far that is while it goes on; Open once it is installed; and Remove… before Open or
     /// Update, as a store puts Uninstall before Open.
     fn actions(&self, app: &StoreApp) -> WidgetRef {
         let main = self.action(app);
@@ -178,12 +180,18 @@ impl Shown {
             .into_widget()
     }
 
-    /// Get, Update, Open, or Installing… in their place.
+    /// Get, Update, Open, or how far its install is in their place.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let listed = app.app.clone();
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
-        let (label, style, does): (_, _, Listener) = match app.action {
-            RowAction::Installing => return self.said(words::INSTALLING),
+        let (label, style, does): (_, _, Listener) = match &app.action {
+            RowAction::Installing { progress, status } => {
+                return InstallProgressButton {
+                    progress: *progress,
+                    status: status.clone(),
+                }
+                .into_widget();
+            }
             RowAction::Installed => (
                 words::OPEN,
                 ButtonStyle::Default,

@@ -1,9 +1,9 @@
 //! An app's page in the app store at a phone's size, in Cupertino's widgets, as the App Store shows
 //! an app: Back to the store, named after it, then the app's icon beside its name, who publishes it
-//! and what can be done with it: Get or Update, Installing… while it is, Open once it is installed,
-//! and beside it Remove, which asks first. Under them what it is in a line, its screenshots in a
-//! strip that scrolls sideways, what its source says of it at length, and what else is known of it,
-//! as an inset list of labels and values.
+//! and what can be done with it: Get or Update, a ring that fills while it installs, Open once it
+//! is installed, and beside it Remove, which asks first. Under them what it is in a line, its
+//! screenshots in a strip that scrolls sideways, what its source says of it at length, and what
+//! else is known of it, as an inset list of labels and values.
 //!
 //! It shows the page it is handed (`AppPage`), and what its buttons do its callbacks.
 
@@ -24,6 +24,7 @@ use waft_cupertino::{
 };
 use waos_package::ProgramId;
 
+use super::cupertino::InstallProgressRing;
 use super::{AppPage, RowAction, StoreApp};
 use crate::logic::app_store::CatalogApp;
 use crate::ui::library::cupertino::{back_to_page_beneath, under_bar};
@@ -174,8 +175,8 @@ impl Shown {
             .into_widget()
     }
 
-    /// What can be done with the app: Get or Update, which install what its source lists;
-    /// Installing… while that goes on; Open once it is installed; and Remove beside Open or
+    /// What can be done with the app: Get or Update, which install what its source lists, a ring
+    /// that fills in their place while that goes on; Open once it is installed; and Remove beside Open or
     /// Update.
     fn actions(&self, app: &StoreApp) -> WidgetRef {
         let main = self.action(app);
@@ -200,12 +201,18 @@ impl Shown {
         .into_widget()
     }
 
-    /// Get, Update, Open, or Installing… in their place.
+    /// Get, Update, Open, or how far its install is in their place.
     fn action(&self, app: &StoreApp) -> WidgetRef {
         let listed = app.app.clone();
         let (on_open, on_install) = (Rc::clone(&self.on_open), Rc::clone(&self.on_install));
-        let button = match app.action {
-            RowAction::Installing => return self.said(words::INSTALLING),
+        let button = match &app.action {
+            RowAction::Installing { progress, status } => {
+                return InstallProgressRing {
+                    progress: *progress,
+                    status: status.clone(),
+                }
+                .into_widget();
+            }
             RowAction::Installed => CupertinoButton::tinted(
                 Text::new(words::OPEN).into_widget(),
                 Some(Listener::new(move |ui| {

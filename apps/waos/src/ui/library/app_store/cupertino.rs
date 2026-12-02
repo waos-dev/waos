@@ -1,13 +1,13 @@
 //! The app store at a phone's size, in Cupertino's widgets, laid out as an app of its own: a tab
 //! bar of its three places along its foot, over the deck's bar, and the place it is on above it,
-//! each a page with Back to the home. Discover: a search field of its own, with a token before
-//! what is typed for the source shown alone and for the category chosen, which a tap takes
-//! back; a chip a category while none is chosen; the apps the sources put forward as a shelf of
-//! cards that scrolls sideways; and every app as a row of an inset list. Updates: Update all,
-//! and the apps with a newer version. Sources: the field that adds a source, the row that
-//! installs from a file where the system has a file picker, then each source, its logo, name
-//! and how many apps it lists, which a tap shows alone, over its address and the row that
-//! removes it.
+//! each a page with Back to the home. Discover: a search field of its own, with a token before what
+//! is typed for the source shown alone and for the category chosen, which a tap takes back; a chip
+//! a category while none is chosen; the apps the sources put forward as a shelf of cards that
+//! scrolls sideways; and every app as a row of an inset list, its Get or Update a ring that fills
+//! while its install is under way ([`InstallProgressRing`]). Updates: Update all, and the apps with
+//! a newer version. Sources: the field that adds a source, the row that installs from a file where
+//! the system has a file picker, then each source, its logo, name and how many apps it lists, which
+//! a tap shows alone, over its address and the row that removes it.
 //!
 //! What the page keeps of its own is the text being typed, a search or a source to add, and
 //! the tab its bar is on, which follows the place it is handed; what it shows is what it is
@@ -21,9 +21,10 @@ use waft::{
     App, Axis, BorderRadius, BorderRadiusGeometry, BottomNavigationBarItem, BoxDecoration,
     BoxShape, BuildContext, Clip, Column, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry,
     Expanded, Focus, GestureDetector, Handle, Icon, IntoWidget, KeyEventResult, ListView,
-    Listenable, Listener, MainAxisSize, Padding, Positioned, Ref, Row, SingleChildScrollView,
-    SizedBox, Stack, State, StateData, StatefulWidget, StatelessWidget, Task, Text,
-    TextEditingController, TextEditingControllerLeaf, TextOverflow, TextStyle, WidgetRef,
+    Listenable, Listener, MainAxisSize, Padding, Positioned, Ref, Row, Semantics,
+    SingleChildScrollView, SizedBox, Stack, State, StateData, StatefulWidget, StatelessWidget,
+    Task, Text, TextEditingController, TextEditingControllerLeaf, TextOverflow, TextStyle,
+    WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoButtonSize, CupertinoColors, CupertinoIcons, CupertinoListSection,
@@ -39,6 +40,7 @@ use crate::logic::app_store::AppStorePlace;
 use crate::state::library::LibraryPage;
 use crate::ui::library::cupertino::{back_to_home, between_bars};
 use crate::ui::library::home::cupertino::resolved;
+use crate::ui::library::install_progress::{Progress, ProgressRing};
 use crate::ui::library::program_icon::ProgramIcon;
 use crate::ui::library::search_field::takes_back_a_token;
 use crate::ui::library::words;
@@ -619,11 +621,17 @@ impl Page {
         Listener::new(move |app| on_show_page(app, LibraryPage::App(id.clone())))
     }
 
-    /// What can be done with `app`: Get or Update as a button; Installing… or Installed as a
-    /// word.
+    /// What can be done with `app`: Get or Update as a button, how far its install is in the
+    /// button's place; Installed as a word.
     fn action(&self, app: &StoreApp) -> WidgetRef {
-        let label = match app.action {
-            RowAction::Installing => return self.said(words::INSTALLING),
+        let label = match &app.action {
+            RowAction::Installing { progress, status } => {
+                return InstallProgressRing {
+                    progress: *progress,
+                    status: status.clone(),
+                }
+                .into_widget();
+            }
             RowAction::Installed => return self.said(words::INSTALLED),
             RowAction::Get => words::GET,
             RowAction::Update => words::UPDATE,
@@ -766,4 +774,32 @@ fn section(title: Option<&str>, tiles: Vec<WidgetRef>) -> WidgetRef {
 /// A tile that only says `text`.
 fn note(text: &str) -> WidgetRef {
     CupertinoListTile::new(Text::new(text)).into_widget()
+}
+
+/// How wide the ring is: as tall as a small button, whose place it takes.
+const RING_SIDE: f64 = 28.0;
+
+/// What stands in an app's Get or Update while it installs, as the App Store shows it: a ring in
+/// the tint colour, the home icon's ring, which fills with what is downloaded, or a spinner while
+/// how long it takes is not known, installing above all; read aloud as Downloading… and how far,
+/// or Installing…. It does nothing at a tap: WaOS has no way to stop an install.
+#[derive(Clone, Debug)]
+pub(crate) struct InstallProgressRing {
+    pub(crate) progress: Progress,
+    /// Downloading… and how far, or Installing… (`words::status`).
+    pub(crate) status: String,
+}
+
+impl StatelessWidget for InstallProgressRing {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let ring = ProgressRing {
+            progress: self.progress,
+            across: RING_SIDE,
+            color: resolved(CupertinoColors::ACTIVE_BLUE, app, context),
+        };
+        Semantics::new()
+            .label(self.status.clone())
+            .child(ring)
+            .into_widget()
+    }
 }
