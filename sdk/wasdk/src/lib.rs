@@ -60,20 +60,8 @@ pub mod bindings {
         path: "wit",
         // The program's world without its `wasi:cli/run`, which Rust's `std` exports, with every
         // role's interfaces: a component imports only what it calls, so a program that never
-        // calls a role's functions imports nothing of it, and asks for no role. And `wasi:cli`'s
-        // standard streams, which `std` imports already, so `process` can hand a child's to the
-        // program's own.
-        inline: "
-            package wasdk:bindings;
-
-            world bindings {
-              include wasdk:program/every-role-base@2.4.0;
-              import wasi:cli/stdin@0.3.0;
-              import wasi:cli/stdout@0.3.0;
-              import wasi:cli/stderr@0.3.0;
-            }
-        ",
-        world: "wasdk:bindings/bindings",
+        // calls a role's functions imports nothing of it, and asks for no role.
+        world: "wasdk:program/every-role-base",
         generate_all,
         pub_export_macro: true,
         // Plain blocking calls, though `async` in the WIT: `device.poll`, which waits on the GPU
