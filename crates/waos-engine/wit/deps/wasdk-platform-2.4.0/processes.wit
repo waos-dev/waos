@@ -46,7 +46,7 @@ interface processes {
     /// The machines the parent holds, now and later.
     inherit-machines: func();
     /// A folder the parent holds, which the child sees at `path` (Fuchsia's `ADD_NS_ENTRY`),
-    /// writable only where the parent's is.
+    /// writable only where the parent's is; a path the child has already is `path-taken`.
     add-folder: func(path: string, folder: borrow<descriptor>);
     /// A machine the parent holds (Fuchsia's `ADD_HANDLE`).
     add-machine: func(machine: borrow<machine>);
@@ -92,6 +92,9 @@ interface processes {
   variant start-error {
     /// The file is no command WaOS can run.
     not-a-command(string),
+    /// A folder was added at a path the command already has: inherited, added twice, or the
+    /// system's `/bin` or `/dev`, as `fdio_spawn` refuses a namespace entry at a path taken.
+    path-taken(string),
     /// Something it was given is gone, or WaOS failed starting it.
     failed(string),
   }

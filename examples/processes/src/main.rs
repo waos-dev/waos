@@ -11,6 +11,12 @@
 //!   `/bin/processes` (this program's) saying the machines it holds.
 //! - `inherited-folders`: given the program's folders, reading `/data/note` and writing
 //!   `/tmp/shared`, which the program reads after.
+//! - `added-at-inherited`: given the program's folders, with `/granted` added at `/data`, which
+//!   it has already, saying why it does not start.
+//! - `added-twice`: with `/granted` added at `/work` twice, saying why it does not start.
+//! - `added-at-bin`: with `/granted` added at `/bin`, the system's, saying why it does not start.
+//! - `added-beside-inherited`: given the program's folders, with `/granted` added at `/work`,
+//!   reading `note` there.
 //! - `inherited-variables`: given the program's variables, saying `GREETING`.
 //! - `inherited-grants`: `/bin/processes`, given the program's grants, saying where its
 //!   clipboard-write permission stands.
@@ -58,6 +64,26 @@ async fn main() {
         Some("unadded") => read_granted(&command).await,
         Some("uninherited") => uninherited(&root, &command).await,
         Some("inherited-folders") => inherited_folders(&root, &command).await,
+        Some("added-at-inherited") => {
+            command.inherit_folders();
+            add_granted(&root, &command, "/data").await;
+            say_why_refused(&command).await;
+        }
+        Some("added-twice") => {
+            add_granted(&root, &command, "/work").await;
+            add_granted(&root, &command, "/work").await;
+            say_why_refused(&command).await;
+        }
+        Some("added-at-bin") => {
+            add_granted(&root, &command, "/bin").await;
+            say_why_refused(&command).await;
+        }
+        Some("added-beside-inherited") => {
+            command.inherit_folders();
+            add_granted(&root, &command, "/work").await;
+            command.set_variable("READ", "/work/note");
+            say_what_it_writes(&start(&command).await, None).await;
+        }
         Some("inherited-variables") => {
             command.inherit_variables();
             let process = start(&command).await;
@@ -138,6 +164,20 @@ async fn inherited_folders(root: &Descriptor, command: &Command) {
     let contents = contents.collect().await;
     read.await.expect("the file is read");
     println!("shared: {}", String::from_utf8_lossy(&contents));
+}
+
+/// Adds the folder the program holds at `/granted` to `command` at `path`.
+async fn add_granted(root: &Descriptor, command: &Command, path: &str) {
+    let granted = open(root, "granted", OpenFlags::DIRECTORY).await;
+    command.add_folder(path, &granted);
+}
+
+/// Starts `command`, saying why it does not start.
+async fn say_why_refused(command: &Command) {
+    match processes::start(command).await {
+        Ok(_) => println!("started"),
+        Err(refused) => println!("refused: {refused:?}"),
+    }
 }
 
 /// This program, started as the command `/bin/processes` with `argument`.

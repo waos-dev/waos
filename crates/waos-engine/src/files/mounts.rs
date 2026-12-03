@@ -52,6 +52,10 @@ const CACHE: &str = "/cache";
 pub(crate) const TMP: &str = "/tmp";
 /// Where every process sees the installed apps' commands.
 pub(crate) const BIN: &str = "/bin";
+/// Where every process sees the device files ([`DeviceFile`]).
+const DEV: &str = "/dev";
+/// The system's folders, which every process sees and no folder added to one covers.
+const SYSTEM_FOLDERS: [&str; 2] = [BIN, DEV];
 
 /// What a path beneath a mount keeps of the mount: whether the program may change what is in it,
 /// what it is to the program, where the program sees it, and where it is on the machine.
@@ -765,6 +769,22 @@ impl Namespace {
     pub(crate) fn has_temporary_folder(&self, handed: &HandedFiles) -> bool {
         self.temporary.is_some()
             || (self.handed.iter().chain([handed])).any(|handed| handed.mounts_at(Path::new(TMP)))
+    }
+
+    /// The first path one of the folders `added` is mounted at that a process of these folders
+    /// has already: one of these folders, as they are now, is at it, or it is at or beneath the
+    /// system's `/bin` or `/dev`; none where every one is free.
+    pub(crate) fn path_taken(&self, added: &HandedFiles) -> Option<PathBuf> {
+        let own = own_mounts(self.own.as_ref(), self.temporary.as_deref());
+        let handed = Handed::merged(&self.handed);
+        let table = MountTable::new(&own, &self.grants.file_system(), &handed);
+        let taken = |at: &Path| {
+            SYSTEM_FOLDERS.iter().any(|system| at.starts_with(system))
+                || table.mounts.iter().any(|mounted| mounted.at == at)
+        };
+        (added.now().mounted.into_iter())
+            .map(|(_, mounted)| mounted.at)
+            .find(|at| taken(at))
     }
 
     /// The files handed to the processes these folders are shared from, then `own`.

@@ -21,7 +21,7 @@ use wasmtime::Engine;
 use wasmtime::component::{Component, InstancePre};
 
 use super::runnable::Runnable;
-use super::{AppStart, ChildStart, IncompatibleProgram, Process};
+use super::{AppStart, ChildStart, IncompatibleProgram, Inherited, Process};
 use crate::access::{KeptIn, ProgramAccess, ShownRecordings};
 use crate::bindings::exports::wasdk::platform::worker_entry;
 use crate::bindings::exports::wasi::cli::run;
@@ -209,11 +209,7 @@ impl ProcessInstances {
         } else {
             self.access.deciding_by(Arc::new(NothingGranted))
         };
-        let namespace = if inherited.folders {
-            self.namespace.shared_with_child(&self.handed)
-        } else {
-            Namespace::empty(Arc::new(NothingGranted))
-        };
+        let namespace = self.namespace_of_child(inherited);
         let held_machines = if inherited.machines {
             self.held_machines.clone()
         } else {
@@ -261,6 +257,16 @@ impl ProcessInstances {
             held_machines: held_machines.with_added(start.machines),
             compiler: self.compiler.clone(),
         })
+    }
+
+    /// The folders a child of this process sees of its own: all of them, shared, where
+    /// `inherited` gives it them; none otherwise.
+    pub(crate) fn namespace_of_child(&self, inherited: Inherited) -> Namespace {
+        if inherited.folders {
+            self.namespace.shared_with_child(&self.handed)
+        } else {
+            Namespace::empty(Arc::new(NothingGranted))
+        }
     }
 
     /// The app's access for an instance of `role`: the app's main one's, 0, or the next worker's

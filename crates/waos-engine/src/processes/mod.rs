@@ -12,7 +12,9 @@
 //! set; its parent's grants; and the machines its parent holds, read live. Without its parent's
 //! folders it sees only `/bin`, `/dev` and what was added; without its grants every use it makes
 //! is decided by nothing granted, and told as the app's all the same, so an inspector sees it as
-//! the app's.
+//! the app's. A folder added at a path the child has already, inherited or added before, or at or
+//! beneath the system's `/bin` or `/dev`, refuses its start, `path-taken`, as `fdio_spawn` refuses
+//! a namespace entry at a path taken, before its code is loaded.
 //!
 //! **A command is a file in `/bin`**, where every process sees the commands installed apps declare,
 //! each named by its command (`files`): it runs its app's code, which WaOS compiled at install,
@@ -43,6 +45,7 @@ pub(crate) mod pipes;
 
 use futures::channel::mpsc;
 
+use crate::bindings::wasdk::platform::processes::StartError;
 use crate::files::HandedFiles;
 use crate::machines::Machine;
 use crate::running::{Inherited, Process};
@@ -58,7 +61,7 @@ pub struct Command {
     /// Which kinds of its parent's things it is given whole.
     inherited: Inherited,
     /// The folders added, mounted where the command sees them; or why one could not be.
-    folders: Result<HandedFiles, String>,
+    folders: Result<HandedFiles, StartError>,
     machines: Vec<Machine>,
     /// What it reads: empty, unless its parent set a stream.
     input: StandardInput,

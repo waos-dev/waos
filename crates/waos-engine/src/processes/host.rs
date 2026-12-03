@@ -25,7 +25,7 @@ use crate::bindings::wasdk::platform::processes::{
 use crate::bindings::wasdk::platform::terminal_control;
 use crate::compiler::Compiler;
 use crate::files::mount_host::FolderToMount;
-use crate::files::{Descriptor, MountKind};
+use crate::files::{Descriptor, ErrorCode, MountKind};
 use crate::machines::Machine;
 use crate::running::{ChildStart, ExitStatus as End, ProcessInstances, start_child};
 use crate::source_lines::ComponentFile;
@@ -68,7 +68,7 @@ impl<T: ProcessesCtxView + 'static> HostWithStore<T> for HasProcesses {
         let prepared = accessor.with(|mut access| -> wasmtime::Result<_> {
             let context = access.get();
             let command = context.table.get(&command)?;
-            Ok(prepare(command).map(|prepared| {
+            Ok(prepare(command, context.instances).map(|prepared| {
                 let instances = Arc::clone(context.instances);
                 (prepared, instances)
             }))
@@ -115,11 +115,16 @@ struct Prepared {
     start: Box<dyn FnOnce(Code, Arc<dyn ProgramOutput>) -> ChildStart + Send>,
 }
 
-/// What `command` is started with: why not, where its file is no command, a folder it was added
-/// is no longer one, or it is on a terminal.
-fn prepare(command: &Command) -> Result<Prepared, StartError> {
+/// What `command` is started with, as a child of the process `parent` runs: why not, where its
+/// file is no command, a folder it was added is no longer one or is at a path it has already, or
+/// it is on a terminal.
+fn prepare(command: &Command, parent: &ProcessInstances) -> Result<Prepared, StartError> {
     let name = command.name.clone().map_err(StartError::NotACommand)?;
-    let folders = command.folders.clone().map_err(StartError::Failed)?;
+    let folders = command.folders.clone()?;
+    let namespace = parent.namespace_of_child(command.inherited);
+    if let Some(taken) = namespace.path_taken(&folders) {
+        return Err(StartError::PathTaken(taken.display().to_string()));
+    }
     if command.on_terminal {
         return Err(StartError::Failed(
             "WaOS keeps no terminals yet: start it with streams".to_owned(),
@@ -239,8 +244,8 @@ impl HostCommand for ProcessesCtx<'_> {
     }
 
     /// Mounted at once in the command's files, so the folder held now is the one it gets; a
-    /// folder that is not one of the machine's, or a path that is no absolute path of names or is
-    /// taken already, fails the start.
+    /// path a folder was added at before is `path-taken` at the start, and a folder that is not
+    /// one of the machine's, or a path that is no absolute path of names, fails it.
     fn add_folder(
         &mut self,
         command: Resource<Command>,
@@ -256,9 +261,13 @@ impl HostCommand for ProcessesCtx<'_> {
             let at = Path::new(&path);
             folders.mount_anywhere(held.folder.path(), at, held.writable, held.kind)
         });
-        if let Err(code) = mounted {
-            command.folders = Err(format!("the folder at {path}: {code:?}"));
-        }
+        command.folders = match mounted {
+            Ok(_) => return Ok(()),
+            Err(ErrorCode::Exist) => Err(StartError::PathTaken(path)),
+            Err(code) => Err(StartError::Failed(format!(
+                "the folder at {path}: {code:?}"
+            ))),
+        };
         Ok(())
     }
 

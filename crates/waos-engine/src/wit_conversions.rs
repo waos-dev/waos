@@ -6096,6 +6096,9 @@ impl From<waos_capabilities::wit::wasdk::platform::processes::StartError>
             waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value) => {
                 crate::bindings::wasdk::platform::processes::StartError::NotACommand(value)
             }
+            waos_capabilities::wit::wasdk::platform::processes::StartError::PathTaken(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::PathTaken(value)
+            }
             waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value) => {
                 crate::bindings::wasdk::platform::processes::StartError::Failed(value)
             }
@@ -6109,6 +6112,9 @@ impl From<crate::bindings::wasdk::platform::processes::StartError>
         match value {
             crate::bindings::wasdk::platform::processes::StartError::NotACommand(value) => {
                 waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value)
+            }
+            crate::bindings::wasdk::platform::processes::StartError::PathTaken(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::PathTaken(value)
             }
             crate::bindings::wasdk::platform::processes::StartError::Failed(value) => {
                 waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value)

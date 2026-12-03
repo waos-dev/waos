@@ -1,9 +1,9 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command`, installed as the
 //! command `echo` at `/bin`, as a process of its own: its input and output, a pipeline, how it
 //! ended, a folder added, nothing of the program reached unless added or inherited, the
-//! program's folders, variables, grants and machines each inherited, a kill, its end with the
-//! program, a file outside `/bin` refused, `/dev/null`, and the standard variables under those its
-//! parent sets.
+//! program's folders, variables, grants and machines each inherited, a folder added at a path
+//! taken refused, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`,
+//! and the standard variables under those its parent sets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,6 +94,46 @@ fn a_process_given_its_parents_folders_reads_its_data_and_shares_its_tmp() {
         "{written:#?}"
     );
     assert!(output.has("shared: written"), "{:#?}", output.lines());
+}
+
+#[test]
+fn a_folder_added_at_a_path_inherited_refuses_the_start_naming_the_path() {
+    let output = run("added-at-inherited");
+    assert!(
+        output.has("refused: StartError::PathTaken(\"/data\")"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn two_folders_added_at_one_path_refuse_the_start() {
+    let output = run("added-twice");
+    assert!(
+        output.has("refused: StartError::PathTaken(\"/work\")"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_folder_added_at_bin_refuses_the_start() {
+    let output = run("added-at-bin");
+    assert!(
+        output.has("refused: StartError::PathTaken(\"/bin\")"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_folder_added_at_a_free_path_beside_inherited_folders_is_reached() {
+    let output = run("added-beside-inherited");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"read: granted".to_owned()),
+        "{written:#?}"
+    );
 }
 
 #[test]

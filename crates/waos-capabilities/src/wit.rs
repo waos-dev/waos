@@ -2095,6 +2095,9 @@ pub mod wasdk {
             pub enum StartError {
                 /// The file is no command WaOS can run.
                 NotACommand(String),
+                /// A folder was added at a path the command already has: inherited, added twice, or the
+                /// system's `/bin` or `/dev`, as `fdio_spawn` refuses a namespace entry at a path taken.
+                PathTaken(String),
                 /// Something it was given is gone, or WaOS failed starting it.
                 Failed(String),
             }
