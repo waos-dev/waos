@@ -786,7 +786,9 @@ fn fixed_mounts(own: &[Mounted], commands: Option<&Arc<dyn InstalledCommands>>) 
         .map(|commands| commands.commands())
         .unwrap_or_default();
     let in_bin = installed.iter().filter_map(|command| {
-        let at = Path::new(BIN).join(&command.name);
+        // The program's path, '/'-separated on every system: a host `join` would use `\` on
+        // Windows.
+        let at = PathBuf::from(format!("{BIN}/{}", command.name));
         Mounted::open(&command.component, &at, false, MountKind::Command)
     });
     own.iter().cloned().chain(in_bin).collect()
