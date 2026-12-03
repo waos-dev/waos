@@ -15,6 +15,7 @@
 //! - `not-in-bin`: `/granted/note`, a file outside `/bin`, started as a command, saying why it
 //!   does not start.
 //! - `null`: reading `/dev/null` and writing to it.
+//! - `variables`: `/bin/env` (`environment`'s), with `HOME` set, saying the variables it reads.
 //!
 //! It prints each line the command wrote as `command: <line>`, then `ended: <how>`.
 //!
@@ -50,6 +51,7 @@ async fn main() {
         Some("exit-code") => exit_code(&command).await,
         Some("not-in-bin") => not_in_bin(&root).await,
         Some("null") => null(&command).await,
+        Some("variables") => variables(&root).await,
         other => println!("unknown: {other:?}"),
     }
 }
@@ -126,6 +128,14 @@ async fn null(command: &Command) {
     command.set_variable("READ", "/dev/null");
     command.set_variable("WRITE", "/dev/null");
     let process = start(command).await;
+    say_what_it_writes(&process, None).await;
+}
+
+async fn variables(root: &Descriptor) {
+    let file = open(root, "bin/env", OpenFlags::empty()).await;
+    let command = Command::new(&file);
+    command.set_variable("HOME", "/work");
+    let process = start(&command).await;
     say_what_it_writes(&process, None).await;
 }
 

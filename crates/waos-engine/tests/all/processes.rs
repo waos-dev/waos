@@ -1,7 +1,8 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command`, installed as the
 //! command `echo` at `/bin`, as a process of its own: its input and output, a pipeline, how it
 //! ended, a folder added, nothing of the program reached unless added, the program's grants
-//! given, a kill, its end with the program, a file outside `/bin` refused, and `/dev/null`.
+//! given, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`, and the
+//! standard variables under those its parent sets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,6 +135,15 @@ fn writing_to_dev_null_takes_everything() {
     assert!(written.contains(&"wrote: done".to_owned()), "{written:#?}");
 }
 
+#[test]
+fn a_variable_its_parent_sets_wins_over_a_standard_one() {
+    let output = run("variables");
+    assert_eq!(
+        written_by_the_command(&output),
+        ["HOME=/work", "PATH=/bin", "USER=user"]
+    );
+}
+
 /// Runs `processes` with `scenario` to its end; what it printed.
 fn run(scenario: &str) -> Arc<RecordedOutput> {
     let (_engine, running, output, _granted) = start(scenario);
@@ -146,7 +156,8 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
     output
 }
 
-/// Starts `processes` with `scenario`, `echo-command` installed as the command `echo`, and a
+/// Starts `processes` with `scenario`, `echo-command` and `environment` installed as the commands
+/// `echo` and `env`, and a
 /// folder holding `note`, which says `granted`, granted at `/granted`: the engine, the program,
 /// what it prints and the folder, which goes when dropped.
 fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
@@ -168,28 +179,36 @@ fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let environment = ProcessEnvironment {
         arguments: vec![scenario.to_owned()],
         grants: Some(grants),
-        commands: Some(Arc::new(Echo)),
+        commands: Some(Arc::new(Commands)),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
     (engine, running, output, granted)
 }
 
-/// The commands installed: `echo-command`, as an app that declares `echo`, its code compiled as
-/// its install would.
-struct Echo;
+/// The commands installed: `echo-command`, as an app that declares `echo`, and `environment`, as
+/// one that declares `env`, their code compiled as their installs would.
+struct Commands;
 
-impl InstalledCommands for Echo {
+impl InstalledCommands for Commands {
     fn changes(&self) -> u64 {
         0
     }
 
     fn commands(&self) -> Vec<InstalledCommand> {
-        vec![InstalledCommand {
-            name: "echo".to_owned(),
-            component: PathBuf::from(waos_test_programs::ECHO_COMMAND),
-            code: crate::test_shell::code_of(waos_test_programs::ECHO_COMMAND),
-        }]
+        vec![
+            installed("echo", waos_test_programs::ECHO_COMMAND),
+            installed("env", waos_test_programs::ENVIRONMENT),
+        ]
+    }
+}
+
+/// The command `name`, `component`'s code.
+fn installed(name: &str, component: &str) -> InstalledCommand {
+    InstalledCommand {
+        name: name.to_owned(),
+        component: PathBuf::from(component),
+        code: crate::test_shell::code_of(component),
     }
 }
 

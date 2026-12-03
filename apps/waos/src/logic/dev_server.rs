@@ -1473,8 +1473,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             stdout_of(&frames),
-            "RUST_LOG=debug\nTMPDIR=/tmp\n",
-            "the launch's variable, and WaOS's own TMPDIR over one of that name"
+            "HOME=/data\nPATH=/bin\nRUST_LOG=debug\nTMPDIR=/tmp\nUSER=user\n",
+            "the standard variables, the launch's, and WaOS's own TMPDIR over one of that name"
         );
         assert_eq!(client.receive::<RunEvent>().await.unwrap(), None, "closed");
     }

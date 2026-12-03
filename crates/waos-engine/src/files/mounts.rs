@@ -48,11 +48,11 @@ use crate::sync::locked;
 pub(crate) const ROOT: &str = "/";
 
 /// Where a program sees its own folders.
-const DATA: &str = "/data";
+pub(crate) const DATA: &str = "/data";
 const CACHE: &str = "/cache";
-const TMP: &str = "/tmp";
+pub(crate) const TMP: &str = "/tmp";
 /// Where every process sees the installed apps' commands.
-const BIN: &str = "/bin";
+pub(crate) const BIN: &str = "/bin";
 
 /// What a path beneath a mount keeps of the mount: whether the program may change what is in it,
 /// what it is to the program, where the program sees it, and where it is on the machine.

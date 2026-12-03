@@ -16,7 +16,8 @@
 //! loaded as the child starts. A file anywhere else is no command, `not-a-command`.
 //!
 //! **Every process has `/dev/null`**, among the device files the engine serves (`files`), whatever
-//! its parent added.
+//! its parent added, **and a standard environment**, `HOME`, `USER` and `PATH`, which the
+//! variables its parent sets win over, as `posix_spawn`'s environment is its caller's (`wasi`).
 //!
 //! **Its standard streams** are streams ([`pipes`]): its input the one its parent set, empty with
 //! none, and its output and errors each read by its parent, the child waiting as it writes until
