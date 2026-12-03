@@ -2,7 +2,7 @@
 
 use waos_activity::Folder;
 use wasdk::inspect::devices::StartError;
-use wasdk::inspect::storage::MountKind;
+use wasdk::inspect::types::MountKind;
 
 use crate::clock::now;
 use crate::logic::panels::Decided;
@@ -261,8 +261,11 @@ pub(crate) fn mount_kind(kind: MountKind) -> &'static str {
         MountKind::OwnData => "its data",
         MountKind::OwnCache => "its cache",
         MountKind::OwnTemporary => "its temporary folder",
-        MountKind::GrantedFolder => "a folder you granted",
-        MountKind::HandedFile => "a file you handed it",
+        MountKind::Granted => "a folder you granted",
+        MountKind::Picked => "a file you picked for it",
+        MountKind::Pasted => "a file you pasted into it",
+        MountKind::Machine => "a machine you gave it",
+        MountKind::System => "WaOS's, as every app has",
     }
 }
 

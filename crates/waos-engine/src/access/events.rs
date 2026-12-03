@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime};
 use super::summary::{answer_key, prompt_key, switch_key};
 use super::trace::{TraceEvent, TraceKind, duration_of, instant_of};
 use super::{ActiveUseKind, Asked, Cause, FileChange, Happened, Noted, Resolution};
-use crate::inspection::bindings::wasdk::inspect::audit::MountKind as WitMountKind;
 use crate::inspection::bindings::wasdk::inspect::trace::{
     Cause as WitCause, ClipboardEvent, ClipboardRead, ClipboardUse, DeviceEvent, DeviceOpened,
     DeviceUse, FileEvent, FileUse, HttpRequest, HttpResponse, LinkEvent, MachineEvent, MachineUse,
@@ -19,6 +18,7 @@ use crate::inspection::bindings::wasdk::inspect::trace::{
     PermissionEvent, PermissionUse, QuestionAnswer, StartedCommand, TcpConnection, UdpDatagram,
     Verdict, WatchOptions,
 };
+use crate::inspection::bindings::wasdk::inspect::types::MountKind as WitMountKind;
 use crate::shell::RecordingDevice;
 use waos_capabilities::MountKind;
 
@@ -226,7 +226,7 @@ pub(super) fn noted(noted: &Noted<'_>, instance: u32) -> TraceEvent {
             on_machine: crate::files::path_of(file)
                 .ok()
                 .map(|path| path.display().to_string()),
-            mount: mount_kind_of(mount.kind),
+            mount: Some(mount_kind_of(mount.kind)),
             cause: WitCause::Program,
             kind: FileUse::FirstWrite,
             verdict: Verdict::Allowed,
@@ -400,12 +400,13 @@ fn file_event(
             crate::files::path_of(folder)
                 .ok()
                 .map(|folder| folder.join(beneath).display().to_string()),
-            mount_kind_of(*kind),
+            Some(mount_kind_of(*kind)),
         ),
         Some(Resolution::OnMachine(path)) => (
             Some(path.display().to_string()),
             Some(WitMountKind::Machine),
         ),
+        Some(Resolution::DeviceFile) => (None, Some(WitMountKind::System)),
         Some(Resolution::Both(both)) => {
             return file_event(path, Some(&both.0), cause, kind, (at, instance, verdict));
         }
@@ -465,10 +466,9 @@ fn cause_of(cause: Cause) -> WitCause {
     }
 }
 
-/// What a mount is, as `wasdk:inspect` names it; none for a command in `/bin`, which it has no
-/// kind for.
-pub(crate) fn mount_kind_of(kind: MountKind) -> Option<WitMountKind> {
-    Some(match kind {
+/// What a mount is, as `wasdk:inspect` names it.
+pub(crate) fn mount_kind_of(kind: MountKind) -> WitMountKind {
+    match kind {
         MountKind::OwnData => WitMountKind::OwnData,
         MountKind::OwnCache => WitMountKind::OwnCache,
         MountKind::OwnTemporary => WitMountKind::OwnTemporary,
@@ -476,6 +476,6 @@ pub(crate) fn mount_kind_of(kind: MountKind) -> Option<WitMountKind> {
         MountKind::Picked => WitMountKind::Picked,
         MountKind::Pasted => WitMountKind::Pasted,
         MountKind::Machine => WitMountKind::Machine,
-        MountKind::Command => return None,
-    })
+        MountKind::Command => WitMountKind::System,
+    }
 }

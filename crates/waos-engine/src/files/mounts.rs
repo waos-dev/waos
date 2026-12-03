@@ -326,17 +326,19 @@ pub(crate) struct MountTable {
 }
 
 impl MountTable {
-    /// The table a program sees from its own `folders` and `temporary` folder, its `grants` and
-    /// the files handed to it, as its run builds it and an inspector reads it.
+    /// The table a program sees from its own `folders` and `temporary` folder, its `grants`, the
+    /// files handed to it and the installed `commands` at `/bin`, as its run builds it and an
+    /// inspector reads it.
     pub(crate) fn of(
         folders: Option<&ProgramFolders>,
         temporary: Option<&Path>,
         grants: &dyn ProgramGrants,
         handed: &HandedFiles,
+        commands: Option<&Arc<dyn InstalledCommands>>,
     ) -> MountTable {
-        let own = own_mounts(folders, temporary);
+        let fixed = fixed_mounts(&own_mounts(folders, temporary), commands);
         let granted = grants.file_system();
-        MountTable::new(&own, &granted, &handed.now())
+        MountTable::new(&fixed, &granted, &handed.now())
     }
 
     /// Each mount, as an inspector reads it.

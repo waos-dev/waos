@@ -52,7 +52,7 @@
 pub mod wasdk {
     pub mod inspect {
         pub mod active_uses {
-            pub type MountKind = crate::wit::wasdk::inspect::audit::MountKind;
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// A camera or the microphone capturing.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct Capture {
@@ -176,26 +176,7 @@ pub mod wasdk {
             }
         }
         pub mod audit {
-            /// What a mount is to the program.
-            #[derive(
-                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-            )]
-            pub enum MountKind {
-                /// Its own `/data`.
-                OwnData,
-                /// Its own `/cache`.
-                OwnCache,
-                /// Its own `/tmp`, emptied when it ends.
-                OwnTemporary,
-                /// A folder its user granted it.
-                Granted,
-                /// A file or folder its user picked for it.
-                Picked,
-                /// A file or folder its user pasted into it.
-                Pasted,
-                /// A machine its user gave it whole.
-                Machine,
-            }
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// What a program did in one mount.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct FolderUses {
@@ -266,26 +247,12 @@ pub mod wasdk {
             }
         }
         pub mod storage {
-            /// What a mount is to the program.
-            #[derive(
-                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-            )]
-            pub enum MountKind {
-                /// Its own `/data`.
-                OwnData,
-                /// Its own `/cache`.
-                OwnCache,
-                /// Its own `/tmp`, emptied when it ends.
-                OwnTemporary,
-                /// A folder its user granted it.
-                GrantedFolder,
-                /// A file or folder its user picked or pasted.
-                HandedFile,
-            }
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// One folder or file a program sees, at its path inside the program.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct Mount {
-                /// Where the program sees it: "/data", "/cache", "/tmp", or a granted folder's path.
+                /// Where the program sees it: "/data", "/cache", "/tmp", a granted folder's path, or a
+                /// command's path in "/bin".
                 pub path: String,
                 pub kind: crate::wit::wasdk::inspect::storage::MountKind,
                 pub writable: bool,
@@ -295,7 +262,7 @@ pub mod wasdk {
         }
         pub mod trace {
             pub type Duration = u64;
-            pub type MountKind = crate::wit::wasdk::inspect::audit::MountKind;
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// What WaOS decided: allowed, refused by the setting the key names (`network`,
             /// `local-network`, `domains`, `folders`, `clipboard-read`, `camera`…), or failed, no setting
             /// deciding it.
@@ -479,6 +446,31 @@ pub mod wasdk {
             pub enum OutputStream {
                 Stdout,
                 Stderr,
+            }
+        }
+        pub mod types {
+            /// Why a program has a folder or file: what gave it to the program.
+            #[derive(
+                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+            )]
+            pub enum MountKind {
+                /// Its own `/data`.
+                OwnData,
+                /// Its own `/cache`.
+                OwnCache,
+                /// Its own `/tmp`, emptied when it ends.
+                OwnTemporary,
+                /// A folder its user granted it.
+                Granted,
+                /// A file or folder its user picked for it.
+                Picked,
+                /// A file or folder its user pasted into it.
+                Pasted,
+                /// A machine its user gave it whole.
+                Machine,
+                /// What WaOS gives every process, as a system's own folders: such as the commands in `/bin`
+                /// and the device files in `/dev`.
+                System,
             }
         }
     }

@@ -1,4 +1,4 @@
-package wasdk:inspect@1.0.0;
+package wasdk:inspect@2.0.0;
 
 /// The devices whose WaOS can be inspected, and the programs on each: this device, and each phone
 /// or computer WaOS reaches now.

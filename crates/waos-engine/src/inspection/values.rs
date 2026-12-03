@@ -30,7 +30,7 @@ pub fn day_of(day: &AuditDay) -> audit::Day {
             .map(|uses| named_uses_of(uses, ToString::to_string))
             .collect(),
         udp_datagrams: day.udp_datagrams,
-        folders: day.folders.iter().filter_map(folder_of).collect(),
+        folders: day.folders.iter().map(folder_of).collect(),
         folder_refusals: day.folder_refusals,
         clipboard_reads: uses_of(&day.clipboard_reads),
         pastes: day.pastes,
@@ -67,30 +67,26 @@ pub fn day_of(day: &AuditDay) -> audit::Day {
 }
 
 /// `active`, a use a program makes now, as `wasdk:inspect` says it: an open file where the
-/// system says it is now, since the time of day its start was; none for a use it has no kind
-/// for, a command in `/bin` held open.
-pub(crate) fn active_use_of(active: ActiveUseNow) -> Option<active_uses::ActiveUse> {
+/// system says it is now, since the time of day its start was.
+pub(crate) fn active_use_of(active: ActiveUseNow) -> active_uses::ActiveUse {
     let since = SystemTime::now() - active.since.elapsed();
-    Some(active_uses::ActiveUse {
+    active_uses::ActiveUse {
         id: active.id,
-        kind: active_use_kind_of(active.kind)?,
+        kind: active_use_kind_of(active.kind),
         since: instant_of(since),
-    })
+    }
 }
 
-/// `change`, to what a program uses now, as `wasdk:inspect` says it; none for the start of a use
-/// it has no kind for.
-pub(crate) fn active_use_change_of(
-    change: ActiveUseChange,
-) -> Option<active_uses::ActiveUseChange> {
-    Some(match change {
+/// `change`, to what a program uses now, as `wasdk:inspect` says it.
+pub(crate) fn active_use_change_of(change: ActiveUseChange) -> active_uses::ActiveUseChange {
+    match change {
         ActiveUseChange::Started(started) => {
-            active_uses::ActiveUseChange::Started(active_use_of(started)?)
+            active_uses::ActiveUseChange::Started(active_use_of(started))
         }
         ActiveUseChange::Ended(id) => active_uses::ActiveUseChange::Ended(id),
-        ActiveUseChange::Resync(active) => active_uses::ActiveUseChange::Resync(
-            active.into_iter().filter_map(active_use_of).collect(),
-        ),
+        ActiveUseChange::Resync(active) => {
+            active_uses::ActiveUseChange::Resync(active.into_iter().map(active_use_of).collect())
+        }
         ActiveUseChange::Updated(traffic) => {
             active_uses::ActiveUseChange::Updated(active_uses::Traffic {
                 id: traffic.id,
@@ -98,15 +94,13 @@ pub(crate) fn active_use_change_of(
                 bytes_received: traffic.received,
             })
         }
-    })
+    }
 }
 
-/// `kind` as `wasdk:inspect` names it; none for a file open in `/bin`, which it has no mount kind
-/// for.
-fn active_use_kind_of(kind: ActiveUseKind) -> Option<active_uses::ActiveUseKind> {
+fn active_use_kind_of(kind: ActiveUseKind) -> active_uses::ActiveUseKind {
     use active_uses::ActiveUseKind as Kind;
     let capture = |simulated| active_uses::Capture { simulated };
-    Some(match kind {
+    match kind {
         ActiveUseKind::Recording(RecordingDevice::Camera) => Kind::Camera(capture(false)),
         ActiveUseKind::Recording(RecordingDevice::SimulatedCamera) => Kind::Camera(capture(true)),
         ActiveUseKind::Recording(RecordingDevice::Microphone) => Kind::Microphone(capture(false)),
@@ -136,7 +130,7 @@ fn active_use_kind_of(kind: ActiveUseKind) -> Option<active_uses::ActiveUseKind>
             mount, mode, at, ..
         } => Kind::OpenFile(active_uses::OpenFile {
             path: at.map(|path| path.display().to_string()),
-            mount: mount_kind_of(mount)?,
+            mount: mount_kind_of(mount),
             read: mode.read,
             write: mode.write,
         }),
@@ -156,7 +150,7 @@ fn active_use_kind_of(kind: ActiveUseKind) -> Option<active_uses::ActiveUseKind>
         }),
         ActiveUseKind::TcpListener { address } => Kind::TcpListener(socket_address_of(address)),
         ActiveUseKind::UdpSocket { socket } => Kind::UdpSocket(udp_socket_of(&socket)),
-    })
+    }
 }
 
 fn tcp_origin_of(origin: TcpOrigin) -> active_uses::TcpConnectionOrigin {
@@ -208,12 +202,10 @@ fn named_uses_of<T>(uses: &NamedUses<T>, name: impl Fn(&T) -> String) -> audit::
     }
 }
 
-/// `folder`'s uses as `wasdk:inspect` names them; none for `/bin`'s, which it has no mount kind
-/// for.
-fn folder_of(folder: &FolderUses) -> Option<audit::FolderUses> {
-    Some(audit::FolderUses {
+fn folder_of(folder: &FolderUses) -> audit::FolderUses {
+    audit::FolderUses {
         path: folder.path.display().to_string(),
-        kind: mount_kind_of(folder.kind)?,
+        kind: mount_kind_of(folder.kind),
         opened_to_read: folder.opened_to_read,
         opened_to_write: folder.opened_to_write,
         created: folder.created,
@@ -224,7 +216,7 @@ fn folder_of(folder: &FolderUses) -> Option<audit::FolderUses> {
             .iter()
             .map(|path| path.display().to_string())
             .collect(),
-    })
+    }
 }
 
 fn device_session_of(session: &DeviceSession) -> audit::DeviceSession {

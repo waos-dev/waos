@@ -122,6 +122,7 @@ impl ProcessInstances {
             programs: start.environment.inspected.clone(),
             running: start.programs.clone(),
             days: start.days.clone(),
+            commands: start.environment.commands.clone(),
             access: access.clone(),
         };
         let (shell, device) = (&start.shell, &start.device);

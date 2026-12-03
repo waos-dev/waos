@@ -415,8 +415,8 @@ impl Target {
 }
 
 impl Resolved for Target {
-    /// Beneath a mount's folder, or a mount's own folder, the place in it; a machine's path; and
-    /// nothing for a folder above the mounts and a path outside them.
+    /// Beneath a mount's folder, or a mount's own folder, the place in it; a machine's path; a
+    /// device file; and nothing for a folder above the mounts and a path outside them.
     fn resolution(&self) -> Resolution<'_> {
         match self {
             Target::Beneath(beneath) => Resolution::File {
@@ -432,7 +432,8 @@ impl Resolved for Target {
                 beneath: Path::new("."),
             },
             Target::OnMachine(path) => Resolution::OnMachine(path),
-            Target::Above(_) | Target::Device(_) | Target::Outside { .. } => Resolution::Nothing,
+            Target::Device(_) => Resolution::DeviceFile,
+            Target::Above(_) | Target::Outside { .. } => Resolution::Nothing,
             #[cfg(windows)]
             Target::Drives => Resolution::Nothing,
         }

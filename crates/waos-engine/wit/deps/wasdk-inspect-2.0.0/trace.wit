@@ -6,7 +6,7 @@ interface trace {
   use wasi:clocks/system-clock@0.3.0.{instant};
   use wasi:clocks/monotonic-clock@0.3.0.{duration};
   use devices.{device};
-  use audit.{mount-kind};
+  use types.{mount-kind};
 
   /// What WaOS decided: allowed, refused by the setting the key names (`network`,
   /// `local-network`, `domains`, `folders`, `clipboard-read`, `camera`…), or failed, no setting

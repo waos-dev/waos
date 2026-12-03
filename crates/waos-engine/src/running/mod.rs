@@ -272,6 +272,7 @@ impl Process {
             start.temporary_folder.clone(),
             (start.environment.grants.clone()).unwrap_or_else(|| Arc::new(NothingGranted)),
             handed.clone(),
+            start.environment.commands.clone(),
         );
         let app = Arc::new(RunningApp {
             mouse: Mouse::new(app_views.clone()),
@@ -556,11 +557,12 @@ impl Process {
         let (now, changes) = access.subscribe_active_uses();
         let now = now
             .into_iter()
-            .filter_map(crate::inspection::active_use_of)
+            .map(crate::inspection::active_use_of)
             .collect();
-        let changes = changes
-            .filter_map(|change| future::ready(crate::inspection::active_use_change_of(change)));
-        Some((now, changes.boxed()))
+        Some((
+            now,
+            changes.map(crate::inspection::active_use_change_of).boxed(),
+        ))
     }
 
     /// What its pictures are kept in, as the engine chose.

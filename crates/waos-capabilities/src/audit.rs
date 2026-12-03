@@ -98,7 +98,8 @@ pub enum MountKind {
     Pasted,
     Machine,
     /// An installed app's command, in `/bin`, which every process sees read-only: WaOS's, as a
-    /// system's `/usr/bin` is, so no use of the app's or the user's files.
+    /// system's `/usr/bin` is, so no use of the app's or the user's files; `wasdk:inspect`'s
+    /// `system`.
     Command,
 }
 

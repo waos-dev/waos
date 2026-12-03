@@ -6,7 +6,7 @@
 interface active-uses {
   use wasi:clocks/system-clock@0.3.0.{instant};
   use devices.{device};
-  use audit.{mount-kind};
+  use types.{mount-kind};
 
   /// What a program uses now.
   variant active-use-kind {

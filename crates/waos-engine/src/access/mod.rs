@@ -210,6 +210,8 @@ pub(crate) enum Resolution<'a> {
     },
     /// A path of a machine the user gave the program whole.
     OnMachine(&'a Path),
+    /// A device file the engine serves in `/dev`, which is nowhere on the machine.
+    DeviceFile,
     /// A lookup's answer.
     Addresses(&'a [IpAddr]),
     /// The names an address was looked up by.
