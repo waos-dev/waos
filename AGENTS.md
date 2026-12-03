@@ -33,6 +33,14 @@ cargo xtask sync-wit                               # after editing wit/
 - **Tests follow Clean Code's F.I.R.S.T.,** one concept each.
 - **No test passes by a patch** (a sleep, a retry, a longer timeout, a fake of our own code). Use the tests' shared helpers; raise what they lack with the lead.
 
+## References
+
+Established systems WaOS takes its designs from, read in shallow clones under `.reference/` (ignored by git), cloned only as far as the question needs:
+
+- **Fuchsia, first, for the OS's structure**: handles, a namespace per process, components, packages, runners. Take its parts and owners; take what the user sees from Android and iOS. `git clone --depth 1 --filter=blob:none --sparse https://fuchsia.googlesource.com/fuchsia .reference/fuchsia`, then `git -C .reference/fuchsia sparse-checkout set docs sdk/fidl` and the parts needed. Starting a command took `fdio_spawn`'s one copy flag per kind of thing as `command`'s `inherit-*` calls, rather than an invented "inherit all".
+- **Android and iOS** for what the user sees and how apps live: questions, settings, tasks, the store, freezing (their docs).
+- **Chromium, Firefox and Dawn** for what a browser already solved: GPU, media, sandboxing, permissions.
+
 ## Docs
 
 - **A doc line says what someone can count on, not how it is built today.**
