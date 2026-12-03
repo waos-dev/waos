@@ -1,7 +1,7 @@
-//! What a program reads from its standard input: nothing, as an app started by WaOS reads, or
-//! what its starter writes to a pipe, as a process piped reads. Every stream WASI opens on it
-//! reads the same input, so a process given its starter's own input shares it, as a child given
-//! its parent's descriptor does.
+//! What a process reads from its standard input: nothing, as an app's own process started by
+//! WaOS reads, or the stream its parent set, as a child reads. Every stream WASI opens on it reads
+//! the same input, so two children started from one command share it, as two children given one
+//! descriptor do.
 //!
 //! The invariant: what is read is taken once, whichever stream reads it, and in the order it was
 //! written; the input ends once its writer has closed it, or gone, and what was written is read.
@@ -18,7 +18,7 @@ use wasmtime_wasi::cli::{IsTerminal, StdinStream};
 
 use crate::sync::locked;
 
-/// A program's standard input. Every clone reads the same.
+/// A process's standard input. Every clone reads the same.
 #[derive(Clone, Default)]
 pub(crate) struct StandardInput(Option<Arc<Mutex<Piped>>>);
 

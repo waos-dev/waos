@@ -1,6 +1,6 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command` as a process of
-//! its own: its pipes, how it ended, a folder added, nothing of the program reached unless added,
-//! the program's grants given, a kill, and its end with the program.
+//! its own: its input and output, a pipeline, how it ended, a folder added, nothing of the program
+//! reached unless added, the program's grants given, a kill, and its end with the program.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use crate::test_shell::{
 };
 
 #[test]
-fn a_piped_process_reads_what_its_starter_writes_and_its_starter_reads_what_it_writes() {
+fn a_process_reads_the_stream_its_parent_sets_as_its_input_and_its_parent_reads_its_output() {
     let output = run("piped");
     assert_eq!(
         written_by_the_command(&output),
@@ -28,6 +28,20 @@ fn a_piped_process_reads_what_its_starter_writes_and_its_starter_reads_what_it_w
             "input: second",
         ]
     );
+}
+
+#[test]
+fn a_pipeline_hands_each_process_output_to_the_next_as_its_input() {
+    let output = run("pipeline");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.ends_with(&[
+            "input: input: first".to_owned(),
+            "input: input: second".to_owned()
+        ]),
+        "{written:#?}"
+    );
+    assert!(output.has("first ended: exited 0"), "{:#?}", output.lines());
 }
 
 #[test]

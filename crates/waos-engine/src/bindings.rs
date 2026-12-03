@@ -23,7 +23,7 @@
 //! system's hardware buffers and any buffer the program holds the hardware buffers', and the
 //! cameras, a camera,
 //! its outputs and a capture session the cameras', the workers and a worker the workers', and a
-//! command, a process and a terminal the processes'.
+//! command, a child and a terminal the processes'.
 //! The interfaces another crate serves are that crate's generated types: WASI's clocks are
 //! `wasmtime-wasi`'s, its HTTP client `wasmtime-wasi-http`'s, and `wasdk:gpu` is
 //! the GPU host's, `waos-gpu-host`, so a view's surface is the host's own resource; a
@@ -87,6 +87,9 @@ wasmtime::component::bindgen!({
         "wasdk:media/cameras.[method]capture-session.state-changes": store | tracing | trappable,
         "wasdk:media/cameras.[method]capture-session.video-rotation-angle-changes": store | tracing | trappable,
         "wasdk:platform/workers.[method]worker.messages": store | tracing | trappable,
+        "wasdk:platform/processes.[method]command.set-stdin": store | tracing | trappable,
+        "wasdk:platform/processes.[method]process.stdout": store | tracing | trappable,
+        "wasdk:platform/processes.[method]process.stderr": store | tracing | trappable,
         "wasdk:platform/processes.[method]terminal.output": store | tracing | trappable,
         "wasdk:platform/terminal-control.size-changes": store | tracing | trappable,
         default: tracing | trappable,
@@ -186,7 +189,7 @@ wasmtime::component::bindgen!({
         "wasdk:platform/workers.workers": crate::workers::Workers,
         "wasdk:platform/workers.worker": crate::workers::Worker,
         "wasdk:platform/processes.command": crate::processes::Command,
-        "wasdk:platform/processes.process": crate::running::Process,
+        "wasdk:platform/processes.process": crate::processes::Child,
         "wasdk:platform/processes.terminal": crate::processes::Terminal,
         "wasdk:gpu/types": waos_gpu_host::wasdk::gpu::types,
         "wasdk:gpu/gpu": waos_gpu_host::wasdk::gpu::gpu,

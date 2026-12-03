@@ -1,9 +1,9 @@
 //! The WASI a program's `std` imports on `wasm32-wasip3`, Preview 3, served by `wasmtime-wasi`
-//! with nothing of this machine in it: its standard input is what its starter gives it, nothing
-//! for an app ([`input`]), its standard output goes to the output chosen for it, or to `tracing`
+//! with nothing of this machine in it: its standard input is the stream its parent set, nothing
+//! for an app's own process ([`input`]), its standard output goes to the output chosen for it, or to `tracing`
 //! ([`output`]), its monotonic clock is the program's own ([`clock`]), its environment holds the
 //! variables whoever ran it gave it and the engine's own, `TMPDIR`, its working directory is the
-//! one its starter set, `/` unless set, and its randomness is the system's. Its filesystem is not `wasmtime-wasi`'s: the engine
+//! one its parent set, `/` unless set, and its randomness is the system's. Its filesystem is not `wasmtime-wasi`'s: the engine
 //! serves it from the program's mounts (`files`), and its sockets from the program's network
 //! (`network`). Preview 2 is not served: nothing a program is built with imports it.
 //!

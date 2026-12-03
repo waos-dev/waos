@@ -18,7 +18,6 @@
 //! - `wasdk:platform/gpu-interop.texture-plane`
 //! - `wasdk:media/video-frames.video-output`
 //! - `wasdk:media/media-players.video-output`
-//! - `wasdk:platform/processes.stdio`
 //!
 //! Left out, as each holds a type of `wasdk:gpu` or WASI, which is not here:
 //!
@@ -2086,8 +2085,8 @@ pub mod wasdk {
         pub mod processes {
             pub type TerminalSize = crate::wit::wasdk::platform::machines::TerminalSize;
             pub type ExitStatus = crate::wit::wasdk::platform::machines::ExitStatus;
-            /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it,
-            /// as Ctrl-Z and `fg` do.
+            /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it
+            /// and its children, as Ctrl-Z and `fg` do.
             #[derive(
                 Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
             )]

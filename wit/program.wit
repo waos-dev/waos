@@ -50,9 +50,9 @@ package wasdk:program@2.4.0;
 /// A program written with wasdk exports it whether or not it has workers, and answers an entry it
 /// does not have as unknown.
 ///
-/// Other components it starts are `processes`: commands, each a file, started as processes of
-/// their own that run as part of the program, reaching only what it adds; and what a process on a
-/// terminal does with it is `terminal-control`.
+/// The processes it starts are `processes`: commands, each a file, started as its children, which
+/// act for the same app and reach only what it adds; and what a process on a terminal does with
+/// it is `terminal-control`.
 world program-base {
   include wasdk:gpu/imports@1.0.0;
   import wasi:clocks/monotonic-clock@0.3.0;

@@ -302,9 +302,7 @@ fn machine_of(providers: &[Arc<dyn Provider>], id: &str) -> Option<Machine> {
 }
 
 impl Pipes {
-    /// The pipes of a command: its `input`, and its `output` and `errors` until the program takes
-    /// them.
-    pub(crate) fn new(
+    fn new(
         input: Box<dyn ChildInput>,
         output: BoxStream<'static, Vec<u8>>,
         errors: BoxStream<'static, Vec<u8>>,

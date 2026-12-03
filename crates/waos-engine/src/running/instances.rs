@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use waos_capabilities::valo_fontmgr::FontManager;
-use waos_capabilities::{AudioDevices, ProcessEnvironment, ProgramOutput};
+use waos_capabilities::{AudioDevices, ProcessEnvironment};
 use wasmtime::Engine;
 use wasmtime::component::{Component, InstancePre};
 
@@ -200,7 +200,7 @@ impl ProcessInstances {
             self.access.deciding_by(Arc::new(NothingGranted))
         };
         let environment = ProcessEnvironment {
-            output: start.output,
+            output: Some(start.output),
             grants: Some(access.clone_grants()),
             folders: None,
             machines: self.environment.machines.clone(),
@@ -251,12 +251,6 @@ impl ProcessInstances {
                 self.access.for_instance(started)
             }
         }
-    }
-
-    /// Its own standard input, and where its output goes, with none the log: what a child it
-    /// starts that inherits them shares.
-    pub(crate) fn standard_streams(&self) -> (StandardInput, Option<Arc<dyn ProgramOutput>>) {
-        (self.input.clone(), self.environment.output.clone())
     }
 
     /// Whether the process's code has workers: whether it exports `worker-entry`.

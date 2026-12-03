@@ -38,8 +38,8 @@ pub(crate) struct ChildStart {
     pub(crate) folders: HandedFiles,
     pub(crate) machines: Vec<Machine>,
     pub(crate) input: StandardInput,
-    /// Where what it writes goes; with none, the app's log.
-    pub(crate) output: Option<Arc<dyn ProgramOutput>>,
+    /// Where what it writes to its output and errors goes: pipes its parent reads.
+    pub(crate) output: Arc<dyn ProgramOutput>,
 }
 
 /// Whether the child's code was linked and instantiated, which its start answers.

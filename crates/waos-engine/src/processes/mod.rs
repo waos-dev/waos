@@ -14,11 +14,12 @@
 //! **What a command's file runs** is its component's code ([`CommandCode`]): one owner turns the
 //! file into the code the engine runs, compiled into a code folder named by the file's content.
 //!
-//! **Its standard streams** are pipes of its own ([`pipes`]), its parent's own (its parent's
-//! input, and its output), or nowhere: no input, and what it writes to the app's log under the
-//! command's name. A terminal is refused for now, `failed`: until WaOS keeps terminals a
-//! [`Terminal`] is inert, taking what is written and giving no output, and `terminal-control`
-//! answers as for a process on no terminal, which every process is.
+//! **Its standard streams** are streams ([`pipes`]): its input the one its parent set, empty with
+//! none, and its output and errors each read by its parent, the child waiting as it writes until
+//! they are; once its parent dropped its [`Child`], what it writes goes nowhere. A terminal is
+//! refused for now, `failed`: until WaOS keeps terminals a [`Terminal`] is inert, taking what is
+//! written and giving no output, and `terminal-control` answers as for a process on no terminal,
+//! which every process is.
 //!
 //! **Signals** ([`Process::signal`]): `interrupt`, `terminate`, `hangup` and `kill` end the
 //! process where it stands; `stop` freezes it and its children, and `continue` thaws them. The
@@ -34,10 +35,12 @@ pub(crate) mod pipes;
 
 pub(crate) use command_code::CommandCode;
 
+use futures::channel::mpsc;
+
 use crate::files::{HandedFiles, Opened};
 use crate::machines::Machine;
-#[cfg(doc)]
 use crate::running::Process;
+use crate::wasi::StandardInput;
 
 /// `processes.command`: what a child is started with, as its parent adds it.
 pub struct Command {
@@ -50,6 +53,19 @@ pub struct Command {
     /// The folders added, mounted where the command sees them; or why one could not be.
     folders: Result<HandedFiles, String>,
     machines: Vec<Machine>,
+    /// What it reads: empty, unless its parent set a stream.
+    input: StandardInput,
+    /// Whether its parent put it on a terminal.
+    on_terminal: bool,
+}
+
+/// `processes.process`: a child as its parent holds it, as Rust's `std::process::Child` is: the
+/// process, and the reading ends of its output and errors until its parent takes them. Dropped,
+/// the process runs on, and what it writes goes nowhere.
+pub struct Child {
+    process: Process,
+    stdout: Option<mpsc::Receiver<Vec<u8>>>,
+    stderr: Option<mpsc::Receiver<Vec<u8>>>,
 }
 
 /// `processes.terminal`: a terminal, inert until WaOS keeps terminals: what is written to it goes
@@ -67,6 +83,8 @@ impl Command {
             inherits_grants: false,
             folders: Ok(HandedFiles::default()),
             machines: Vec::new(),
+            input: StandardInput::none(),
+            on_terminal: false,
         }
     }
 
