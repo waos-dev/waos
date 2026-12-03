@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Check, Copy, X } from 'lucide-react';
 import { buttonVariants } from 'fumadocs-ui/components/ui/button';
 import { useCopyButton } from 'fumadocs-ui/utils/use-copy-button';
-import { platformInfo, platformList } from '@/lib/platform';
+import { downloadFor, platformList } from '@/lib/platform';
 import { useVisitorPlatform } from '@/lib/use-visitor-platform';
 
 /**
@@ -25,7 +25,7 @@ export function BuildYourOwn({
   const [paused, setPaused] = useState(false);
   const shown = useTurns(agents.length, paused);
   const visitor = useVisitorPlatform();
-  const primary = visitor === 'other' ? undefined : platformInfo(visitor);
+  const primary = downloadFor(visitor);
   const orderedPlatforms = primary
     ? [primary, ...platformList.filter((item) => item.id !== primary.id)]
     : platformList;
