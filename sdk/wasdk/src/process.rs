@@ -8,10 +8,8 @@
 //! - **A child reaches nothing unless added**, where `std` hands it the parent's variables: the
 //!   `inherit_*` methods give it each kind of its parent's things whole, [`Command::add_folder`]
 //!   and [`Command::add_machine`] one at a time.
-//! - **Its output and errors are always streams its parent may read**, [`Child::stdout`] and
-//!   [`Child::stderr`]: read, or the child waits as it writes; dropped, what it writes goes
-//!   nowhere. So there is no `Command::stdout`; [`Command::stdin`] takes [`Stdio`]'s `null`,
-//!   `piped`, or another child's output.
+//! - **A stream is only ever a child's input**: [`Stdio`] is `null`, `piped`, `inherit`, or a
+//!   stream for [`Command::stdin`], such as another child's output, where `std` takes a file.
 //!
 //! The invariant: a [`Command`] holds only what it was told, and makes a new
 //! [`processes::Command`] at each start, so it can start again; a stream set as its input is
@@ -20,7 +18,7 @@
 //! ```ignore
 //! use wasdk::process::{Command, Stdio};
 //!
-//! let mut ls = Command::new("ls").arg("/data").spawn().await?;
+//! let mut ls = Command::new("ls").arg("/data").stdout(Stdio::piped()).spawn().await?;
 //! let grep = Command::new("grep")
 //!     .arg("notes")
 //!     .stdin(ls.stdout.take().expect("its output"))
@@ -37,10 +35,12 @@ use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::task::{Context, Poll};
 
+use crate::bindings::wasi::cli::types::ErrorCode as OutputError;
+use crate::bindings::wasi::cli::{stderr, stdin, stdout};
 use crate::filesystem::{Descriptor, DescriptorFlags, ErrorCode, OpenFlags, PathFlags};
 use crate::machines::{self, Machine};
 use crate::processes::{self, StartError};
-use crate::{StreamReader, StreamWriter, preopens, wit_stream};
+use crate::{FutureReader, StreamReader, StreamWriter, preopens, wit_stream};
 
 /// A signal [`Child::signal`] sends.
 pub use crate::processes::ProcessSignal;
@@ -65,7 +65,9 @@ pub struct Command {
     folders: Vec<(PathBuf, Descriptor)>,
     machines: Vec<Machine>,
     inherited: Inherited,
-    stdin: Stdio,
+    stdin: Option<Stdio>,
+    stdout: Option<Stdio>,
+    stderr: Option<Stdio>,
 }
 
 /// Which kinds of its parent's things a command is given whole.
@@ -84,7 +86,9 @@ impl Command {
     /// working folder.
     ///
     /// It starts with no arguments, no variables and none of its parent's folders, grants or
-    /// machines, and reads nothing.
+    /// machines; its input, output and errors are `std`'s: the app's own where it is
+    /// [spawned](Command::spawn), and none, collected and collected where its
+    /// [output](Command::output) is.
     ///
     /// ```ignore
     /// let echo = Command::new("echo"); // `/bin/echo`
@@ -99,7 +103,9 @@ impl Command {
             folders: Vec::new(),
             machines: Vec::new(),
             inherited: Inherited::default(),
-            stdin: Stdio::null(),
+            stdin: None,
+            stdout: None,
+            stderr: None,
         }
     }
 
@@ -167,15 +173,40 @@ impl Command {
         self
     }
 
-    /// What it reads as its standard input: nothing, as it starts, a stream its parent writes,
-    /// or another stream, such as another child's output.
+    /// What it reads as its standard input: the app's own, as [`spawn`](Command::spawn) and
+    /// [`status`](Command::status) give it; nothing, as [`output`](Command::output) gives it; a
+    /// stream its parent writes; or another stream, such as another child's output.
     ///
     /// ```ignore
-    /// let mut ls = Command::new("ls").spawn().await?;
+    /// let mut ls = Command::new("ls").stdout(Stdio::piped()).spawn().await?;
     /// Command::new("grep").arg("notes").stdin(ls.stdout.take().expect("its output"));
     /// ```
     pub fn stdin(&mut self, input: impl Into<Stdio>) -> &mut Command {
-        self.stdin = input.into();
+        self.stdin = Some(input.into());
+        self
+    }
+
+    /// Where its standard output goes: to the app's own, as [`spawn`](Command::spawn) and
+    /// [`status`](Command::status) send it; to its parent, in [`Child::stdout`], as
+    /// [`output`](Command::output) sends it; or nowhere. A stream is no place for it: its start
+    /// fails with [`io::ErrorKind::InvalidInput`].
+    ///
+    /// ```ignore
+    /// let mut ls = Command::new("ls").stdout(Stdio::piped()).spawn().await?;
+    /// let listing = ls.stdout.take().expect("piped");
+    /// ```
+    pub fn stdout(&mut self, output: impl Into<Stdio>) -> &mut Command {
+        self.stdout = Some(output.into());
+        self
+    }
+
+    /// Where its standard error goes, as [`stdout`](Command::stdout) says.
+    ///
+    /// ```ignore
+    /// let status = Command::new("make").stderr(Stdio::null()).status().await?;
+    /// ```
+    pub fn stderr(&mut self, errors: impl Into<Stdio>) -> &mut Command {
+        self.stderr = Some(errors.into());
         self
     }
 
@@ -235,38 +266,32 @@ impl Command {
     /// [`io::ErrorKind::PermissionDenied`] where the file found is no command WaOS runs, and
     /// [`io::ErrorKind::AlreadyExists`] where a folder was added at a path the child has.
     ///
+    /// Its input, output and errors are the app's own unless set, as `std`'s are.
+    ///
     /// ```ignore
     /// let mut child = Command::new("echo").stdin(Stdio::piped()).spawn().await?;
     /// ```
     pub async fn spawn(&mut self) -> io::Result<Child> {
-        let file = self.open_program().await?;
-        let command = processes::Command::new(&file);
-        self.describe(&command)?;
-        let stdin = self.stdin.set_for(&command);
-        let process = processes::start(&command)
-            .await
-            .map_err(|error| start_error(&self.program, error))?;
-        Ok(Child {
-            stdin,
-            stdout: process.stdout(),
-            stderr: process.stderr(),
-            process,
-        })
+        self.start(Defaults::INHERITED).await
     }
 
     /// Starts it, reads its output and errors to their end, and waits for it to end. Its input
-    /// is closed first where it was [`Stdio::piped`].
+    /// is closed first where it was [`Stdio::piped`]. Unless set, as `std`'s, it reads nothing,
+    /// and its output and errors are collected.
     ///
     /// ```ignore
     /// let output = Command::new("echo").arg("hello").output().await?;
     /// assert!(output.status.success());
     /// ```
     pub async fn output(&mut self) -> io::Result<Output> {
-        self.spawn().await?.wait_with_output().await
+        self.start(Defaults::COLLECTED)
+            .await?
+            .wait_with_output()
+            .await
     }
 
-    /// Starts it and waits for it to end; what it writes goes nowhere, as with `std`'s
-    /// `Stdio::null()`: WaOS shows a child's output only through its parent.
+    /// Starts it and waits for it to end. Its input, output and errors are the app's own unless
+    /// set, as `std`'s are; what it writes to one set to [`Stdio::piped`] goes nowhere.
     ///
     /// ```ignore
     /// let status = Command::new("make").inherit_folders().status().await?;
@@ -277,6 +302,31 @@ impl Command {
         child.stdout = None;
         child.stderr = None;
         child.wait().await
+    }
+
+    /// Starts it as [`spawn`](Command::spawn) says, each standard stream not set as `defaults`
+    /// says.
+    async fn start(&mut self, defaults: Defaults) -> io::Result<Child> {
+        let stdout = destination(&self.stdout, defaults.output)?;
+        let stderr = destination(&self.stderr, defaults.output)?;
+        let file = self.open_program().await?;
+        let command = processes::Command::new(&file);
+        self.describe(&command)?;
+        let stdin = (self.stdin.as_mut())
+            .map_or_else(defaults.input, Stdio::for_one_start)
+            .set_as_input(&command);
+        let process = processes::start(&command)
+            .await
+            .map_err(|error| start_error(&self.program, error))?;
+        let (stdout, stdout_written) = stdout.send(process.stdout(), stdout::write_via_stream);
+        let (stderr, stderr_written) = stderr.send(process.stderr(), stderr::write_via_stream);
+        Ok(Child {
+            stdin,
+            stdout,
+            stderr,
+            inherited_output: stdout_written.into_iter().chain(stderr_written).collect(),
+            process,
+        })
     }
 
     /// The program's file, found as [`Command::new`] says.
@@ -317,7 +367,7 @@ impl Command {
             .unwrap_or_else(|| DEFAULT_PATH.into())
     }
 
-    /// Tells `command` everything this one was told but its input.
+    /// Tells `command` everything this one was told but its standard streams.
     fn describe(&self, command: &processes::Command) -> io::Result<()> {
         for argument in &self.arguments {
             command.add_argument(text(argument)?);
@@ -356,49 +406,103 @@ impl Command {
     }
 }
 
-/// What a child reads as its standard input, given to [`Command::stdin`].
+/// A child's standard input, output or errors, given to [`Command::stdin`],
+/// [`Command::stdout`] and [`Command::stderr`].
 ///
 /// ```ignore
 /// Command::new("cat").stdin(Stdio::null());                           // reads nothing
 /// Command::new("cat").stdin(Stdio::piped());                          // its parent writes
 /// Command::new("cat").stdin(ls.stdout.take().expect("its output"));  // another child's output
+/// Command::new("cat").stdout(Stdio::inherit());                       // to the app's own output
 /// ```
 #[derive(Debug)]
-pub struct Stdio(Input);
+pub struct Stdio(Kind);
 
 #[derive(Debug)]
-enum Input {
+enum Kind {
     Null,
     Piped,
+    Inherit,
     Stream(StreamReader<u8>),
 }
 
 impl Stdio {
-    /// Nothing: it reads the end of its input at once.
+    /// Nothing: as input, it reads the end of it at once; as output, what it writes goes
+    /// nowhere, and it never waits to write it.
+    ///
+    /// ```ignore
+    /// Command::new("make").stdout(Stdio::null());
+    /// ```
     pub fn null() -> Stdio {
-        Stdio(Input::Null)
+        Stdio(Kind::Null)
     }
 
-    /// A stream its parent writes, [`Child::stdin`], until the parent drops it.
+    /// A stream between it and its parent: its input, [`Child::stdin`], which the parent writes
+    /// until it drops it; its output, [`Child::stdout`], or errors, [`Child::stderr`], which the
+    /// parent reads.
+    ///
+    /// ```ignore
+    /// let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().await?;
+    /// ```
     pub fn piped() -> Stdio {
-        Stdio(Input::Piped)
+        Stdio(Kind::Piped)
     }
 
-    /// Sets this as `command`'s input; answers the writer of a piped one. A stream is set once:
-    /// the next start reads nothing.
-    fn set_for(&mut self, command: &processes::Command) -> Option<StreamWriter<u8>> {
-        match std::mem::replace(&mut self.0, Input::Null) {
-            Input::Null => None,
-            Input::Piped => {
-                self.0 = Input::Piped;
+    /// The app's own: its input, shared, so what the child reads the app does not; or its
+    /// output or errors, where what the child writes goes on as it writes, beside what the app
+    /// and its other children write there, as WaOS takes it.
+    ///
+    /// ```ignore
+    /// let status = Command::new("make").stderr(Stdio::inherit()).status().await?;
+    /// ```
+    pub fn inherit() -> Stdio {
+        Stdio(Kind::Inherit)
+    }
+
+    /// This for one start, leaving what the next start is given: the same, but for a stream,
+    /// which one child reads, leaving nothing.
+    fn for_one_start(&mut self) -> Stdio {
+        match &self.0 {
+            Kind::Null => Stdio::null(),
+            Kind::Piped => Stdio::piped(),
+            Kind::Inherit => Stdio::inherit(),
+            Kind::Stream(_) => std::mem::replace(self, Stdio::null()),
+        }
+    }
+
+    /// Sets this as `command`'s input; answers the writer of a piped one.
+    fn set_as_input(self, command: &processes::Command) -> Option<StreamWriter<u8>> {
+        match self.0 {
+            Kind::Null => None,
+            Kind::Piped => {
                 let (writer, reader) = wit_stream::new::<u8>();
                 command.set_stdin(reader);
                 Some(writer)
             }
-            Input::Stream(input) => {
+            Kind::Inherit => {
+                // The future says only whether reading the app's input failed, which the child
+                // sees as the end of its own.
+                let (input, _read) = stdin::read_via_stream();
                 command.set_stdin(input);
                 None
             }
+            Kind::Stream(input) => {
+                command.set_stdin(input);
+                None
+            }
+        }
+    }
+
+    /// Where this sends output.
+    fn destination(&self) -> io::Result<Destination> {
+        match self.0 {
+            Kind::Null => Ok(Destination::Null),
+            Kind::Piped => Ok(Destination::Piped),
+            Kind::Inherit => Ok(Destination::Inherit),
+            Kind::Stream(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a stream is a child's input, not where its output goes",
+            )),
         }
     }
 }
@@ -406,8 +510,62 @@ impl Stdio {
 /// A stream as a child's input: another child's output, or a file's read stream.
 impl From<StreamReader<u8>> for Stdio {
     fn from(input: StreamReader<u8>) -> Stdio {
-        Stdio(Input::Stream(input))
+        Stdio(Kind::Stream(input))
     }
+}
+
+/// Where a child's output or errors go: [`Stdio`] without a stream.
+#[derive(Clone, Copy)]
+enum Destination {
+    Null,
+    Piped,
+    Inherit,
+}
+
+impl Destination {
+    /// Sends `stream`, what the child writes, here: answers it where its parent reads it, and
+    /// `write_to_own`'s copy where it goes to the app's own.
+    fn send(
+        self,
+        stream: Option<StreamReader<u8>>,
+        write_to_own: fn(StreamReader<u8>) -> OutputCopy,
+    ) -> (Option<StreamReader<u8>>, Option<OutputCopy>) {
+        match self {
+            Destination::Null => (None, None),
+            Destination::Piped => (stream, None),
+            Destination::Inherit => (None, stream.map(write_to_own)),
+        }
+    }
+}
+
+/// WaOS copying what a child writes to the app's own output or errors: done once all of it has
+/// gone.
+type OutputCopy = FutureReader<Result<(), OutputError>>;
+
+/// Where `stdio`, as a command's output or errors, sends them; `default` where it was not set.
+fn destination(stdio: &Option<Stdio>, default: Destination) -> io::Result<Destination> {
+    stdio.as_ref().map_or(Ok(default), Stdio::destination)
+}
+
+/// What a start gives each standard stream a command was not given, as `std`'s calls do.
+#[derive(Clone, Copy)]
+struct Defaults {
+    input: fn() -> Stdio,
+    output: Destination,
+}
+
+impl Defaults {
+    /// [`Command::spawn`]'s and [`Command::status`]'s: the app's own input, output and errors.
+    const INHERITED: Defaults = Defaults {
+        input: Stdio::inherit,
+        output: Destination::Inherit,
+    };
+
+    /// [`Command::output`]'s: no input, and its output and errors collected.
+    const COLLECTED: Defaults = Defaults {
+        input: Stdio::null,
+        output: Destination::Piped,
+    };
 }
 
 /// A started child, as `std::process::Child`: its input, output and errors are fields, taken
@@ -416,7 +574,7 @@ impl From<StreamReader<u8>> for Stdio {
 /// Dropping it leaves it running until its parent ends; what it writes then goes nowhere.
 ///
 /// ```ignore
-/// let mut child = Command::new("echo").stdin(Stdio::piped()).spawn().await?;
+/// let mut child = Command::new("echo").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().await?;
 /// let mut input = child.stdin.take().expect("piped");
 /// input.write_all(b"hello\n".to_vec()).await;
 /// drop(input);
@@ -426,29 +584,37 @@ impl From<StreamReader<u8>> for Stdio {
 pub struct Child {
     /// What it reads, where its command's input was [`Stdio::piped`]; dropping it ends its input.
     pub stdin: Option<StreamWriter<u8>>,
-    /// What it writes to its standard output: unread, it waits as it writes; dropped, what it
-    /// writes goes nowhere. None for a child on a terminal.
+    /// What it writes to its standard output, where its command's was [`Stdio::piped`]: unread,
+    /// it waits as it writes; dropped, what it writes goes nowhere.
     pub stdout: Option<StreamReader<u8>>,
     /// What it writes to its standard error, as [`stdout`](Child::stdout).
     pub stderr: Option<StreamReader<u8>>,
+    /// Its output and errors [inherited](Stdio::inherit) as WaOS writes them to the app's own,
+    /// each done once all the child wrote has gone.
+    inherited_output: Vec<OutputCopy>,
     process: processes::Process,
 }
 
 impl Child {
     /// Waits for it to end, and answers how it ended; a stopped child has not ended. Its input
-    /// is closed first, so a child reading it to its end can.
+    /// is closed first, so a child reading it to its end can; its output and errors
+    /// [inherited](Stdio::inherit) have all reached the app's own when it answers.
     ///
     /// It does not read the child's output: read [`stdout`](Child::stdout) and
     /// [`stderr`](Child::stderr), or drop them, or the child may wait on them forever.
     ///
     /// ```ignore
     /// let mut child = Command::new("true").spawn().await?;
-    /// child.stdout = None;
     /// assert!(child.wait().await?.success());
     /// ```
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         self.stdin = None;
-        Ok(ExitStatus(self.process.wait().await))
+        let status = ExitStatus(self.process.wait().await);
+        for copy in self.inherited_output.drain(..) {
+            // An error is the app's own output's, not the child's, which ended as it ended.
+            let _ = copy.await;
+        }
+        Ok(status)
     }
 
     /// Closes its input, reads its output and errors to their end, and waits for it to end. An

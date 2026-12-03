@@ -9,8 +9,14 @@
 //! - `inherited`: `echo` given the program's variables and folders, saying `GREETING` and
 //!   reading `/data/note`.
 //! - `unknown`: a name no command has, saying why it does not start.
+//! - `inherited-output`: two `echo`s at once, their output the program's own, beside a line the
+//!   program prints itself, then how each ended.
+//! - `null-output`: `echo`, its output set to go nowhere, then how it ended.
+//! - `inherited-input`: this program again, as the command `commands`, given two lines as its
+//!   input, with `echo-own-input`: it starts `echo` on its own input and output.
 //!
-//! It prints each line a command wrote as `command: <line>`, then `ended: <how>`.
+//! It prints each line a command wrote to it as `command: <line>`, then `ended: <how>`; a
+//! command's output inherited shows as it wrote it.
 //!
 //! ```text
 //! cargo build -p commands --target wasm32-wasip3
@@ -40,6 +46,18 @@ async fn main() -> io::Result<()> {
             Ok(_) => println!("started"),
             Err(error) => println!("error: {:?}", error.kind()),
         },
+        Some("inherited-output") => inherited_output().await?,
+        Some("null-output") => {
+            let mut echo = Command::new("echo");
+            echo.arg("hello").stdout(Stdio::null());
+            println!("ended: {}", echo.status().await?);
+        }
+        Some("inherited-input") => inherited_input().await?,
+        Some("echo-own-input") => {
+            let mut echo = Command::new("echo");
+            echo.stdin(Stdio::inherit()).stdout(Stdio::inherit());
+            println!("echo ended: {}", echo.status().await?);
+        }
         other => println!("unknown: {other:?}"),
     }
     Ok(())
@@ -47,7 +65,11 @@ async fn main() -> io::Result<()> {
 
 /// `echo | echo`: the first echoes the two lines its parent writes, which the second echoes again.
 async fn pipeline() -> io::Result<()> {
-    let mut first = Command::new("echo").stdin(Stdio::piped()).spawn().await?;
+    let mut first = Command::new("echo")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .await?;
     let mut input = first.stdin.take().expect("its input is piped");
     // Written beside the reading: each line the first echoes waits until the second reads it.
     wasdk::spawn(async move {
@@ -60,6 +82,44 @@ async fn pipeline() -> io::Result<()> {
         .await?;
     say(second);
     println!("first ended: {}", first.wait().await?);
+    Ok(())
+}
+
+/// Two `echo`s at once, each writing its argument to the program's own output, while the
+/// program prints a line of its own; then how each ended.
+async fn inherited_output() -> io::Result<()> {
+    let mut first = Command::new("echo")
+        .arg("first")
+        .stdout(Stdio::inherit())
+        .spawn()
+        .await?;
+    let mut second = Command::new("echo")
+        .arg("second")
+        .stdout(Stdio::inherit())
+        .spawn()
+        .await?;
+    println!("the program's own");
+    println!("first ended: {}", first.wait().await?);
+    println!("second ended: {}", second.wait().await?);
+    Ok(())
+}
+
+/// This program as `commands echo-own-input`, given two lines as its input: its `echo` reads them
+/// from it, and writes to its output, which is said here.
+async fn inherited_input() -> io::Result<()> {
+    let mut commands = Command::new("commands")
+        .arg("echo-own-input")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .await?;
+    let mut input = commands.stdin.take().expect("its input is piped");
+    // Written beside the reading: `echo` writes before it reads, and waits until it is read.
+    wasdk::spawn(async move {
+        let left = input.write_all(b"first\nsecond\n".to_vec()).await;
+        assert!(left.is_empty(), "it takes its input");
+    });
+    say(commands.wait_with_output().await?);
     Ok(())
 }
 
