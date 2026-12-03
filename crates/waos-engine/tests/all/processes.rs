@@ -3,7 +3,9 @@
 //! ended, a folder added, nothing of the program reached unless added or inherited, the
 //! program's folders, variables, grants and machines each inherited, a folder added at a path
 //! taken refused, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`,
-//! and the standard variables under those its parent sets.
+//! and the standard variables under those its parent sets. Then `examples/commands`, which starts
+//! `echo` with `wasdk::process`, `std::process`'s API: a name found along `PATH`, its output
+//! collected, a pipeline, and a name not found.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -228,9 +230,54 @@ fn a_variable_its_parent_sets_wins_over_a_standard_one() {
     );
 }
 
+#[test]
+fn a_command_named_without_a_path_is_found_along_path() {
+    let output = run_program(waos_test_programs::COMMANDS, "found");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"argument: hello".to_owned()),
+        "{written:#?}"
+    );
+}
+
+#[test]
+fn a_commands_output_is_collected_with_the_code_it_exits_with() {
+    let output = run_program(waos_test_programs::COMMANDS, "output");
+    assert!(output.has("code: Some(3)"), "{:#?}", output.lines());
+}
+
+#[test]
+fn a_commands_output_set_as_the_next_ones_input_makes_a_pipeline() {
+    let output = run_program(waos_test_programs::COMMANDS, "pipeline");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.ends_with(&[
+            "input: input: first".to_owned(),
+            "input: input: second".to_owned()
+        ]),
+        "{written:#?}"
+    );
+    assert!(
+        output.has("first ended: exit status: 0"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_name_no_command_has_is_not_found() {
+    let output = run_program(waos_test_programs::COMMANDS, "unknown");
+    assert!(output.has("error: NotFound"), "{:#?}", output.lines());
+}
+
 /// Runs `processes` with `scenario` to its end; what it printed.
 fn run(scenario: &str) -> Arc<RecordedOutput> {
-    let (_engine, running, output, _granted) = start(scenario);
+    run_program(waos_test_programs::PROCESSES, scenario)
+}
+
+/// Runs `program` with `scenario` to its end; what it printed.
+fn run_program(program: &str, scenario: &str) -> Arc<RecordedOutput> {
+    let (_engine, running, output, _granted) = start_program(program, scenario);
     let end = within(running.wait());
     assert!(
         matches!(end, ExitStatus::Exited(0)),
@@ -240,19 +287,21 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
     output
 }
 
-/// Starts `processes` with `scenario`, `echo-command`, `environment` and `processes` installed as
+/// Starts `processes` with `scenario`, as [`start_program`].
+fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
+    start_program(waos_test_programs::PROCESSES, scenario)
+}
+
+/// Starts `program` with `scenario`, `echo-command`, `environment` and `processes` installed as
 /// the commands `echo`, `env` and `processes`; its own folders, its `/data` holding `note`, which
 /// says `from data`; the variable `GREETING`, `from the app`; and granted a folder holding `note`,
 /// which says `granted`, at `/granted`, clipboard writes and this computer: the engine, the
 /// program, what it prints and its folders, which go when dropped.
-fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
+fn start_program(program: &str, scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
-        .load(
-            Path::new(waos_test_programs::PROCESSES),
-            &crate::test_shell::code_of(waos_test_programs::PROCESSES),
-        )
+        .load(Path::new(program), &crate::test_shell::code_of(program))
         .unwrap();
     let folders = TempDir::new().unwrap();
     let (granted, data) = (folders.path().join("granted"), folders.path().join("data"));
