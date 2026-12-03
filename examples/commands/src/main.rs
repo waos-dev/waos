@@ -14,6 +14,8 @@
 //! - `null-output`: `echo`, its output set to go nowhere, then how it ended.
 //! - `inherited-input`: this program again, as the command `commands`, given two lines as its
 //!   input, with `echo-own-input`: it starts `echo` on its own input and output.
+//! - `cleared`: `env`, its parent's variables inherited and one set, then cleared, and one set
+//!   after.
 //!
 //! It prints each line a command wrote to it as `command: <line>`, then `ended: <how>`; a
 //! command's output inherited shows as it wrote it.
@@ -57,6 +59,14 @@ async fn main() -> io::Result<()> {
             let mut echo = Command::new("echo");
             echo.stdin(Stdio::inherit()).stdout(Stdio::inherit());
             println!("echo ended: {}", echo.status().await?);
+        }
+        Some("cleared") => {
+            let mut env = Command::new("env");
+            env.inherit_variables()
+                .env("DROPPED", "set before")
+                .env_clear()
+                .env("KEPT", "set after");
+            say(env.output().await?);
         }
         other => println!("unknown: {other:?}"),
     }

@@ -239,6 +239,19 @@ impl Command {
         self
     }
 
+    /// Clears the variables set so far and stops it inheriting its parent's, as `std`'s
+    /// `env_clear` does: it gets only WaOS's standard variables, `HOME`, `USER`, `PATH`, and
+    /// `TMPDIR` where it has a `/tmp`, under those set after.
+    ///
+    /// ```ignore
+    /// Command::new("env").inherit_variables().env_clear().env("LANG", "C");
+    /// ```
+    pub fn env_clear(&mut self) -> &mut Command {
+        self.variables.clear();
+        self.inherited.variables = false;
+        self
+    }
+
     /// Gives it `folder`, which it sees at `path`, writable only where its parent's is. The
     /// command keeps the folder for each start; to give it to another command, open it again.
     ///

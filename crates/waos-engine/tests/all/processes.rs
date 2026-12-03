@@ -5,8 +5,8 @@
 //! taken refused, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`,
 //! and the standard variables under those its parent sets. Then `examples/commands`, which starts
 //! `echo` with `wasdk::process`, `std::process`'s API: a name found along `PATH`, its output
-//! collected, a pipeline, a name not found, its output and input the program's own, and its
-//! output dropped.
+//! collected, a pipeline, a name not found, its output and input the program's own, its output
+//! dropped, and its variables cleared.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -311,6 +311,15 @@ fn a_child_given_its_parents_input_reads_what_the_parent_is_given() {
             "echo ended: exit status: 0".to_owned()
         ]),
         "{written:#?}"
+    );
+}
+
+#[test]
+fn a_commands_variables_cleared_leave_only_the_standard_ones_and_those_set_after() {
+    let output = run_program(waos_test_programs::COMMANDS, "cleared");
+    assert_eq!(
+        written_by_the_command(&output),
+        ["HOME=/data", "KEPT=set after", "PATH=/bin", "USER=user"]
     );
 }
 

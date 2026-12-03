@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A program that starts commands with `wasdk::process`, `std::process`'s API: a name found along `PATH`, its output collected, a pipeline, its parent's variables and folders inherited, a name not found, and its input and output the program's own or none. `cargo build -p commands --target wasm32-wasip3`."
+description = "A program that starts commands with `wasdk::process`, `std::process`'s API: a name found along `PATH`, its output collected, a pipeline, its parent's variables and folders inherited, a name not found, its input and output the program's own or none, and its variables cleared. `cargo build -p commands --target wasm32-wasip3`."
 
 [dependencies]
 wasdk.workspace = true
