@@ -53,7 +53,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::{Process, ViewPlacement, ViewRequest};
 use waos_window_messages::bootstrap_name;
 
 use crate::os::check_layer_contexts;
@@ -116,11 +116,7 @@ impl NoWindowProcesses {
 }
 
 impl ViewPlacement for NoWindowProcesses {
-    fn view_requested(
-        &self,
-        _program: &AppInstance,
-        _request: ViewRequest,
-    ) -> Result<(), ViewError> {
+    fn view_requested(&self, _program: &Process, _request: ViewRequest) -> Result<(), ViewError> {
         Err(ViewError::Failed(format!(
             "no program's windows can be shown: {}",
             self.why

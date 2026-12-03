@@ -21,7 +21,7 @@ use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::bindings::wasdk::platform::views::{EditCommand, KeyDevice, KeyEvent, KeyKind};
 use waos_engine::bindings::wasdk::platform::windows::Point;
 use waos_engine::{
-    Answer, AppInstance, Engine, ExitStatus, OpenRequest, ProgramEnvironment, ProgramGrants,
+    Answer, Engine, ExitStatus, OpenRequest, Process, ProcessEnvironment, ProgramGrants,
     ProgramOutput, ProgramView, Question,
 };
 
@@ -279,11 +279,7 @@ fn a_tray_icon_the_platform_refuses_leaves_the_app_running_without_it() {
 
 /// Runs `examples/waft-menus` on `engine`, over `shell`, with this computer's fonts, as an app
 /// gives them, and no switch on, its output into `output`; waits for its window.
-fn run(
-    engine: &Engine,
-    shell: &TestShell,
-    output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramView) {
+fn run(engine: &Engine, shell: &TestShell, output: &Arc<RecordedOutput>) -> (Process, ProgramView) {
     run_with(engine, shell, output, None)
 }
 
@@ -293,17 +289,17 @@ fn run_with(
     shell: &TestShell,
     output: &Arc<RecordedOutput>,
     grants: Option<Arc<dyn ProgramGrants>>,
-) -> (AppInstance, ProgramView) {
+) -> (Process, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_MENUS),
             &crate::test_shell::code_of(waos_test_programs::WAFT_MENUS),
         )
         .unwrap();
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(output) as Arc<dyn ProgramOutput>),
         grants,
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let window = within(shell.headless.view(0))
@@ -313,10 +309,10 @@ fn run_with(
 }
 
 /// Asks the window to close, which quits the app, and waits for its end.
-fn close(running: &AppInstance, window: &ProgramView) {
+fn close(running: &Process, window: &ProgramView) {
     window.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 /// Waits until the menu bar the program set last holds the entry titled or labelled `title`, and

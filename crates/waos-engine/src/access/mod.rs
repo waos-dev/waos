@@ -46,13 +46,17 @@ pub(crate) use summary::KeptIn;
 pub(crate) use test_answers::Answers;
 pub use trace::{TraceEvent, TraceKind, TraceStream};
 
-/// One program's access, shared by its main instance and its workers, and by the uses it holds
-/// that outlive them. Every clone is the same.
+/// One program's access, shared by its main instance, its workers and its processes, and by the
+/// uses it holds that outlive them. Every clone is the same.
 #[derive(Clone)]
 pub(crate) struct ProgramAccess {
     parts: Arc<AccessParts>,
-    /// The instance this copy is in: the main one, 0, or a worker, from 1 as they started.
+    /// The instance this copy is in: the main one, 0, or a worker or a process, from 1 as they
+    /// started.
     instance: u32,
+    /// What this copy's uses are decided by: the program's grants, or, in a process not given
+    /// them, nothing granted, while what it uses is told as the program's all the same.
+    grants: Arc<dyn ProgramGrants>,
 }
 
 /// A program's access, held without keeping it: what the running program reaches it through, the
@@ -61,6 +65,7 @@ pub(crate) struct ProgramAccess {
 pub(crate) struct WeakAccess(std::sync::Weak<AccessParts>);
 
 struct AccessParts {
+    /// The program's grants, which every copy but a process's not given them decides by.
     grants: Arc<dyn ProgramGrants>,
     /// What the program uses now.
     active_uses: active_uses::ActiveUses,
@@ -205,6 +210,8 @@ pub(crate) enum Resolution<'a> {
     },
     /// A path of a machine the user gave the program whole.
     OnMachine(&'a Path),
+    /// A device file the engine serves in `/dev`, which is nowhere on the machine.
+    DeviceFile,
     /// A lookup's answer.
     Addresses(&'a [IpAddr]),
     /// The names an address was looked up by.
@@ -341,6 +348,7 @@ impl ProgramAccess {
     ) -> ProgramAccess {
         ProgramAccess {
             instance: 0,
+            grants: Arc::clone(&grants),
             parts: Arc::new(AccessParts {
                 summary: summary::Summary::new(kept, Arc::clone(&grants)),
                 grants,
@@ -359,7 +367,7 @@ impl ProgramAccess {
         asked: Asked<'_>,
         rule: impl FnOnce(&dyn ProgramGrants) -> Result<R, E>,
     ) -> Result<R, E> {
-        let decided = rule(self.parts.grants.as_ref());
+        let decided = rule(self.grants.as_ref());
         self.parts.tell_decided(&asked, &decided, self.instance);
         decided
     }
@@ -407,12 +415,22 @@ impl ProgramAccess {
         Box::pin(answer.inspect(told))
     }
 
-    /// The same access, for the program's instance `instance`: the main one, 0, or a worker,
-    /// from 1 as they started.
+    /// The same access, for the program's instance `instance`: the main one, 0, or a worker or a
+    /// process, from 1 as they started.
     pub(crate) fn for_instance(&self, instance: u32) -> ProgramAccess {
         ProgramAccess {
             parts: Arc::clone(&self.parts),
             instance,
+            grants: Arc::clone(&self.grants),
+        }
+    }
+
+    /// The same access, deciding by `grants`: what a process of the program not given its grants
+    /// decides by, nothing granted, while every use it makes is told as the program's.
+    pub(crate) fn deciding_by(&self, grants: Arc<dyn ProgramGrants>) -> ProgramAccess {
+        ProgramAccess {
+            grants,
+            ..self.clone()
         }
     }
 
@@ -442,12 +460,12 @@ impl ProgramAccess {
     /// The grants, for what is no use: a permission's state, what a picker answers, an answer
     /// kept.
     pub(crate) fn grants(&self) -> &dyn ProgramGrants {
-        self.parts.grants.as_ref()
+        self.grants.as_ref()
     }
 
     /// A shared handle on the grants, for async waits that outlive a borrow.
     pub(crate) fn clone_grants(&self) -> Arc<dyn ProgramGrants> {
-        Arc::clone(&self.parts.grants)
+        Arc::clone(&self.grants)
     }
     /// What the program uses now but its open files, oldest first, for a test to read.
     #[cfg(test)]
@@ -486,8 +504,10 @@ impl ProgramAccess {
 impl WeakAccess {
     /// The access, while the program's is there.
     pub(crate) fn upgrade(&self) -> Option<ProgramAccess> {
+        let parts = self.0.upgrade()?;
         Some(ProgramAccess {
-            parts: self.0.upgrade()?,
+            grants: Arc::clone(&parts.grants),
+            parts,
             instance: 0,
         })
     }

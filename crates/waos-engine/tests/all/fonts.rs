@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_capabilities::valo_fontmgr::{FontManager, Style};
-use waos_engine::{Device, ExitStatus, ProgramEnvironment, ProgramOutput};
+use waos_engine::{Device, ExitStatus, ProcessEnvironment, ProgramOutput};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, this_computers_fonts, within};
@@ -110,13 +110,13 @@ fn run_fonts(fonts: Option<Box<dyn FontManager>>) -> Vec<String> {
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&fonts, environment).unwrap();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     output.lines()
 }
 

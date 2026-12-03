@@ -1,7 +1,8 @@
 //! A program's storage as an inspector reads it: the folders and files it sees at paths of its
-//! own, from its own `/data`, `/cache` and `/tmp`, the folders its user granted it and the files
-//! handed to it, whether it runs or not; and the entries of any folder inside those, resolved
-//! through the program's own mount table, so a path that leaves a mount reads nothing.
+//! own, from its own `/data`, `/cache` and `/tmp`, the folders its user granted it, the files
+//! handed to it and the commands in `/bin`, whether it runs or not; and the entries of any folder
+//! inside those, resolved through the program's own mount table, so a path that leaves a mount
+//! reads nothing.
 //!
 //! The invariant: every path read is resolved by [`MountTable`], as the program's own access
 //! resolves it; nothing here opens a folder of the machine that the program does not see.
@@ -9,10 +10,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use waos_capabilities::{MountKind, ProgramFolders, ProgramGrants};
+use waos_capabilities::{InstalledCommands, ProgramFolders, ProgramGrants};
 
 use super::bindings::wasdk::inspect::storage;
 use super::bindings::wasi::clocks::system_clock::Instant;
+use crate::access::events::mount_kind_of;
 use crate::files::HandedFiles;
 use crate::files::MountTable;
 
@@ -24,22 +26,25 @@ pub struct ProgramStorage {
     temporary: Option<PathBuf>,
     grants: Arc<dyn ProgramGrants>,
     handed: HandedFiles,
+    commands: Option<Arc<dyn InstalledCommands>>,
 }
 
 impl ProgramStorage {
     /// The storage a program that does not run has: its own `folders`, its `temporary` folder
-    /// where it has one, and its `grants`, none granted where `grants` is none. Nothing is
-    /// handed to it.
+    /// where it has one, its `grants`, none granted where `grants` is none, and the installed
+    /// `commands` at `/bin`, where there are any. Nothing is handed to it.
     pub fn of(
         folders: Option<ProgramFolders>,
         temporary: Option<PathBuf>,
         grants: Option<Arc<dyn ProgramGrants>>,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> ProgramStorage {
         ProgramStorage {
             folders,
             temporary,
             grants: grants.unwrap_or_else(|| Arc::new(crate::permissions::NothingGranted)),
             handed: HandedFiles::default(),
+            commands,
         }
     }
 
@@ -49,12 +54,14 @@ impl ProgramStorage {
         temporary: Option<PathBuf>,
         grants: Arc<dyn ProgramGrants>,
         handed: HandedFiles,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> ProgramStorage {
         ProgramStorage {
             folders,
             temporary,
             grants,
             handed,
+            commands,
         }
     }
 
@@ -64,7 +71,7 @@ impl ProgramStorage {
         (table.mounts().into_iter())
             .map(|mounted| storage::Mount {
                 path: mounted.at.display().to_string(),
-                kind: mount_kind(mounted.kind),
+                kind: mount_kind_of(mounted.kind),
                 writable: mounted.writable,
                 place: mounted.place.display().to_string(),
             })
@@ -88,27 +95,16 @@ impl ProgramStorage {
             .collect())
     }
 
-    /// The table its folders, temporary folder, grants and handed files make now.
+    /// The table its folders, temporary folder, grants, handed files and the installed commands
+    /// make now.
     fn table(&self) -> MountTable {
         MountTable::of(
             self.folders.as_ref(),
             self.temporary.as_deref(),
             self.grants.as_ref(),
             &self.handed,
+            self.commands.as_ref(),
         )
-    }
-}
-
-/// What a mount is to the inspector, as `wasdk:inspect` names it.
-fn mount_kind(kind: MountKind) -> storage::MountKind {
-    match kind {
-        MountKind::OwnData => storage::MountKind::OwnData,
-        MountKind::OwnCache => storage::MountKind::OwnCache,
-        MountKind::OwnTemporary => storage::MountKind::OwnTemporary,
-        MountKind::Granted => storage::MountKind::GrantedFolder,
-        MountKind::Picked | MountKind::Pasted => storage::MountKind::HandedFile,
-        // A machine's root is no folder a program sees at a path of its own.
-        MountKind::Machine => storage::MountKind::GrantedFolder,
     }
 }
 

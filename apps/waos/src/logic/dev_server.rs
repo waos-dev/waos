@@ -428,7 +428,7 @@ pub(crate) mod tests {
         testing::engine::{self, NoWindows, REFUSAL, WITHIN},
         testing::installs,
     };
-    use waos_engine::{AppInstance, Device, Shell};
+    use waos_engine::{Device, Process, Shell};
 
     use waos_dev_protocol::{
         Answer, Asked, ClientConnection, Component, DeviceAddress, FileDialog, Fingerprint, Hello,
@@ -921,7 +921,7 @@ pub(crate) mod tests {
         }
 
         /// The programs running now, in no order.
-        pub(crate) async fn programs(&self) -> Vec<AppInstance> {
+        pub(crate) async fn programs(&self) -> Vec<Process> {
             let running = self.waos.apps().unwrap().running().borrow().clone();
             running.into_values().collect()
         }
@@ -1453,7 +1453,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_variables_a_launch_adds_reach_the_program_and_waos_s_own_win() {
+    async fn the_variables_a_launch_adds_reach_the_program_over_the_standard_ones() {
         let server = TestServer::start("variables");
         let mut client = server
             .run_with_variables(
@@ -1473,8 +1473,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             stdout_of(&frames),
-            "RUST_LOG=debug\nTMPDIR=/tmp\n",
-            "the launch's variable, and WaOS's own TMPDIR over one of that name"
+            "HOME=/data\nPATH=/bin\nRUST_LOG=debug\nTMPDIR=/elsewhere\nUSER=user\n",
+            "the standard variables, and the launch's over them"
         );
         assert_eq!(client.receive::<RunEvent>().await.unwrap(), None, "closed");
     }

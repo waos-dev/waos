@@ -13,7 +13,7 @@ use std::future::Future;
 
 use futures::FutureExt;
 use futures::future::join_all;
-use waos_engine::AppInstance;
+use waos_engine::Process;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 
 use crate::WaOSHandle;
@@ -26,7 +26,7 @@ impl WaOSHandle {
     pub fn request_exit(&self) -> impl Future<Output = AppExitResponse> + Send + 'static + use<> {
         let apps = (self.services().ok())
             .map_or_else(Vec::new, |services| services.app_instances.instances());
-        let asked: Vec<_> = apps.iter().map(AppInstance::request_exit).collect();
+        let asked: Vec<_> = apps.iter().map(Process::request_exit).collect();
         every_app_agrees(asked).map(move |agreed| {
             if agreed {
                 tracing::info!(apps = apps.len(), "every app agreed to quit");

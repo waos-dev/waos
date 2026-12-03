@@ -3,7 +3,7 @@
 //! the public API are modules of their own.
 //!
 //! The invariant: the engine reaches nothing outside itself. Every service a program uses is a
-//! capability handed to it in its `ProgramEnvironment`; everything the person sees or decides
+//! capability handed to it in its `ProcessEnvironment`; everything the person sees or decides
 //! is the shell's, reached through its traits. No layer, window or UI toolkit type comes in (a
 //! composition layer is the shell's own value, which the engine holds and never looks into, asking
 //! it only what it shows for a screenshot), and no GPU object goes out: the one handoff is the
@@ -15,7 +15,7 @@
 //! far, steps 4a to 4c of the design: [`Engine`] loads a program from its code folder and runs it
 //! on a thread of its own, with the views the shell gives it, until it ends or is stopped, when
 //! every GPU object it held goes back with its store, freezing it when told
-//! ([`AppInstance::freeze`]) and reporting what its freeze is decided by ([`AppLifecycle`],
+//! ([`Process::freeze`]) and reporting what its freeze is decided by ([`AppLifecycle`],
 //! [`AppWork`]); the bindings for views, windows, screens, the system and the
 //! lifecycle, the fonts its environment gives it, the permissions its grants give it and ask its
 //! user for, the files its mounts give it, the network its grants allow
@@ -83,6 +83,7 @@ mod opener;
 mod os;
 mod part;
 mod permissions;
+mod processes;
 mod program;
 mod reports;
 mod roles;
@@ -130,7 +131,7 @@ pub use notifications::{Notification, NotificationAction};
 pub use program::Program;
 /// What the user lets a program use, as its environment's grants give it and ask its user for.
 pub use roles::RoleNotGranted;
-pub use running::{AppInstance, ExitStatus, HeldProgram, IncompatibleProgram};
+pub use running::{ExitStatus, HeldProgram, IncompatibleProgram, Process};
 pub use screens::Screen;
 pub use service_extensions::{ExtensionAnswer, ExtensionError, ProgramServiceExtensions};
 pub use shell::{
@@ -167,5 +168,5 @@ pub use waos_capabilities::{AppInfo, NoPrompts, Prompts};
 pub use waos_capabilities::{AudioDeviceChangeFuture, AudioDeviceError, AudioDevices, AudioOutput};
 /// A program's audit summary, a day of it, and the counts it is made of.
 pub use waos_capabilities::{AuditDay, AuditLog, DAYS_KEPT, Uses};
-pub use waos_capabilities::{OutputStream, ProgramEnvironment, ProgramOutput};
+pub use waos_capabilities::{OutputStream, ProcessEnvironment, ProgramOutput};
 pub use windows::WindowConfig;

@@ -35,7 +35,7 @@ use crate::bindings::wasdk::platform::windows::Size;
 use crate::lifecycle::Lifecycle;
 use crate::part::DevicePart;
 use crate::permissions::{Permission, state_of};
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{
     CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceVideoFrameReader, OpenedCamera,
     RecordingDevice, ShellCompositionLayer,
@@ -114,7 +114,7 @@ impl Cameras {
     /// of.
     fn open<Asked: Future<Output = ()> + Send + 'static>(
         &self,
-        program: &AppInstance,
+        program: &Process,
         asked: Asked,
         id: String,
     ) -> impl Future<Output = Result<Camera, CameraError>> + Send + 'static + use<Asked> {

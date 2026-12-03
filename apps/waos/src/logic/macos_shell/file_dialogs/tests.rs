@@ -5,7 +5,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use waos::testing::engine::{self, NoWindows, WITHIN};
 use waos_engine::bindings::wasdk::platform::views::RequestId;
-use waos_engine::{EngineTime, ExitStatus, ProgramEnvironment, ProgramOutput};
+use waos_engine::{EngineTime, ExitStatus, ProcessEnvironment, ProgramOutput};
 use waos_package::ProgramId;
 use waos_window_messages::{FileDialogId, FromWindow, ToWindow};
 
@@ -29,7 +29,7 @@ fn file_dialogs_id() -> ProgramId {
 fn file_dialogs_through(
     window_processes: &Arc<WindowProcesses>,
     printed: &Arc<Printed>,
-) -> AppInstance {
+) -> Process {
     let mut shell = engine::shell(Arc::new(NoWindows));
     shell.file_dialogs = Some(Box::new(Arc::clone(window_processes)));
     let engine = engine::engine_over(shell, EngineTime::Real);
@@ -40,9 +40,9 @@ fn file_dialogs_through(
         )
         .expect("file-dialogs loads")
         .named(FILE_DIALOGS);
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(printed) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
 
     engine
@@ -120,7 +120,7 @@ async fn a_file_dialog_of_a_program_with_no_app_launches_the_app_and_the_paths_p
     let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("file-dialogs ends once its dialogs are answered");
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     for line in [
         "read: a line to read",
         "read file written to: no",

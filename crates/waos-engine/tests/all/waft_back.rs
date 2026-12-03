@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{ExitStatus, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ExitStatus, ProcessEnvironment, ProgramOutput};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
@@ -24,9 +24,9 @@ fn its_navigator_handles_back_while_it_can_pop() {
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let shown = within(shell.headless.view(0)).expect("waft-back asks for its window");
@@ -56,5 +56,5 @@ fn its_navigator_handles_back_while_it_can_pop() {
 
     view.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }

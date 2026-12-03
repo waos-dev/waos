@@ -67,6 +67,7 @@ mod notifications;
 mod opener;
 mod output;
 mod permissions;
+mod processes;
 #[cfg(target_vendor = "apple")]
 mod readback;
 mod roles;

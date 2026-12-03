@@ -26,7 +26,7 @@ use waos_engine::bindings::wasdk::platform::menus::{self, Image, MenuEntry, Tray
 use waos_engine::bindings::wasdk::platform::views::ViewId;
 use waos_engine::bindings::wasdk::platform::windows::Point;
 use waos_engine::{
-    AppInstance, MenuChosenFuture, ShellAttachedMenu, ShellContextMenus, ShellMenuAtIcon,
+    MenuChosenFuture, Process, ShellAttachedMenu, ShellContextMenus, ShellMenuAtIcon,
     ShellTrayIcon, ShellTrayIcons, TrayIconAddFuture, TrayIconReports,
 };
 use waos_program_window::{waft_image, waft_menu};
@@ -104,7 +104,7 @@ struct WaftMenus {
 impl ShellContextMenus for WaftMenus {
     fn show(
         &self,
-        program: &AppInstance,
+        program: &Process,
         view: ViewId,
         x: f64,
         y: f64,
@@ -123,7 +123,7 @@ impl ShellContextMenus for WaftMenus {
 impl ShellTrayIcons for WaftMenus {
     fn add(
         &self,
-        _program: &AppInstance,
+        _program: &Process,
         image: &Image,
         tooltip: Option<&str>,
         reports: TrayIconReports,
@@ -269,7 +269,7 @@ struct ShownMenus {
 fn open_context_menu(
     app: &mut App,
     shown: &Entity<ShownMenus>,
-    program: &AppInstance,
+    program: &Process,
     view: ViewId,
     (x, y): (f64, f64),
     entries: &[MenuEntry],

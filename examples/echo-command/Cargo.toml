@@ -1,0 +1,10 @@
+[package]
+name = "echo-command"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A command an app starts as a process: it says its arguments, a variable, its working directory and a file it reads, echoes its input, and exits with the code it is given. `cargo build -p echo-command --target wasm32-wasip3`."
+
+[lints]
+workspace = true

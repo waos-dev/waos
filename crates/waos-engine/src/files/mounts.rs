@@ -3,8 +3,9 @@
 //! pasted read-only and what it picked as the dialog asked; where a path of the program leads
 //! through them, and where on the machine a path inside a mount is; and the table kept as the
 //! program's grants and the files the user handed it hold it now, with its own `/data`, `/cache`
-//! and `/tmp` beside them. A pick the grants keep is theirs alone, mounted while they hold it; only
-//! one they do not keep is mounted for the run among the files handed. A file picked need not
+//! and `/tmp` beside them, and the device files every process sees ([`DeviceFile`]), above the
+//! mounts at their own paths. A pick the grants keep is theirs alone, mounted while they hold it;
+//! only one they do not keep is mounted for the run among the files handed. A file picked need not
 //! exist: a save's target is mounted before it is written.
 //!
 //! A path is taken by its names, `.` and `..` included, only while it is above the mounts, where
@@ -29,31 +30,40 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use tracing::warn;
 pub(crate) use waos_capabilities::MountKind;
-use waos_capabilities::{ChangedFuture, FileSystemGrant, Mount, ProgramFolders, ProgramGrants};
+use waos_capabilities::{
+    ChangedFuture, FileSystemGrant, InstalledCommands, Mount, ProgramFolders, ProgramGrants,
+};
 
 use super::FilesRefusal;
 use super::descriptor::DirectoryEntry;
+use super::devices::DeviceFile;
 use super::errors::ErrorCode;
 use super::machine_paths;
 use super::status::DescriptorType;
 use super::target::{Beneath, Target};
-use crate::access::ProgramAccess;
 use crate::sync::locked;
 
 /// The program's root: the one folder it is given, through which every path of its leads.
 pub(crate) const ROOT: &str = "/";
 
 /// Where a program sees its own folders.
-const DATA: &str = "/data";
+pub(crate) const DATA: &str = "/data";
 const CACHE: &str = "/cache";
-const TMP: &str = "/tmp";
+pub(crate) const TMP: &str = "/tmp";
+/// Where every process sees the installed apps' commands.
+pub(crate) const BIN: &str = "/bin";
+/// Where every process sees the device files ([`DeviceFile`]).
+const DEV: &str = "/dev";
+/// The system's folders, which every process sees and no folder added to one covers.
+const SYSTEM_FOLDERS: [&str; 2] = [BIN, DEV];
 
 /// What a path beneath a mount keeps of the mount: whether the program may change what is in it,
-/// what it is to the program, and where it is on the machine.
+/// what it is to the program, where the program sees it, and where it is on the machine.
 #[derive(Clone, Debug)]
 pub(crate) struct MountOf {
     pub(crate) writable: bool,
     pub(crate) kind: MountKind,
+    pub(crate) at: Arc<Path>,
     pub(crate) place: Arc<Path>,
 }
 
@@ -64,6 +74,7 @@ impl MountOf {
         MountOf {
             writable,
             kind: MountKind::Granted,
+            at: Arc::from(Path::new(ROOT)),
             place: Arc::from(Path::new("/")),
         }
     }
@@ -73,6 +84,7 @@ impl MountOf {
         MountOf {
             writable: true,
             kind: MountKind::Machine,
+            at: Arc::from(Path::new(ROOT)),
             place: Arc::from(Path::new("/")),
         }
     }
@@ -165,6 +177,7 @@ impl Mounted {
         MountOf {
             writable: self.writable,
             kind: self.kind,
+            at: Arc::from(self.at.as_path()),
             place: Arc::clone(&self.host),
         }
     }
@@ -307,24 +320,28 @@ pub(crate) struct EntryView {
     pub(crate) modified: Option<(i64, u32)>,
 }
 
-/// The mounts a program sees at one time.
+/// The mounts a program sees at one time, and the device files beside them.
 pub(crate) struct MountTable {
     /// The deepest first, so the first containing a path is the longest.
     mounts: Vec<Mounted>,
+    /// Each at its path above the mounts, which no mount there hides.
+    devices: Vec<DeviceFile>,
 }
 
 impl MountTable {
-    /// The table a program sees from its own `folders` and `temporary` folder, its `grants` and
-    /// the files handed to it, as its run builds it and an inspector reads it.
+    /// The table a program sees from its own `folders` and `temporary` folder, its `grants`, the
+    /// files handed to it and the installed `commands` at `/bin`, as its run builds it and an
+    /// inspector reads it.
     pub(crate) fn of(
         folders: Option<&ProgramFolders>,
         temporary: Option<&Path>,
         grants: &dyn ProgramGrants,
         handed: &HandedFiles,
+        commands: Option<&Arc<dyn InstalledCommands>>,
     ) -> MountTable {
-        let own = own_mounts(folders, temporary);
+        let fixed = fixed_mounts(&own_mounts(folders, temporary), commands);
         let granted = grants.file_system();
-        MountTable::new(&own, &granted, &handed.now())
+        MountTable::new(&fixed, &granted, &handed.now())
     }
 
     /// Each mount, as an inspector reads it.
@@ -430,7 +447,10 @@ impl MountTable {
             }
         }
         mounts.sort_by_key(|mounted| std::cmp::Reverse(mounted.at.components().count()));
-        MountTable { mounts }
+        MountTable {
+            mounts,
+            devices: DeviceFile::EVERY_PROCESS.to_vec(),
+        }
     }
 
     /// Where on the machine `path`, an absolute path of names inside a mount, is, each symlink on
@@ -461,8 +481,8 @@ impl MountTable {
     }
 
     /// Where `path` leads from `from`, a folder of the program: by its names while above the
-    /// mounts, then beneath the longest mount containing it, ending as `path` ends. An empty path
-    /// names nothing, and `..` above the root and an absolute path are refused as leaving the
+    /// mounts, then beneath the longest mount containing it, ending as `path` ends; or to a device
+    /// file, where it names one, a path beneath one being no folder's. An empty path names nothing, and `..` above the root and an absolute path are refused as leaving the
     /// root.
     pub(crate) fn resolve(&self, from: &Path, path: &Path) -> Result<Target, ErrorCode> {
         if path.as_os_str().is_empty() {
@@ -481,6 +501,14 @@ impl MountTable {
                 }
                 Some(Component::Normal(name)) => {
                     at.push(name);
+                    if let Some(device) = self.device_at(&at) {
+                        let ends_here = names.as_path().as_os_str().is_empty();
+                        return if ends_here && ending(path).is_empty() {
+                            Ok(Target::Device(device))
+                        } else {
+                            Err(ErrorCode::NotDirectory)
+                        };
+                    }
                     if self.is_outside(&at) {
                         let in_folder_above = names.as_path().as_os_str().is_empty();
                         return Ok(Target::Outside { in_folder_above });
@@ -505,19 +533,37 @@ impl MountTable {
         }
     }
 
-    /// What a folder above the mounts holds: for the next name of each mount under it, a file
-    /// where a file is mounted at that name, and a folder otherwise.
+    /// What a folder above the mounts holds: for the next name of each mount and device file
+    /// under it, the device file at that name, a file where a file is mounted there, and a folder
+    /// otherwise.
     pub(crate) fn entries_under(&self, folder: &Path) -> Vec<Result<DirectoryEntry, ErrorCode>> {
         self.names_under(folder)
             .into_iter()
             .map(|name| {
-                if self.has_file_at(&folder.join(&name)) {
+                let at = folder.join(&name);
+                if self.device_at(&at).is_some() {
+                    DirectoryEntry::device_above(name)
+                } else if self.has_file_at(&at) {
                     DirectoryEntry::file_above(name)
                 } else {
                     DirectoryEntry::folder_above(name)
                 }
             })
             .collect()
+    }
+
+    /// The device file at `at`, where one is.
+    fn device_at(&self, at: &Path) -> Option<DeviceFile> {
+        self.devices
+            .iter()
+            .copied()
+            .find(|device| device.at() == at)
+    }
+
+    /// Where each mount and each device file is.
+    fn entries(&self) -> impl Iterator<Item = &Path> {
+        let mounts = self.mounts.iter().map(|mounted| mounted.at.as_path());
+        mounts.chain(self.devices.iter().map(|device| device.at()))
     }
 
     /// Whether a file is mounted at `at`.
@@ -527,13 +573,12 @@ impl MountTable {
             .any(|mounted| mounted.at == at && mounted.file.is_some())
     }
 
-    /// The next name of each mount under `folder`, each once, in order.
+    /// The next name of each mount and device file under `folder`, each once, in order.
     fn names_under(&self, folder: &Path) -> Vec<OsString> {
         let mut names: Vec<OsString> = self
-            .mounts
-            .iter()
+            .entries()
             .filter_map(
-                |mounted| match mounted.at.strip_prefix(folder).ok()?.components().next() {
+                |at| match at.strip_prefix(folder).ok()?.components().next() {
                     Some(Component::Normal(name)) => Some(name.to_owned()),
                     _ => None,
                 },
@@ -551,22 +596,22 @@ impl MountTable {
             .find_map(|mounted| Some((mounted, at.strip_prefix(&mounted.at).ok()?)))
     }
 
-    /// Whether some mount is beneath `at`, short of `at` itself.
-    fn has_mount_under(&self, at: &Path) -> bool {
-        self.mounts
-            .iter()
-            .any(|mounted| mounted.at != at && mounted.at.starts_with(at))
+    /// Whether some mount or device file is beneath `at`, short of `at` itself.
+    fn has_entry_under(&self, at: &Path) -> bool {
+        self.entries()
+            .any(|entry| entry != at && entry.starts_with(at))
     }
 
-    /// Whether `at` is a folder above the mounts: the root, or a folder a mount is under.
+    /// Whether `at` is a folder above the mounts: the root, or a folder a mount or a device file
+    /// is under.
     fn is_folder_above(&self, at: &Path) -> bool {
-        at == Path::new(ROOT) || self.has_mount_under(at)
+        at == Path::new(ROOT) || self.has_entry_under(at)
     }
 
     /// Whether what follows `at` is the system's to resolve: `at` is inside a mount, and no
-    /// longer mount is under it.
+    /// longer mount, nor a device file, is under it.
     fn leads_beneath(&self, at: &Path) -> bool {
-        self.containing(at).is_some() && !self.has_mount_under(at)
+        self.containing(at).is_some() && !self.has_entry_under(at)
     }
 
     /// Whether `at` is outside every mount and above none.
@@ -577,13 +622,21 @@ impl MountTable {
 
 /// A program's mount table as its grants and the files the user handed it hold it now: rebuilt
 /// when the grants change and mount other folders, or the user hands it a file, so a mount added
-/// or removed applies at the next call.
+/// or removed applies at the next call; and the installed commands at `/bin`, read again at the
+/// next call once what is installed changed.
 pub(crate) struct LiveMounts {
-    /// Where the grants are read, which the table is compiled from.
-    access: ProgramAccess,
+    /// Where the grants that mount folders are read, which the table is compiled from.
+    grants: Arc<dyn ProgramGrants>,
     /// The program's own folders, opened once for its run.
     own: Vec<Mounted>,
-    handed: HandedFiles,
+    /// The commands installed, which every process sees at `/bin`, and how many changes of what
+    /// is installed the mounts of them were made at; none where it was given none.
+    commands: Option<(Arc<dyn InstalledCommands>, u64)>,
+    /// The own folders and the commands' mounts, which the grants and the files handed are mounted
+    /// beside.
+    fixed: Vec<Mounted>,
+    /// The files handed: those of whoever it shares the folders of, then its own.
+    handed: Vec<HandedFiles>,
     /// What the table was built from: the grants, and how many handings made the files handed.
     granted: FileSystemGrant,
     handings: u64,
@@ -593,22 +646,30 @@ pub(crate) struct LiveMounts {
 }
 
 impl LiveMounts {
-    /// The mounts of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, and the files the user hands it, `handed`.
+    /// The mounts of a process whose folders `namespace` says, beside the files handed to it,
+    /// `handed`, and the installed `commands`, where it is given them.
     pub(crate) fn new(
-        folders: Option<&ProgramFolders>,
-        temporary: Option<&Path>,
-        access: ProgramAccess,
+        namespace: &Namespace,
         handed: HandedFiles,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> LiveMounts {
-        let own = own_mounts(folders, temporary);
-        let changed = access.grants().changed();
-        let granted = access.grants().file_system();
-        let handed_now = handed.now();
-        let table = MountTable::new(&own, &granted, &handed_now);
+        let own = own_mounts(namespace.own.as_ref(), namespace.temporary.as_deref());
+        let commands = commands.map(|commands| {
+            let changes = commands.changes();
+            (commands, changes)
+        });
+        let fixed = fixed_mounts(&own, commands.as_ref().map(|(commands, _)| commands));
+        let grants = Arc::clone(&namespace.grants);
+        let changed = grants.changed();
+        let granted = grants.file_system();
+        let handed = namespace.handed_with(handed);
+        let handed_now = Handed::merged(&handed);
+        let table = MountTable::new(&fixed, &granted, &handed_now);
         LiveMounts {
-            access,
+            grants,
             own,
+            commands,
+            fixed,
             handed,
             granted,
             handings: handed_now.handings,
@@ -623,20 +684,134 @@ impl LiveMounts {
     pub(crate) fn now(&mut self) -> &MountTable {
         let grants_changed = (&mut self.changed).now_or_never().is_some();
         if grants_changed {
-            self.changed = self.access.grants().changed();
+            self.changed = self.grants.changed();
         }
-        let handed_changed = self.handed.handings() != self.handings;
-        if grants_changed || handed_changed {
-            let granted = self.access.grants().file_system();
-            if handed_changed || granted != self.granted {
-                let handed = self.handed.now();
-                self.table = MountTable::new(&self.own, &granted, &handed);
+        let handed_changed = handings_of(&self.handed) != self.handings;
+        let commands_changed = self.commands_changed();
+        if grants_changed || handed_changed || commands_changed {
+            let granted = self.grants.file_system();
+            if handed_changed || commands_changed || granted != self.granted {
+                let handed = Handed::merged(&self.handed);
+                self.table = MountTable::new(&self.fixed, &granted, &handed);
                 self.granted = granted;
                 self.handings = handed.handings;
             }
         }
         &self.table
     }
+
+    /// Whether what is installed changed since the commands were mounted, which mounts them
+    /// again.
+    fn commands_changed(&mut self) -> bool {
+        let Some((commands, seen)) = &mut self.commands else {
+            return false;
+        };
+        let changes = commands.changes();
+        if changes == *seen {
+            return false;
+        }
+        *seen = changes;
+        self.fixed = fixed_mounts(&self.own, Some(&*commands));
+        true
+    }
+}
+
+/// The folders a process sees beside the commands at `/bin` and the device files every process
+/// sees, as Fuchsia's namespace is a process's: its app's own `/data`, `/cache` and `/tmp`, where
+/// it has them, the folders the grants mount, read live, and the files handed to whoever it
+/// shares them with. A child sees its parent's, the same folders read live, only where it was
+/// given them ([`shared_with_child`](Self::shared_with_child), `fdio_spawn`'s
+/// `CLONE_NAMESPACE`); otherwise only what it was added.
+#[derive(Clone)]
+pub(crate) struct Namespace {
+    own: Option<ProgramFolders>,
+    temporary: Option<PathBuf>,
+    /// The grants whose folders it sees.
+    grants: Arc<dyn ProgramGrants>,
+    /// The files handed to the processes it is shared from, the app's own first; a process's
+    /// own files handed come beside them.
+    handed: Vec<HandedFiles>,
+}
+
+impl Namespace {
+    /// The folders of an app's own process: its `own` folders and its `temporary` folder, where
+    /// it has them, and the folders `grants` mount.
+    pub(crate) fn new(
+        own: Option<ProgramFolders>,
+        temporary: Option<PathBuf>,
+        grants: Arc<dyn ProgramGrants>,
+    ) -> Namespace {
+        Namespace {
+            own,
+            temporary,
+            grants,
+            handed: Vec::new(),
+        }
+    }
+
+    /// The folders of a child given none of its parent's, whose `grants` mount none: what it is
+    /// added alone, handed to it.
+    pub(crate) fn empty(grants: Arc<dyn ProgramGrants>) -> Namespace {
+        Namespace::new(None, None, grants)
+    }
+
+    /// The folders a child of the process sees once given its parent's: these, and the files
+    /// handed to the process, `handed`, all as the process sees them now and later.
+    pub(crate) fn shared_with_child(&self, handed: &HandedFiles) -> Namespace {
+        Namespace {
+            handed: self.handed_with(handed.clone()),
+            ..self.clone()
+        }
+    }
+
+    /// Whether a process of these folders, handed `handed`, has a `/tmp`: its app's, or one
+    /// added at it.
+    pub(crate) fn has_temporary_folder(&self, handed: &HandedFiles) -> bool {
+        self.temporary.is_some()
+            || (self.handed.iter().chain([handed])).any(|handed| handed.mounts_at(Path::new(TMP)))
+    }
+
+    /// The first path one of the folders `added` is mounted at that a process of these folders
+    /// has already: one of these folders, as they are now, is at it, or it is at or beneath the
+    /// system's `/bin` or `/dev`; none where every one is free.
+    pub(crate) fn path_taken(&self, added: &HandedFiles) -> Option<PathBuf> {
+        let own = own_mounts(self.own.as_ref(), self.temporary.as_deref());
+        let handed = Handed::merged(&self.handed);
+        let table = MountTable::new(&own, &self.grants.file_system(), &handed);
+        let taken = |at: &Path| {
+            SYSTEM_FOLDERS.iter().any(|system| at.starts_with(system))
+                || table.mounts.iter().any(|mounted| mounted.at == at)
+        };
+        (added.now().mounted.into_iter())
+            .map(|(_, mounted)| mounted.at)
+            .find(|at| taken(at))
+    }
+
+    /// The files handed to the processes these folders are shared from, then `own`.
+    fn handed_with(&self, own: HandedFiles) -> Vec<HandedFiles> {
+        self.handed.iter().cloned().chain([own]).collect()
+    }
+}
+
+/// How many handings made the files `handed`, every one of them: a count that changes whenever
+/// one of them does.
+fn handings_of(handed: &[HandedFiles]) -> u64 {
+    handed.iter().map(HandedFiles::handings).sum()
+}
+
+/// The mounts WaOS gives a program whatever its grants: its `own` folders, and each of the
+/// installed `commands` at `/bin`, read-only.
+fn fixed_mounts(own: &[Mounted], commands: Option<&Arc<dyn InstalledCommands>>) -> Vec<Mounted> {
+    let installed = commands
+        .map(|commands| commands.commands())
+        .unwrap_or_default();
+    let in_bin = installed.iter().filter_map(|command| {
+        // The program's path, '/'-separated on every system: a host `join` would use `\` on
+        // Windows.
+        let at = PathBuf::from(format!("{BIN}/{}", command.name));
+        Mounted::open(&command.component, &at, false, MountKind::Command)
+    });
+    own.iter().cloned().chain(in_bin).collect()
 }
 
 /// The files and folders the user handed a program for its run: what it pasted, read-only at its
@@ -715,11 +890,24 @@ impl HandedFiles {
         writable: bool,
         kind: MountKind,
     ) -> Result<u64, ErrorCode> {
-        if !is_path_of_names(at) {
-            return Err(ErrorCode::Invalid);
-        }
         if [DATA, CACHE, TMP].iter().any(|own| at.starts_with(own)) {
             return Err(ErrorCode::NotPermitted);
+        }
+        self.mount_anywhere(host, at, writable, kind)
+    }
+
+    /// Mounts `host` at `at` as [`mount`](Self::mount) does, at a path of the program's own
+    /// folders too: for a process, whose files hold nothing of its own, only what its starter
+    /// added.
+    pub(crate) fn mount_anywhere(
+        &self,
+        host: &Path,
+        at: &Path,
+        writable: bool,
+        kind: MountKind,
+    ) -> Result<u64, ErrorCode> {
+        if !is_path_of_names(at) {
+            return Err(ErrorCode::Invalid);
         }
         let mut handed = locked(&self.0);
         if handed.mounted.iter().any(|(_, mounted)| *mounted.at == *at) {
@@ -745,6 +933,11 @@ impl HandedFiles {
         locked(&self.0).clone()
     }
 
+    /// Whether a folder is mounted at `at`.
+    fn mounts_at(&self, at: &Path) -> bool {
+        (locked(&self.0).mounted.iter()).any(|(_, mounted)| *mounted.at == *at)
+    }
+
     /// How many handings made the files handed now.
     fn handings(&self) -> u64 {
         locked(&self.0).handings
@@ -752,6 +945,20 @@ impl HandedFiles {
 }
 
 impl Handed {
+    /// The files `handed`, every one of them, as one: what each holds now, in their order, and
+    /// how many handings made them all.
+    fn merged(handed: &[HandedFiles]) -> Handed {
+        let mut merged = Handed::default();
+        for handed in handed {
+            let now = handed.now();
+            merged.pasted.extend(now.pasted);
+            merged.picked.extend(now.picked);
+            merged.mounted.extend(now.mounted);
+            merged.handings += now.handings;
+        }
+        merged
+    }
+
     /// `mount`, one of the grants', opened: as a pick of the run is, a file that need not exist
     /// yet, where it is one the grants keep; none, with a warning, where it does not open.
     fn open_granted(&self, mount: &Mount) -> Option<Mounted> {

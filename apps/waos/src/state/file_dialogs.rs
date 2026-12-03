@@ -19,7 +19,7 @@ use waft::{App, AsyncApp, Center, Directionality, Entity, IntoWidget, Text, Text
 use waos_engine::bindings::wasdk::platform::file_dialogs::DialogError;
 use waos_engine::bindings::wasdk::platform::views;
 use waos_engine::{
-    AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
+    FileDialogFuture, FolderOptions, OpenOptions, Process, SaveOptions, ShellFileDialogs,
 };
 use waos_package::ProgramId;
 use waos_program_window::{
@@ -107,7 +107,7 @@ impl OpenDialogs {
     /// the program stops waiting first.
     fn show(
         &self,
-        program: AppInstance,
+        program: Process,
         parent: Option<views::ViewId>,
         dialog: Dialog,
         chosen: oneshot::Sender<DialogAnswer>,
@@ -122,7 +122,7 @@ impl OpenDialogs {
     fn show_on(
         &self,
         app: &mut App,
-        program: AppInstance,
+        program: Process,
         parent: Option<views::ViewId>,
         dialog: Dialog,
         mut chosen: oneshot::Sender<DialogAnswer>,
@@ -162,7 +162,7 @@ impl OpenDialogs {
 /// paths chosen in it; failed, at once, where WaOS is quitting.
 fn ask(
     dialogs: &ThreadBound<OpenDialogs>,
-    program: &AppInstance,
+    program: &Process,
     parent: Option<views::ViewId>,
     dialog: Dialog,
 ) -> impl Future<Output = DialogAnswer> + Send + use<> {
@@ -184,7 +184,7 @@ struct WaftFileDialogs(ThreadBound<OpenDialogs>);
 impl ShellFileDialogs for WaftFileDialogs {
     fn open_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<views::ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -195,7 +195,7 @@ impl ShellFileDialogs for WaftFileDialogs {
 
     fn open_files(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<views::ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Vec<PathBuf>> {
@@ -205,7 +205,7 @@ impl ShellFileDialogs for WaftFileDialogs {
 
     fn open_folder(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<views::ViewId>,
         options: FolderOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -216,7 +216,7 @@ impl ShellFileDialogs for WaftFileDialogs {
 
     fn save_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<views::ViewId>,
         options: SaveOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -232,7 +232,7 @@ fn parent_view(
     app: &App,
     view_windows: &Entity<ViewWindows>,
     places: &AppPromptPlacement,
-    program: &AppInstance,
+    program: &Process,
     parent: Option<views::ViewId>,
 ) -> Option<ViewId> {
     let windows = view_windows.read(app);
@@ -251,7 +251,7 @@ fn parent_view(
 fn screen_of_its_own(
     app: &mut App,
     places: &AppPromptPlacement,
-    program: &AppInstance,
+    program: &Process,
 ) -> (ShownPrompt, oneshot::Receiver<ViewId>) {
     let Ok(id) = program.name().parse::<ProgramId>() else {
         let (_none, arrived) = oneshot::channel();

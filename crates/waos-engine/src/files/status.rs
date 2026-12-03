@@ -97,6 +97,19 @@ impl DescriptorStat {
             status_change_timestamp: None,
         }
     }
+
+    /// The status of a device file the engine serves: a character device of one link, empty,
+    /// whose times nothing keeps.
+    pub(crate) fn device_file() -> DescriptorStat {
+        DescriptorStat {
+            type_: DescriptorType::CharacterDevice,
+            link_count: 1,
+            size: 0,
+            data_access_timestamp: None,
+            data_modification_timestamp: None,
+            status_change_timestamp: None,
+        }
+    }
 }
 
 impl FileStat {
@@ -392,6 +405,12 @@ impl MetadataHashValue {
 
     /// The hash of a folder above the mounts, which has no identity on the machine: of its path.
     pub(crate) fn of_folder_above(path: &Path) -> MetadataHashValue {
+        MetadataHashValue::of(path)
+    }
+
+    /// The hash of a device file the engine serves, which has no identity on the machine: of its
+    /// path.
+    pub(crate) fn of_device_file(path: &Path) -> MetadataHashValue {
         MetadataHashValue::of(path)
     }
 

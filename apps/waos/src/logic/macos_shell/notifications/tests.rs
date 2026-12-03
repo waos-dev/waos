@@ -10,7 +10,7 @@ use waos::{
 };
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
-    Answer, EngineTime, OpenRequest, ProgramEnvironment, ProgramGrants, ProgramOutput, Question,
+    Answer, EngineTime, OpenRequest, ProcessEnvironment, ProgramGrants, ProgramOutput, Question,
     SystemPermissionState,
 };
 use waos_package::ProgramId;
@@ -44,7 +44,7 @@ fn notifications_through(
     permissions: &NotificationPermissions,
     folder: &tempfile::TempDir,
     printed: &Arc<Printed>,
-) -> AppInstance {
+) -> Process {
     notifications_granted(window_processes, permissions, folder, printed).0
 }
 
@@ -54,7 +54,7 @@ fn notifications_granted(
     permissions: &NotificationPermissions,
     folder: &tempfile::TempDir,
     printed: &Arc<Printed>,
-) -> (AppInstance, Arc<dyn ProgramGrants>) {
+) -> (Process, Arc<dyn ProgramGrants>) {
     let mut shell = engine::shell(Arc::new(NoWindows));
     let in_apps = Arc::new(AppNotifications::new(
         Arc::clone(window_processes),
@@ -75,10 +75,10 @@ fn notifications_granted(
         own.answers
             .set(Question::Notifications, Setting::Own(Answer::Granted));
     });
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(printed) as Arc<dyn ProgramOutput>),
         grants: Some(Arc::clone(&grants)),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
 
     let program = engine

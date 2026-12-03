@@ -18,7 +18,7 @@ use std::sync::Arc;
 use futures::future;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
-use waos_capabilities::{Answer, AppHold, InspectedApps, Role};
+use waos_capabilities::{Answer, AppHold, InspectedApps, InstalledCommands, Role};
 use wasmtime::component::{
     Access, Accessor, HasData, Linker, Resource, ResourceTable, StreamReader,
 };
@@ -37,17 +37,20 @@ use super::bindings::wasdk::inspect::trace::{
 };
 use super::{Device, ProgramStorage, day_of};
 use crate::access::{Days, ProgramAccess, TraceEvent, TraceKind};
-use crate::running::{AppInstance, Programs};
+use crate::running::{Process, Programs};
 use crate::stream::stream_of;
 
-/// What an inspector reaches: the apps its run's environment gives, those the engine runs, the
-/// days the engine counts and keeps, and its own access, whose grants say whether it still holds
-/// the role.
+/// What an inspector reaches: the apps and the commands its run's environment gives, those the
+/// engine runs, the days the engine counts and keeps, and its own access, whose grants say whether
+/// it still holds the role.
 #[derive(Clone)]
 pub(crate) struct InspectorReach {
     pub(crate) programs: Option<Arc<dyn InspectedApps>>,
     pub(crate) running: Programs,
     pub(crate) days: Option<Days>,
+    /// The commands installed, which every process sees at `/bin`, an app that does not run
+    /// among them.
+    pub(crate) commands: Option<Arc<dyn InstalledCommands>>,
     pub(crate) access: ProgramAccess,
 }
 
@@ -60,7 +63,7 @@ impl InspectorReach {
     }
 
     /// The program the engine runs under `id`, while the role is held.
-    fn running(&self, id: &str) -> Option<AppInstance> {
+    fn running(&self, id: &str) -> Option<Process> {
         self.programs()?;
         self.running.named(id)
     }
@@ -73,7 +76,13 @@ impl InspectorReach {
             return Some(running.storage());
         }
         let files = programs.files(id)?;
-        Some(ProgramStorage::of(files.folders, None, files.grants))
+        let commands = self.commands.clone();
+        Some(ProgramStorage::of(
+            files.folders,
+            None,
+            files.grants,
+            commands,
+        ))
     }
 
     /// Resolves once its user takes the role back.
@@ -525,6 +534,7 @@ mod tests {
             programs: Some(Arc::new(NoApps)),
             running: Programs::default(),
             days: None,
+            commands: None,
             access: answers.access(),
         };
         let mut held = reach.while_held(stream::pending::<()>().boxed());

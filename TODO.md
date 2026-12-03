@@ -20,6 +20,10 @@ What stands between today and a first stable release, in the order it blocks one
 - [ ] A per-app setting for running in the background (music, a download), replacing today's rule that sound, recording or a camera keeps an app running, which an app playing silence abuses.
 - [ ] Asking the system to keep WaOS running while an app's freeze is inhibited: a foreground service on Android, a background task on iOS, an activity on macOS, where App Nap slows a hidden WaOS as a whole. Until then an app's sound stops when a phone suspends WaOS. Needs new services in Waft ([design](docs/draft/app-freeze/README.md)).
 - [ ] Accessibility: an app's semantics tree. Changes the views interface.
+- [ ] A command given its app's grants that asks for a permission is asked about as the app today: name the command in WaOS's question ("Zed asks to manage your apps (for wapk)"), which needs who asked carried from `permissions` through the grants' question to the shell's prompt.
+- [ ] A command's working directory (`processes.command.set-working-directory`) is served as WASI's `initial-cwd`, which wasi-libc does not read yet: a Rust command starts in `/` whatever its starter set. Needs wasi-libc to read it at start.
+- [ ] A command from a `.wasm` file no installed app declares: compiled into the starting app's own `/cache`, as `/bin`'s are at install. Today only `/bin`'s entries start.
+- [ ] `waos package` and `waos install` carry a tool's `commands` from its `[package.metadata.waos]`; today only a manifest written by hand declares them.
 
 ## Platforms
 - [ ] Android: a developer build that installs packages end to end; each app a task of its own.

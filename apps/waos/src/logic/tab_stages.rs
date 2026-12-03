@@ -135,14 +135,14 @@ mod tests {
         stages.opening(tab);
         stages.open_answered(tab, Ok(()));
 
-        stages.ended(tab, None, ExitStatus::Returned(Err(())));
+        stages.ended(tab, None, ExitStatus::Exited(1));
 
         assert!(
             matches!(
                 stages.get(tab),
                 Some(TabStage::Ended {
                     shown: None,
-                    end: ExitStatus::Returned(Err(()))
+                    end: ExitStatus::Exited(1)
                 })
             ),
             "{:?}",

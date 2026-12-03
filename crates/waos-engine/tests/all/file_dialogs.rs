@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use waos_capabilities::{FileDialog, ProgramFolders};
-use waos_engine::{Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
+use waos_engine::{Engine, ExitStatus, ProcessEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -39,7 +39,7 @@ fn picks_are_mounted_as_asked_and_a_save_is_replaced_safely_from_the_programs_ca
     }
     let own = own_folders(scratch.path());
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         folders: Some(own.clone()),
         ..printing_to(&output)
     };
@@ -52,7 +52,7 @@ fn picks_are_mounted_as_asked_and_a_save_is_replaced_safely_from_the_programs_ca
     let running = engine.run(&program, environment).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{:#?}",
         output.lines()
     );
@@ -100,7 +100,7 @@ fn dialogs_whose_answers_are_set_are_answered_with_them_and_show_nothing() {
     );
     let (output, end) = run_file_dialogs(&engine, scratch.path(), grants);
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{:#?}",
         output.lines()
     );
@@ -160,7 +160,7 @@ fn a_waiting_file_dialog_is_answered_by_setting_its_path_and_drops_its_prompt() 
     dialogs.hold_next();
     let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         folders: Some(own_folders(scratch.path())),
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
@@ -213,7 +213,7 @@ fn run_file_dialogs(
     grants: Arc<TestGrants>,
 ) -> (Arc<RecordedOutput>, ExitStatus) {
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         folders: Some(own_folders(scratch)),
         grants: Some(grants as Arc<dyn ProgramGrants>),
         ..printing_to(&output)

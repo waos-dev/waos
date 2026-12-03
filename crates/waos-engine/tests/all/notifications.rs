@@ -7,7 +7,7 @@
 //! two notifications. What the user does to a notification reaches every stream of the program's
 //! activations, and one made before the program listens, as the click that starts it, waits for
 //! its first; an activation unfreezes a frozen program until it has read it, on time the test moves
-//! (`EngineTime::Manual`), the program frozen again once it reads on (`AppInstance::frozen`). A
+//! (`EngineTime::Manual`), the program frozen again once it reads on (`Process::frozen`). A
 //! shell without replies or scheduling offers neither, and one without notifications gives the
 //! program none. A system that keeps a permission of its own for each program, as macOS does for
 //! each program's app, is asked after the grants, only once they allow the program notifications,
@@ -21,8 +21,8 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::{
-    Answer, AppInstance, Engine, EngineConfig, EngineTime, ManualTime, NotificationAction,
-    ProgramEnvironment, ProgramGrants, Question,
+    Answer, Engine, EngineConfig, EngineTime, ManualTime, NotificationAction, Process,
+    ProcessEnvironment, ProgramGrants, Question,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -349,8 +349,8 @@ fn run(
     name: &str,
     grants: &Arc<TestGrants>,
     output: &Arc<RecordedOutput>,
-) -> AppInstance {
-    let environment = ProgramEnvironment {
+) -> Process {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         ..printing_to(output)
     };
@@ -392,7 +392,7 @@ fn action(id: &str, label: &str, reply_placeholder: Option<&str>) -> Notificatio
     }
 }
 
-fn stop(running: &AppInstance) {
+fn stop(running: &Process) {
     running.stop();
     within(running.wait());
 }

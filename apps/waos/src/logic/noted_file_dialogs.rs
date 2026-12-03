@@ -11,7 +11,7 @@ use std::sync::Arc;
 use waos_dev_protocol::{Asked, FileDialog};
 use waos_engine::bindings::wasdk::platform::views::ViewId;
 use waos_engine::{
-    AppInstance, FileDialogFuture, FolderOptions, OpenOptions, SaveOptions, ShellFileDialogs,
+    FileDialogFuture, FolderOptions, OpenOptions, Process, SaveOptions, ShellFileDialogs,
 };
 
 use super::asking_now::AskingNow;
@@ -26,7 +26,7 @@ impl NotedFileDialogs {
     /// `answer` to `program`'s `dialog`, noted as asked until it comes.
     fn noted<T: Send + 'static>(
         &self,
-        program: &AppInstance,
+        program: &Process,
         dialog: FileDialog,
         answer: FileDialogFuture<T>,
     ) -> FileDialogFuture<T> {
@@ -40,7 +40,7 @@ impl NotedFileDialogs {
 impl ShellFileDialogs for NotedFileDialogs {
     fn open_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -50,7 +50,7 @@ impl ShellFileDialogs for NotedFileDialogs {
 
     fn open_files(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Vec<PathBuf>> {
@@ -60,7 +60,7 @@ impl ShellFileDialogs for NotedFileDialogs {
 
     fn open_folder(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: FolderOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -70,7 +70,7 @@ impl ShellFileDialogs for NotedFileDialogs {
 
     fn save_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: SaveOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {

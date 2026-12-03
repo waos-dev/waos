@@ -18,7 +18,7 @@ use std::sync::Arc;
 use waos_engine::bindings::wasdk::platform::hardware_buffers::HardwareBufferFormat;
 use waos_engine::bindings::wasdk::platform::views::{Mutator, Placement};
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
-use waos_engine::{ProgramEnvironment, ShellCompositor};
+use waos_engine::{ProcessEnvironment, ShellCompositor};
 
 use crate::test_shell::composition::{self, PresentedLayer};
 use crate::test_shell::engine_with_shell;
@@ -42,7 +42,7 @@ fn a_present_hands_the_shell_the_layers_the_view_holds_in_order_with_their_place
         )
         .unwrap();
     let running = engine
-        .run(&program, ProgramEnvironment::default())
+        .run(&program, ProcessEnvironment::default())
         .expect("the program runs");
     let shown = within(shell.headless.view(0)).expect("its view arrives");
     shell
@@ -127,7 +127,7 @@ fn a_screenshot_shows_a_frame_on_a_layer_whole_where_the_last_picture_places_the
         )
         .unwrap();
     let running = engine
-        .run(&program, ProgramEnvironment::default())
+        .run(&program, ProcessEnvironment::default())
         .expect("the program runs");
     let shown = within(shell.headless.view(0)).expect("its view arrives");
     let view = shown.view().expect("its view");

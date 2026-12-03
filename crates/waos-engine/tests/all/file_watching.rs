@@ -50,7 +50,7 @@ fn a_program_watches_a_folder_in_its_tmp_and_its_tmp_goes_when_it_returns() {
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert_eq!(output.lines(), SAID);
     assert_eq!(
         left_in(folders.path()),

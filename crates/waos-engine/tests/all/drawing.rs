@@ -12,7 +12,7 @@
 //! The tests of spares and of freezing move the engine's time (`EngineTime::Manual`) rather than
 //! wait for it: a 300 ms delay, a freeze taking at a tick, every 100 ms, and spares going a second
 //! after the view's last frame. A frozen triangle stands still once it runs nothing and its frames
-//! in flight have landed (`AppInstance::idle`): a freeze stops its next submission, so no frame
+//! in flight have landed (`Process::idle`): a freeze stops its next submission, so no frame
 //! comes after that.
 
 use std::path::Path;
@@ -26,7 +26,7 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::{
     Engine, EngineConfig, EngineTime, ExitStatus, HardwareBuffer, ManualTime, Presence,
-    ProgramEnvironment, ShellCompositionLayer, ShellView,
+    ProcessEnvironment, ShellCompositionLayer, ShellView,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -97,7 +97,7 @@ fn a_presented_hardware_buffer_holds_the_triangle_over_the_clear_colour() {
         )
         .unwrap();
     let running = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let view = within(shell.headless.view(0))
         .and_then(|shown| shown.view())
@@ -153,7 +153,7 @@ fn a_frame_due_while_the_shell_holds_every_hardware_buffer_gets_another_and_the_
         )
         .unwrap();
     let running = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let view = arrived
         .recv_timeout(WITHIN)
@@ -204,7 +204,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
         )
         .unwrap();
     let running = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let shown = within(shell.headless.view(0)).expect("triangle asks for its view");
     let view = shown.view().expect("triangle's view");
@@ -213,7 +213,7 @@ fn a_covered_triangle_draws_while_watched_and_not_minimized_nor_after_the_watch(
     // A second triangle on the same screen witnesses that refreshes keep arriving while the first
     // view is covered or minimized.
     let witness = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let witness_shown = within(shell.headless.view(1)).expect("witness asks for its view");
     shell
@@ -345,7 +345,7 @@ fn a_frozen_triangle_keeps_one_hardware_buffer_and_draws_again_after_the_unfreez
         )
         .unwrap();
     let running = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let view = within(shell.headless.view(0))
         .and_then(|shown| shown.view())
@@ -395,7 +395,7 @@ fn app_suspending_with_triangle_drawing_resolves_with_no_gpu_work_in_flight() {
         )
         .unwrap();
     let running = engine
-        .run(&triangle, ProgramEnvironment::default())
+        .run(&triangle, ProcessEnvironment::default())
         .unwrap();
     let view = within(shell.headless.view(0))
         .and_then(|shown| shown.view())

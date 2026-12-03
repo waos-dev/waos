@@ -45,7 +45,7 @@ use tokio::sync::watch;
 use tracing::Instrument;
 use waos_engine::bindings::wasdk::platform::lifecycle::LifecycleState;
 use waos_engine::{
-    AppInstance, AppLifecycle, AppWork, Engine, HeldProgram, Interval, Program, ProgramEnvironment,
+    AppLifecycle, AppWork, Engine, HeldProgram, Interval, Process, ProcessEnvironment, Program,
     ProgramOutput,
 };
 use waos_package::ProgramId;
@@ -100,15 +100,15 @@ impl OpenConfiguration {
 pub enum Opened {
     /// Its instance started now; held, where the configuration asked, until `held` is dropped.
     Started {
-        instance: AppInstance,
+        instance: Process,
         held: Option<HeldProgram>,
     },
     /// Its instance was running already, and is left as it is.
-    RunningAlready(AppInstance),
+    RunningAlready(Process),
 }
 
 impl Opened {
-    pub fn instance(&self) -> &AppInstance {
+    pub fn instance(&self) -> &Process {
         match self {
             Opened::Started { instance, .. } | Opened::RunningAlready(instance) => instance,
         }
@@ -166,7 +166,7 @@ impl fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 /// The instances running, by their app's id: what the watch of the instances running holds.
-pub type RunningInstances = BTreeMap<ProgramId, AppInstance>;
+pub type RunningInstances = BTreeMap<ProgramId, Process>;
 
 /// Why the app instances did not start an app.
 #[derive(Debug)]
@@ -243,7 +243,7 @@ impl AppInstances {
         program: &Program,
         sequence: SequenceNumber,
         configuration: &OpenConfiguration,
-        environment: impl FnOnce() -> anyhow::Result<ProgramEnvironment>,
+        environment: impl FnOnce() -> anyhow::Result<ProcessEnvironment>,
     ) -> Result<Opened, StartError> {
         let turn = self.list.turn_of(id).await;
         if self.list.is_closed() {
@@ -261,7 +261,7 @@ impl AppInstances {
         }
         let environment = environment().map_err(StartError::Failed)?;
         let output = self.outputs.launched(id);
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
             ..environment
         };
@@ -314,7 +314,7 @@ impl AppInstances {
     }
 
     /// The instance of the app `id` running now, if one is.
-    pub fn instance(&self, id: &ProgramId) -> Option<AppInstance> {
+    pub fn instance(&self, id: &ProgramId) -> Option<Process> {
         self.list.instance(id)
     }
 
@@ -331,7 +331,7 @@ impl AppInstances {
 
     /// The instances running now, in no order: what a quit asks, which a phone's system never
     /// does.
-    pub fn instances(&self) -> Vec<AppInstance> {
+    pub fn instances(&self) -> Vec<Process> {
         self.list.instances()
     }
 

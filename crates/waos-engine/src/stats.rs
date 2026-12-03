@@ -8,6 +8,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::workers::InstanceKind;
+
 /// What a program has cost so far, read from any thread.
 #[derive(Default)]
 pub struct Stats {
@@ -17,6 +19,7 @@ pub struct Stats {
     last_present: AtomicU64,
     hardware_buffer_bytes: AtomicU64,
     workers: AtomicU64,
+    processes: AtomicU64,
 }
 
 impl Stats {
@@ -56,12 +59,26 @@ impl Stats {
         self.workers.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn worker_started(&self) {
-        self.workers.fetch_add(1, Ordering::Relaxed);
+    /// The commands the program runs now as processes of its own, its processes' among them.
+    pub fn processes(&self) -> u64 {
+        self.processes.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn worker_ended(&self) {
-        self.workers.fetch_sub(1, Ordering::Relaxed);
+    /// An instance of `kind` started.
+    pub(crate) fn started(&self, kind: InstanceKind) {
+        self.count_of(kind).fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// An instance of `kind` ended.
+    pub(crate) fn ended(&self, kind: InstanceKind) {
+        self.count_of(kind).fetch_sub(1, Ordering::Relaxed);
+    }
+
+    fn count_of(&self, kind: InstanceKind) -> &AtomicU64 {
+        match kind {
+            InstanceKind::Worker => &self.workers,
+            InstanceKind::Process => &self.processes,
+        }
     }
 
     /// One instance burned `fuel` more since it was last read.

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::services::packages::SequenceNumber;
 use tokio::sync::{OwnedMutexGuard, watch};
 use waos_dev_protocol::RunEnd;
-use waos_engine::{AppInstance, ExitStatus};
+use waos_engine::{ExitStatus, Process};
 use waos_package::ProgramId;
 
 use super::RunningInstances;
@@ -42,7 +42,7 @@ pub(super) struct InstanceList {
 /// One instance in the list.
 struct Listed {
     serial: u64,
-    instance: AppInstance,
+    instance: Process,
     /// The number of the change that installed what it runs.
     sequence: SequenceNumber,
     /// Set before the instance is stopped for a later one of its app, or a new build of it.
@@ -55,7 +55,7 @@ struct Listed {
 pub(super) struct Run {
     pub(super) app: ProgramId,
     serial: u64,
-    pub(super) instance: AppInstance,
+    pub(super) instance: Process,
     replaced: Arc<AtomicBool>,
 }
 
@@ -64,11 +64,12 @@ impl Run {
     /// new build of it, is `Replaced`.
     pub(super) fn end(&self, end: &ExitStatus) -> RunEnd {
         match end {
-            ExitStatus::Returned(Ok(())) => RunEnd::Returned { success: true },
-            ExitStatus::Returned(Err(())) => RunEnd::Returned { success: false },
+            ExitStatus::Exited(code) => RunEnd::Returned {
+                success: *code == 0,
+            },
             ExitStatus::Failed(error) => RunEnd::Failed(format!("{error:#}")),
             ExitStatus::Stopped if self.replaced.load(Ordering::SeqCst) => RunEnd::Replaced,
-            ExitStatus::Stopped => RunEnd::Stopped,
+            ExitStatus::Stopped | ExitStatus::Signaled(_) => RunEnd::Stopped,
         }
     }
 }
@@ -168,12 +169,7 @@ impl InstanceList {
 
     /// Puts `instance`, which runs the install numbered `sequence`, in the list as the instance of
     /// `id`. The caller holds the app's turn.
-    pub(super) fn list(
-        &self,
-        id: &ProgramId,
-        instance: AppInstance,
-        sequence: SequenceNumber,
-    ) -> Run {
+    pub(super) fn list(&self, id: &ProgramId, instance: Process, sequence: SequenceNumber) -> Run {
         let mut running = self.listed();
         let serial = self.serials.fetch_add(1, Ordering::SeqCst);
         let replaced = Arc::new(AtomicBool::new(false));
@@ -215,14 +211,14 @@ impl InstanceList {
     }
 
     /// The instance of `id` running now, if one is.
-    pub(super) fn instance(&self, id: &ProgramId) -> Option<AppInstance> {
+    pub(super) fn instance(&self, id: &ProgramId) -> Option<Process> {
         self.listed()
             .get(id)
             .map(|current| current.instance.clone())
     }
 
     /// The instances running now, in no order.
-    pub(super) fn instances(&self) -> Vec<AppInstance> {
+    pub(super) fn instances(&self) -> Vec<Process> {
         (self.listed().values())
             .map(|current| current.instance.clone())
             .collect()
@@ -230,7 +226,7 @@ impl InstanceList {
 
     /// The freeze policy froze `instance`, where `frozen`, or lets it run: answers whether that is
     /// another decision than the last it came to for it; no for an instance not listed.
-    pub(super) fn freeze_decided(&self, instance: &AppInstance, frozen: bool) -> bool {
+    pub(super) fn freeze_decided(&self, instance: &Process, frozen: bool) -> bool {
         let listed = self.listed();
         let Some(listed) = listed.values().find(|listed| listed.instance == *instance) else {
             return false;
@@ -262,7 +258,7 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use waos_engine::ProgramEnvironment;
+    use waos_engine::ProcessEnvironment;
 
     use super::*;
     use crate::testing::engine::{self, NoWindows};
@@ -290,7 +286,7 @@ mod tests {
         let other_turn = tokio::time::timeout(at_once, list.turn_of(&other))
             .await
             .expect("and another app's turn comes meanwhile");
-        let instance = engine.run(&forever, ProgramEnvironment::default()).unwrap();
+        let instance = engine.run(&forever, ProcessEnvironment::default()).unwrap();
         let run = list.list(&other, instance, SequenceNumber::default());
         drop(other_turn);
         assert!(list.instance(&other).as_ref() == Some(&run.instance));

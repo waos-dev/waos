@@ -9,7 +9,7 @@
 //! What the user opens with the program reaches it: a request made before it listens waits until
 //! it does, each file mounted writable at its own path and handed back to its grants to be kept; and a request
 //! unfreezes a frozen program until it has read it, on time the test moves (`EngineTime::Manual`),
-//! the program frozen again once it reads on (`AppInstance::frozen`).
+//! the program frozen again once it reads on (`Process::frozen`).
 
 use std::fs;
 use std::path::Path;
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use waos_capabilities::{Mount, ProgramFolders};
 use waos_engine::{
-    Answer, AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, OpenRequest,
-    ProgramEnvironment, ProgramGrants,
+    Answer, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, OpenRequest, Process,
+    ProcessEnvironment, ProgramGrants,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -40,7 +40,7 @@ fn links_open_as_their_schemes_allow_and_files_where_they_are_on_the_machine() {
     let own = own_folders(scratch.path());
     let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         folders: Some(own.clone()),
         ..printing_to(&output)
@@ -231,9 +231,9 @@ fn run(
     scratch: &Path,
     grants: &Arc<TestGrants>,
     output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramFolders) {
+) -> (Process, ProgramFolders) {
     let own = own_folders(scratch);
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         folders: Some(own.clone()),
         ..printing_to(output)

@@ -1,0 +1,53 @@
+package wasdk:platform@2.4.0;
+
+/// What is installed on this device, for an app its user allowed to manage apps: a role, as the
+/// inspector's, which `package-manager-base` imports and no other world does, as Android's
+/// `PackageManager` and Fuchsia's restricted resolver are. WaOS asks the user before any install
+/// or removal, in its own dialog, whoever asks.
+///
+/// WaOS does not serve it yet: an app that imports it fails to start, naming it.
+@since(version = 2.4.0)
+interface packages {
+  use wasi:filesystem/types@0.3.0.{descriptor};
+
+  /// An installed app or tool.
+  record installed-package {
+    /// Its id, as `dev.example.triangle`.
+    id: string,
+    /// The name its user sees.
+    name: string,
+    /// Its version, a semver version.
+    version: string,
+    /// The commands it declares, each its name in `/bin`.
+    commands: list<string>,
+  }
+
+  /// Why an install did not happen.
+  variant install-error {
+    /// The user said no.
+    declined,
+    /// The file is no package WaOS installs, and why.
+    not-a-package(string),
+    /// WaOS failed installing it.
+    failed(string),
+  }
+
+  /// Why a removal did not happen.
+  variant remove-error {
+    /// The user said no.
+    declined,
+    /// Nothing is installed under the id.
+    not-installed,
+    /// WaOS failed removing it.
+    failed(string),
+  }
+
+  /// Every installed app and tool.
+  installed: func() -> list<installed-package>;
+  /// The icon of `id`, a square PNG's bytes; none where it has none, or is not installed.
+  icon: func(id: string) -> option<list<u8>>;
+  /// Installs the package in `file`, a new app or an update of one; WaOS asks the user first.
+  install: async func(file: borrow<descriptor>) -> result<_, install-error>;
+  /// Removes `id`, its data with it; WaOS asks the user first.
+  remove: async func(id: string) -> result<_, remove-error>;
+}

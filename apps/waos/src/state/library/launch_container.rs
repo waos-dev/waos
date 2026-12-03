@@ -14,7 +14,7 @@
 use waft::ui::ViewRef;
 use waft::{App, Context, Entity};
 use waos::{OpenConfiguration, OpenedFor};
-use waos_engine::AppInstance;
+use waos_engine::Process;
 use waos_package::ProgramId;
 
 use super::{Library, WantsToBeSeen};
@@ -85,7 +85,7 @@ impl Library {
             close_window_of(&view);
             let name = id.as_str().to_owned();
             windows.update(cx, |windows, _| {
-                windows.bring_forward(|running: &AppInstance| running.name() == name);
+                windows.bring_forward(|running: &Process| running.name() == name);
             });
             return;
         }

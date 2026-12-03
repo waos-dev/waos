@@ -12,8 +12,8 @@
 //!
 //! Freezing is the app's suspension, on time the test moves (`EngineTime::Manual`): a suspended
 //! program is frozen at once, and again as soon as it has answered what unfrozen it, which the test
-//! sees as it happens (`AppInstance::frozen`); and a frozen program woken by an event stands at
-//! its next epoch check before it hears the event (`AppInstance::stopped_at_freeze`,
+//! sees as it happens (`Process::frozen`); and a frozen program woken by an event stands at
+//! its next epoch check before it hears the event (`Process::stopped_at_freeze`,
 //! `freezing`), once a tick has passed since it last ran.
 
 use std::fs;
@@ -26,9 +26,7 @@ use waos_engine::bindings::wasdk::platform::menus::{
 };
 use waos_engine::bindings::wasdk::platform::views::{EditCommand, KeyDevice, KeyEvent, KeyKind};
 use waos_engine::bindings::wasdk::platform::windows::Point;
-use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, ProgramView,
-};
+use waos_engine::{Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, Process, ProgramView};
 
 use crate::test_shell::clipboard::{CopiedFile, CopiedText};
 use crate::test_shell::engine_with_shell;
@@ -56,10 +54,7 @@ fn a_key_answers_whether_the_program_handled_it() {
     output.wait_for("key 0x63: not handled");
 
     window.close_requested();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
 }
 
 #[test]
@@ -344,7 +339,7 @@ fn a_shell_without_menus_gives_the_program_none() {
 /// window `command`, which wakes it, and waits until it stands at its freeze: at the epoch check
 /// it reaches before it can hear the command.
 fn edit_while_frozen(
-    running: &AppInstance,
+    running: &Process,
     time: &ManualTime,
     window: &ProgramView,
     command: EditCommand,
@@ -362,11 +357,7 @@ fn ids(entries: &[MenuEntry]) -> Vec<u32> {
 
 /// Runs `examples/menus` on `engine`, over `shell`, its output into `output`, and waits for its
 /// window.
-fn run(
-    engine: &Engine,
-    shell: &TestShell,
-    output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramView) {
+fn run(engine: &Engine, shell: &TestShell, output: &Arc<RecordedOutput>) -> (Process, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::MENUS),

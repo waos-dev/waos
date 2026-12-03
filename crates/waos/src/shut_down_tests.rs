@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use crate::services::packages::AppInMemory;
 use futures::FutureExt as _;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, Device, Engine, ExitStatus, ViewPlacement, ViewRequest};
+use waos_engine::{Device, Engine, ExitStatus, Process, ViewPlacement, ViewRequest};
 use waos_package::ProgramId;
 
 use crate::testing::engine::{self, REFUSAL};
@@ -92,7 +92,7 @@ struct PlacementWithHandle {
 }
 
 impl ViewPlacement for PlacementWithHandle {
-    fn view_requested(&self, _app: &AppInstance, _request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, _app: &Process, _request: ViewRequest) -> Result<(), ViewError> {
         Err(ViewError::Failed(REFUSAL.to_owned()))
     }
 }

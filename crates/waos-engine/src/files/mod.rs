@@ -3,7 +3,9 @@
 //! longest mount containing it, then beneath that mount's folder on the machine. A folder above
 //! a mount lists only what is mounted under it, and a path outside every mount is not found, so a
 //! program cannot probe what the machine holds. The mounts are its own `/data` and `/cache`, its
-//! `/tmp`, emptied when it ends (`temporary_folders`), its grants' folders, read live, the files
+//! `/tmp`, emptied when it ends (`temporary_folders`), the installed apps' commands at `/bin`,
+//! read-only and read live, the device files at `/dev` the engine serves itself ([`devices`]),
+//! `/dev/null` among them, its grants' folders, read live, the files
 //! and folders the user picked, each at its own path, kept among its grants where they keep them
 //! and for the run otherwise ([`Picks`]), and what it pasted, at its own path for the run: a mount
 //! added or removed applies at the program's next call, and a handle already open stays valid. A path stays beneath its mount's
@@ -44,6 +46,7 @@
 
 mod beneath;
 mod descriptor;
+mod devices;
 mod errors;
 mod handle_path;
 mod held_folder;
@@ -60,8 +63,9 @@ mod windows;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use waos_capabilities::ProgramFolders;
+use waos_capabilities::InstalledCommands;
 use wasmtime::component::{HasData, ResourceTable};
 
 use crate::access::{
@@ -74,7 +78,8 @@ pub(crate) use handle_path::path_of;
 pub(crate) use held_folder::HeldFolder;
 #[cfg(test)]
 pub(crate) use mounts::open_folder;
-pub(crate) use mounts::{HandedFiles, MountKind, MountOf, MountTable};
+pub(crate) use mounts::{BIN, DATA, TMP};
+pub(crate) use mounts::{HandedFiles, MountKind, MountOf, MountTable, Namespace};
 use mounts::{LiveMounts, ROOT};
 pub(crate) use picks::Picks;
 use status::{DescriptorStat, MetadataHashValue};
@@ -137,16 +142,17 @@ pub(crate) struct FilesRefusal {
 }
 
 impl ProgramFiles {
-    /// The files of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, and the files the user hands it, `handed`.
+    /// The files of a process whose folders `namespace` says, its uses decided through `access`,
+    /// beside the files handed to it, `handed`, and the installed `commands` at `/bin`, where it
+    /// is given them.
     pub(crate) fn new(
-        folders: Option<&ProgramFolders>,
-        temporary: Option<&Path>,
+        namespace: &Namespace,
         access: ProgramAccess,
         handed: HandedFiles,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> ProgramFiles {
         ProgramFiles {
-            mounts: LiveMounts::new(folders, temporary, access.clone(), handed),
+            mounts: LiveMounts::new(namespace, handed, commands),
             access,
         }
     }
@@ -304,7 +310,7 @@ impl ProgramFiles {
                 names::check(path)?;
                 Ok(folder.beneath(path))
             }
-            Descriptor::File(_) => Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Device(_) => Err(ErrorCode::NotDirectory),
         }
     }
 
@@ -315,6 +321,7 @@ impl ProgramFiles {
             #[cfg(windows)]
             Descriptor::Drives => Ok(DescriptorStat::folder_above()),
             Descriptor::Dir(opened) | Descriptor::File(opened) => Ok(opened.file_status()?.status),
+            Descriptor::Device(opened) => Ok(opened.device.status()),
         }
     }
 
@@ -332,6 +339,7 @@ impl ProgramFiles {
             Descriptor::Dir(opened) | Descriptor::File(opened) => {
                 Ok(MetadataHashValue::of_file(opened.file_status()?.identity))
             }
+            Descriptor::Device(opened) => Ok(opened.device.metadata_hash()),
         }
     }
 
@@ -343,7 +351,7 @@ impl ProgramFiles {
     ) -> Result<Vec<Result<DirectoryEntry, ErrorCode>>, ErrorCode> {
         match descriptor {
             Descriptor::Dir(folder) => folder.read_directory(),
-            Descriptor::File(_) => Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Device(_) => Err(ErrorCode::NotDirectory),
             #[cfg(windows)]
             Descriptor::Drives => Ok(machine_paths::drives()
                 .into_iter()

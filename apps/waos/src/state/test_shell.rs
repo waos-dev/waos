@@ -52,7 +52,7 @@ use waos::{
     testing::installs,
     testing::packages::{icon, write_package},
 };
-use waos_engine::AppInstance;
+use waos_engine::Process;
 use waos_package::{ProgramId, SigningKey};
 use waos_program_window::{PromptPlacement, WaftCompositor, WindowRestoration};
 
@@ -503,7 +503,7 @@ impl TestShell {
 
     /// Runs the test app at `component` as the app `dev.example.` and its file's name, named that
     /// name, its output into `output`.
-    pub(crate) fn run(&self, component: &str, output: &Arc<Lines>) -> AppInstance {
+    pub(crate) fn run(&self, component: &str, output: &Arc<Lines>) -> Process {
         let stem = std::path::Path::new(component)
             .file_stem()
             .expect("a component's file")
@@ -523,7 +523,7 @@ impl TestShell {
         id: &str,
         name: &str,
         output: &Arc<Lines>,
-    ) -> AppInstance {
+    ) -> Process {
         self.install(component, id, name);
         let host = self.platform.inner.dispatcher();
         let app = id.parse().expect("an id");
@@ -531,7 +531,7 @@ impl TestShell {
     }
 
     /// The app `id` running; none where it does not run.
-    pub(crate) fn instance(&self, id: &str) -> Option<AppInstance> {
+    pub(crate) fn instance(&self, id: &str) -> Option<Process> {
         let id: ProgramId = id.parse().unwrap();
         self.waos.apps().unwrap().instance(&id)
     }

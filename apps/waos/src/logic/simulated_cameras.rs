@@ -27,9 +27,9 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
-    DeviceImageCodecs, OpenedCamera, PhotoFuture, ShellCompositionLayer, StartedSession,
+    CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs, CaptureSessionReports,
+    CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession, DeviceImageCodecs,
+    OpenedCamera, PhotoFuture, Process, ShellCompositionLayer, StartedSession,
 };
 
 use super::frame_readers::{FedFrames, FrameReader};
@@ -94,7 +94,7 @@ impl DeviceCameras for SimulatedCameras {
         Box::pin(pending())
     }
 
-    fn open(&self, program: &AppInstance, id: &str) -> CameraOpenFuture {
+    fn open(&self, program: &Process, id: &str) -> CameraOpenFuture {
         if id != ID {
             return Box::pin(future::ready(Err(CameraError::Unplugged)));
         }

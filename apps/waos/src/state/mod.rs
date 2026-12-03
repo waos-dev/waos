@@ -95,7 +95,7 @@ use waft_winui::install_icon_font;
 use waos::sources::SourceProxy;
 use waos::{Config, EngineCompiler, Stores, WaOS, WaOSHandle};
 use waos_engine::{
-    AppInstance, CodeExecution, Compiler, EngineTime, HttpProxy, OpenRequest, Screen, Shell,
+    CodeExecution, Compiler, EngineTime, HttpProxy, OpenRequest, Process, Screen, Shell,
     ShellCompositor, ShellFileDialogs, ShellRecordingIndicator, ShellSystemPermissions,
     ViewPlacement,
 };
@@ -161,7 +161,7 @@ use waos_thread_bound::ThreadBoundCalls;
 use waos_tray::WaosTray;
 
 /// The windows WaOS shows in its own process for the programs running in it.
-pub(crate) type ViewWindows = waos_program_window::ViewWindows<AppInstance>;
+pub(crate) type ViewWindows = waos_program_window::ViewWindows<Process>;
 
 /// WaOS's own windows, none yet, which ask Waft for one for each request posted through
 /// `requests` (`logic::placement`).

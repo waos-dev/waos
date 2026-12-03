@@ -49,9 +49,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, PlacedView,
-    Presence, ProgramEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement,
-    ViewRequest,
+    Compiler, Device, Engine, EngineConfig, EngineTime, HttpProxy, PlacedView, Presence, Process,
+    ProcessEnvironment, ProgramOutput, ProgramView, Shell, ShellView, ViewPlacement, ViewRequest,
 };
 use waos_headless::testing::Changes;
 pub use waos_headless::testing::{WITHIN, poll_until, within};
@@ -244,8 +243,8 @@ pub fn engine_with_shell(
 
 // What the tests wait for with `poll_until` (`waos_headless::testing`), since no part announces
 // it, and what would let them wait on a change instead:
-// - a worker's end in `AppInstance::stats` (`workers`): the engine announcing its workers'
-//   ends, as `AppInstance::ended` does the program's;
+// - a worker's end in `Process::stats` (`workers`): the engine announcing its workers'
+//   ends, as `Process::ended` does the program's;
 // - a process of this computer gone (`machines`): the local processes' capability saying when a
 //   process it started has ended;
 // - the engine letting go of what the shell handed it (`Arc::strong_count` in `video_decoders`
@@ -292,10 +291,10 @@ impl<T> Drop for AnnouncedWhenDropped<T> {
 }
 
 /// A program's environment as the tests give it, but for what it prints, which goes to `output`.
-pub fn printing_to(output: &Arc<RecordedOutput>) -> ProgramEnvironment {
-    ProgramEnvironment {
+pub fn printing_to(output: &Arc<RecordedOutput>) -> ProcessEnvironment {
+    ProcessEnvironment {
         output: Some(Arc::clone(output) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     }
 }
 
@@ -322,7 +321,7 @@ struct SingleView {
 }
 
 impl ViewPlacement for SingleView {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         let view = program.add_view(
             request.id,
             PlacedView {

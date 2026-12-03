@@ -33,6 +33,8 @@
 //! the engine.
 
 mod app_instances;
+#[cfg(test)]
+mod commands_tests;
 mod environments;
 mod inspected_apps;
 mod launch_outputs;
@@ -247,6 +249,7 @@ impl WaOS {
             Arc::clone(&engine),
             domains.permissions.clone(),
             domains.storage.clone(),
+            Arc::clone(&domains.packages) as Arc<dyn waos_capabilities::InstalledCommands>,
         );
         let app_instances = Arc::new(AppInstances::new(
             Arc::clone(&engine),

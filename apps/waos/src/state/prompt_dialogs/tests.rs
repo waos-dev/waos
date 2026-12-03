@@ -7,7 +7,7 @@ use waft::ui::{EmbedderClient, View as _};
 use waft::{IntoWidget, Shell, SizedBox};
 use waft_test::{TestPlatform, TestWindows};
 use waos::testing::engine::{self, NoWindows};
-use waos_engine::{AppInstance, Engine, ProgramEnvironment};
+use waos_engine::{Engine, Process, ProcessEnvironment};
 use waos_package::ProgramId;
 use waos_window_messages::ToWindow;
 
@@ -20,7 +20,7 @@ use crate::logic::macos_shell::{
 const FOREVER: &str = "dev.example.forever";
 
 /// Forever, which has no window and runs until stopped, under its id.
-fn forever(engine: &Engine) -> AppInstance {
+fn forever(engine: &Engine) -> Process {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER),
@@ -30,7 +30,7 @@ fn forever(engine: &Engine) -> AppInstance {
         .named(FOREVER);
 
     engine
-        .run(&forever, ProgramEnvironment::default())
+        .run(&forever, ProcessEnvironment::default())
         .expect("forever runs")
 }
 

@@ -15,8 +15,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer,
-    ImageFuture, OpenedImage,
+    DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer, ImageFuture,
+    OpenedImage, Process,
 };
 use waos_headless::testing::Changes;
 
@@ -193,11 +193,7 @@ impl Shared {
         self.changes.announce();
     }
 
-    fn opened(
-        self: &Arc<Self>,
-        program: &AppInstance,
-        from: OpenedFrom,
-    ) -> ImageFuture<OpenedImage> {
+    fn opened(self: &Arc<Self>, program: &Process, from: OpenedFrom) -> ImageFuture<OpenedImage> {
         self.ask(Asked::Open {
             program: program.name().to_owned(),
             from,
@@ -247,11 +243,11 @@ impl DeviceImageCodecs for TestImageCodecs {
         self.shared.answers().encoded_formats
     }
 
-    fn open(&self, program: &AppInstance, data: Vec<u8>) -> ImageFuture<OpenedImage> {
+    fn open(&self, program: &Process, data: Vec<u8>) -> ImageFuture<OpenedImage> {
         self.shared.opened(program, OpenedFrom::Bytes(data.len()))
     }
 
-    fn open_file(&self, program: &AppInstance, path: &std::path::Path) -> ImageFuture<OpenedImage> {
+    fn open_file(&self, program: &Process, path: &std::path::Path) -> ImageFuture<OpenedImage> {
         self.shared
             .opened(program, OpenedFrom::File(path.to_owned()))
     }

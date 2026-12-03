@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use waos_engine::{ExitStatus, ProgramEnvironment, TraceKind, TraceStream};
+use waos_engine::{ExitStatus, ProcessEnvironment, TraceKind, TraceStream};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, engine_log, printing_to, within};
@@ -59,7 +59,7 @@ fn with_no_output_chosen_the_program_writes_to_the_log() {
         .unwrap()
         .named(name);
     let log = engine_log();
-    let running = engine.run(&forever, ProgramEnvironment::default()).unwrap();
+    let running = engine.run(&forever, ProcessEnvironment::default()).unwrap();
     log.wait_for(name, FIRST_REPORTS[1]);
     running.stop();
     assert!(matches!(within(running.wait()), ExitStatus::Stopped));

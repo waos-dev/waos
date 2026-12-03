@@ -24,7 +24,7 @@ use waft::ui::{self, MediaPlayer, Platform};
 use waft::{App, AsyncApp};
 use waos_engine::bindings::wasdk::media::media_players::SeekTolerance;
 use waos_engine::{
-    AppInstance, DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, VideoOutput,
+    DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, Process, VideoOutput,
 };
 use waos_program_window::waft_layer;
 
@@ -84,7 +84,7 @@ struct WaftMediaPlayers {
 impl DeviceMediaPlayers for WaftMediaPlayers {
     fn open(
         &self,
-        program: &AppInstance,
+        program: &Process,
         url: &str,
         reports: MediaPlayerReports,
     ) -> Box<dyn DeviceMediaPlayer> {

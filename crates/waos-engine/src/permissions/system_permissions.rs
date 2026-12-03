@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{ShellSystemPermissions, SystemPermission, SystemPermissionState};
 
 /// One program's permissions with the system. Every clone asks the same shell for the same
@@ -24,7 +24,7 @@ use crate::shell::{ShellSystemPermissions, SystemPermission, SystemPermissionSta
 pub(crate) struct ProgramSystemPermissions {
     /// None where the system guards nothing beyond what the user allowed in WaOS.
     shell: Option<ShellPart<dyn ShellSystemPermissions>>,
-    program: AppInstance,
+    program: Process,
     /// Told each time the system answered a request made here.
     answered: Arc<watch::Sender<()>>,
 }
@@ -32,7 +32,7 @@ pub(crate) struct ProgramSystemPermissions {
 impl ProgramSystemPermissions {
     pub(crate) fn new(
         shell: Option<ShellPart<dyn ShellSystemPermissions>>,
-        program: AppInstance,
+        program: Process,
     ) -> ProgramSystemPermissions {
         ProgramSystemPermissions {
             shell,

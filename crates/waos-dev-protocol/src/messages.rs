@@ -142,7 +142,7 @@ impl Request {
 
 /// A launch of the installed program `id`: its `arguments`, after `waos launch --`, and the
 /// `variables` this launch alone adds to its environment. Nothing of the client's own environment
-/// is sent, and WaOS's own variables win where both name one.
+/// is sent, and each wins over WaOS's standard one of its name.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Launch {
     pub id: ProgramId,

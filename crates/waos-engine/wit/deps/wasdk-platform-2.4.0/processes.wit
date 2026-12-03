@@ -1,0 +1,104 @@
+package wasdk:platform@2.4.0;
+
+/// Starting other processes: a process starts a command as a child, which acts for the same app.
+///
+/// **Processes form a tree.** WaOS starts one when the user opens an app, and a process starts
+/// others. A child ends with its parent and freezes with it, whether or not its parent holds it.
+///
+/// **A command is a file**, as `execve` starts one: an installed app's command is a file in
+/// `/bin`. Finding a name along `PATH` is the library's, as `execvp` and Rust's `std` find it.
+///
+/// **A child reaches nothing unless added**, as Fuchsia's launcher starts a process: its
+/// arguments, its variables, the folders and machines its parent adds one by one, and each kind
+/// of its parent's things it is given whole by an `inherit-*` call, as `fdio_spawn`'s flags give
+/// them. Without them it sees only the system's `/bin` and `/dev`. A parent passes only what it
+/// holds, so a child never reaches more than the app it acts for, and what it uses shows as that
+/// app's. A command that needs grants of its own is an app of its own.
+///
+/// **Its input and output are streams**, WASI's `stream<u8>`: a pipeline is one process's
+/// `stdout` handed to the next as its `stdin`.
+@since(version = 2.4.0)
+interface processes {
+  use wasi:filesystem/types@0.3.0.{descriptor};
+  use machines.{machine, terminal-size, exit-status};
+
+  /// What to start, and what it reaches: nothing unless added, as Fuchsia's launcher starts a
+  /// process. Each new kind of thing a command can be given arrives as a method of its own, an
+  /// `add-*` call for one of it and an `inherit-*` call for all its parent has, so older apps
+  /// keep linking.
+  resource command {
+    /// The command in `file`, as `execve` starts one: an installed app's command from `/bin`.
+    constructor(file: borrow<descriptor>);
+    /// An argument after its name, passed as it is.
+    add-argument: func(argument: string);
+    /// A variable; set again, the last value holds (Rust's `Command::env`).
+    set-variable: func(name: string, value: string);
+    /// The folder it starts in, a path among its folders (`posix_spawn`'s `addchdir`).
+    set-working-directory: func(path: string);
+    /// Every folder the parent sees, its own `/data`, `/cache` and `/tmp` too, shared, now and
+    /// later (`fdio_spawn`'s `CLONE_NAMESPACE`).
+    inherit-folders: func();
+    /// The parent's variables (`CLONE_ENVIRON`); variables set with `set-variable` win over them.
+    inherit-variables: func();
+    /// The permissions the user gave the app, live, including kinds added later: the network,
+    /// the camera, notifications.
+    inherit-grants: func();
+    /// The machines the parent holds, now and later.
+    inherit-machines: func();
+    /// A folder the parent holds, which the child sees at `path` (Fuchsia's `ADD_NS_ENTRY`),
+    /// writable only where the parent's is; a path the child has already is `path-taken`.
+    add-folder: func(path: string, folder: borrow<descriptor>);
+    /// A machine the parent holds (Fuchsia's `ADD_HANDLE`).
+    add-machine: func(machine: borrow<machine>);
+    /// What it reads as its standard input, until `input` ends; with none set, its input is
+    /// empty.
+    set-stdin: func(input: stream<u8>);
+    /// A terminal its input, output and errors are all on, as a shell's commands are on the
+    /// shell's.
+    set-terminal: func(terminal: borrow<terminal>);
+  }
+
+  /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it
+  /// and its children, as Ctrl-Z and `fg` do.
+  enum process-signal { hangup, interrupt, terminate, kill, stop, continue }
+
+  /// A started child. Dropping it leaves it running until its parent ends, and what it writes
+  /// then goes nowhere.
+  resource process {
+    /// What it writes to its standard output; one reader: none after the first call, and none
+    /// for a process on a terminal. Unread, the process waits as it writes.
+    stdout: func() -> option<stream<u8>>;
+    /// What it writes to its standard error, as `stdout`.
+    stderr: func() -> option<stream<u8>>;
+    /// How it ended, once it has (`waitpid`); a stopped process has not ended.
+    wait: async func() -> exit-status;
+    signal: func(signal: process-signal);
+  }
+
+  /// A terminal WaOS keeps: what is typed goes to the process in front, edited a line at a time
+  /// unless it turned that off, and Ctrl-C and Ctrl-Z signal it.
+  resource terminal {
+    constructor(size: terminal-size);
+    /// Writes `data` as typed.
+    write: async func(data: list<u8>);
+    /// Everything written to the terminal; one reader: none after the first call.
+    output: func() -> option<stream<u8>>;
+    resize: func(size: terminal-size);
+    /// The process in front: the one typing goes to and Ctrl-C signals (`tcsetpgrp`).
+    set-foreground: func(process: borrow<process>);
+  }
+
+  /// Why a command did not start.
+  variant start-error {
+    /// The file is no command WaOS can run.
+    not-a-command(string),
+    /// A folder was added at a path the command already has: inherited, added twice, or the
+    /// system's `/bin` or `/dev`, as `fdio_spawn` refuses a namespace entry at a path taken.
+    path-taken(string),
+    /// Something it was given is gone, or WaOS failed starting it.
+    failed(string),
+  }
+
+  /// Starts `command` as a child of this process.
+  start: async func(command: borrow<command>) -> result<process, start-error>;
+}

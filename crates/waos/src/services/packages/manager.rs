@@ -28,6 +28,7 @@ use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use tempfile::NamedTempFile;
 use tokio::sync::{OwnedMutexGuard, oneshot, watch};
+use waos_capabilities::{InstalledCommand, InstalledCommands};
 use waos_engine::CodeError;
 use waos_package::{Manifest, Package, PackageError, ProgramId, PublisherKey};
 
@@ -224,6 +225,31 @@ impl PackageManager {
         self.shared.installs.subscribe()
     }
 
+    /// Every command the installed apps declare, each with its app's installed version, whose code
+    /// its install compiled: what WaOS serves at `/bin`. A name two apps declare is the command of
+    /// the first by id.
+    pub fn commands(&self) -> Vec<InstalledCommand> {
+        let mut commands: Vec<InstalledCommand> = Vec::new();
+        for installed in self.installed() {
+            let id = installed.manifest.id();
+            let Some(version) = self.shared.store.version(id) else {
+                continue;
+            };
+            for name in installed.manifest.commands() {
+                if commands.iter().any(|command| command.name == *name) {
+                    tracing::warn!(%id, command = %name, "a command another app declares already; left out");
+                    continue;
+                }
+                commands.push(InstalledCommand {
+                    name: name.clone(),
+                    component: version.component(),
+                    code: version.code(),
+                });
+            }
+        }
+        commands
+    }
+
     /// Whether the development build of `manifest`, under its own id, is installed already as it
     /// is: that manifest, its component of SHA-256 `component_sha256`, and `icon`, so installing
     /// it again would change nothing. Its component is not read.
@@ -359,6 +385,16 @@ impl PackageManager {
     /// installed version and code are read from it.
     pub async fn lock(&self, id: &ProgramId) -> AppLock {
         Arc::clone(&self.shared).lock_owned(id).await
+    }
+}
+
+impl InstalledCommands for PackageManager {
+    fn changes(&self) -> u64 {
+        *self.shared.installs.borrow()
+    }
+
+    fn commands(&self) -> Vec<InstalledCommand> {
+        PackageManager::commands(self)
     }
 }
 

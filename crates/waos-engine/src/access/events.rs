@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime};
 use super::summary::{answer_key, prompt_key, switch_key};
 use super::trace::{TraceEvent, TraceKind, duration_of, instant_of};
 use super::{ActiveUseKind, Asked, Cause, FileChange, Happened, Noted, Resolution};
-use crate::inspection::bindings::wasdk::inspect::audit::MountKind as WitMountKind;
 use crate::inspection::bindings::wasdk::inspect::trace::{
     Cause as WitCause, ClipboardEvent, ClipboardRead, ClipboardUse, DeviceEvent, DeviceOpened,
     DeviceUse, FileEvent, FileUse, HttpRequest, HttpResponse, LinkEvent, MachineEvent, MachineUse,
@@ -19,6 +18,7 @@ use crate::inspection::bindings::wasdk::inspect::trace::{
     PermissionEvent, PermissionUse, QuestionAnswer, StartedCommand, TcpConnection, UdpDatagram,
     Verdict, WatchOptions,
 };
+use crate::inspection::bindings::wasdk::inspect::types::MountKind as WitMountKind;
 use crate::shell::RecordingDevice;
 use waos_capabilities::MountKind;
 
@@ -406,6 +406,7 @@ fn file_event(
             Some(path.display().to_string()),
             Some(WitMountKind::Machine),
         ),
+        Some(Resolution::DeviceFile) => (None, Some(WitMountKind::System)),
         Some(Resolution::Both(both)) => {
             return file_event(path, Some(&both.0), cause, kind, (at, instance, verdict));
         }
@@ -465,6 +466,7 @@ fn cause_of(cause: Cause) -> WitCause {
     }
 }
 
+/// What a mount is, as `wasdk:inspect` names it.
 pub(crate) fn mount_kind_of(kind: MountKind) -> WitMountKind {
     match kind {
         MountKind::OwnData => WitMountKind::OwnData,
@@ -474,5 +476,6 @@ pub(crate) fn mount_kind_of(kind: MountKind) -> WitMountKind {
         MountKind::Picked => WitMountKind::Picked,
         MountKind::Pasted => WitMountKind::Pasted,
         MountKind::Machine => WitMountKind::Machine,
+        MountKind::Command => WitMountKind::System,
     }
 }

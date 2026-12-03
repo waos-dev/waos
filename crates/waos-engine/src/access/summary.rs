@@ -671,6 +671,7 @@ mod tests {
         let mount = |kind| MountOf {
             writable: true,
             kind,
+            at: Arc::from(Path::new("/")),
             place: Arc::from(scratch.path()),
         };
         let (granted, data) = (mount(MountKind::Granted), mount(MountKind::OwnData));

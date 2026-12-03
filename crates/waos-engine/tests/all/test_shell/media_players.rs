@@ -12,7 +12,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     Cue, MediaMetadata, PlayerState, SeekTolerance,
 };
 use waos_engine::{
-    AppInstance, DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, VideoOutput,
+    DeviceMediaPlayer, DeviceMediaPlayers, MediaPlayerReports, Process, VideoOutput,
 };
 use waos_headless::testing::Changes;
 
@@ -117,7 +117,7 @@ impl OpenedPlayer {
 impl DeviceMediaPlayers for TestMediaPlayers {
     fn open(
         &self,
-        program: &AppInstance,
+        program: &Process,
         url: &str,
         reports: MediaPlayerReports,
     ) -> Box<dyn DeviceMediaPlayer> {

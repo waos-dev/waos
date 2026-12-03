@@ -66,7 +66,7 @@ fn a_decoder_takes_key_frames_first_lends_no_more_frames_than_asked_and_says_why
 
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );
@@ -117,9 +117,6 @@ fn a_shell_without_video_decoders_gives_the_program_none() {
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
     let running = engine.run(&program, printing_to(&output)).unwrap();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
     assert_eq!(output.lines(), ["video decoders: none"]);
 }

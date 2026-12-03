@@ -48,7 +48,7 @@ use crate::engine_time::EngineClock;
 use crate::lifecycle::{Lifecycle, Work};
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::{Permission, ProgramPermissions, state_of};
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{RecordingDevice, ShellAudioOutputPicker};
 pub use base_context::BaseContext;
 pub use context::Context;
@@ -92,7 +92,7 @@ impl ProgramAudio {
         output_picker: Option<ShellPart<dyn ShellAudioOutputPicker>>,
         access: ProgramAccess,
         recordings_shown: bool,
-        program: &AppInstance,
+        program: &Process,
     ) -> ProgramAudio {
         ProgramAudio {
             devices,

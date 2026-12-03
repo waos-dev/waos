@@ -60,7 +60,7 @@ use waos::{RunningInstances, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::menus::MenuEntry;
 use waos_engine::bindings::wasdk::platform::views::{ViewError, ViewId};
 use waos_engine::{
-    AppInstance, MenuChosenFuture, ShellContextMenus, ShellMenuBar, ViewPlacement, ViewRequest,
+    MenuChosenFuture, Process, ShellContextMenus, ShellMenuBar, ViewPlacement, ViewRequest,
 };
 use waos_package::ProgramId;
 use waos_window_messages::os::macos::AuditToken;
@@ -179,7 +179,7 @@ impl WindowProcesses {
     /// instance: at once while it runs; otherwise launched with no window and not brought forward
     /// the first time something asks, everything that asks while it comes answered in the order it
     /// asked; or why it never came.
-    pub(crate) fn of_instance(&self, program: &AppInstance) -> AppFuture {
+    pub(crate) fn of_instance(&self, program: &Process) -> AppFuture {
         let (answer, answered) = oneshot::channel();
         self.table.with_instance(program, move |app| {
             let _ = answer.send(app);
@@ -193,7 +193,7 @@ impl WindowProcesses {
     /// it, on the thread that answers: this one where it runs.
     pub(crate) fn with_instance(
         &self,
-        program: &AppInstance,
+        program: &Process,
         then: impl FnOnce(ReachedApp) + Send + 'static,
     ) {
         self.table.with_instance(program, then);
@@ -201,7 +201,7 @@ impl WindowProcesses {
 
     /// `program`'s window process while it runs and serves `program`, once it said hello; none
     /// before, or after it went. Never launches it.
-    pub(crate) fn running(&self, program: &AppInstance) -> Option<Arc<WindowProcess>> {
+    pub(crate) fn running(&self, program: &Process) -> Option<Arc<WindowProcess>> {
         self.table.running(program)
     }
 
@@ -296,7 +296,7 @@ enum App {
 struct Launching {
     /// The app's instance that runs or reached it first, attached to it once it is there; none
     /// where it was launched for a prompt while its app does not run.
-    instance: Option<AppInstance>,
+    instance: Option<Process>,
     /// What asked for it meanwhile, in the order it asked.
     waiting: Vec<Waiting>,
     /// WaOS's prompts to show there once it is there, in the order asked.
@@ -316,11 +316,7 @@ struct PromptShown {
 impl Launching {
     /// A first launch, for `instance` where an instance asked, waited for by `waiting`, showing
     /// `prompts` once it is there.
-    fn first(
-        instance: Option<AppInstance>,
-        waiting: Vec<Waiting>,
-        prompts: Vec<PromptShown>,
-    ) -> App {
+    fn first(instance: Option<Process>, waiting: Vec<Waiting>, prompts: Vec<PromptShown>) -> App {
         App::Launching(Launching {
             instance,
             waiting,
@@ -339,7 +335,7 @@ impl ProcessTable {
     /// ending with it, is left to end, and another is launched.
     fn with_instance(
         self: &Arc<Self>,
-        program: &AppInstance,
+        program: &Process,
         then: impl FnOnce(ReachedApp) + Send + 'static,
     ) {
         let id = match app_id(program) {
@@ -381,7 +377,7 @@ impl ProcessTable {
     }
 
     /// `program`'s window process while it runs and serves `program`, once it said hello.
-    fn running(&self, program: &AppInstance) -> Option<Arc<WindowProcess>> {
+    fn running(&self, program: &Process) -> Option<Arc<WindowProcess>> {
         let id = app_id(program).ok()?;
         self.connected_process(&id)
             .filter(|process| process.serves(program))
@@ -475,7 +471,7 @@ impl ProcessTable {
     }
 
     /// The instance of `id` running now, if one is.
-    fn instance_running(&self, id: &ProgramId) -> Option<AppInstance> {
+    fn instance_running(&self, id: &ProgramId) -> Option<Process> {
         self.running.borrow().get(id).cloned()
     }
 
@@ -522,7 +518,7 @@ impl ProcessTable {
         apps: MutexGuard<'_, HashMap<ProgramId, App>>,
         id: &ProgramId,
         process: &Arc<WindowProcess>,
-        instance: AppInstance,
+        instance: Process,
     ) {
         process.attach(instance.clone());
         drop(apps);
@@ -620,7 +616,7 @@ impl ProcessTable {
     pub(super) fn connect(
         self: &Arc<Self>,
         id: &ProgramId,
-        instance: Option<AppInstance>,
+        instance: Option<Process>,
         send: SendToWindow,
     ) -> Arc<WindowProcess> {
         let process = WindowProcess::new(
@@ -688,7 +684,7 @@ impl ProcessTable {
         self: &Arc<Self>,
         id: ProgramId,
         process: Arc<WindowProcess>,
-        instance: AppInstance,
+        instance: Process,
     ) {
         let (table, ended) = (Arc::clone(self), instance.wait());
         self.runtime.spawn(async move {
@@ -756,7 +752,7 @@ impl ProcessTable {
 /// The engine's placement on macOS: an app's windows open in its window process, a window shown as
 /// it opens bringing it forward.
 impl ViewPlacement for WindowProcesses {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         if request.config.visible {
             let_come_forward(program);
         }
@@ -773,7 +769,7 @@ impl ViewPlacement for WindowProcesses {
 /// keeps it, the `entries` the app just set, while the window process runs; it is shown the bar as
 /// it connects.
 impl ShellMenuBar for WindowProcesses {
-    fn set(&self, program: &AppInstance, _entries: &[MenuEntry]) {
+    fn set(&self, program: &Process, _entries: &[MenuEntry]) {
         if let Some(app) = self.running(program) {
             app.show_menu_bar();
         }
@@ -785,7 +781,7 @@ impl ShellMenuBar for WindowProcesses {
 impl ShellContextMenus for WindowProcesses {
     fn show(
         &self,
-        program: &AppInstance,
+        program: &Process,
         view: ViewId,
         x: f64,
         y: f64,
@@ -799,7 +795,7 @@ impl ShellContextMenus for WindowProcesses {
 }
 
 /// The id of `program`'s app; why it has none.
-pub(super) fn app_id(program: &AppInstance) -> Result<ProgramId, String> {
+pub(super) fn app_id(program: &Process) -> Result<ProgramId, String> {
     program
         .name()
         .parse()
@@ -807,7 +803,7 @@ pub(super) fn app_id(program: &AppInstance) -> Result<ProgramId, String> {
 }
 
 /// Lets `program`'s window process take WaOS's activation as what the user must see shows there.
-pub(super) fn let_come_forward(program: &AppInstance) {
+pub(super) fn let_come_forward(program: &Process) {
     if let Ok(id) = app_id(program) {
         yield_activation_to(&id);
     }

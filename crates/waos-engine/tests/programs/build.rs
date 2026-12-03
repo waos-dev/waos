@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The programs built, by package name.
-const PROGRAMS: [&str; 53] = [
+const PROGRAMS: [&str; 55] = [
     "survey",
     "forever",
     "forever-shown",
@@ -72,6 +72,8 @@ const PROGRAMS: [&str; 53] = [
     "waft-http",
     "waft-time",
     "workers",
+    "processes",
+    "echo-command",
     "inspect",
     "environment",
     "arguments",

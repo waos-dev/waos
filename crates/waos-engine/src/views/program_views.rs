@@ -314,7 +314,7 @@ impl ViewsState {
 }
 
 /// A tool's watch of a program, from
-/// [`AppInstance::watch`](crate::running::AppInstance::watch) until dropped: while one is
+/// [`Process::watch`](crate::running::Process::watch) until dropped: while one is
 /// held, the program's views count as in sight though the platform says their windows are occluded.
 /// Dropping the last puts each view back in sight as the shell reports it.
 pub struct Watching(ProgramViews);

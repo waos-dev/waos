@@ -2,8 +2,9 @@
 //! tool, what it is for, and the kinds of file it opens, as TOML. An app writes no `kind`, so a
 //! manifest from before kinds reads as an app; a `category` is written only where the author gave
 //! one, and one this version does not know reads as none, so a later version's categories break
-//! nothing; and `file_associations` only where the author declared some, a manifest without them
-//! opening none.
+//! nothing; `file_associations` only where the author declared some, a manifest without them
+//! opening none; and `commands` only where it declares some, each a plain file name, which WaOS
+//! serves at `/bin`.
 
 use std::fmt;
 
@@ -22,6 +23,7 @@ pub struct Manifest {
     kind: ProgramKind,
     category: Option<Category>,
     file_associations: Vec<FileAssociation>,
+    commands: Vec<String>,
 }
 
 /// What a program is to its user, as its author declares it.
@@ -76,6 +78,7 @@ impl Manifest {
             kind: ProgramKind::App,
             category: None,
             file_associations: Vec::new(),
+            commands: Vec::new(),
         })
     }
 
@@ -115,6 +118,15 @@ impl Manifest {
         })
     }
 
+    /// The same manifest, of a program that declares `commands`, each its name in `/bin`;
+    /// refused where one is no plain file name.
+    pub fn with_commands(self, commands: Vec<String>) -> Result<Manifest, ManifestError> {
+        if let Some(invalid) = commands.iter().find(|command| !is_file_name(command)) {
+            return Err(ManifestError::InvalidCommand(invalid.clone()));
+        }
+        Ok(Manifest { commands, ..self })
+    }
+
     /// Reads a manifest from its TOML. Fields this version does not know are ignored, so a
     /// later version can add its own.
     pub fn from_toml(text: &str) -> Result<Manifest, ManifestError> {
@@ -131,7 +143,8 @@ impl Manifest {
         Manifest::new(id, fields.name, version)?
             .with_kind(kind)
             .with_category(category)
-            .with_file_associations(fields.file_associations)
+            .with_file_associations(fields.file_associations)?
+            .with_commands(fields.commands)
     }
 
     /// The manifest as TOML, as a package holds it.
@@ -143,6 +156,7 @@ impl Manifest {
             kind: (self.kind != ProgramKind::App).then(|| self.kind.as_str().to_owned()),
             category: self.category.map(|category| category.as_str().to_owned()),
             file_associations: self.file_associations.clone(),
+            commands: self.commands.clone(),
         };
         toml::to_string(&fields).expect("a table of strings is TOML")
     }
@@ -174,6 +188,17 @@ impl Manifest {
     pub fn file_associations(&self) -> &[FileAssociation] {
         &self.file_associations
     }
+
+    /// The commands it declares, each its name in `/bin`, which runs it; none where it declares
+    /// none.
+    pub fn commands(&self) -> &[String] {
+        &self.commands
+    }
+}
+
+/// Whether `name` is a plain file name: not empty, no `/`, and neither `.` nor `..`.
+fn is_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', '\0']) && name != "." && name != ".."
 }
 
 /// A manifest as TOML spells it, before its fields are checked.
@@ -191,6 +216,9 @@ struct ManifestFields {
     /// None where the author declared none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     file_associations: Vec<FileAssociation>,
+    /// None where the author declared none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<String>,
 }
 
 fn parse_version(version: &str) -> Result<Version, ManifestError> {
@@ -217,6 +245,8 @@ pub enum ManifestError {
     UnknownKind(String),
     /// A kind of file it opens could match no file.
     InvalidFileAssociation(FileAssociationError),
+    /// A command it declares is no plain file name.
+    InvalidCommand(String),
 }
 
 impl fmt::Display for ManifestError {
@@ -242,6 +272,9 @@ impl fmt::Display for ManifestError {
                 write!(f, "the kind {kind:?} is neither \"app\" nor \"tool\"")
             }
             ManifestError::InvalidFileAssociation(error) => write!(f, "{error}"),
+            ManifestError::InvalidCommand(command) => {
+                write!(f, "the command {command:?} is no plain file name")
+            }
         }
     }
 }
@@ -385,6 +418,29 @@ mod tests {
         let plain = Manifest::from_toml(TRIANGLE).unwrap();
         assert!(plain.file_associations().is_empty());
         assert_eq!(plain.to_toml(), TRIANGLE);
+    }
+
+    #[test]
+    fn commands_read_back_and_a_manifest_without_them_writes_none() {
+        let tool = Manifest::from_toml(TRIANGLE)
+            .unwrap()
+            .with_commands(vec!["ls".to_owned(), "cat".to_owned()])
+            .unwrap();
+        let text = tool.to_toml();
+        assert!(text.contains("commands = [\"ls\", \"cat\"]"), "{text}");
+        assert_eq!(Manifest::from_toml(&text).unwrap(), tool);
+        assert!(Manifest::from_toml(TRIANGLE).unwrap().commands().is_empty());
+    }
+
+    #[test]
+    fn a_command_that_is_no_plain_file_name_is_refused() {
+        for name in ["", ".", "..", "bin/ls"] {
+            let manifest = Manifest::from_toml(TRIANGLE).unwrap();
+            assert_eq!(
+                manifest.with_commands(vec![name.to_owned()]),
+                Err(ManifestError::InvalidCommand(name.to_owned()))
+            );
+        }
     }
 
     #[test]

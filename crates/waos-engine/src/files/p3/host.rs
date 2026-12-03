@@ -14,10 +14,11 @@ use super::bindings::wasi::filesystem::types::{
     MetadataHashValue, NewTimestamp, OpenFlags, PathFlags,
 };
 use super::convert::{follows, open_request, time_to_set};
-use super::streams::{FileReader, FileWriter, WriteAt};
+use super::streams::{DeviceReader, DeviceWriter, FileReader, FileWriter, WriteAt};
 use super::{FsError, FsResult};
 use crate::access::FileChange;
 use crate::files::descriptor::StreamedFile;
+use crate::files::devices::DeviceFile;
 use crate::files::errors::ErrorCode;
 use crate::files::target::Target;
 use crate::files::{Descriptor, FilesCtx, HasFiles, ProgramFiles};
@@ -44,13 +45,26 @@ impl FilesCtx<'_> {
         Ok(self.files.change(descriptor, path, change)?)
     }
 
-    /// The writable file the handle `descriptor` is on, about to be written.
-    fn writable_file(&mut self, descriptor: &Resource<Descriptor>) -> FsResult<StreamedFile> {
+    /// What the handle `descriptor` writes to, about to be written: a writable file, or a device
+    /// file opened for writing.
+    fn written(&mut self, descriptor: &Resource<Descriptor>) -> FsResult<Written> {
+        if let Descriptor::Device(opened) = self.table.get(descriptor)? {
+            if !opened.open_mode.write {
+                return Err(ErrorCode::BadDescriptor.into());
+            }
+            return Ok(Written::Device(opened.device));
+        }
         let file = self.table.get(descriptor)?.file()?;
         file.check_writable()?;
         self.files.writing(file);
-        Ok(file.streamed())
+        Ok(Written::File(file.streamed()))
     }
+}
+
+/// What a handle writes to.
+enum Written {
+    File(StreamedFile),
+    Device(DeviceFile),
 }
 
 impl preopens::Host for FilesCtx<'_> {
@@ -94,17 +108,18 @@ fn failed_stream<T: Lift + Lower + Send + Sync + 'static>(
     Ok((stream, ending))
 }
 
-/// Writes what `data` brings to `file` at `at`; a file the program may not write is answered at
-/// once, its stream closed.
+/// Writes what `data` brings to `written`, a file at `at`, or a device file; one the program may
+/// not write is answered at once, its stream closed.
 fn write_stream<U: 'static>(
     mut store: Access<'_, U, HasFiles>,
-    file: FsResult<StreamedFile>,
+    written: FsResult<Written>,
     mut data: StreamReader<u8>,
     at: WriteAt,
 ) -> wasmtime::Result<StreamEnding> {
     let (ending, ended) = oneshot::channel();
-    match file {
-        Ok(file) => data.pipe(&mut store, FileWriter::new(file, at, ending))?,
+    match written {
+        Ok(Written::File(file)) => data.pipe(&mut store, FileWriter::new(file, at, ending))?,
+        Ok(Written::Device(device)) => data.pipe(&mut store, DeviceWriter::new(device, ending))?,
         Err(FsError::Code(code)) => {
             data.close(&mut store)?;
             let _ = ending.send(Err(code));
@@ -120,12 +135,21 @@ impl<U: 'static> types::HostDescriptorWithStore<U> for HasFiles {
         descriptor: Resource<Descriptor>,
         offset: Filesize,
     ) -> wasmtime::Result<(StreamReader<u8>, StreamEnding)> {
-        let file = match store.get().table.get(&descriptor)? {
-            Descriptor::File(file) => file.streamed(),
+        let (ending, ended) = oneshot::channel();
+        let stream = match store.get().table.get(&descriptor)? {
+            Descriptor::File(file) => {
+                let file = file.streamed();
+                StreamReader::new(&mut store, FileReader::new(file, offset, ending))?
+            }
+            Descriptor::Device(opened) if opened.open_mode.read => {
+                let device = opened.device;
+                StreamReader::new(&mut store, DeviceReader::new(device, ending))?
+            }
+            Descriptor::Device(_) => {
+                return failed_stream(&mut store, ErrorCode::BadDescriptor.into());
+            }
             _ => return failed_stream(&mut store, ErrorCode::IsDirectory.into()),
         };
-        let (ending, ended) = oneshot::channel();
-        let stream = StreamReader::new(&mut store, FileReader::new(file, offset, ending))?;
         Ok((stream, FutureReader::new(&mut store, ended)?))
     }
 
@@ -135,8 +159,8 @@ impl<U: 'static> types::HostDescriptorWithStore<U> for HasFiles {
         data: StreamReader<u8>,
         offset: Filesize,
     ) -> wasmtime::Result<StreamEnding> {
-        let file = store.get().writable_file(&descriptor);
-        write_stream(store, file, data, WriteAt::Position(offset))
+        let written = store.get().written(&descriptor);
+        write_stream(store, written, data, WriteAt::Position(offset))
     }
 
     fn append_via_stream(
@@ -144,8 +168,8 @@ impl<U: 'static> types::HostDescriptorWithStore<U> for HasFiles {
         descriptor: Resource<Descriptor>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<StreamEnding> {
-        let file = store.get().writable_file(&descriptor);
-        write_stream(store, file, data, WriteAt::End)
+        let written = store.get().written(&descriptor);
+        write_stream(store, written, data, WriteAt::End)
     }
 
     /// A folder's entries, read whole as the files read them, streamed up to the first that

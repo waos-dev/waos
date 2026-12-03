@@ -28,12 +28,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::FutureExt;
 use futures::stream::BoxStream;
 use waos_capabilities::{
-    ChildInput, Command, ExecError, Machine as ProvidedMachine, MachineChoice, Machines as Provider,
+    ChildInput, Command, ExecError, Machine as ProvidedMachine, MachineChoice,
+    Machines as Provider, ProgramGrants,
 };
 
 use crate::access::{ActiveUseKind, Asked, Happened, ProgramAccess, Refusal};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::set_or_shown::{self, Outcome};
 use crate::shell::ShellMachinePicker;
 use crate::sync::locked;
@@ -90,19 +91,48 @@ pub(crate) struct ProgramMachines {
     /// Where the machines the user picked are kept, and each run told.
     access: ProgramAccess,
     picker: Option<ShellPart<dyn ShellMachinePicker>>,
-    program: AppInstance,
+    program: Process,
     /// The commands the program started, from any of its instances, which end with it.
     commands: StartedCommands,
+    held: HeldMachines,
+}
+
+/// The machines a process holds: those the user picked for its app, as the grants keep them,
+/// read live, and those its starter added. A child holds its parent's, the same read live, only
+/// where it was given them (`inherit-machines`); otherwise only what it was added.
+#[derive(Clone)]
+pub(crate) struct HeldMachines {
+    /// The grants whose machines it holds.
+    grants: Arc<dyn ProgramGrants>,
+    added: Vec<Machine>,
+}
+
+impl HeldMachines {
+    /// The machines `grants` keep.
+    pub(crate) fn kept_by(grants: Arc<dyn ProgramGrants>) -> HeldMachines {
+        HeldMachines {
+            grants,
+            added: Vec::new(),
+        }
+    }
+
+    /// These machines, and `added`.
+    pub(crate) fn with_added(mut self, added: Vec<Machine>) -> HeldMachines {
+        self.added.extend(added);
+        self
+    }
 }
 
 impl ProgramMachines {
-    /// `program`'s machines, from `providers`, as the grants `access` reads keep them and `picker`
-    /// asks the user, the commands run on them joining `commands`.
+    /// `program`'s machines, from `providers`, the program holding `held`, its picks kept in the
+    /// grants `access` reads and asked of the user by `picker`, the commands run on them joining
+    /// `commands`.
     pub(crate) fn new(
         providers: Vec<Arc<dyn Provider>>,
         access: ProgramAccess,
+        held: HeldMachines,
         picker: Option<ShellPart<dyn ShellMachinePicker>>,
-        (program, commands): (AppInstance, StartedCommands),
+        (program, commands): (Process, StartedCommands),
     ) -> ProgramMachines {
         ProgramMachines {
             providers,
@@ -110,6 +140,7 @@ impl ProgramMachines {
             picker,
             program,
             commands,
+            held,
         }
     }
 
@@ -118,21 +149,18 @@ impl ProgramMachines {
         &self.access
     }
 
-    /// Whether the program may be given any machine.
+    /// Whether the program may be given any machine, or holds one added.
     pub(crate) fn any_provided(&self) -> bool {
-        !self.providers.is_empty()
+        !self.providers.is_empty() || !self.held.added.is_empty()
     }
 
-    /// The machines the user picked for the program, as its grants keep them now, each a
-    /// provider still offers.
+    /// The machines the program holds: those the user picked for it, as the grants it holds
+    /// them by keep them now, each a provider still offers; and those its starter added.
     pub(crate) fn granted(&self) -> Vec<Machine> {
         let providers = self.providers.clone();
-        self.access
-            .grants()
-            .machines()
-            .iter()
-            .filter_map(|id| machine_of(&providers, id))
-            .collect()
+        let picked = self.held.grants.machines();
+        let picked = picked.iter().filter_map(|id| machine_of(&providers, id));
+        picked.chain(self.held.added.iter().cloned()).collect()
     }
 
     /// Asks the user to pick one of the machines the providers offer, or takes the one the user

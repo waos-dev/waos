@@ -17,7 +17,7 @@ use std::thread;
 use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
 use waos_engine::{
-    AppInstance, ExitStatus, ProgramEnvironment, ProgramGrants, ProgramOutput, ProgramView,
+    ExitStatus, Process, ProcessEnvironment, ProgramGrants, ProgramOutput, ProgramView,
 };
 
 use crate::reaching::{any, granting};
@@ -41,14 +41,14 @@ fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
             &crate::test_shell::code_of(waos_test_programs::WAFT_HTTP),
         )
         .unwrap();
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         folders: Some(ProgramFolders {
             data,
             cache: folders.path().join("cache"),
         }),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let view = within(shell.headless.view(0))
@@ -80,11 +80,11 @@ fn trailers_go_both_ways_and_a_307_keeps_a_held_body_but_not_a_streamed_one() {
 }
 
 /// Closes the window, which ends the program.
-fn end(running: &AppInstance, view: &ProgramView, output: &RecordedOutput) {
+fn end(running: &Process, view: &ProgramView, output: &RecordedOutput) {
     view.close_requested();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:#?}",
         output.lines()
     );

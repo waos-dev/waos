@@ -23,7 +23,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, PlayerError, PlayerErrorKind, SeekTolerance,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
+use waos_engine::{DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, Process, VideoFrame};
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
@@ -79,7 +79,7 @@ struct WaftMediaAssets {
 }
 
 impl DeviceMediaAssets for WaftMediaAssets {
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
+    fn open(&self, program: &Process, url: &str) -> Box<dyn DeviceMediaAsset> {
         tracing::info!(
             program = program.name(),
             url,
@@ -260,7 +260,7 @@ mod tests {
             }]
         );
         let end = futures::executor::block_on(running.wait());
-        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+        assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
         system.run_tasks_until("Waft's asset is let go", || opened.is_dropped());
     }
 

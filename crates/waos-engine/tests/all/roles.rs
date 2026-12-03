@@ -12,7 +12,7 @@ use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use waos_capabilities::wit::wasdk::inspect::devices::{Program, ProgramChange, StartError};
 use waos_capabilities::{AppFiles, AppHold, InspectedApps};
-use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Role, RoleNotGranted};
+use waos_engine::{Answer, ExitStatus, ProcessEnvironment, ProgramGrants, Role, RoleNotGranted};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
@@ -20,10 +20,10 @@ use crate::test_shell::{
 };
 
 /// What the inspector runs with: `grants`.
-fn with(grants: &Arc<TestGrants>) -> ProgramEnvironment {
-    ProgramEnvironment {
+fn with(grants: &Arc<TestGrants>) -> ProcessEnvironment {
+    ProcessEnvironment {
         grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     }
 }
 
@@ -73,7 +73,7 @@ fn a_program_with_no_grants_holds_no_role() {
         )
         .unwrap();
     let running = engine
-        .run(&inspector, ProgramEnvironment::default())
+        .run(&inspector, ProcessEnvironment::default())
         .unwrap();
     let end = within(running.wait());
     assert_eq!(not_granted(&end), Some(Role::Inspector), "{end:?}");
@@ -100,14 +100,14 @@ fn a_program_granted_its_role_sees_the_programs_and_traces_one() {
     let grants = TestGrants::new();
     grants.set_role(Role::Inspector, Answer::Granted);
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(grants as Arc<dyn ProgramGrants>),
         inspected: Some(Arc::new(TwoPrograms)),
         ..printing_to(&output)
     };
     let inspecting = engine.run(&inspect, environment).unwrap();
     let end = within(inspecting.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     let said = output.lines().join("\n");
     for line in [
         "device Test device this=true",

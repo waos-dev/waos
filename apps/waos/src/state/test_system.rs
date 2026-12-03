@@ -33,8 +33,8 @@ use waos::{
 use waos_capabilities::ProgramFolders;
 use waos_dev_protocol::{OutputStream as AttachedStream, RunEnd, RunEvent};
 use waos_engine::{
-    AppInstance, Device, DeviceImageCodecs, DeviceVideoFrameReaders, EngineTime, ManualTime,
-    OutputStream, ProgramOutput, RecordingDevice, ShellCompositor, ShellNotifications,
+    Device, DeviceImageCodecs, DeviceVideoFrameReaders, EngineTime, ManualTime, OutputStream,
+    Process, ProgramOutput, RecordingDevice, ShellCompositor, ShellNotifications,
     ShellRecordingIndicator,
 };
 use waos_package::ProgramId;
@@ -213,7 +213,7 @@ impl TestSystem {
     /// Runs the test program at `component` as the app `id`, installed first where it is not, its
     /// instance opened as a developer opens it, with the store's settings for it and its own
     /// folders, what it writes to its standard output heard into `output`, as an attach hears it.
-    pub(crate) fn run_as(&self, component: &str, id: &str, output: &Arc<Lines>) -> AppInstance {
+    pub(crate) fn run_as(&self, component: &str, id: &str, output: &Arc<Lines>) -> Process {
         let app: ProgramId = id.parse().expect("an id");
         if self.waos.packages().unwrap().get(&app).is_none() {
             self.install(component, id, id);
@@ -254,7 +254,7 @@ impl TestSystem {
     }
 
     /// Runs the app's tasks until the engine says `running` is frozen.
-    pub(crate) fn run_tasks_until_frozen(&self, running: &AppInstance) {
+    pub(crate) fn run_tasks_until_frozen(&self, running: &Process) {
         let frozen = wake_once(running.frozen(), self.platform.dispatcher());
         self.run_tasks_until("the app is frozen", || frozen.load(Ordering::Acquire));
     }
@@ -276,7 +276,7 @@ pub(crate) fn run_heard(
     app: &ProgramId,
     output: &Arc<Lines>,
     host: Arc<dyn Dispatcher>,
-) -> AppInstance {
+) -> Process {
     let configuration = OpenConfiguration {
         replaces_running: true,
         ..OpenConfiguration::new(OpenedFor::Development)
@@ -377,7 +377,7 @@ impl ProgramOutput for Lines {
 struct ToldRecordings(Mutex<Vec<(String, RecordingDevice, bool)>>);
 
 impl ShellRecordingIndicator for ToldRecordings {
-    fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
+    fn recording_changed(&self, program: &Process, device: RecordingDevice, recording: bool) {
         let told = (program.name().to_owned(), device, recording);
         self.0.lock().unwrap().push(told);
     }

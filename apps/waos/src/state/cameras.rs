@@ -28,9 +28,9 @@ use waft::ui::{self, CameraDevice, CaptureSession, CompositionLayer, Platform, P
 use waft::{App, AsyncApp};
 use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraFormat, CameraInfo, Photo};
 use waos_engine::{
-    AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
-    OpenedCamera, PhotoFuture, StartedSession,
+    CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs, CaptureSessionReports,
+    CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession, OpenedCamera,
+    PhotoFuture, Process, StartedSession,
 };
 use waos_program_window::waft_layer;
 
@@ -116,7 +116,7 @@ impl DeviceCameras for WaftCameras {
         })
     }
 
-    fn open(&self, program: &AppInstance, id: &str) -> CameraOpenFuture {
+    fn open(&self, program: &Process, id: &str) -> CameraOpenFuture {
         tracing::info!(program = program.name(), id, "a program opens a camera");
         let camera = self.next_key();
         let id = id.to_owned();
@@ -558,7 +558,7 @@ mod tests {
             lines.has("state: ended (unplugged)")
         });
         let end = futures::executor::block_on(running.wait());
-        assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+        assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
         system.run_tasks_until("Waft's session is let go", || session.is_dropped());
         assert_eq!(
             system.recording_told(),

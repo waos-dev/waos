@@ -20,7 +20,7 @@ use waos_engine::bindings::wasdk::media::image_codecs::{
     ImagePage, ImagePages, ImagePictures, ImageRotation, Location,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{
@@ -57,10 +57,7 @@ fn an_image_says_what_it_is_and_decodes_into_both_memories_and_encodes_again() {
     ] {
         run.output.wait_for(&line);
     }
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
 
     let asked = shell.image_codecs.asked();
     let file = fs::canonicalize(run.data()).unwrap().join("photo.jpg");
@@ -261,10 +258,7 @@ fn a_shell_without_image_codecs_gives_the_program_none() {
     device.image_codecs = None;
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, "/data/photo.jpg\n");
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
     assert_eq!(run.output.lines(), ["image codecs: none"]);
 }
 
@@ -315,7 +309,7 @@ fn answers() -> ImageAnswers {
 /// `examples/image-codecs` running, the images it opens written in its `/data/sources`, beside a
 /// photo of its own, `/data/photo.jpg`.
 struct Run {
-    running: AppInstance,
+    running: Process,
     output: Arc<RecordedOutput>,
     folders: TempDir,
 }
@@ -335,7 +329,7 @@ impl Run {
             fs::write(own.data.join(&source["/data/".len()..]), PHOTO).unwrap();
         }
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             folders: Some(own),
             ..printing_to(&output)
         };

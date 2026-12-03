@@ -43,7 +43,7 @@ fn it_handles_back_while_it_has_a_page_to_go_back_to() {
     // The program ends once it has heard every event before the request to close.
     view.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert_eq!(
         output.lines()[3..],
         [

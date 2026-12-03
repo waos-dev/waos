@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_capabilities::{DomainRule, NetworkGrant};
-use waos_engine::{Answer, ExitStatus, ProgramEnvironment, ProgramGrants, Question, Switch};
+use waos_engine::{Answer, ExitStatus, ProcessEnvironment, ProgramGrants, Question, Switch};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
@@ -43,7 +43,7 @@ fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
     grants.set_clipboard_read(true);
     grants.set_clipboard_write(true);
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };
@@ -87,7 +87,7 @@ fn a_program_reads_its_permissions_waits_for_its_asks_and_hears_each_change() {
     grants.set_clipboard_write(false);
     output.wait_for("clipboard-write changed: denied");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn notifications_the_grants_allow_read_denied_once_the_system_asked_after_denies
         .unwrap();
     let grants = TestGrants::new();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };

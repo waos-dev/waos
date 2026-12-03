@@ -14,7 +14,7 @@ use futures::FutureExt;
 use waft::App;
 use waft::ui::{self, Platform, PlatformRef};
 use waos_engine::bindings::wasdk::platform::opener::OpenError;
-use waos_engine::{AppInstance, DeviceOpener, OpenFuture};
+use waos_engine::{DeviceOpener, OpenFuture, Process};
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
@@ -72,19 +72,19 @@ fn open_with(
 struct WaftOpener(ThreadBound<PlatformRef>);
 
 impl DeviceOpener for WaftOpener {
-    fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
+    fn open_link(&self, program: &Process, link: &str) -> OpenFuture {
         tracing::info!(program = program.name(), link, "a program opens a link");
         let link = link.to_owned();
         open_with(&self.0, move |opener| opener.open_link(&link))
     }
 
-    fn open_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
+    fn open_file(&self, program: &Process, path: &Path) -> OpenFuture {
         tracing::info!(program = program.name(), ?path, "a program opens a file");
         let path = path.to_owned();
         open_with(&self.0, move |opener| opener.open_file(&path))
     }
 
-    fn reveal_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
+    fn reveal_file(&self, program: &Process, path: &Path) -> OpenFuture {
         tracing::info!(program = program.name(), ?path, "a program reveals a file");
         let path = path.to_owned();
         open_with(&self.0, move |opener| opener.reveal_file(&path))

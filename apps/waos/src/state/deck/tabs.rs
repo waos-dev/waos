@@ -41,7 +41,7 @@ use waft::{
 use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, ExitStatus, PlacedView, Presence, ProgramView, ViewPlacement, ViewRequest,
+    ExitStatus, PlacedView, Presence, Process, ProgramView, ViewPlacement, ViewRequest,
 };
 use waos_package::ProgramId;
 use waos_program_window::{ShownView, activate_application};
@@ -137,12 +137,7 @@ impl Tabs {
     /// it has one; any other is a tab of its own, which the deck heads to, the home's for a first
     /// view where the home is open, each later one beside the program's others; the request fails
     /// where the program is not an app's, or the deck can show none.
-    fn view_requested(
-        &mut self,
-        program: AppInstance,
-        request: ViewRequest,
-        cx: &mut Context<Tabs>,
-    ) {
+    fn view_requested(&mut self, program: Process, request: ViewRequest, cx: &mut Context<Tabs>) {
         let waiting = (program.name().parse::<ProgramId>().ok())
             .and_then(|id| self.list.tab_of(&id))
             .and_then(|tab| Some((tab, self.screens.remove(&tab)?)));
@@ -354,7 +349,7 @@ impl Tabs {
         &mut self,
         tab: TabId,
         tab_view: TabView,
-        program: AppInstance,
+        program: Process,
         view: ProgramView,
         cx: &mut Context<Tabs>,
     ) {
@@ -491,7 +486,7 @@ impl Tabs {
     }
 
     /// Stops `program`, the instance of the program it runs as, without waiting for it to end.
-    fn stop_program_of(&self, program: &AppInstance, cx: &mut Context<Tabs>) {
+    fn stop_program_of(&self, program: &Process, cx: &mut Context<Tabs>) {
         if let Ok(id) = program.name().parse::<ProgramId>() {
             self.stop(&id, cx);
         }
@@ -599,7 +594,7 @@ impl DeckTabs {
 }
 
 impl ViewPlacement for DeckTabs {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         let name = program.name().to_owned();
         let program = program.clone();
         let posted = self.0.post(move |tabs| {
@@ -615,7 +610,7 @@ impl ViewPlacement for DeckTabs {
 fn end_when_ended(
     cx: &mut Context<Tabs>,
     tab: TabId,
-    program: &AppInstance,
+    program: &Process,
     shown: WeakEntity<ShownView>,
 ) {
     let ended = program.wait();
@@ -636,7 +631,7 @@ fn end_when_ended(
 
 /// Marks `tab` ended, with no picture, once `program` ends on its own while the tab waits for its
 /// first view.
-fn end_while_waiting(cx: &mut Context<Tabs>, tab: TabId, program: &AppInstance) {
+fn end_while_waiting(cx: &mut Context<Tabs>, tab: TabId, program: &Process) {
     let ended = program.wait();
     let tabs = cx.weak_entity();
     cx.spawn(async move |cx| {

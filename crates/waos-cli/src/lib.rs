@@ -190,7 +190,7 @@ enum Command {
     ///
     /// Without --id, the program is this package's development install. Each --env NAME=VALUE
     /// adds a variable the program reads in this launch alone, and nothing of this shell's
-    /// environment is passed; TMPDIR, which WaOS sets, wins over a variable of that name.
+    /// environment is passed; each wins over WaOS's standard one of its name, HOME or TMPDIR.
     /// Arguments after -- reach the program as its own arguments, as `cargo run --` passes them.
     Launch(LaunchArgs),
     /// Writes what a program running writes, however it was started, here, as it writes it, each
@@ -214,8 +214,8 @@ enum Command {
     /// `waos launch` is the same run, detached.
     ///
     /// Each --env NAME=VALUE adds a variable the program reads in this run alone, and nothing of
-    /// this shell's environment is passed. A program opened from WaOS never gets them, and
-    /// TMPDIR, which WaOS sets, wins over a variable of that name given here. Arguments after --
+    /// this shell's environment is passed. A program opened from WaOS never gets them, and each
+    /// wins over WaOS's standard one of its name, HOME or TMPDIR. Arguments after --
     /// reach the program as its own arguments, as `cargo run --` passes them.
     ///
     /// A question WaOS asks while the program runs, to allow something or to pick a file, has a
@@ -606,8 +606,8 @@ struct LaunchArgs {
     #[command(flatten)]
     target: Target,
     /// A variable the program reads in this launch alone, as NAME=VALUE, repeatable: --env
-    /// RUST_LOG=debug. Nothing of this shell's environment is passed, and TMPDIR, which WaOS
-    /// sets, wins over a variable of that name.
+    /// RUST_LOG=debug. Nothing of this shell's environment is passed, and each wins over WaOS's
+    /// standard one of its name.
     #[arg(long, value_name = "NAME=VALUE", value_parser = variables::parse)]
     env: Vec<(String, String)>,
     /// The program's arguments, after `--`: `waos launch -- --port 8080`.
@@ -663,7 +663,7 @@ struct RunArgs {
     build: BuildArgs,
     /// A variable the program reads in this run alone, as NAME=VALUE, repeatable: --env
     /// RUST_LOG=debug. Nothing of this shell's environment is passed, a program opened from WaOS
-    /// never gets these, and TMPDIR, which WaOS sets, wins over a variable of that name.
+    /// never gets these, and each wins over WaOS's standard one of its name.
     #[arg(long, value_name = "NAME=VALUE", value_parser = variables::parse)]
     env: Vec<(String, String)>,
     /// The program's arguments, after `--`: `waos run -- --port 8080`.

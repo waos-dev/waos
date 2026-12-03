@@ -17,14 +17,14 @@ use super::{Worker, Workers, message_channel};
 use crate::bindings::wasdk::platform::workers::{
     self, HostWorker, HostWorkerWithStore, HostWorkers, HostWorkersWithStore, WorkerError,
 };
-use crate::running::{ProgramInstances, start_worker};
+use crate::running::{ProcessInstances, start_worker};
 use crate::stream::{Forwarded, stream_of};
 
 /// What the workers interface reads and writes in an instance's store.
 pub(crate) struct WorkersCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     /// What the program's instances are made from, a new worker's among them.
-    pub(crate) instances: &'a Arc<ProgramInstances>,
+    pub(crate) instances: &'a Arc<ProcessInstances>,
 }
 
 pub(crate) trait WorkersCtxView: Send {

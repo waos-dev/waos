@@ -11,7 +11,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, PlayerError, PlayerErrorKind, SeekTolerance,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
+use waos_engine::{DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, Process, VideoFrame};
 use waos_headless::testing::Changes;
 
 /// Assets that each answer what the test set, and are kept as they are opened.
@@ -107,7 +107,7 @@ impl TestMediaAssets {
 }
 
 impl DeviceMediaAssets for TestMediaAssets {
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
+    fn open(&self, program: &Process, url: &str) -> Box<dyn DeviceMediaAsset> {
         let opened = OpenedAsset {
             program: program.name().to_owned(),
             url: url.to_owned(),

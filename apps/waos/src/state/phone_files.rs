@@ -18,7 +18,7 @@ use std::rc::Rc;
 use futures::channel::oneshot;
 use waft::{App, AppLifecycleListener, Context, Entity, EventEmitter};
 use waos_engine::{
-    AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
+    Process, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
     SystemPermissionState,
 };
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
@@ -114,7 +114,7 @@ impl PhoneFiles {
 
 /// One request to let WaOS reach the phone's files, for something `program`'s user gave it.
 pub(crate) struct PhoneFilesRequest {
-    pub(crate) program: AppInstance,
+    pub(crate) program: Process,
     /// Where whether WaOS may reach them goes, once the user is back from the system's page.
     pub(crate) reachable: oneshot::Sender<bool>,
 }
@@ -137,10 +137,7 @@ impl PhoneFilesPermission {
 
     /// Asks the system to let WaOS reach the phone's files, for `program`, and resolves to whether
     /// it may once its user is back; as it stands where nobody answers.
-    pub(crate) fn request(
-        &self,
-        program: &AppInstance,
-    ) -> impl Future<Output = bool> + Send + use<> {
+    pub(crate) fn request(&self, program: &Process) -> impl Future<Output = bool> + Send + use<> {
         let (reachable, answered) = oneshot::channel();
         let request = PhoneFilesRequest {
             program: program.clone(),
@@ -161,11 +158,7 @@ impl PhoneFilesPermission {
 }
 
 impl ShellSystemPermissions for PhoneFilesPermission {
-    fn state(
-        &self,
-        permission: SystemPermission<'_>,
-        _program: &AppInstance,
-    ) -> SystemPermissionState {
+    fn state(&self, permission: SystemPermission<'_>, _program: &Process) -> SystemPermissionState {
         match permission {
             SystemPermission::Path(path) if self.storage.keeps_from(path) => {
                 SystemPermissionState::Denied
@@ -179,7 +172,7 @@ impl ShellSystemPermissions for PhoneFilesPermission {
     fn request(
         &self,
         permission: SystemPermission<'_>,
-        program: &AppInstance,
+        program: &Process,
     ) -> SystemPermissionFuture {
         if self.state(permission, program) == SystemPermissionState::Allowed {
             return Box::pin(ready(SystemPermissionState::Allowed));
@@ -270,9 +263,7 @@ mod tests {
         OpenConfiguration, OpenedFor, WaOS, testing::Setup, testing::installs,
         testing::start_with_no_windows,
     };
-    use waos_engine::{
-        AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionState,
-    };
+    use waos_engine::{Process, ShellSystemPermissions, SystemPermission, SystemPermissionState};
 
     use waft::WidgetRef;
     use waos_package::ProgramId;
@@ -313,7 +304,7 @@ mod tests {
         on_request: PhoneFilesPermission,
         /// What the app's user is asked, where the test reads what they are told.
         questions: Entity<Questions>,
-        program: AppInstance,
+        program: Process,
         waos: WaOS,
         work: Arc<tokio::runtime::Runtime>,
         _folder: tempfile::TempDir,

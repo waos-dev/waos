@@ -20,7 +20,7 @@ use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::cameras::{CameraError, CameraInterruption, CaptureState};
 use waos_engine::{
-    Answer, AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants, Question,
+    Answer, Engine, ExitStatus, Process, ProcessEnvironment, ProgramGrants, Question,
     RecordingDevice,
 };
 
@@ -112,7 +112,7 @@ fn a_camera_opens_once_allowed_and_runs_on_the_shells_own_layer_and_reader_until
     session.report(CaptureState::Ended(CameraError::Unplugged));
     run.output.wait_for("state: ended (unplugged)");
     let end = within(run.running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert!(session.is_dropped(), "let go as the program returns");
     assert_eq!(
         shell.sound.recording(),
@@ -201,7 +201,7 @@ fn a_running_camera_keeps_its_program_from_freezing_until_it_lets_the_session_go
     started(&shell).report(CaptureState::Ended(CameraError::Unplugged));
     run.output.wait_for("state: ended (unplugged)");
     let end = within(run.running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     engine.resume();
 }
 
@@ -272,10 +272,7 @@ fn a_shell_without_cameras_or_without_an_indicator_gives_the_program_none() {
         adjust(&mut parts, &mut device);
         let engine = engine_with_shell(config(), parts, device).unwrap();
         let run = Run::start(&engine, &answered(Answer::Granted));
-        assert!(matches!(
-            within(run.running.wait()),
-            ExitStatus::Returned(Ok(()))
-        ));
+        assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
         assert_eq!(run.output.lines(), ["cameras: none"]);
     }
 }
@@ -298,7 +295,7 @@ fn sizes(sizes: &[waos_engine::bindings::wasdk::platform::windows::Size]) -> Vec
 
 /// `examples/cameras` running with grants of the test's, in folders of its own.
 struct Run {
-    running: AppInstance,
+    running: Process,
     output: Arc<RecordedOutput>,
     _folders: TempDir,
 }
@@ -321,7 +318,7 @@ impl Run {
             fs::write(own.data.join(file), "").unwrap();
         }
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
             folders: Some(own),
             ..printing_to(&output)

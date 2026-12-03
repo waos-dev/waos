@@ -1,6 +1,6 @@
 //! What `waos ext` asks (Waft's CLI through it): a call of a service
 //! extension of any program running, however it was installed or started, carried to the program
-//! through the engine (`AppInstance::service_extensions`) and answered with its JSON text, or
+//! through the engine (`Process::service_extensions`) and answered with its JSON text, or
 //! refused with why: the program does not run, serves none, serves none of that name (with the
 //! names it serves), takes no such parameters, or failed; and the programs running that serve
 //! extensions, each with the name its user sees, for a tool's list of what it can call.
@@ -13,7 +13,7 @@ use waos_dev_protocol::{
     ExtensionAnswer, Refusal, RefusalKind, ServerConnection, ServingProgram, ServingPrograms,
     ServingProgramsAnswer,
 };
-use waos_engine::{AppInstance, ExtensionError};
+use waos_engine::{ExtensionError, Process};
 use waos_package::ProgramId;
 
 use super::dev_refusal;
@@ -63,7 +63,7 @@ pub(crate) async fn serving(mut connection: ServerConnection, waos: &WaOSHandle)
 
 /// `program` as a tool lists it: its id, the name its user sees in `waos`, its id's where it is
 /// installed no longer.
-fn serving_program(program: &AppInstance, waos: &WaOSHandle) -> Option<ServingProgram> {
+fn serving_program(program: &Process, waos: &WaOSHandle) -> Option<ServingProgram> {
     let id: ProgramId = program.name().parse().ok()?;
     let name = (waos.packages().ok())
         .and_then(|packages| packages.get(&id))

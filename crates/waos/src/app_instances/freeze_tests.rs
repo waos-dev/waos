@@ -6,14 +6,14 @@
 //!
 //! The policy is applied at each tick of the engine's time, so a test moves the time past a delay
 //! a tick at a time instead of waiting. Forever says its count every so often: a count said
-//! since a moment is what shows it ran, and `AppInstance::frozen` what shows it stopped.
+//! since a moment is what shows it ran, and `Process::frozen` what shows it stopped.
 
 use std::path::Path;
 use std::time::Duration;
 
 use futures::FutureExt as _;
 use waos_dev_protocol::RunEvent;
-use waos_engine::{EngineTime, ManualTime, Presence, ProgramEnvironment, ProgramView};
+use waos_engine::{EngineTime, ManualTime, Presence, ProcessEnvironment, ProgramView};
 use waos_headless::testing::WITHIN;
 use waos_headless::{Display, HeadlessShell, Refreshes};
 
@@ -78,7 +78,7 @@ impl Freezing {
     }
 
     /// Forever-shown, started, and what it says from now on.
-    async fn start(&self) -> (AppInstance, Arc<Frames>) {
+    async fn start(&self) -> (Process, Arc<Frames>) {
         let engine = Arc::clone(&self.instances.engine);
         let program = engine
             .load(
@@ -94,7 +94,7 @@ impl Freezing {
                 &program,
                 SequenceNumber::nth(0),
                 &configuration,
-                || Ok(ProgramEnvironment::default()),
+                || Ok(ProcessEnvironment::default()),
             )
             .await
             .unwrap();
@@ -115,7 +115,7 @@ impl Freezing {
 }
 
 /// Waits for `instance` to be frozen, at its freeze and out of its code.
-async fn frozen(instance: &AppInstance) {
+async fn frozen(instance: &Process) {
     tokio::time::timeout(WITHIN, instance.frozen())
         .await
         .expect("it is frozen");

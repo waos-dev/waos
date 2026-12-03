@@ -19,9 +19,9 @@ use waos_engine::bindings::wasdk::media::cameras::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs,
-    CaptureSessionReports, CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession,
-    OpenedCamera, PhotoFuture, StartedSession,
+    CameraChangeFuture, CameraListFuture, CameraOpenFuture, CameraOutputs, CaptureSessionReports,
+    CaptureStartFuture, DeviceCamera, DeviceCameras, DeviceCaptureSession, OpenedCamera,
+    PhotoFuture, Process, StartedSession,
 };
 use waos_headless::testing::Changes;
 
@@ -178,7 +178,7 @@ impl DeviceCameras for TestCameras {
         Box::pin(heard.map(|_heard| ()))
     }
 
-    fn open(&self, program: &AppInstance, id: &str) -> CameraOpenFuture {
+    fn open(&self, program: &Process, id: &str) -> CameraOpenFuture {
         self.opened
             .lock()
             .unwrap()

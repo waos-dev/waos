@@ -23,9 +23,7 @@ use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
 #[cfg(target_vendor = "apple")]
 use waos_engine::ProgramOutput;
-use waos_engine::{
-    AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants, ProgramView,
-};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment, ProgramGrants, ProgramView};
 
 use crate::test_shell::clipboard::CopiedText;
 use crate::test_shell::engine_with_shell;
@@ -68,7 +66,7 @@ fn a_program_reads_a_copy_and_answers_the_pastes_of_its_own_until_another_replac
     window.close_requested();
     output.wait_for("flushed");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 #[test]
@@ -97,7 +95,7 @@ fn a_program_that_ends_on_its_own_flushes_first_and_its_forms_outlive_it() {
     window.close_requested();
     output.wait_for("flushed");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert!(
         output.has("asked for: 0 text/html"),
         "{:#?}",
@@ -163,7 +161,7 @@ fn a_program_whose_switches_are_off_reads_and_writes_nothing() {
     output.wait_for("read refused: denied");
     output.wait_for("write refused: denied");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert!(
         shell.clipboard.written_types().is_empty(),
         "nothing written"
@@ -193,7 +191,7 @@ fn an_waft_app_promises_a_form_and_a_file_and_its_form_outlives_it() {
 
     window.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     let html = shell.clipboard.paste(0, "text/html");
     assert_eq!(
         html.as_deref(),
@@ -222,7 +220,7 @@ fn an_waft_app_hears_another_applications_copy_and_reads_it() {
     output.wait_for("clipboard changed: another copy");
     window.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 /// Starts the program with its switches on, gives it another application's copy once its window
@@ -233,7 +231,7 @@ fn run_until_written(
     shell: &TestShell,
     folders: &Folders,
     output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramView) {
+) -> (Process, ProgramView) {
     let running = start(engine, folders, output, switches(true));
     let window = within(shell.headless.view(0))
         .and_then(|shown| shown.view())
@@ -251,17 +249,17 @@ fn run_until_written(
 /// Starts `examples/copy-paste` with its switches on and this computer's fonts, as an app gives
 /// them.
 #[cfg(target_vendor = "apple")]
-fn start_copy_paste(engine: &Engine, output: &Arc<RecordedOutput>) -> AppInstance {
+fn start_copy_paste(engine: &Engine, output: &Arc<RecordedOutput>) -> Process {
     let program = engine
         .load(
             Path::new(waos_test_programs::COPY_PASTE),
             &crate::test_shell::code_of(waos_test_programs::COPY_PASTE),
         )
         .unwrap();
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(output) as Arc<dyn ProgramOutput>),
         grants: Some(switches(true) as Arc<dyn ProgramGrants>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     engine.run(&program, environment).unwrap()
 }
@@ -271,14 +269,14 @@ fn start(
     folders: &Folders,
     output: &Arc<RecordedOutput>,
     switches: Arc<TestGrants>,
-) -> AppInstance {
+) -> Process {
     let program = engine
         .load(
             Path::new(waos_test_programs::CLIPBOARD),
             &crate::test_shell::code_of(waos_test_programs::CLIPBOARD),
         )
         .unwrap();
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(switches as Arc<dyn ProgramGrants>),
         folders: Some(folders.own()),
         ..printing_to(output)

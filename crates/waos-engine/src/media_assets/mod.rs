@@ -31,7 +31,7 @@ use crate::files::ProgramFiles;
 use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
 use crate::part::DevicePart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{DeviceMediaAsset, DeviceMediaAssets, MediaAssetFuture, VideoFrame};
 
 /// `media-assets.media-assets`: the shell's reading of media, as the program reaches it.
@@ -50,7 +50,7 @@ impl MediaAssets {
     /// anything else, refused.
     fn open(
         &self,
-        program: &AppInstance,
+        program: &Process,
         files: &mut ProgramFiles,
         network: &ProgramNetwork,
         source: &str,
@@ -64,12 +64,7 @@ impl MediaAssets {
 
     /// An asset of the file at the program's `path`, where it is on the machine; refused for a
     /// path outside the program's files.
-    fn open_file(
-        &self,
-        program: &AppInstance,
-        files: &mut ProgramFiles,
-        path: &Path,
-    ) -> MediaAsset {
+    fn open_file(&self, program: &Process, files: &mut ProgramFiles, path: &Path) -> MediaAsset {
         match media_sources::file_url(files, path) {
             Ok(url) => MediaAsset::of(Ok(Arc::from(self.0.open(program, &url)))),
             Err(reason) => MediaAsset::refused(reason),
@@ -80,7 +75,7 @@ impl MediaAssets {
     /// program's thread, lets it reach the host, and refused otherwise.
     fn open_once_reachable(
         &self,
-        program: &AppInstance,
+        program: &Process,
         network: &ProgramNetwork,
         link: Url,
     ) -> MediaAsset {

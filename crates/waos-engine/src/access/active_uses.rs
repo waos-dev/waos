@@ -40,7 +40,7 @@ use super::AccessParts;
 use crate::files::{MountKind, OpenMode};
 use crate::network::{Counts, Datagrams};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{RecordingDevice, ShellRecordingIndicator};
 use crate::sync::locked;
 
@@ -111,7 +111,7 @@ pub(crate) enum TcpOrigin {
 /// Who shows a program's recordings: the shell's indicator, which names the program.
 pub(crate) struct ShownRecordings {
     pub(crate) indicator: ShellPart<dyn ShellRecordingIndicator>,
-    pub(crate) program: AppInstance,
+    pub(crate) program: Process,
 }
 
 /// A use active from its start until this is dropped.

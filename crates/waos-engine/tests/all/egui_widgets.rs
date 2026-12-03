@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{AppInstance, Engine, ExitStatus, Keyboard, ProgramView};
+use waos_engine::{Engine, ExitStatus, Keyboard, Process, ProgramView};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
@@ -43,19 +43,12 @@ fn a_tap_on_its_button_is_a_click_and_text_and_keys_reach_its_field() {
     output.wait_for("text: \"mil\"");
 
     window.close_requested();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
 }
 
 /// The program, its output into `output`, and its window once it opened and said where its
 /// widgets are.
-fn run(
-    engine: &Engine,
-    shell: &TestShell,
-    output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramView) {
+fn run(engine: &Engine, shell: &TestShell, output: &Arc<RecordedOutput>) -> (Process, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::EGUI_WIDGETS),

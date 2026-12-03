@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 use waos_capabilities::ProgramGrants;
 use waos_engine::{AddressSpace, CodeError, CodeExecution, Compiler, SignedCode};
 use waos_headless::testing::{Hold, HoldGuard};
-use waos_package::{Manifest, ProgramId, SigningKey};
+use waos_package::{Manifest, ProgramId, ProgramKind, SigningKey};
 
 use crate::stores::Stores;
 use crate::{Domains, EngineCompiler, WaOSHandle, open_domains};
@@ -261,6 +261,18 @@ pub fn built_app(component: &str, id: &str, name: &str) -> AppInMemory {
         version: Some(InstalledVersion::new(component.into(), code)),
         ..AppInMemory::new(published(id, name))
     }
+}
+
+/// The test program at `component` as a tool kept in memory, as [`built_app`] makes an app, which
+/// declares `commands`.
+pub fn built_tool(component: &str, id: &str, name: &str, commands: &[&str]) -> AppInMemory {
+    let mut tool = built_app(component, id, name);
+    let commands = commands.iter().map(|&command| command.to_owned()).collect();
+    tool.program.manifest = (tool.program.manifest)
+        .with_kind(ProgramKind::Tool)
+        .with_commands(commands)
+        .expect("a test's commands are plain file names");
+    tool
 }
 
 /// The code folder of the test program at `component`'s content, compiled by the tests' compiler

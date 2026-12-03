@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{DomainRule, NetworkGrant, ProgramFolders};
-use waos_engine::{AppInstance, ExitStatus, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ExitStatus, Process, ProcessEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -50,7 +50,7 @@ pub fn port_of(port: u16) -> [(&'static str, Vec<u8>); 1] {
 
 /// A program running with grants of the test's, and what it prints.
 pub struct Run {
-    running: AppInstance,
+    running: Process,
     pub output: Arc<RecordedOutput>,
     /// Its own folders, gone with the run.
     _folders: TempDir,
@@ -73,7 +73,7 @@ impl Run {
             .load(Path::new(component), &crate::test_shell::code_of(component))
             .unwrap();
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
             folders: Some(ProgramFolders {
                 data,
@@ -93,7 +93,7 @@ impl Run {
     pub fn returned(&self) {
         let end = within(self.running.wait());
         assert!(
-            matches!(end, ExitStatus::Returned(Ok(()))),
+            matches!(end, ExitStatus::Exited(0)),
             "{end:?}: {:#?}",
             self.output.lines()
         );

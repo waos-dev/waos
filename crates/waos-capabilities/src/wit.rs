@@ -52,7 +52,7 @@
 pub mod wasdk {
     pub mod inspect {
         pub mod active_uses {
-            pub type MountKind = crate::wit::wasdk::inspect::audit::MountKind;
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// A camera or the microphone capturing.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct Capture {
@@ -176,26 +176,7 @@ pub mod wasdk {
             }
         }
         pub mod audit {
-            /// What a mount is to the program.
-            #[derive(
-                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-            )]
-            pub enum MountKind {
-                /// Its own `/data`.
-                OwnData,
-                /// Its own `/cache`.
-                OwnCache,
-                /// Its own `/tmp`, emptied when it ends.
-                OwnTemporary,
-                /// A folder its user granted it.
-                Granted,
-                /// A file or folder its user picked for it.
-                Picked,
-                /// A file or folder its user pasted into it.
-                Pasted,
-                /// A machine its user gave it whole.
-                Machine,
-            }
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// What a program did in one mount.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct FolderUses {
@@ -266,26 +247,12 @@ pub mod wasdk {
             }
         }
         pub mod storage {
-            /// What a mount is to the program.
-            #[derive(
-                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
-            )]
-            pub enum MountKind {
-                /// Its own `/data`.
-                OwnData,
-                /// Its own `/cache`.
-                OwnCache,
-                /// Its own `/tmp`, emptied when it ends.
-                OwnTemporary,
-                /// A folder its user granted it.
-                GrantedFolder,
-                /// A file or folder its user picked or pasted.
-                HandedFile,
-            }
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// One folder or file a program sees, at its path inside the program.
             #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
             pub struct Mount {
-                /// Where the program sees it: "/data", "/cache", "/tmp", or a granted folder's path.
+                /// Where the program sees it: "/data", "/cache", "/tmp", a granted folder's path, or a
+                /// command's path in "/bin".
                 pub path: String,
                 pub kind: crate::wit::wasdk::inspect::storage::MountKind,
                 pub writable: bool,
@@ -295,7 +262,7 @@ pub mod wasdk {
         }
         pub mod trace {
             pub type Duration = u64;
-            pub type MountKind = crate::wit::wasdk::inspect::audit::MountKind;
+            pub type MountKind = crate::wit::wasdk::inspect::types::MountKind;
             /// What WaOS decided: allowed, refused by the setting the key names (`network`,
             /// `local-network`, `domains`, `folders`, `clipboard-read`, `camera`…), or failed, no setting
             /// deciding it.
@@ -479,6 +446,31 @@ pub mod wasdk {
             pub enum OutputStream {
                 Stdout,
                 Stderr,
+            }
+        }
+        pub mod types {
+            /// Why a program has a folder or file: what gave it to the program.
+            #[derive(
+                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+            )]
+            pub enum MountKind {
+                /// Its own `/data`.
+                OwnData,
+                /// Its own `/cache`.
+                OwnCache,
+                /// Its own `/tmp`, emptied when it ends.
+                OwnTemporary,
+                /// A folder its user granted it.
+                Granted,
+                /// A file or folder its user picked for it.
+                Picked,
+                /// A file or folder its user pasted into it.
+                Pasted,
+                /// A machine its user gave it whole.
+                Machine,
+                /// What WaOS gives every process, as a system's own folders: such as the commands in `/bin`
+                /// and the device files in `/dev`.
+                System,
             }
         }
     }
@@ -2082,6 +2074,34 @@ pub mod wasdk {
                 Denied,
             }
         }
+        pub mod processes {
+            pub type TerminalSize = crate::wit::wasdk::platform::machines::TerminalSize;
+            pub type ExitStatus = crate::wit::wasdk::platform::machines::ExitStatus;
+            /// A signal for a process: a machine's four, and stop and continue, which freeze and thaw it
+            /// and its children, as Ctrl-Z and `fg` do.
+            #[derive(
+                Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+            )]
+            pub enum ProcessSignal {
+                Hangup,
+                Interrupt,
+                Terminate,
+                Kill,
+                Stop,
+                Continue,
+            }
+            /// Why a command did not start.
+            #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+            pub enum StartError {
+                /// The file is no command WaOS can run.
+                NotACommand(String),
+                /// A folder was added at a path the command already has: inherited, added twice, or the
+                /// system's `/bin` or `/dev`, as `fdio_spawn` refuses a namespace entry at a path taken.
+                PathTaken(String),
+                /// Something it was given is gone, or WaOS failed starting it.
+                Failed(String),
+            }
+        }
         pub mod screens {
             pub type Rect = crate::wit::wasdk::platform::windows::Rect;
             /// Names a screen for as long as the system has it; a screen that comes back after being
@@ -2146,6 +2166,9 @@ pub mod wasdk {
                 /// The user's time zone, by its IANA name; none where the system has none.
                 TimeZone(Option<String>),
             }
+        }
+        pub mod terminal_control {
+            pub type TerminalSize = crate::wit::wasdk::platform::machines::TerminalSize;
         }
         pub mod trust {
             /// Why a chain is not trusted, in the system's words.

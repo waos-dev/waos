@@ -9,7 +9,7 @@
 
 use waft::{App, Context, Entity};
 use waos::WaOSHandle;
-use waos_engine::{AppInstance, RecordingDevice, ShellRecordingIndicator};
+use waos_engine::{Process, RecordingDevice, ShellRecordingIndicator};
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
 use crate::logic::program_name::program_name;
@@ -62,7 +62,7 @@ impl Recordings {
 
     fn changed(
         &mut self,
-        program: AppInstance,
+        program: Process,
         device: RecordingDevice,
         recording: bool,
         cx: &mut Context<Recordings>,
@@ -89,14 +89,14 @@ impl Recordings {
 
 /// A program recording with a device.
 struct Recording {
-    program: AppInstance,
+    program: Process,
     device: RecordingDevice,
     /// The program's name as its user knows it.
     name: String,
 }
 
 impl ShellRecordingIndicator for RecordingIndicator {
-    fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
+    fn recording_changed(&self, program: &Process, device: RecordingDevice, recording: bool) {
         let name = program.name().to_owned();
         let program = program.clone();
         let posted = self.0.post(move |recordings| {

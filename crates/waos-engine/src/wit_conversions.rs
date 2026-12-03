@@ -6036,6 +6036,92 @@ impl From<crate::bindings::wasdk::platform::workers::WorkerError>
         }
     }
 }
+impl From<waos_capabilities::wit::wasdk::platform::processes::ProcessSignal>
+    for crate::bindings::wasdk::platform::processes::ProcessSignal
+{
+    fn from(value: waos_capabilities::wit::wasdk::platform::processes::ProcessSignal) -> Self {
+        match value {
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Hangup => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Hangup
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Interrupt => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Interrupt
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Terminate => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Terminate
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Kill => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Kill
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Stop => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Stop
+            }
+            waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Continue => {
+                crate::bindings::wasdk::platform::processes::ProcessSignal::Continue
+            }
+        }
+    }
+}
+impl From<crate::bindings::wasdk::platform::processes::ProcessSignal>
+    for waos_capabilities::wit::wasdk::platform::processes::ProcessSignal
+{
+    fn from(value: crate::bindings::wasdk::platform::processes::ProcessSignal) -> Self {
+        match value {
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Hangup => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Hangup
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Interrupt => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Interrupt
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Terminate => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Terminate
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Kill => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Kill
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Stop => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Stop
+            }
+            crate::bindings::wasdk::platform::processes::ProcessSignal::Continue => {
+                waos_capabilities::wit::wasdk::platform::processes::ProcessSignal::Continue
+            }
+        }
+    }
+}
+impl From<waos_capabilities::wit::wasdk::platform::processes::StartError>
+    for crate::bindings::wasdk::platform::processes::StartError
+{
+    fn from(value: waos_capabilities::wit::wasdk::platform::processes::StartError) -> Self {
+        match value {
+            waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::NotACommand(value)
+            }
+            waos_capabilities::wit::wasdk::platform::processes::StartError::PathTaken(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::PathTaken(value)
+            }
+            waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value) => {
+                crate::bindings::wasdk::platform::processes::StartError::Failed(value)
+            }
+        }
+    }
+}
+impl From<crate::bindings::wasdk::platform::processes::StartError>
+    for waos_capabilities::wit::wasdk::platform::processes::StartError
+{
+    fn from(value: crate::bindings::wasdk::platform::processes::StartError) -> Self {
+        match value {
+            crate::bindings::wasdk::platform::processes::StartError::NotACommand(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::NotACommand(value)
+            }
+            crate::bindings::wasdk::platform::processes::StartError::PathTaken(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::PathTaken(value)
+            }
+            crate::bindings::wasdk::platform::processes::StartError::Failed(value) => {
+                waos_capabilities::wit::wasdk::platform::processes::StartError::Failed(value)
+            }
+        }
+    }
+}
 impl From<waos_capabilities::wit::wasdk::inspect::devices::Program>
     for crate::inspection::bindings::wasdk::inspect::devices::Program
 {
@@ -6158,60 +6244,66 @@ impl From<crate::inspection::bindings::wasdk::inspect::devices::DeviceChange>
         }
     }
 }
-impl From<waos_capabilities::wit::wasdk::inspect::audit::MountKind>
-    for crate::inspection::bindings::wasdk::inspect::audit::MountKind
+impl From<waos_capabilities::wit::wasdk::inspect::types::MountKind>
+    for crate::inspection::bindings::wasdk::inspect::types::MountKind
 {
-    fn from(value: waos_capabilities::wit::wasdk::inspect::audit::MountKind) -> Self {
+    fn from(value: waos_capabilities::wit::wasdk::inspect::types::MountKind) -> Self {
         match value {
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnData => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnData
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnData => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnData
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnCache => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnCache
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnCache => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnCache
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnTemporary => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnTemporary
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnTemporary => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnTemporary
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::Granted => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::Granted
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::Granted => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::Granted
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::Picked => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::Picked
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::Picked => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::Picked
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::Pasted => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::Pasted
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::Pasted => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::Pasted
             }
-            waos_capabilities::wit::wasdk::inspect::audit::MountKind::Machine => {
-                crate::inspection::bindings::wasdk::inspect::audit::MountKind::Machine
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::Machine => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::Machine
+            }
+            waos_capabilities::wit::wasdk::inspect::types::MountKind::System => {
+                crate::inspection::bindings::wasdk::inspect::types::MountKind::System
             }
         }
     }
 }
-impl From<crate::inspection::bindings::wasdk::inspect::audit::MountKind>
-    for waos_capabilities::wit::wasdk::inspect::audit::MountKind
+impl From<crate::inspection::bindings::wasdk::inspect::types::MountKind>
+    for waos_capabilities::wit::wasdk::inspect::types::MountKind
 {
-    fn from(value: crate::inspection::bindings::wasdk::inspect::audit::MountKind) -> Self {
+    fn from(value: crate::inspection::bindings::wasdk::inspect::types::MountKind) -> Self {
         match value {
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnData => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnData
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnData => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnData
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnCache => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnCache
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnCache => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnCache
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::OwnTemporary => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::OwnTemporary
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::OwnTemporary => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::OwnTemporary
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::Granted => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::Granted
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::Granted => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::Granted
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::Picked => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::Picked
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::Picked => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::Picked
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::Pasted => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::Pasted
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::Pasted => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::Pasted
             }
-            crate::inspection::bindings::wasdk::inspect::audit::MountKind::Machine => {
-                waos_capabilities::wit::wasdk::inspect::audit::MountKind::Machine
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::Machine => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::Machine
+            }
+            crate::inspection::bindings::wasdk::inspect::types::MountKind::System => {
+                waos_capabilities::wit::wasdk::inspect::types::MountKind::System
             }
         }
     }
@@ -7162,52 +7254,6 @@ impl From<crate::inspection::bindings::wasdk::inspect::trace::OutputStream>
             }
             crate::inspection::bindings::wasdk::inspect::trace::OutputStream::Stderr => {
                 waos_capabilities::wit::wasdk::inspect::trace::OutputStream::Stderr
-            }
-        }
-    }
-}
-impl From<waos_capabilities::wit::wasdk::inspect::storage::MountKind>
-    for crate::inspection::bindings::wasdk::inspect::storage::MountKind
-{
-    fn from(value: waos_capabilities::wit::wasdk::inspect::storage::MountKind) -> Self {
-        match value {
-            waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnData => {
-                crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnData
-            }
-            waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnCache => {
-                crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnCache
-            }
-            waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnTemporary => {
-                crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnTemporary
-            }
-            waos_capabilities::wit::wasdk::inspect::storage::MountKind::GrantedFolder => {
-                crate::inspection::bindings::wasdk::inspect::storage::MountKind::GrantedFolder
-            }
-            waos_capabilities::wit::wasdk::inspect::storage::MountKind::HandedFile => {
-                crate::inspection::bindings::wasdk::inspect::storage::MountKind::HandedFile
-            }
-        }
-    }
-}
-impl From<crate::inspection::bindings::wasdk::inspect::storage::MountKind>
-    for waos_capabilities::wit::wasdk::inspect::storage::MountKind
-{
-    fn from(value: crate::inspection::bindings::wasdk::inspect::storage::MountKind) -> Self {
-        match value {
-            crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnData => {
-                waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnData
-            }
-            crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnCache => {
-                waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnCache
-            }
-            crate::inspection::bindings::wasdk::inspect::storage::MountKind::OwnTemporary => {
-                waos_capabilities::wit::wasdk::inspect::storage::MountKind::OwnTemporary
-            }
-            crate::inspection::bindings::wasdk::inspect::storage::MountKind::GrantedFolder => {
-                waos_capabilities::wit::wasdk::inspect::storage::MountKind::GrantedFolder
-            }
-            crate::inspection::bindings::wasdk::inspect::storage::MountKind::HandedFile => {
-                waos_capabilities::wit::wasdk::inspect::storage::MountKind::HandedFile
             }
         }
     }
