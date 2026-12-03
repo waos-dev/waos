@@ -34,12 +34,27 @@ pub(crate) struct ChildStart {
     pub(crate) arguments: Vec<String>,
     pub(crate) variables: Vec<(String, String)>,
     pub(crate) working_directory: Option<String>,
-    pub(crate) inherits_grants: bool,
+    pub(crate) inherited: Inherited,
     pub(crate) folders: HandedFiles,
     pub(crate) machines: Vec<Machine>,
     pub(crate) input: StandardInput,
     /// Where what it writes to its output and errors goes: pipes its parent reads.
     pub(crate) output: Arc<dyn ProgramOutput>,
+}
+
+/// Which kinds of its parent's things a child is given whole, each by a call of its own, as
+/// `fdio_spawn`'s flags give them: each as its parent holds it now and later, but the variables,
+/// which are those its parent reads as it starts, as `environ` is copied.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Inherited {
+    /// Every folder its parent sees (`CLONE_NAMESPACE`).
+    pub(crate) folders: bool,
+    /// Its parent's variables (`CLONE_ENVIRON`).
+    pub(crate) variables: bool,
+    /// The permissions the user gave the app.
+    pub(crate) grants: bool,
+    /// The machines its parent holds.
+    pub(crate) machines: bool,
 }
 
 /// Whether the child's code was linked and instantiated, which its start answers.

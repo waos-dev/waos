@@ -1,6 +1,6 @@
 //! `examples/environment` under the test shell: a run reads the standard variables every process
 //! reads, and the variables whoever ran it gave it, as `waos run --env NAME=VALUE` gives them,
-//! beside WaOS's own `TMPDIR`, which wins over a variable of that name.
+//! which win over the standard ones.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ fn a_process_reads_its_home_its_user_and_where_its_commands_are() {
 }
 
 #[test]
-fn a_run_reads_the_variables_it_was_given_and_waos_s_own_tmpdir_wins() {
+fn a_run_reads_the_variables_it_was_given_over_the_standard_ones() {
     let output = variables_read(vec![
         ("RUST_LOG".to_owned(), "debug".to_owned()),
         ("TMPDIR".to_owned(), "/elsewhere".to_owned()),
@@ -31,10 +31,10 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_tmpdir_wins() {
             "HOME=/data",
             "PATH=/bin",
             "RUST_LOG=debug",
-            "TMPDIR=/tmp",
+            "TMPDIR=/elsewhere",
             "USER=user"
         ],
-        "WaOS's own TMPDIR wins over a variable of that name, and nothing else is passed"
+        "a variable given wins over the standard one of its name, and nothing else is passed"
     );
 }
 

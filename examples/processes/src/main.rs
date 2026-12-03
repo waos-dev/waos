@@ -7,7 +7,15 @@
 //! - `folder`: with the folder the program holds at `/granted` added at `/work`, reading `note`
 //!   there.
 //! - `unadded`: reading `/granted/note`, which the program holds, with nothing added.
-//! - `inherited`: the same, given the program's grants.
+//! - `uninherited`: given nothing of the program's: reading `/data/note`, saying `GREETING`, and
+//!   `/bin/processes` (this program's) saying the machines it holds.
+//! - `inherited-folders`: given the program's folders, reading `/data/note` and writing
+//!   `/tmp/shared`, which the program reads after.
+//! - `inherited-variables`: given the program's variables, saying `GREETING`.
+//! - `inherited-grants`: `/bin/processes`, given the program's grants, saying where its
+//!   clipboard-write permission stands.
+//! - `inherited-machines`: `/bin/processes`, given the program's machines, saying the machines
+//!   it holds.
 //! - `killed`: its input left open, and killed.
 //! - `running`: its input left open, so it runs until the program ends; says `started` once it
 //!   has.
@@ -17,20 +25,26 @@
 //! - `null`: reading `/dev/null` and writing to it.
 //! - `variables`: `/bin/env` (`environment`'s), with `HOME` set, saying the variables it reads.
 //!
-//! It prints each line the command wrote as `command: <line>`, then `ended: <how>`.
+//! It prints each line the command wrote as `command: <line>`, then `ended: <how>`. Started as
+//! `/bin/processes`, `machines` says the machines it holds and `clipboard-write` where that
+//! permission stands.
 //!
 //! ```text
 //! cargo build -p processes --target wasm32-wasip3
 //! ```
 
 use wasdk::filesystem::{Descriptor, DescriptorFlags, OpenFlags, PathFlags};
-use wasdk::machines::ExitStatus;
+use wasdk::machines::{self, ExitStatus};
+use wasdk::permissions::{self, State};
 use wasdk::preopens;
 use wasdk::processes::{self, Command, Process, ProcessSignal};
 use wasdk::{StreamWriter, wit_stream};
 
 /// The command's file, from the root.
 const COMMAND: &str = "bin/echo";
+
+/// This program's own command's file, from the root, which says what it holds.
+const THIS_PROGRAM: &str = "bin/processes";
 
 #[wasdk::main]
 async fn main() {
@@ -42,10 +56,25 @@ async fn main() {
         Some("pipeline") => pipeline(&file).await,
         Some("folder") => with_a_folder(&root, &command).await,
         Some("unadded") => read_granted(&command).await,
-        Some("inherited") => {
-            command.inherit_grants();
-            read_granted(&command).await;
+        Some("uninherited") => uninherited(&root, &command).await,
+        Some("inherited-folders") => inherited_folders(&root, &command).await,
+        Some("inherited-variables") => {
+            command.inherit_variables();
+            let process = start(&command).await;
+            say_what_it_writes(&process, None).await;
         }
+        Some("inherited-grants") => {
+            let command = this_program(&root, "clipboard-write").await;
+            command.inherit_grants();
+            say_what_it_writes(&start(&command).await, None).await;
+        }
+        Some("inherited-machines") => {
+            let command = this_program(&root, "machines").await;
+            command.inherit_machines();
+            say_what_it_writes(&start(&command).await, None).await;
+        }
+        Some("machines") => say_machines(),
+        Some("clipboard-write") => say_clipboard_write(),
         Some("killed") => killed(&command).await,
         Some("running") => running(&command).await,
         Some("exit-code") => exit_code(&command).await,
@@ -90,6 +119,54 @@ async fn read_granted(command: &Command) {
     command.set_variable("READ", "/granted/note");
     let process = start(command).await;
     say_what_it_writes(&process, None).await;
+}
+
+async fn uninherited(root: &Descriptor, command: &Command) {
+    command.set_variable("READ", "/data/note");
+    say_what_it_writes(&start(command).await, None).await;
+    let machines = this_program(root, "machines").await;
+    say_what_it_writes(&start(&machines).await, None).await;
+}
+
+async fn inherited_folders(root: &Descriptor, command: &Command) {
+    command.inherit_folders();
+    command.set_variable("READ", "/data/note");
+    command.set_variable("WRITE", "/tmp/shared");
+    say_what_it_writes(&start(command).await, None).await;
+    let shared = open(root, "tmp/shared", OpenFlags::empty()).await;
+    let (contents, read) = shared.read_via_stream(0);
+    let contents = contents.collect().await;
+    read.await.expect("the file is read");
+    println!("shared: {}", String::from_utf8_lossy(&contents));
+}
+
+/// This program, started as the command `/bin/processes` with `argument`.
+async fn this_program(root: &Descriptor, argument: &str) -> Command {
+    let file = open(root, THIS_PROGRAM, OpenFlags::empty()).await;
+    let command = Command::new(&file);
+    command.add_argument(argument);
+    command
+}
+
+/// Says the machines this process holds, by name.
+fn say_machines() {
+    let held: Vec<String> = machines::get_machines()
+        .map(|machines| machines.granted())
+        .unwrap_or_default()
+        .iter()
+        .map(|machine| machine.name())
+        .collect();
+    println!("machines: {held:?}");
+}
+
+/// Says where this process's clipboard-write permission stands.
+fn say_clipboard_write() {
+    let state = match permissions::clipboard_write().state() {
+        State::NotAsked => "not asked",
+        State::Granted => "granted",
+        State::Denied => "denied",
+    };
+    println!("clipboard-write: {state}");
 }
 
 async fn killed(command: &Command) {

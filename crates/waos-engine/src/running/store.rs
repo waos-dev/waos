@@ -346,8 +346,7 @@ fn store_data(
     let mounted = handed.clone();
     let picks = Picks::new(handed.clone(), access.clone());
     let files = ProgramFiles::new(
-        environment.folders.as_ref(),
-        instances.temporary_folder.as_deref(),
+        &instances.namespace,
         access.clone(),
         handed.clone(),
         environment.commands.clone(),
@@ -364,10 +363,10 @@ fn store_data(
     let machines = ProgramMachines::new(
         environment.machines.clone(),
         access.clone(),
+        instances.held_machines.clone(),
         user_side.machine_picker,
         (program.clone(), instances.commands.clone()),
-    )
-    .with_added(instances.added_machines.clone());
+    );
     let system_permissions =
         ProgramSystemPermissions::new(instances.system_permissions.clone(), program.clone());
     let permissions = ProgramPermissions::new(access.clone(), system_permissions.clone());
@@ -402,7 +401,7 @@ fn store_data(
             },
             instances.clock,
             network.access(),
-            instances.temporary_folder.is_some(),
+            instances.has_temporary_folder(),
         ),
         gpu: Arc::clone(&instances.gpu),
         canvases: Canvases::default(),

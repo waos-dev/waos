@@ -107,8 +107,8 @@ pub struct ProcessEnvironment {
     pub machines: Vec<Arc<dyn Machines>>,
     /// The variables the program reads besides the engine's own, each its name and value, as
     /// whoever runs it gave them: a development run's `--env`. With none, it reads only the
-    /// engine's own: the standard `HOME`, `USER` and `PATH`, which these win over, and `TMPDIR`,
-    /// which wins where both name one.
+    /// engine's standard ones, which these win over: `HOME`, `USER`, `PATH`, and `TMPDIR` where
+    /// it has a `/tmp`.
     pub variables: Vec<(String, String)>,
     /// The program's arguments, after its own name, as whoever runs it gave them: a development
     /// run's after `--`. With none, it gets its name alone.

@@ -127,7 +127,7 @@ fn prepare(command: &Command) -> Result<Prepared, StartError> {
     }
     let (arguments, variables) = (command.arguments.clone(), command.variables.clone());
     let working_directory = command.working_directory.clone();
-    let inherits_grants = command.inherits_grants;
+    let inherited = command.inherited;
     let machines = command.machines.clone();
     let input = command.input.clone();
     let start = move |code: Code, output: Arc<dyn ProgramOutput>| ChildStart {
@@ -137,7 +137,7 @@ fn prepare(command: &Command) -> Result<Prepared, StartError> {
         arguments,
         variables,
         working_directory,
-        inherits_grants,
+        inherited,
         folders,
         machines,
         input,
@@ -218,8 +218,23 @@ impl HostCommand for ProcessesCtx<'_> {
         Ok(())
     }
 
+    fn inherit_folders(&mut self, command: Resource<Command>) -> wasmtime::Result<()> {
+        self.table.get_mut(&command)?.inherited.folders = true;
+        Ok(())
+    }
+
+    fn inherit_variables(&mut self, command: Resource<Command>) -> wasmtime::Result<()> {
+        self.table.get_mut(&command)?.inherited.variables = true;
+        Ok(())
+    }
+
     fn inherit_grants(&mut self, command: Resource<Command>) -> wasmtime::Result<()> {
-        self.table.get_mut(&command)?.inherits_grants = true;
+        self.table.get_mut(&command)?.inherited.grants = true;
+        Ok(())
+    }
+
+    fn inherit_machines(&mut self, command: Resource<Command>) -> wasmtime::Result<()> {
+        self.table.get_mut(&command)?.inherited.machines = true;
         Ok(())
     }
 

@@ -41,7 +41,6 @@ use super::errors::ErrorCode;
 use super::machine_paths;
 use super::status::DescriptorType;
 use super::target::{Beneath, Target};
-use crate::access::ProgramAccess;
 use crate::sync::locked;
 
 /// The program's root: the one folder it is given, through which every path of its leads.
@@ -622,8 +621,8 @@ impl MountTable {
 /// or removed applies at the next call; and the installed commands at `/bin`, read again at the
 /// next call once what is installed changed.
 pub(crate) struct LiveMounts {
-    /// Where the grants are read, which the table is compiled from.
-    access: ProgramAccess,
+    /// Where the grants that mount folders are read, which the table is compiled from.
+    grants: Arc<dyn ProgramGrants>,
     /// The program's own folders, opened once for its run.
     own: Vec<Mounted>,
     /// The commands installed, which every process sees at `/bin`, and how many changes of what
@@ -632,7 +631,8 @@ pub(crate) struct LiveMounts {
     /// The own folders and the commands' mounts, which the grants and the files handed are mounted
     /// beside.
     fixed: Vec<Mounted>,
-    handed: HandedFiles,
+    /// The files handed: those of whoever it shares the folders of, then its own.
+    handed: Vec<HandedFiles>,
     /// What the table was built from: the grants, and how many handings made the files handed.
     granted: FileSystemGrant,
     handings: u64,
@@ -642,28 +642,27 @@ pub(crate) struct LiveMounts {
 }
 
 impl LiveMounts {
-    /// The mounts of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, the files the user hands it, `handed`, and the installed
-    /// `commands`, where it is given them.
+    /// The mounts of a process whose folders `namespace` says, beside the files handed to it,
+    /// `handed`, and the installed `commands`, where it is given them.
     pub(crate) fn new(
-        folders: Option<&ProgramFolders>,
-        temporary: Option<&Path>,
-        access: ProgramAccess,
+        namespace: &Namespace,
         handed: HandedFiles,
         commands: Option<Arc<dyn InstalledCommands>>,
     ) -> LiveMounts {
-        let own = own_mounts(folders, temporary);
+        let own = own_mounts(namespace.own.as_ref(), namespace.temporary.as_deref());
         let commands = commands.map(|commands| {
             let changes = commands.changes();
             (commands, changes)
         });
         let fixed = fixed_mounts(&own, commands.as_ref().map(|(commands, _)| commands));
-        let changed = access.grants().changed();
-        let granted = access.grants().file_system();
-        let handed_now = handed.now();
+        let grants = Arc::clone(&namespace.grants);
+        let changed = grants.changed();
+        let granted = grants.file_system();
+        let handed = namespace.handed_with(handed);
+        let handed_now = Handed::merged(&handed);
         let table = MountTable::new(&fixed, &granted, &handed_now);
         LiveMounts {
-            access,
+            grants,
             own,
             commands,
             fixed,
@@ -681,14 +680,14 @@ impl LiveMounts {
     pub(crate) fn now(&mut self) -> &MountTable {
         let grants_changed = (&mut self.changed).now_or_never().is_some();
         if grants_changed {
-            self.changed = self.access.grants().changed();
+            self.changed = self.grants.changed();
         }
-        let handed_changed = self.handed.handings() != self.handings;
+        let handed_changed = handings_of(&self.handed) != self.handings;
         let commands_changed = self.commands_changed();
         if grants_changed || handed_changed || commands_changed {
-            let granted = self.access.grants().file_system();
+            let granted = self.grants.file_system();
             if handed_changed || commands_changed || granted != self.granted {
-                let handed = self.handed.now();
+                let handed = Handed::merged(&self.handed);
                 self.table = MountTable::new(&self.fixed, &granted, &handed);
                 self.granted = granted;
                 self.handings = handed.handings;
@@ -711,6 +710,73 @@ impl LiveMounts {
         self.fixed = fixed_mounts(&self.own, Some(&*commands));
         true
     }
+}
+
+/// The folders a process sees beside the commands at `/bin` and the device files every process
+/// sees, as Fuchsia's namespace is a process's: its app's own `/data`, `/cache` and `/tmp`, where
+/// it has them, the folders the grants mount, read live, and the files handed to whoever it
+/// shares them with. A child sees its parent's, the same folders read live, only where it was
+/// given them ([`shared_with_child`](Self::shared_with_child), `fdio_spawn`'s
+/// `CLONE_NAMESPACE`); otherwise only what it was added.
+#[derive(Clone)]
+pub(crate) struct Namespace {
+    own: Option<ProgramFolders>,
+    temporary: Option<PathBuf>,
+    /// The grants whose folders it sees.
+    grants: Arc<dyn ProgramGrants>,
+    /// The files handed to the processes it is shared from, the app's own first; a process's
+    /// own files handed come beside them.
+    handed: Vec<HandedFiles>,
+}
+
+impl Namespace {
+    /// The folders of an app's own process: its `own` folders and its `temporary` folder, where
+    /// it has them, and the folders `grants` mount.
+    pub(crate) fn new(
+        own: Option<ProgramFolders>,
+        temporary: Option<PathBuf>,
+        grants: Arc<dyn ProgramGrants>,
+    ) -> Namespace {
+        Namespace {
+            own,
+            temporary,
+            grants,
+            handed: Vec::new(),
+        }
+    }
+
+    /// The folders of a child given none of its parent's, whose `grants` mount none: what it is
+    /// added alone, handed to it.
+    pub(crate) fn empty(grants: Arc<dyn ProgramGrants>) -> Namespace {
+        Namespace::new(None, None, grants)
+    }
+
+    /// The folders a child of the process sees once given its parent's: these, and the files
+    /// handed to the process, `handed`, all as the process sees them now and later.
+    pub(crate) fn shared_with_child(&self, handed: &HandedFiles) -> Namespace {
+        Namespace {
+            handed: self.handed_with(handed.clone()),
+            ..self.clone()
+        }
+    }
+
+    /// Whether a process of these folders, handed `handed`, has a `/tmp`: its app's, or one
+    /// added at it.
+    pub(crate) fn has_temporary_folder(&self, handed: &HandedFiles) -> bool {
+        self.temporary.is_some()
+            || (self.handed.iter().chain([handed])).any(|handed| handed.mounts_at(Path::new(TMP)))
+    }
+
+    /// The files handed to the processes these folders are shared from, then `own`.
+    fn handed_with(&self, own: HandedFiles) -> Vec<HandedFiles> {
+        self.handed.iter().cloned().chain([own]).collect()
+    }
+}
+
+/// How many handings made the files `handed`, every one of them: a count that changes whenever
+/// one of them does.
+fn handings_of(handed: &[HandedFiles]) -> u64 {
+    handed.iter().map(HandedFiles::handings).sum()
 }
 
 /// The mounts WaOS gives a program whatever its grants: its `own` folders, and each of the
@@ -845,6 +911,11 @@ impl HandedFiles {
         locked(&self.0).clone()
     }
 
+    /// Whether a folder is mounted at `at`.
+    fn mounts_at(&self, at: &Path) -> bool {
+        (locked(&self.0).mounted.iter()).any(|(_, mounted)| *mounted.at == *at)
+    }
+
     /// How many handings made the files handed now.
     fn handings(&self) -> u64 {
         locked(&self.0).handings
@@ -852,6 +923,20 @@ impl HandedFiles {
 }
 
 impl Handed {
+    /// The files `handed`, every one of them, as one: what each holds now, in their order, and
+    /// how many handings made them all.
+    fn merged(handed: &[HandedFiles]) -> Handed {
+        let mut merged = Handed::default();
+        for handed in handed {
+            let now = handed.now();
+            merged.pasted.extend(now.pasted);
+            merged.picked.extend(now.picked);
+            merged.mounted.extend(now.mounted);
+            merged.handings += now.handings;
+        }
+        merged
+    }
+
     /// `mount`, one of the grants', opened: as a pick of the run is, a file that need not exist
     /// yet, where it is one the grants keep; none, with a warning, where it does not open.
     fn open_granted(&self, mount: &Mount) -> Option<Mounted> {

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "A program that starts `echo-command` as a process of its own, in the way its first argument names: piped, with a folder added, with nothing added or with its grants, or to kill it. `cargo build -p processes --target wasm32-wasip3`."
+description = "A program that starts `echo-command` as a process of its own, in the way its first argument names: piped, with a folder added, with nothing added or given its folders, variables, grants or machines, or to kill it. `cargo build -p processes --target wasm32-wasip3`."
 
 [dependencies]
 wasdk.workspace = true

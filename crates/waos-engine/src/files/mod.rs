@@ -65,7 +65,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use waos_capabilities::{InstalledCommands, ProgramFolders};
+use waos_capabilities::InstalledCommands;
 use wasmtime::component::{HasData, ResourceTable};
 
 use crate::access::{
@@ -79,7 +79,7 @@ pub(crate) use held_folder::HeldFolder;
 #[cfg(test)]
 pub(crate) use mounts::open_folder;
 pub(crate) use mounts::{BIN, DATA, TMP};
-pub(crate) use mounts::{HandedFiles, MountKind, MountOf, MountTable};
+pub(crate) use mounts::{HandedFiles, MountKind, MountOf, MountTable, Namespace};
 use mounts::{LiveMounts, ROOT};
 pub(crate) use picks::Picks;
 use status::{DescriptorStat, MetadataHashValue};
@@ -142,18 +142,17 @@ pub(crate) struct FilesRefusal {
 }
 
 impl ProgramFiles {
-    /// The files of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, the files the user hands it, `handed`, and the installed
-    /// `commands` at `/bin`, where it is given them.
+    /// The files of a process whose folders `namespace` says, its uses decided through `access`,
+    /// beside the files handed to it, `handed`, and the installed `commands` at `/bin`, where it
+    /// is given them.
     pub(crate) fn new(
-        folders: Option<&ProgramFolders>,
-        temporary: Option<&Path>,
+        namespace: &Namespace,
         access: ProgramAccess,
         handed: HandedFiles,
         commands: Option<Arc<dyn InstalledCommands>>,
     ) -> ProgramFiles {
         ProgramFiles {
-            mounts: LiveMounts::new(folders, temporary, access.clone(), handed, commands),
+            mounts: LiveMounts::new(namespace, handed, commands),
             access,
         }
     }

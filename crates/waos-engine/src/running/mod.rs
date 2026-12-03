@@ -86,7 +86,7 @@ use crate::views::host::Compositor;
 use crate::views::{ProgramView, ProgramViews, ScreenRefreshes, ViewLayers, Watching};
 use crate::workers::ProgramWorkers;
 use activity::Activity;
-pub(crate) use child::{ChildStart, start_child};
+pub(crate) use child::{ChildStart, Inherited, start_child};
 pub use held::HeldProgram;
 pub(crate) use held::{Hold, hold};
 pub use incompatible::IncompatibleProgram;

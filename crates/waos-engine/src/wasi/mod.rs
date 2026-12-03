@@ -3,7 +3,7 @@
 //! for an app's own process ([`input`]), its standard output goes to the output chosen for it, or
 //! to `tracing` ([`output`]), its monotonic clock is the program's own ([`clock`]), its
 //! environment holds the variables whoever ran it gave it over the standard ones every process
-//! reads, `HOME`, `USER` and `PATH`, and the engine's `TMPDIR` where it has a `/tmp` of its own,
+//! reads, `HOME`, `USER` and `PATH`, and `TMPDIR` where it has a `/tmp` ([`environment`]),
 //! its working directory is the one its parent set, `/` unless set, and its randomness is the
 //! system's. Its filesystem is not `wasmtime-wasi`'s: the engine serves it from the program's
 //! mounts (`files`), and its sockets from the program's network (`network`). Preview 2 is not
@@ -51,8 +51,8 @@ pub(crate) struct Invocation<'a> {
 }
 
 /// The WASI context a program starts with, as `invocation` says, each write to its standard
-/// streams told through its `access`, the time on `clock`, and its variables
-/// ([`set_variables`]), `TMPDIR` among them where it has a temporary folder.
+/// streams told through its `access`, the time on `clock`, and its [`environment`], `TMPDIR`
+/// among it where it has a temporary folder.
 pub(crate) fn context(
     invocation: Invocation<'_>,
     clock: Clock,
@@ -69,7 +69,7 @@ pub(crate) fn context(
     } = invocation;
     let mut wasi = WasiCtxBuilder::new();
     wasi.arg(name).args(arguments);
-    set_variables(&mut wasi, variables, has_temporary_folder);
+    wasi.envs(&environment(variables, has_temporary_folder));
     if let Some(folder) = working_directory {
         wasi.initial_cwd(folder);
     }
@@ -90,31 +90,21 @@ pub(crate) fn context(
     wasi.build()
 }
 
-/// Sets the variables the program reads: `variables`, as whoever started it gave them, over the
-/// standard ones, as `posix_spawn`'s environment is the one its caller passes; and `TMPDIR` where
-/// the program has a temporary folder, which wins where both name one: it names the program's own
-/// `/tmp`, not a folder of the machine.
-fn set_variables(
-    wasi: &mut WasiCtxBuilder,
+/// The variables a program reads: `variables`, as whoever started it gave them, over the standard
+/// ones, as `posix_spawn`'s environment is the one its caller passes; `TMPDIR` among the standard
+/// ones where the program has a temporary folder, which `std::env::temp_dir` reads nothing of on
+/// WASI, and tempfile takes through `override_temp_dir`.
+pub(crate) fn environment(
     variables: &[(String, String)],
     has_temporary_folder: bool,
-) {
+) -> Vec<(String, String)> {
     let is_given = |name: &str| variables.iter().any(|(given, _)| given == name);
-    for (name, value) in STANDARD_VARIABLES {
-        if !is_given(name) {
-            wasi.env(name, value);
-        }
-    }
-    for (name, value) in variables {
-        if !(has_temporary_folder && name == TEMPORARY_FOLDER) {
-            wasi.env(name, value);
-        }
-    }
-    if has_temporary_folder {
-        // What a program that names its temporary folder reads: `std::env::temp_dir` reads
-        // nothing on WASI, and tempfile takes it through `override_temp_dir`.
-        wasi.env(TEMPORARY_FOLDER, TMP);
-    }
+    let temporary_folder = has_temporary_folder.then_some((TEMPORARY_FOLDER, TMP));
+    let standard = (STANDARD_VARIABLES.into_iter())
+        .chain(temporary_folder)
+        .filter(|(name, _)| !is_given(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    standard.chain(variables.iter().cloned()).collect()
 }
 
 /// The variables every process reads unless whoever started it set them, as a Unix login sets
@@ -124,5 +114,5 @@ fn set_variables(
 /// them, set only by a parent that names one, nor `TERM`, while no process is on a terminal.
 const STANDARD_VARIABLES: [(&str, &str); 3] = [("HOME", DATA), ("USER", "user"), ("PATH", BIN)];
 
-/// The variable naming the program's temporary folder, `/tmp`.
+/// The variable naming the program's temporary folder, `/tmp`, where it has one.
 const TEMPORARY_FOLDER: &str = "TMPDIR";

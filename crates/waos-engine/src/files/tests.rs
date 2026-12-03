@@ -33,7 +33,8 @@ fn files() -> Files {
     handed.hand(&pasted);
     let access = ProgramAccess::new(Arc::new(NothingGranted));
     let folders = ProgramFolders { data, cache };
-    let files = ProgramFiles::new(Some(&folders), None, access.clone(), handed, None);
+    let namespace = Namespace::new(Some(folders), None, Arc::new(NothingGranted));
+    let files = ProgramFiles::new(&namespace, access.clone(), handed, None);
     let pasted = machine_paths::in_program(&pasted).unwrap();
     Files {
         _scratch: scratch,

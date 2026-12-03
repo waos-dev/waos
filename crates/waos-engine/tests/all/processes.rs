@@ -1,16 +1,20 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command`, installed as the
 //! command `echo` at `/bin`, as a process of its own: its input and output, a pipeline, how it
-//! ended, a folder added, nothing of the program reached unless added, the program's grants
-//! given, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`, and the
-//! standard variables under those its parent sets.
+//! ended, a folder added, nothing of the program reached unless added or inherited, the
+//! program's folders, variables, grants and machines each inherited, a kill, its end with the
+//! program, a file outside `/bin` refused, `/dev/null`, and the standard variables under those its
+//! parent sets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tempfile::TempDir;
-use waos_capabilities::{FileSystemGrant, InstalledCommand, InstalledCommands, Mount};
+use waos_capabilities::{
+    FileSystemGrant, InstalledCommand, InstalledCommands, Machines, Mount, ProgramFolders,
+};
 use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment};
+use waos_local_processes::{LocalMachines, LoginEnvironment, THIS_COMPUTER};
 
 use crate::test_shell::{
     RecordedOutput, TestGrants, TestShell, config, engine_with_shell, printing_to, within,
@@ -73,11 +77,51 @@ fn a_process_reaches_nothing_its_program_holds_unless_it_was_added() {
 }
 
 #[test]
-fn a_process_given_its_programs_grants_reaches_what_they_grant() {
-    let output = run("inherited");
+fn a_process_given_nothing_of_its_parents_sees_none_of_its_folders_variables_or_machines() {
+    let output = run("uninherited");
+    let written = written_by_the_command(&output);
+    for unreached in ["read: NotFound", "variable: unset", "machines: []"] {
+        assert!(written.contains(&unreached.to_owned()), "{written:#?}");
+    }
+}
+
+#[test]
+fn a_process_given_its_parents_folders_reads_its_data_and_shares_its_tmp() {
+    let output = run("inherited-folders");
     let written = written_by_the_command(&output);
     assert!(
-        written.contains(&"read: granted".to_owned()),
+        written.contains(&"read: from data".to_owned()),
+        "{written:#?}"
+    );
+    assert!(output.has("shared: written"), "{:#?}", output.lines());
+}
+
+#[test]
+fn a_process_given_its_parents_variables_reads_them() {
+    let output = run("inherited-variables");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"variable: from the app".to_owned()),
+        "{written:#?}"
+    );
+}
+
+#[test]
+fn a_process_given_its_parents_grants_holds_the_permissions_they_grant() {
+    let output = run("inherited-grants");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"clipboard-write: granted".to_owned()),
+        "{written:#?}"
+    );
+}
+
+#[test]
+fn a_process_given_its_parents_machines_holds_them() {
+    let output = run("inherited-machines");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"machines: [\"This computer\"]".to_owned()),
         "{written:#?}"
     );
 }
@@ -156,10 +200,11 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
     output
 }
 
-/// Starts `processes` with `scenario`, `echo-command` and `environment` installed as the commands
-/// `echo` and `env`, and a
-/// folder holding `note`, which says `granted`, granted at `/granted`: the engine, the program,
-/// what it prints and the folder, which goes when dropped.
+/// Starts `processes` with `scenario`, `echo-command`, `environment` and `processes` installed as
+/// the commands `echo`, `env` and `processes`; its own folders, its `/data` holding `note`, which
+/// says `from data`; the variable `GREETING`, `from the app`; and granted a folder holding `note`,
+/// which says `granted`, at `/granted`, clipboard writes and this computer: the engine, the
+/// program, what it prints and its folders, which go when dropped.
 fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
@@ -169,25 +214,47 @@ fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
             &crate::test_shell::code_of(waos_test_programs::PROCESSES),
         )
         .unwrap();
-    let granted = TempDir::new().unwrap();
-    fs::write(granted.path().join("note"), "granted").unwrap();
+    let folders = TempDir::new().unwrap();
+    let (granted, data) = (folders.path().join("granted"), folders.path().join("data"));
+    for folder in [&granted, &data] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(granted.join("note"), "granted").unwrap();
+    fs::write(data.join("note"), "from data").unwrap();
     let grants = TestGrants::new();
     grants.set_file_system(FileSystemGrant {
-        mounts: vec![read_only(granted.path(), "/granted")],
+        mounts: vec![read_only(&granted, "/granted")],
     });
+    grants.set_clipboard_write(true);
+    grants.set_machines(&[THIS_COMPUTER]);
     let output = Arc::new(RecordedOutput::default());
     let environment = ProcessEnvironment {
         arguments: vec![scenario.to_owned()],
+        variables: vec![("GREETING".to_owned(), "from the app".to_owned())],
+        folders: Some(ProgramFolders {
+            data,
+            cache: folders.path().join("cache"),
+        }),
         grants: Some(grants),
+        machines: vec![this_computer()],
         commands: Some(Arc::new(Commands)),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    (engine, running, output, granted)
+    (engine, running, output, folders)
 }
 
-/// The commands installed: `echo-command`, as an app that declares `echo`, and `environment`, as
-/// one that declares `env`, their code compiled as their installs would.
+/// This computer's machines, its commands run with `PATH` alone.
+fn this_computer() -> Arc<dyn Machines> {
+    Arc::new(LocalMachines::new(LoginEnvironment::given(vec![(
+        "PATH".into(),
+        "/usr/bin:/bin".into(),
+    )])))
+}
+
+/// The commands installed: `echo-command`, as an app that declares `echo`, `environment`, as one
+/// that declares `env`, and `processes`, as one that declares `processes`, their code compiled as
+/// their installs would.
 struct Commands;
 
 impl InstalledCommands for Commands {
@@ -199,6 +266,7 @@ impl InstalledCommands for Commands {
         vec![
             installed("echo", waos_test_programs::ECHO_COMMAND),
             installed("env", waos_test_programs::ENVIRONMENT),
+            installed("processes", waos_test_programs::PROCESSES),
         ]
     }
 }

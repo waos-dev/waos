@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::FutureExt;
 use futures::stream::BoxStream;
 use waos_capabilities::{
-    ChildInput, Command, ExecError, Machine as ProvidedMachine, MachineChoice, Machines as Provider,
+    ChildInput, Command, ExecError, Machine as ProvidedMachine, MachineChoice,
+    Machines as Provider, ProgramGrants,
 };
 
 use crate::access::{ActiveUseKind, Asked, Happened, ProgramAccess, Refusal};
@@ -93,16 +94,43 @@ pub(crate) struct ProgramMachines {
     program: Process,
     /// The commands the program started, from any of its instances, which end with it.
     commands: StartedCommands,
-    /// The machines a process was added by its starter, which it holds beside its grants'.
+    held: HeldMachines,
+}
+
+/// The machines a process holds: those the user picked for its app, as the grants keep them,
+/// read live, and those its starter added. A child holds its parent's, the same read live, only
+/// where it was given them (`inherit-machines`); otherwise only what it was added.
+#[derive(Clone)]
+pub(crate) struct HeldMachines {
+    /// The grants whose machines it holds.
+    grants: Arc<dyn ProgramGrants>,
     added: Vec<Machine>,
 }
 
+impl HeldMachines {
+    /// The machines `grants` keep.
+    pub(crate) fn kept_by(grants: Arc<dyn ProgramGrants>) -> HeldMachines {
+        HeldMachines {
+            grants,
+            added: Vec::new(),
+        }
+    }
+
+    /// These machines, and `added`.
+    pub(crate) fn with_added(mut self, added: Vec<Machine>) -> HeldMachines {
+        self.added.extend(added);
+        self
+    }
+}
+
 impl ProgramMachines {
-    /// `program`'s machines, from `providers`, as the grants `access` reads keep them and `picker`
-    /// asks the user, the commands run on them joining `commands`.
+    /// `program`'s machines, from `providers`, the program holding `held`, its picks kept in the
+    /// grants `access` reads and asked of the user by `picker`, the commands run on them joining
+    /// `commands`.
     pub(crate) fn new(
         providers: Vec<Arc<dyn Provider>>,
         access: ProgramAccess,
+        held: HeldMachines,
         picker: Option<ShellPart<dyn ShellMachinePicker>>,
         (program, commands): (Process, StartedCommands),
     ) -> ProgramMachines {
@@ -112,13 +140,8 @@ impl ProgramMachines {
             picker,
             program,
             commands,
-            added: Vec::new(),
+            held,
         }
-    }
-
-    /// The same machines, and `added`, which a process's starter added to it.
-    pub(crate) fn with_added(self, added: Vec<Machine>) -> ProgramMachines {
-        ProgramMachines { added, ..self }
     }
 
     /// Where the program's uses of its machines are told, and what it holds of them kept.
@@ -128,16 +151,16 @@ impl ProgramMachines {
 
     /// Whether the program may be given any machine, or holds one added.
     pub(crate) fn any_provided(&self) -> bool {
-        !self.providers.is_empty() || !self.added.is_empty()
+        !self.providers.is_empty() || !self.held.added.is_empty()
     }
 
-    /// The machines the user picked for the program, as its grants keep them now, each a
-    /// provider still offers; and in a process, those its starter added.
+    /// The machines the program holds: those the user picked for it, as the grants it holds
+    /// them by keep them now, each a provider still offers; and those its starter added.
     pub(crate) fn granted(&self) -> Vec<Machine> {
         let providers = self.providers.clone();
-        let picked = self.access.grants().machines();
+        let picked = self.held.grants.machines();
         let picked = picked.iter().filter_map(|id| machine_of(&providers, id));
-        picked.chain(self.added.iter().cloned()).collect()
+        picked.chain(self.held.added.iter().cloned()).collect()
     }
 
     /// Asks the user to pick one of the machines the providers offer, or takes the one the user

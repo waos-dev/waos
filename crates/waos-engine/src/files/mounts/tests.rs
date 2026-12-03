@@ -9,7 +9,9 @@ use waos_capabilities::{
     ProgramGrants, Question,
 };
 
-use super::{Handed, HandedFiles, LiveMounts, MountKind, MountTable, Mounted, open_folder};
+use super::{
+    Handed, HandedFiles, LiveMounts, MountKind, MountTable, Mounted, Namespace, open_folder,
+};
 use crate::access::ProgramAccess;
 use crate::files::errors::ErrorCode;
 use crate::files::status::FileStat;
@@ -35,9 +37,7 @@ fn an_installed_command_is_in_bin_read_only_and_one_installed_later_at_the_next_
     let commands = Arc::new(Installed::default());
     commands.install("ls", machine.file("ls", "program.wasm"));
     let mut mounts = LiveMounts::new(
-        None,
-        None,
-        ProgramAccess::new(Arc::new(NothingGranted)),
+        &Namespace::empty(Arc::new(NothingGranted)),
         HandedFiles::default(),
         Some(Arc::clone(&commands) as Arc<dyn InstalledCommands>),
     );
@@ -255,9 +255,7 @@ fn a_file_handed_is_mounted_read_only_at_its_own_path_and_nothing_else_of_its_fo
     handed.hand(&note);
     handed.hand(&note);
     let mut mounts = LiveMounts::new(
-        None,
-        None,
-        ProgramAccess::new(Arc::new(TestGrants::default())),
+        &Namespace::empty(Arc::new(TestGrants::default())),
         handed,
         None,
     );
@@ -330,9 +328,7 @@ fn a_mount_added_or_removed_applies_at_the_next_call() {
         cache: machine.root.path().join("no cache"),
     };
     let mut mounts = LiveMounts::new(
-        Some(&folders),
-        None,
-        ProgramAccess::new(grants.clone()),
+        &Namespace::new(Some(folders), None, grants.clone()),
         HandedFiles::default(),
         None,
     );
@@ -415,8 +411,8 @@ fn a_folder_the_program_mounts_at_the_root_is_under_its_own_folders_until_it_let
         cache: machine.root.path().join("no cache"),
     };
     let handed = HandedFiles::default();
-    let access = ProgramAccess::new(Arc::new(TestGrants::default()));
-    let mut mounts = LiveMounts::new(Some(&folders), None, access, handed.clone(), None);
+    let namespace = Namespace::new(Some(folders), None, Arc::new(TestGrants::default()));
+    let mut mounts = LiveMounts::new(&namespace, handed.clone(), None);
     let number = handed
         .mount(
             &machine.folder("machine"),
@@ -468,10 +464,9 @@ fn a_folder_is_never_mounted_inside_the_programs_own_nor_twice_at_one_path() {
 }
 
 fn picks_of(grants: Arc<dyn ProgramGrants>) -> (Picks, LiveMounts) {
-    let access = ProgramAccess::new(grants);
     let handed = HandedFiles::default();
-    let mounts = LiveMounts::new(None, None, access.clone(), handed.clone(), None);
-    (Picks::new(handed, access), mounts)
+    let mounts = LiveMounts::new(&Namespace::empty(Arc::clone(&grants)), handed.clone(), None);
+    (Picks::new(handed, ProgramAccess::new(grants)), mounts)
 }
 
 /// Folders on the machine, each under a name the tests tell them apart by.

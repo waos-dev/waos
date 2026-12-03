@@ -2,17 +2,16 @@
 //! IO side, which its main instance and each of its workers share ([`ProcessInstances`]); and, for
 //! the app's own process, the user's side, the shell's parts that show the app, hear its user or
 //! ask its user, which its main instance alone reaches ([`UserSide`]). A child's are made from its
-//! parent's ([`ProcessInstances::of_child`]): its command's code, and only what its parent added,
-//! under its parent's access.
+//! parent's ([`ProcessInstances::of_child`]): its command's code, and only what its parent added
+//! and the kinds of its parent's things it was given whole, under its parent's access.
 //!
 //! The invariant: what one instance's store holds of its process's state is the process's own,
 //! shared by every instance of it (its access, through which its grants are read, the files handed
 //! to it, its clock, its app's lifecycle and stats through `process`), so a worker reaches what its
-//! process reaches, and a child what it was added, decided by its parent's grants only where it was
-//! given them; and a store made without the user's side answers each interface of it as a platform
+//! process reaches, and a child what it was added and its parent's folders, variables, grants and
+//! machines only where it was given each; and a store made without the user's side answers each interface of it as a platform
 //! without it does.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -30,10 +29,10 @@ use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::clock::Clock;
 use crate::compiler::Compiler;
-use crate::files::HandedFiles;
+use crate::files::{HandedFiles, Namespace};
 use crate::gpu::GpuInstance;
 use crate::inspection::host::InspectorReach;
-use crate::machines::{Machine, StartedCommands};
+use crate::machines::{HeldMachines, StartedCommands};
 use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::{DevicePart, ShellPart};
@@ -48,7 +47,7 @@ use crate::source_lines::ComponentFile;
 use crate::system::SystemSettings;
 use crate::views::ViewLayers;
 use crate::views::host::Compositor;
-use crate::wasi::StandardInput;
+use crate::wasi::{self, StandardInput};
 
 /// One process's instances: its code, linked once to every interface, and what each instance's
 /// IO side is served from.
@@ -86,8 +85,9 @@ pub(crate) struct ProcessInstances {
     /// How many workers and processes of the app have started, which numbers each as its
     /// instance: one count for the app, shared by every process of its tree.
     instances_started: Arc<AtomicU32>,
-    /// Where its `/tmp` is on the machine, where it has one.
-    pub(super) temporary_folder: Option<PathBuf>,
+    /// The folders it sees beside those handed to it: its app's own and its grants', for the
+    /// app's own process; for a child, its parent's where it was given them.
+    pub(super) namespace: Namespace,
     pub(super) clock: Clock,
     pub(crate) process: Process,
     /// Whether its instances may run their code: not while the app is frozen, nor while their
@@ -98,8 +98,9 @@ pub(crate) struct ProcessInstances {
     pub(super) input: StandardInput,
     /// The folder it starts in, where its parent set one.
     pub(super) working_directory: Option<String>,
-    /// The machines its parent added, beside those its grants hold: none for the app's own.
-    pub(super) added_machines: Vec<Machine>,
+    /// The machines it holds: its grants', for the app's own process; for a child, what its
+    /// parent added, and its parent's where it was given them.
+    pub(super) held_machines: HeldMachines,
     /// What loads the code of the commands it starts, which their apps' installs compiled.
     pub(crate) compiler: Compiler,
 }
@@ -148,6 +149,12 @@ impl ProcessInstances {
             machine_picker: ShellPart::of(shell, |shell| shell.machine_picker.as_deref()),
             view_layers: start.view_layers,
         };
+        let namespace = Namespace::new(
+            start.environment.folders.clone(),
+            start.temporary_folder,
+            access.clone_grants(),
+        );
+        let held_machines = HeldMachines::kept_by(access.clone_grants());
         let instances = ProcessInstances {
             engine: start.engine,
             linked,
@@ -170,13 +177,13 @@ impl ProcessInstances {
             handed: process.handed(),
             commands: StartedCommands::default(),
             instances_started: Arc::default(),
-            temporary_folder: start.temporary_folder,
+            namespace,
             clock,
             process,
             runnable,
             input: StandardInput::none(),
             working_directory: None,
-            added_machines: Vec::new(),
+            held_machines,
             compiler: start.compiler,
         };
         Ok((instances, user_side))
@@ -185,7 +192,8 @@ impl ProcessInstances {
     /// The instances of `child`, which this process started, `start` saying what its command is
     /// and what it was added, its code linked by `linker`: an [`IncompatibleProgram`] when one of
     /// its imports is not there in that shape. It joins this process's access, deciding by
-    /// nothing granted unless it was given this process's grants.
+    /// nothing granted unless it was given this process's grants; and it sees this process's
+    /// folders, reads its variables and holds its machines only where it was given them.
     pub(super) fn of_child(
         &self,
         start: ChildStart,
@@ -195,17 +203,29 @@ impl ProcessInstances {
         let linked = link(linker, &start.component)?;
         let entry = run::GuestIndices::new(&linked)?;
         let worker_entry = worker_entry::GuestIndices::new(&linked).ok();
-        let access = if start.inherits_grants {
+        let inherited = start.inherited;
+        let access = if inherited.grants {
             self.access.clone()
         } else {
             self.access.deciding_by(Arc::new(NothingGranted))
         };
+        let namespace = if inherited.folders {
+            self.namespace.shared_with_child(&self.handed)
+        } else {
+            Namespace::empty(Arc::new(NothingGranted))
+        };
+        let held_machines = if inherited.machines {
+            self.held_machines.clone()
+        } else {
+            HeldMachines::kept_by(Arc::new(NothingGranted))
+        };
+        let parents_variables = inherited.variables.then(|| self.variables());
         let environment = ProcessEnvironment {
             output: Some(start.output),
             grants: Some(access.clone_grants()),
             folders: None,
             machines: self.environment.machines.clone(),
-            variables: start.variables,
+            variables: variables_of_child(parents_variables.unwrap_or_default(), start.variables),
             arguments: start.arguments,
             inspected: None,
             commands: self.environment.commands.clone(),
@@ -232,13 +252,13 @@ impl ProcessInstances {
             handed: start.folders,
             commands: self.commands.clone(),
             instances_started: Arc::clone(&self.instances_started),
-            temporary_folder: None,
+            namespace,
             clock: self.clock,
             runnable: child.runnable(),
             process: child,
             input: start.input,
             working_directory: start.working_directory,
-            added_machines: start.machines,
+            held_machines: held_machines.with_added(start.machines),
             compiler: self.compiler.clone(),
         })
     }
@@ -255,10 +275,34 @@ impl ProcessInstances {
         }
     }
 
+    /// Whether the process has a `/tmp`.
+    pub(super) fn has_temporary_folder(&self) -> bool {
+        self.namespace.has_temporary_folder(&self.handed)
+    }
+
+    /// The variables the process reads: the standard ones under those it was given.
+    fn variables(&self) -> Vec<(String, String)> {
+        wasi::environment(&self.environment.variables, self.has_temporary_folder())
+    }
+
     /// Whether the process's code has workers: whether it exports `worker-entry`.
     pub(crate) fn has_workers(&self) -> bool {
         self.worker_entry.is_some()
     }
+}
+
+/// A child's variables: `inherited`, its parent's where it was given them, under those its parent
+/// `set`, which win.
+fn variables_of_child(
+    inherited: Vec<(String, String)>,
+    set: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let is_set = |name: &str| set.iter().any(|(set, _)| set == name);
+    let mut variables: Vec<_> = (inherited.into_iter())
+        .filter(|(name, _)| !is_set(name))
+        .collect();
+    variables.extend(set);
+    variables
 }
 
 /// The access of the app `start` names: its grants, or nothing granted where its environment
