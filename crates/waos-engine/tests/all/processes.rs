@@ -379,7 +379,7 @@ fn start_program(program: &str, scenario: &str) -> (Engine, Process, Arc<Recorde
         }),
         grants: Some(grants),
         machines: vec![this_computer()],
-        commands: Some(Arc::new(Commands)),
+        commands: Some(Arc::new(Commands::compiled())),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
@@ -396,8 +396,21 @@ fn this_computer() -> Arc<dyn Machines> {
 
 /// The commands installed: `echo-command`, as an app that declares `echo`, `environment`, as one
 /// that declares `env`, `processes`, as one that declares `processes`, and `commands`, as one
-/// that declares `commands`, their code compiled as their installs would.
-struct Commands;
+/// that declares `commands`.
+struct Commands(Vec<InstalledCommand>);
+
+impl Commands {
+    /// The commands, their code compiled as their installs would, before the program runs: a
+    /// compile waits its turn behind every other test's, which a test's wait must not count.
+    fn compiled() -> Commands {
+        Commands(vec![
+            installed("echo", waos_test_programs::ECHO_COMMAND),
+            installed("env", waos_test_programs::ENVIRONMENT),
+            installed("processes", waos_test_programs::PROCESSES),
+            installed("commands", waos_test_programs::COMMANDS),
+        ])
+    }
+}
 
 impl InstalledCommands for Commands {
     fn changes(&self) -> u64 {
@@ -405,12 +418,7 @@ impl InstalledCommands for Commands {
     }
 
     fn commands(&self) -> Vec<InstalledCommand> {
-        vec![
-            installed("echo", waos_test_programs::ECHO_COMMAND),
-            installed("env", waos_test_programs::ENVIRONMENT),
-            installed("processes", waos_test_programs::PROCESSES),
-            installed("commands", waos_test_programs::COMMANDS),
-        ]
+        self.0.clone()
     }
 }
 
