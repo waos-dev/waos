@@ -4,7 +4,8 @@
 //! a mount lists only what is mounted under it, and a path outside every mount is not found, so a
 //! program cannot probe what the machine holds. The mounts are its own `/data` and `/cache`, its
 //! `/tmp`, emptied when it ends (`temporary_folders`), the installed apps' commands at `/bin`,
-//! read-only and read live, its grants' folders, read live, the files
+//! read-only and read live, the device files at `/dev` the engine serves itself ([`devices`]),
+//! `/dev/null` among them, its grants' folders, read live, the files
 //! and folders the user picked, each at its own path, kept among its grants where they keep them
 //! and for the run otherwise ([`Picks`]), and what it pasted, at its own path for the run: a mount
 //! added or removed applies at the program's next call, and a handle already open stays valid. A path stays beneath its mount's
@@ -45,6 +46,7 @@
 
 mod beneath;
 mod descriptor;
+mod devices;
 mod errors;
 mod handle_path;
 mod held_folder;
@@ -308,7 +310,7 @@ impl ProgramFiles {
                 names::check(path)?;
                 Ok(folder.beneath(path))
             }
-            Descriptor::File(_) => Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Device(_) => Err(ErrorCode::NotDirectory),
         }
     }
 
@@ -319,6 +321,7 @@ impl ProgramFiles {
             #[cfg(windows)]
             Descriptor::Drives => Ok(DescriptorStat::folder_above()),
             Descriptor::Dir(opened) | Descriptor::File(opened) => Ok(opened.file_status()?.status),
+            Descriptor::Device(opened) => Ok(opened.device.status()),
         }
     }
 
@@ -336,6 +339,7 @@ impl ProgramFiles {
             Descriptor::Dir(opened) | Descriptor::File(opened) => {
                 Ok(MetadataHashValue::of_file(opened.file_status()?.identity))
             }
+            Descriptor::Device(opened) => Ok(opened.device.metadata_hash()),
         }
     }
 
@@ -347,7 +351,7 @@ impl ProgramFiles {
     ) -> Result<Vec<Result<DirectoryEntry, ErrorCode>>, ErrorCode> {
         match descriptor {
             Descriptor::Dir(folder) => folder.read_directory(),
-            Descriptor::File(_) => Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Device(_) => Err(ErrorCode::NotDirectory),
             #[cfg(windows)]
             Descriptor::Drives => Ok(machine_paths::drives()
                 .into_iter()

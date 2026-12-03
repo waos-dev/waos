@@ -1,7 +1,7 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command`, installed as the
 //! command `echo` at `/bin`, as a process of its own: its input and output, a pipeline, how it
 //! ended, a folder added, nothing of the program reached unless added, the program's grants
-//! given, a kill, its end with the program, and a file outside `/bin` refused.
+//! given, a kill, its end with the program, a file outside `/bin` refused, and `/dev/null`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -115,6 +115,23 @@ fn a_file_outside_bin_is_no_command() {
 fn a_process_killed_ends_by_the_kill() {
     let output = run("killed");
     assert!(output.has("ended: signaled KILL"), "{:#?}", output.lines());
+}
+
+#[test]
+fn reading_dev_null_gives_the_end_of_the_file_at_once() {
+    let output = run("null");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"read: ".to_owned()),
+        "nothing read: {written:#?}"
+    );
+}
+
+#[test]
+fn writing_to_dev_null_takes_everything() {
+    let output = run("null");
+    let written = written_by_the_command(&output);
+    assert!(written.contains(&"wrote: done".to_owned()), "{written:#?}");
 }
 
 /// Runs `processes` with `scenario` to its end; what it printed.

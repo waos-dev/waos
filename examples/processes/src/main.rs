@@ -14,6 +14,7 @@
 //! - `exit-code`: with `EXIT_CODE` 3, the program exiting with the code the command exits with.
 //! - `not-in-bin`: `/granted/note`, a file outside `/bin`, started as a command, saying why it
 //!   does not start.
+//! - `null`: reading `/dev/null` and writing to it.
 //!
 //! It prints each line the command wrote as `command: <line>`, then `ended: <how>`.
 //!
@@ -48,6 +49,7 @@ async fn main() {
         Some("running") => running(&command).await,
         Some("exit-code") => exit_code(&command).await,
         Some("not-in-bin") => not_in_bin(&root).await,
+        Some("null") => null(&command).await,
         other => println!("unknown: {other:?}"),
     }
 }
@@ -118,6 +120,13 @@ async fn not_in_bin(root: &Descriptor) {
         Ok(_) => println!("started"),
         Err(refused) => println!("refused: {refused:?}"),
     }
+}
+
+async fn null(command: &Command) {
+    command.set_variable("READ", "/dev/null");
+    command.set_variable("WRITE", "/dev/null");
+    let process = start(command).await;
+    say_what_it_writes(&process, None).await;
 }
 
 async fn start(command: &Command) -> Process {

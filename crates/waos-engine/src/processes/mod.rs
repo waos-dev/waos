@@ -15,6 +15,9 @@
 //! each named by its command (`files`): it runs its app's code, which WaOS compiled at install,
 //! loaded as the child starts. A file anywhere else is no command, `not-a-command`.
 //!
+//! **Every process has `/dev/null`**, among the device files the engine serves (`files`), whatever
+//! its parent added.
+//!
 //! **Its standard streams** are streams ([`pipes`]): its input the one its parent set, empty with
 //! none, and its output and errors each read by its parent, the child waiting as it writes until
 //! they are; once its parent dropped its [`Child`], what it writes goes nowhere. A terminal is

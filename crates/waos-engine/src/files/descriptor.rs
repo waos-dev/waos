@@ -1,6 +1,7 @@
 //! A program's open handles on its files, and the calls made on a handle itself, without a path:
-//! a folder above the mounts, named by its path; or a file or folder of the machine, opened
-//! beneath a mount, with what that mount allowed, or from a machine's root, with where it is.
+//! a folder above the mounts, named by its path; a device file the engine serves; or a file or
+//! folder of the machine, opened beneath a mount, with what that mount allowed, or from a
+//! machine's root, with where it is.
 //!
 //! The invariant: a handle keeps what its mount allowed when it was opened, so it stays valid,
 //! with the same rights, after its mount is removed or changed; and it is told written once, at
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use super::beneath;
+use super::devices::OpenDevice;
 use super::errors::ErrorCode;
 use super::mounts::{MountOf, Mounted};
 use super::status::{DescriptorType, FileStat};
@@ -32,6 +34,8 @@ pub enum Descriptor {
     Above(PathBuf),
     Dir(Opened),
     File(Opened),
+    /// A device file the engine serves, as it was opened.
+    Device(OpenDevice),
     /// On Windows, this computer's root as a machine: the folder of its drives, each by its letter
     /// ([`machine_paths`](super::machine_paths)), which nothing changes.
     #[cfg(windows)]
@@ -107,6 +111,11 @@ impl DirectoryEntry {
         DirectoryEntry::above(name, DescriptorType::RegularFile)
     }
 
+    /// The entry a folder above the mounts holds for `name`, a device file there.
+    pub(crate) fn device_above(name: OsString) -> Result<DirectoryEntry, ErrorCode> {
+        DirectoryEntry::above(name, DescriptorType::CharacterDevice)
+    }
+
     fn above(name: OsString, type_: DescriptorType) -> Result<DirectoryEntry, ErrorCode> {
         let name = name
             .into_string()
@@ -120,7 +129,9 @@ impl Descriptor {
     pub(crate) fn file(&self) -> Result<&Opened, ErrorCode> {
         match self {
             Descriptor::File(file) => Ok(file),
-            Descriptor::Dir(_) | Descriptor::Above(_) => Err(ErrorCode::BadDescriptor),
+            Descriptor::Dir(_) | Descriptor::Above(_) | Descriptor::Device(_) => {
+                Err(ErrorCode::BadDescriptor)
+            }
             #[cfg(windows)]
             Descriptor::Drives => Err(ErrorCode::BadDescriptor),
         }
@@ -147,6 +158,11 @@ impl Descriptor {
                 write: file.open_mode.write,
                 ..DescriptorFlags::default()
             },
+            Descriptor::Device(opened) => DescriptorFlags {
+                read: opened.open_mode.read,
+                write: opened.open_mode.write,
+                ..DescriptorFlags::default()
+            },
         }
     }
 
@@ -154,6 +170,7 @@ impl Descriptor {
         match self {
             Descriptor::File(file) => Ok(file.file_status()?.status.type_),
             Descriptor::Dir(_) | Descriptor::Above(_) => Ok(DescriptorType::Directory),
+            Descriptor::Device(opened) => Ok(opened.device.status().type_),
             #[cfg(windows)]
             Descriptor::Drives => Ok(DescriptorType::Directory),
         }
@@ -166,7 +183,7 @@ impl Descriptor {
         modified: Option<SystemTime>,
     ) -> Result<(), ErrorCode> {
         match self {
-            Descriptor::Above(_) => Err(ErrorCode::ReadOnly),
+            Descriptor::Above(_) | Descriptor::Device(_) => Err(ErrorCode::ReadOnly),
             #[cfg(windows)]
             Descriptor::Drives => Err(ErrorCode::ReadOnly),
             Descriptor::Dir(opened) | Descriptor::File(opened) => {
@@ -178,7 +195,7 @@ impl Descriptor {
     /// Waits until what was written through the handle, and its metadata, is on the disk.
     pub(crate) fn sync(&self) -> Result<(), ErrorCode> {
         match self {
-            Descriptor::Above(_) => Ok(()),
+            Descriptor::Above(_) | Descriptor::Device(_) => Ok(()),
             #[cfg(windows)]
             Descriptor::Drives => Ok(()),
             Descriptor::Dir(opened) | Descriptor::File(opened) => Ok(opened.handle.sync_all()?),
@@ -188,7 +205,7 @@ impl Descriptor {
     /// Waits until what was written through the handle is on the disk.
     pub(crate) fn sync_data(&self) -> Result<(), ErrorCode> {
         match self {
-            Descriptor::Above(_) => Ok(()),
+            Descriptor::Above(_) | Descriptor::Device(_) => Ok(()),
             #[cfg(windows)]
             Descriptor::Drives => Ok(()),
             Descriptor::Dir(opened) | Descriptor::File(opened) => Ok(opened.handle.sync_data()?),
@@ -199,6 +216,9 @@ impl Descriptor {
     pub(crate) fn is_same_object(&self, other: &Descriptor) -> Result<bool, ErrorCode> {
         match (self, other) {
             (Descriptor::Above(path), Descriptor::Above(other)) => Ok(path == other),
+            (Descriptor::Device(opened), Descriptor::Device(other)) => {
+                Ok(opened.device == other.device)
+            }
             #[cfg(windows)]
             (Descriptor::Drives, Descriptor::Drives) => Ok(true),
             (

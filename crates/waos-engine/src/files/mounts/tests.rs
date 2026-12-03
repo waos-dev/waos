@@ -191,10 +191,28 @@ fn a_folder_above_the_mounts_lists_only_what_is_mounted_under_it() {
         ("docs", "/mnt/docs"),
         ("work", "/mnt/work"),
     ]);
-    assert_eq!(table.names_under(Path::new("/")), ["cache", "data", "mnt"]);
+    assert_eq!(
+        table.names_under(Path::new("/")),
+        ["cache", "data", "dev", "mnt"]
+    );
     assert_eq!(table.names_under(Path::new("/mnt")), ["docs", "work"]);
     assert_eq!(machine.leads(&table, "mnt"), "the folder above /mnt");
     assert_eq!(machine.leads(&table, "."), "the folder above /");
+}
+
+#[test]
+fn a_device_file_is_at_its_path_whatever_is_mounted_above_it() {
+    let machine = Machine::new(&["whole"]);
+    let table = machine.table(&[("whole", "/")]);
+    assert_eq!(machine.leads(&table, "dev/null"), "the device /dev/null");
+    assert_eq!(
+        machine.leads(&table, "dev/other"),
+        "beneath whole: dev/other"
+    );
+    assert!(matches!(
+        table.resolve(Path::new("/"), Path::new("dev/null/x")),
+        Err(ErrorCode::NotDirectory)
+    ));
 }
 
 #[test]
@@ -225,7 +243,7 @@ fn a_mount_whose_folder_does_not_open_or_whose_path_is_not_of_names_is_left_out(
         ],
     };
     let table = MountTable::new(&[], &granted, &Handed::default());
-    assert!(table.names_under(Path::new("/")).is_empty());
+    assert!(table.mounts().is_empty());
 }
 
 #[test]
@@ -524,6 +542,7 @@ impl Machine {
             Target::MountPoint(mount) => format!("the mount {}", self.name_of(&mount.folder)),
             Target::OnMachine(path) => format!("on the machine {}", path.display()),
             Target::Above(folder) => format!("the folder above {}", folder.display()),
+            Target::Device(device) => format!("the device {}", device.at().display()),
             Target::Outside {
                 in_folder_above: true,
             } => "outside, in a folder above".to_owned(),

@@ -9,6 +9,7 @@
 //! | beneath a read-only mount | `read-only` | `read-only` | `read-only` | `read-only` |
 //! | a mount's own folder | `exist` | `busy` | `busy` | as its mount allows |
 //! | a folder above the mounts | `exist` | `busy` | `busy` | `read-only` |
+//! | a device file | `exist` | `busy` | `busy` | `read-only` |
 //! | a name a folder above lacks | `read-only` | `read-only` | `no-entry` | `no-entry` |
 //! | anywhere else outside the mounts | `no-entry` | `no-entry` | `no-entry` | `no-entry` |
 //!
@@ -36,6 +37,7 @@ use rustix::fs::{Mode, OFlags};
 
 use super::beneath::{self, FollowSymlinks, OpenOptions};
 use super::descriptor::{Descriptor, OpenMode, Opened};
+use super::devices::{DeviceFile, OpenDevice};
 use super::errors::ErrorCode;
 use super::mounts::{MountOf, Mounted, open_folder};
 use super::status::{DescriptorStat, FileStat, MetadataHashValue};
@@ -52,6 +54,8 @@ pub(crate) enum Target {
     MountPoint(Mounted),
     /// A folder above the mounts, by its path in the program.
     Above(PathBuf),
+    /// A device file the engine serves.
+    Device(DeviceFile),
     /// Outside every mount and above none: `in_folder_above` when the path's last name is all a
     /// folder above the mounts lacks.
     Outside { in_folder_above: bool },
@@ -139,6 +143,13 @@ impl Target {
                 request.check_folder_above()?;
                 Ok(Descriptor::Above(path.clone()))
             }
+            Target::Device(device) => {
+                request.check_device()?;
+                Ok(Descriptor::Device(OpenDevice {
+                    device: *device,
+                    open_mode: request.open_mode(),
+                }))
+            }
             #[cfg(windows)]
             Target::Drives => {
                 request.check_folder_above()?;
@@ -173,7 +184,10 @@ impl Target {
                 Some(ErrorCode::ReadOnly)
             }
             Target::Outside { .. } => Some(ErrorCode::NoEntry),
-            Target::Beneath(_) | Target::MountPoint(_) | Target::OnMachine(_) => None,
+            Target::Beneath(_)
+            | Target::MountPoint(_)
+            | Target::OnMachine(_)
+            | Target::Device(_) => None,
         }
     }
 
@@ -185,17 +199,20 @@ impl Target {
             (Target::MountPoint(mount), Change::Modify) if mount.writable => None,
             (Target::OnMachine(_), _) => None,
             (Target::Beneath(_), _)
-            | (Target::MountPoint(_) | Target::Above(_), Change::Modify)
+            | (Target::MountPoint(_) | Target::Above(_) | Target::Device(_), Change::Modify)
             | (
                 Target::Outside {
                     in_folder_above: true,
                 },
                 Change::Create | Change::Replace,
             ) => Some(ErrorCode::ReadOnly),
-            (Target::MountPoint(_) | Target::Above(_), Change::Create) => Some(ErrorCode::Exist),
-            (Target::MountPoint(_) | Target::Above(_), Change::Replace | Change::Remove) => {
-                Some(ErrorCode::Busy)
+            (Target::MountPoint(_) | Target::Above(_) | Target::Device(_), Change::Create) => {
+                Some(ErrorCode::Exist)
             }
+            (
+                Target::MountPoint(_) | Target::Above(_) | Target::Device(_),
+                Change::Replace | Change::Remove,
+            ) => Some(ErrorCode::Busy),
             // Nothing changes the drives, as nothing changes a folder above the mounts.
             #[cfg(windows)]
             (Target::Drives, Change::Modify) => Some(ErrorCode::ReadOnly),
@@ -211,7 +228,9 @@ impl Target {
     pub(crate) fn open_folder(&self) -> Result<Opened, ErrorCode> {
         match self.open(&OpenRequest::folder())? {
             Descriptor::Dir(folder) => Ok(folder),
-            Descriptor::File(_) | Descriptor::Above(_) => Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Above(_) | Descriptor::Device(_) => {
+                Err(ErrorCode::NotDirectory)
+            }
             #[cfg(windows)]
             Descriptor::Drives => Err(ErrorCode::NotDirectory),
         }
@@ -221,6 +240,7 @@ impl Target {
     pub(crate) fn status(&self, follow: bool) -> Result<DescriptorStat, ErrorCode> {
         match self {
             Target::Above(_) => Ok(DescriptorStat::folder_above()),
+            Target::Device(device) => Ok(device.status()),
             #[cfg(windows)]
             Target::Drives => Ok(DescriptorStat::folder_above()),
             _ => Ok(self.file_status(follow)?.status),
@@ -231,6 +251,7 @@ impl Target {
     pub(crate) fn metadata_hash(&self, follow: bool) -> Result<MetadataHashValue, ErrorCode> {
         match self {
             Target::Above(path) => Ok(MetadataHashValue::of_folder_above(path)),
+            Target::Device(device) => Ok(device.metadata_hash()),
             #[cfg(windows)]
             Target::Drives => Ok(MetadataHashValue::of_folder_above(Path::new(
                 super::machine_paths::ROOT,
@@ -255,7 +276,7 @@ impl Target {
                 .into_os_string()
                 .into_string()
                 .map_err(|_| ErrorCode::IllegalByteSequence),
-            Target::MountPoint(_) | Target::Above(_) => Err(ErrorCode::Invalid),
+            Target::MountPoint(_) | Target::Above(_) | Target::Device(_) => Err(ErrorCode::Invalid),
             #[cfg(windows)]
             Target::Drives => Err(ErrorCode::Invalid),
             Target::Outside { .. } => Err(ErrorCode::NoEntry),
@@ -365,7 +386,9 @@ impl Target {
             )?),
             Target::MountPoint(mount) => Opened::of_mount(mount).file_status(),
             Target::OnMachine(path) => Ok(FileStat::on_machine(path, follow)?),
-            Target::Above(_) | Target::Outside { .. } => Err(ErrorCode::NoEntry),
+            Target::Above(_) | Target::Device(_) | Target::Outside { .. } => {
+                Err(ErrorCode::NoEntry)
+            }
             #[cfg(windows)]
             Target::Drives => Err(ErrorCode::NoEntry),
         }
@@ -382,7 +405,9 @@ impl Target {
             Target::MountPoint(mount) => Ok((Arc::clone(&mount.folder), PathBuf::from("."))),
             Target::OnMachine(path) => pinned(path),
             // The table refuses every change of these.
-            Target::Above(_) | Target::Outside { .. } => Err(ErrorCode::NoEntry),
+            Target::Above(_) | Target::Device(_) | Target::Outside { .. } => {
+                Err(ErrorCode::NoEntry)
+            }
             #[cfg(windows)]
             Target::Drives => Err(ErrorCode::NoEntry),
         }
@@ -407,7 +432,7 @@ impl Resolved for Target {
                 beneath: Path::new("."),
             },
             Target::OnMachine(path) => Resolution::OnMachine(path),
-            Target::Above(_) | Target::Outside { .. } => Resolution::Nothing,
+            Target::Above(_) | Target::Device(_) | Target::Outside { .. } => Resolution::Nothing,
             #[cfg(windows)]
             Target::Drives => Resolution::Nothing,
         }
@@ -674,6 +699,18 @@ impl OpenRequest {
             Err(ErrorCode::Exist)
         } else if self.changes_the_file() {
             Err(ErrorCode::IsDirectory)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Refuses what an open of a device file cannot do: be made new, or be opened as a folder. A
+    /// device is emptied by nothing, so emptying it is taken, as Linux takes it.
+    fn check_device(&self) -> Result<(), ErrorCode> {
+        if self.create && self.exclusive {
+            Err(ErrorCode::Exist)
+        } else if self.directory {
+            Err(ErrorCode::NotDirectory)
         } else {
             Ok(())
         }

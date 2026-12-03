@@ -3,8 +3,9 @@
 //! pasted read-only and what it picked as the dialog asked; where a path of the program leads
 //! through them, and where on the machine a path inside a mount is; and the table kept as the
 //! program's grants and the files the user handed it hold it now, with its own `/data`, `/cache`
-//! and `/tmp` beside them. A pick the grants keep is theirs alone, mounted while they hold it; only
-//! one they do not keep is mounted for the run among the files handed. A file picked need not
+//! and `/tmp` beside them, and the device files every process sees ([`DeviceFile`]), above the
+//! mounts at their own paths. A pick the grants keep is theirs alone, mounted while they hold it;
+//! only one they do not keep is mounted for the run among the files handed. A file picked need not
 //! exist: a save's target is mounted before it is written.
 //!
 //! A path is taken by its names, `.` and `..` included, only while it is above the mounts, where
@@ -35,6 +36,7 @@ use waos_capabilities::{
 
 use super::FilesRefusal;
 use super::descriptor::DirectoryEntry;
+use super::devices::DeviceFile;
 use super::errors::ErrorCode;
 use super::machine_paths;
 use super::status::DescriptorType;
@@ -315,10 +317,12 @@ pub(crate) struct EntryView {
     pub(crate) modified: Option<(i64, u32)>,
 }
 
-/// The mounts a program sees at one time.
+/// The mounts a program sees at one time, and the device files beside them.
 pub(crate) struct MountTable {
     /// The deepest first, so the first containing a path is the longest.
     mounts: Vec<Mounted>,
+    /// Each at its path above the mounts, which no mount there hides.
+    devices: Vec<DeviceFile>,
 }
 
 impl MountTable {
@@ -438,7 +442,10 @@ impl MountTable {
             }
         }
         mounts.sort_by_key(|mounted| std::cmp::Reverse(mounted.at.components().count()));
-        MountTable { mounts }
+        MountTable {
+            mounts,
+            devices: DeviceFile::EVERY_PROCESS.to_vec(),
+        }
     }
 
     /// Where on the machine `path`, an absolute path of names inside a mount, is, each symlink on
@@ -469,8 +476,8 @@ impl MountTable {
     }
 
     /// Where `path` leads from `from`, a folder of the program: by its names while above the
-    /// mounts, then beneath the longest mount containing it, ending as `path` ends. An empty path
-    /// names nothing, and `..` above the root and an absolute path are refused as leaving the
+    /// mounts, then beneath the longest mount containing it, ending as `path` ends; or to a device
+    /// file, where it names one, a path beneath one being no folder's. An empty path names nothing, and `..` above the root and an absolute path are refused as leaving the
     /// root.
     pub(crate) fn resolve(&self, from: &Path, path: &Path) -> Result<Target, ErrorCode> {
         if path.as_os_str().is_empty() {
@@ -489,6 +496,14 @@ impl MountTable {
                 }
                 Some(Component::Normal(name)) => {
                     at.push(name);
+                    if let Some(device) = self.device_at(&at) {
+                        let ends_here = names.as_path().as_os_str().is_empty();
+                        return if ends_here && ending(path).is_empty() {
+                            Ok(Target::Device(device))
+                        } else {
+                            Err(ErrorCode::NotDirectory)
+                        };
+                    }
                     if self.is_outside(&at) {
                         let in_folder_above = names.as_path().as_os_str().is_empty();
                         return Ok(Target::Outside { in_folder_above });
@@ -513,19 +528,37 @@ impl MountTable {
         }
     }
 
-    /// What a folder above the mounts holds: for the next name of each mount under it, a file
-    /// where a file is mounted at that name, and a folder otherwise.
+    /// What a folder above the mounts holds: for the next name of each mount and device file
+    /// under it, the device file at that name, a file where a file is mounted there, and a folder
+    /// otherwise.
     pub(crate) fn entries_under(&self, folder: &Path) -> Vec<Result<DirectoryEntry, ErrorCode>> {
         self.names_under(folder)
             .into_iter()
             .map(|name| {
-                if self.has_file_at(&folder.join(&name)) {
+                let at = folder.join(&name);
+                if self.device_at(&at).is_some() {
+                    DirectoryEntry::device_above(name)
+                } else if self.has_file_at(&at) {
                     DirectoryEntry::file_above(name)
                 } else {
                     DirectoryEntry::folder_above(name)
                 }
             })
             .collect()
+    }
+
+    /// The device file at `at`, where one is.
+    fn device_at(&self, at: &Path) -> Option<DeviceFile> {
+        self.devices
+            .iter()
+            .copied()
+            .find(|device| device.at() == at)
+    }
+
+    /// Where each mount and each device file is.
+    fn entries(&self) -> impl Iterator<Item = &Path> {
+        let mounts = self.mounts.iter().map(|mounted| mounted.at.as_path());
+        mounts.chain(self.devices.iter().map(|device| device.at()))
     }
 
     /// Whether a file is mounted at `at`.
@@ -535,13 +568,12 @@ impl MountTable {
             .any(|mounted| mounted.at == at && mounted.file.is_some())
     }
 
-    /// The next name of each mount under `folder`, each once, in order.
+    /// The next name of each mount and device file under `folder`, each once, in order.
     fn names_under(&self, folder: &Path) -> Vec<OsString> {
         let mut names: Vec<OsString> = self
-            .mounts
-            .iter()
+            .entries()
             .filter_map(
-                |mounted| match mounted.at.strip_prefix(folder).ok()?.components().next() {
+                |at| match at.strip_prefix(folder).ok()?.components().next() {
                     Some(Component::Normal(name)) => Some(name.to_owned()),
                     _ => None,
                 },
@@ -559,22 +591,22 @@ impl MountTable {
             .find_map(|mounted| Some((mounted, at.strip_prefix(&mounted.at).ok()?)))
     }
 
-    /// Whether some mount is beneath `at`, short of `at` itself.
-    fn has_mount_under(&self, at: &Path) -> bool {
-        self.mounts
-            .iter()
-            .any(|mounted| mounted.at != at && mounted.at.starts_with(at))
+    /// Whether some mount or device file is beneath `at`, short of `at` itself.
+    fn has_entry_under(&self, at: &Path) -> bool {
+        self.entries()
+            .any(|entry| entry != at && entry.starts_with(at))
     }
 
-    /// Whether `at` is a folder above the mounts: the root, or a folder a mount is under.
+    /// Whether `at` is a folder above the mounts: the root, or a folder a mount or a device file
+    /// is under.
     fn is_folder_above(&self, at: &Path) -> bool {
-        at == Path::new(ROOT) || self.has_mount_under(at)
+        at == Path::new(ROOT) || self.has_entry_under(at)
     }
 
     /// Whether what follows `at` is the system's to resolve: `at` is inside a mount, and no
-    /// longer mount is under it.
+    /// longer mount, nor a device file, is under it.
     fn leads_beneath(&self, at: &Path) -> bool {
-        self.containing(at).is_some() && !self.has_mount_under(at)
+        self.containing(at).is_some() && !self.has_entry_under(at)
     }
 
     /// Whether `at` is outside every mount and above none.

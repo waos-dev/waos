@@ -1,6 +1,6 @@
-//! A file read or written as a component-model stream, each read and write made in place on the
-//! program's thread, so a stream is never waited on; and how it ended, which the call's future
-//! answers once the stream is done.
+//! A file, or a device file the engine serves, read or written as a component-model stream, each
+//! read and write made in place on the program's thread, so a stream is never waited on; and how
+//! it ended, which the call's future answers once the stream is done.
 //!
 //! The invariant: a stream holds its file's handle, not the descriptor, so it outlives a
 //! descriptor dropped before it; and it answers how it ended exactly once, on
@@ -20,6 +20,7 @@ use wasmtime::component::{Destination, Source, StreamConsumer, StreamProducer, S
 use super::bindings::wasi::filesystem::types::ErrorCode;
 use crate::access::ActiveUse;
 use crate::files::descriptor::{READ_LIMIT, StreamedFile, append, read_into, write_at};
+use crate::files::devices::DeviceFile;
 use crate::files::errors;
 
 /// How a stream ended, which the program reads from the call's future.
@@ -146,6 +147,93 @@ impl<D> StreamConsumer<D> for FileWriter {
 }
 
 impl Drop for FileWriter {
+    fn drop(&mut self) {
+        end(&mut self.ending, Ok(()));
+    }
+}
+
+/// A device file read until it ends.
+pub(super) struct DeviceReader {
+    device: DeviceFile,
+    ending: Option<Ending>,
+}
+
+impl DeviceReader {
+    pub(super) fn new(device: DeviceFile, ending: Ending) -> DeviceReader {
+        DeviceReader {
+            device,
+            ending: Some(ending),
+        }
+    }
+}
+
+impl<D> StreamProducer<D> for DeviceReader {
+    type Item = u8;
+    type Buffer = BytesMut;
+
+    /// Reads into what the program asked for; the stream ends where the device has no more.
+    fn poll_produce<'a>(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        store: StoreContextMut<'a, D>,
+        destination: Destination<'a, Self::Item, Self::Buffer>,
+        _finish: bool,
+    ) -> Poll<wasmtime::Result<StreamResult>> {
+        let mut destination = destination.as_direct(store, READ_LIMIT);
+        let buffer = destination.remaining();
+        if buffer.is_empty() {
+            return Poll::Ready(Ok(StreamResult::Completed));
+        }
+        Poll::Ready(Ok(match self.device.read(buffer) {
+            0 => end(&mut self.ending, Ok(())),
+            read => {
+                destination.mark_written(read);
+                StreamResult::Completed
+            }
+        }))
+    }
+}
+
+impl Drop for DeviceReader {
+    fn drop(&mut self) {
+        end(&mut self.ending, Ok(()));
+    }
+}
+
+/// A device file written with what the program sends.
+pub(super) struct DeviceWriter {
+    device: DeviceFile,
+    ending: Option<Ending>,
+}
+
+impl DeviceWriter {
+    pub(super) fn new(device: DeviceFile, ending: Ending) -> DeviceWriter {
+        DeviceWriter {
+            device,
+            ending: Some(ending),
+        }
+    }
+}
+
+impl<D> StreamConsumer<D> for DeviceWriter {
+    type Item = u8;
+
+    /// Writes what the program sent, as much as the device takes.
+    fn poll_consume(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        store: StoreContextMut<D>,
+        source: Source<Self::Item>,
+        _finish: bool,
+    ) -> Poll<wasmtime::Result<StreamResult>> {
+        let mut source = source.as_direct(store);
+        let written = self.device.write(source.remaining());
+        source.mark_read(written);
+        Poll::Ready(Ok(StreamResult::Completed))
+    }
+}
+
+impl Drop for DeviceWriter {
     fn drop(&mut self) {
         end(&mut self.ending, Ok(()));
     }

@@ -1,6 +1,7 @@
 //! A command an app starts as a process of its own, an ordinary WASI command with nothing of
 //! wasdk: in order, it says each argument after its name, the variable `GREETING`, its working
-//! directory, and what it reads of the file `READ` names, or why it reads nothing; then echoes
+//! directory, what it reads of the file `READ` names, or why it reads nothing, and whether it
+//! wrote `written` to the file `WRITE` names, or why it did not; then echoes
 //! each line of its input until the input ends, and exits with the code `EXIT_CODE` gives, 0
 //! without one.
 //!
@@ -29,6 +30,12 @@ fn main() {
         match fs::read_to_string(&path) {
             Ok(read) => println!("read: {read}"),
             Err(error) => println!("read: {:?}", error.kind()),
+        }
+    }
+    if let Ok(path) = env::var("WRITE") {
+        match fs::write(&path, "written") {
+            Ok(()) => println!("wrote: done"),
+            Err(error) => println!("wrote: {:?}", error.kind()),
         }
     }
     for line in io::stdin().lock().lines() {

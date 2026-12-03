@@ -25,13 +25,13 @@ pub(crate) struct HeldFolder {
 
 impl HeldFolder {
     /// The folder `descriptor` is on, at the path that leads to it now: `not-directory` for a
-    /// file, `unsupported` for a folder above the mounts, which is the table's and no folder of the
+    /// file or a device file, `unsupported` for a folder above the mounts, which is the table's and no folder of the
     /// machine, and for the drives of this computer on Windows; `no-entry` for a folder no path
     /// leads to any longer.
     pub(crate) fn of(descriptor: &Descriptor) -> Result<HeldFolder, ErrorCode> {
         let opened = match descriptor {
             Descriptor::Dir(opened) => opened,
-            Descriptor::File(_) => return Err(ErrorCode::NotDirectory),
+            Descriptor::File(_) | Descriptor::Device(_) => return Err(ErrorCode::NotDirectory),
             Descriptor::Above(_) => return Err(ErrorCode::Unsupported),
             #[cfg(windows)]
             Descriptor::Drives => return Err(ErrorCode::Unsupported),
