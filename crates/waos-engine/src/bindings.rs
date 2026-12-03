@@ -186,7 +186,7 @@ wasmtime::component::bindgen!({
         "wasdk:platform/workers.workers": crate::workers::Workers,
         "wasdk:platform/workers.worker": crate::workers::Worker,
         "wasdk:platform/processes.command": crate::processes::Command,
-        "wasdk:platform/processes.process": crate::processes::Process,
+        "wasdk:platform/processes.process": crate::running::Process,
         "wasdk:platform/processes.terminal": crate::processes::Terminal,
         "wasdk:gpu/types": waos_gpu_host::wasdk::gpu::types,
         "wasdk:gpu/gpu": waos_gpu_host::wasdk::gpu::gpu,

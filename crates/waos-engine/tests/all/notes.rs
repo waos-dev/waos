@@ -33,8 +33,8 @@ use waos_engine::bindings::wasdk::platform::menus::{
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
 use waos_engine::bindings::wasdk::platform::views::TextInputType;
 use waos_engine::{
-    Answer, AppInstance, Engine, ExitStatus, Keyboard, OpenRequest, ProgramEnvironment,
-    ProgramGrants, ProgramOutput, ProgramView, Question,
+    Answer, Engine, ExitStatus, Keyboard, OpenRequest, Process, ProcessEnvironment, ProgramGrants,
+    ProgramOutput, ProgramView, Question,
 };
 use waos_headless::HeadlessView;
 
@@ -115,7 +115,7 @@ fn an_empty_library_opens_one_window_kept_at_its_minimum_size_under_its_menus_an
     window.close_requested();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "closing its window quits it, not {end:?}; it printed {:#?}",
         output.lines()
     );
@@ -494,12 +494,7 @@ fn launch(
     shell: &TestShell,
     folders: &Folders,
     grants: &Arc<TestGrants>,
-) -> (
-    AppInstance,
-    Arc<HeadlessView>,
-    ProgramView,
-    Arc<RecordedOutput>,
-) {
+) -> (Process, Arc<HeadlessView>, ProgramView, Arc<RecordedOutput>) {
     let program = engine
         .load(
             Path::new(waos_test_programs::NOTES),
@@ -507,11 +502,11 @@ fn launch(
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
         grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         folders: Some(folders.own()),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let shown = within(shell.headless.view(0)).expect("notes asks for its window");
@@ -520,7 +515,7 @@ fn launch(
 }
 
 /// Closes the window, which quits the program, and waits for it to end.
-fn close(running: &AppInstance, window: &ProgramView) {
+fn close(running: &Process, window: &ProgramView) {
     window.close_requested();
     within(running.wait());
 }
@@ -529,7 +524,7 @@ fn close(running: &AppInstance, window: &ProgramView) {
 /// the window is titled after it, `title`.
 fn type_new_note(
     shell: &TestShell,
-    running: &AppInstance,
+    running: &Process,
     window: &ProgramView,
     text: &str,
     title: &str,

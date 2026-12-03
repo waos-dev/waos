@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn an_ended_programs_page_says_how_it_ended() {
         let id: ProgramId = "dev.example.trap".parse().unwrap();
-        let end = ExitStatus::Returned(Ok(()));
+        let end = ExitStatus::Exited(0);
         let stage = TabStage::Ended {
             shown: None,
             end: end.clone(),

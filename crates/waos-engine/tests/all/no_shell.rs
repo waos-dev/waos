@@ -40,7 +40,7 @@ fn a_part_of_the_shell_asked_for_with_no_shell_is_none() {
         .unwrap();
     let running = engine.run(&file_dialogs, printing_to(&output)).unwrap();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert!(output.has("file dialogs: none"), "{:#?}", output.lines());
 }
 

@@ -27,7 +27,7 @@ fn a_programs_gpu_errors_reach_it_as_wgpu_routes_them() {
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );

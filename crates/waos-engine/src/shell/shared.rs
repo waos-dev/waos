@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::*;
 
 impl<T: ViewPlacement + ?Sized> ViewPlacement for Arc<T> {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         (**self).view_requested(program, request)
     }
 }
@@ -30,7 +30,7 @@ impl<T: ShellCompositor + ?Sized> ShellCompositor for Arc<T> {
 }
 
 impl<T: ShellMenuBar + ?Sized> ShellMenuBar for Arc<T> {
-    fn set(&self, program: &AppInstance, entries: &[MenuEntry]) {
+    fn set(&self, program: &Process, entries: &[MenuEntry]) {
         (**self).set(program, entries)
     }
 }
@@ -38,7 +38,7 @@ impl<T: ShellMenuBar + ?Sized> ShellMenuBar for Arc<T> {
 impl<T: ShellContextMenus + ?Sized> ShellContextMenus for Arc<T> {
     fn show(
         &self,
-        program: &AppInstance,
+        program: &Process,
         view: ViewId,
         x: f64,
         y: f64,
@@ -51,7 +51,7 @@ impl<T: ShellContextMenus + ?Sized> ShellContextMenus for Arc<T> {
 impl<T: ShellTrayIcons + ?Sized> ShellTrayIcons for Arc<T> {
     fn add(
         &self,
-        program: &AppInstance,
+        program: &Process,
         image: &Image,
         tooltip: Option<&str>,
         reports: TrayIconReports,
@@ -63,7 +63,7 @@ impl<T: ShellTrayIcons + ?Sized> ShellTrayIcons for Arc<T> {
 impl<T: ShellFileDialogs + ?Sized> ShellFileDialogs for Arc<T> {
     fn open_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -72,7 +72,7 @@ impl<T: ShellFileDialogs + ?Sized> ShellFileDialogs for Arc<T> {
 
     fn open_files(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: OpenOptions,
     ) -> FileDialogFuture<Vec<PathBuf>> {
@@ -81,7 +81,7 @@ impl<T: ShellFileDialogs + ?Sized> ShellFileDialogs for Arc<T> {
 
     fn open_folder(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: FolderOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -90,7 +90,7 @@ impl<T: ShellFileDialogs + ?Sized> ShellFileDialogs for Arc<T> {
 
     fn save_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         parent: Option<ViewId>,
         options: SaveOptions,
     ) -> FileDialogFuture<Option<PathBuf>> {
@@ -99,29 +99,29 @@ impl<T: ShellFileDialogs + ?Sized> ShellFileDialogs for Arc<T> {
 }
 
 impl<T: ShellAudioOutputPicker + ?Sized> ShellAudioOutputPicker for Arc<T> {
-    fn pick(&self, program: &AppInstance, outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
+    fn pick(&self, program: &Process, outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
         (**self).pick(program, outputs)
     }
 }
 
 impl<T: ShellMachinePicker + ?Sized> ShellMachinePicker for Arc<T> {
-    fn pick(&self, program: &AppInstance, machines: Vec<MachineChoice>) -> MachinePickedFuture {
+    fn pick(&self, program: &Process, machines: Vec<MachineChoice>) -> MachinePickedFuture {
         (**self).pick(program, machines)
     }
 }
 
 impl<T: ShellRecordingIndicator + ?Sized> ShellRecordingIndicator for Arc<T> {
-    fn recording_changed(&self, program: &AppInstance, device: RecordingDevice, recording: bool) {
+    fn recording_changed(&self, program: &Process, device: RecordingDevice, recording: bool) {
         (**self).recording_changed(program, device, recording)
     }
 }
 
 impl<T: ShellNotifications + ?Sized> ShellNotifications for Arc<T> {
-    fn post(&self, program: &AppInstance, notification: &Notification) -> NotificationFuture {
+    fn post(&self, program: &Process, notification: &Notification) -> NotificationFuture {
         (**self).post(program, notification)
     }
 
-    fn remove(&self, program: &AppInstance, id: &str) {
+    fn remove(&self, program: &Process, id: &str) {
         (**self).remove(program, id)
     }
 
@@ -135,18 +135,14 @@ impl<T: ShellNotifications + ?Sized> ShellNotifications for Arc<T> {
 }
 
 impl<T: ShellSystemPermissions + ?Sized> ShellSystemPermissions for Arc<T> {
-    fn state(
-        &self,
-        permission: SystemPermission<'_>,
-        program: &AppInstance,
-    ) -> SystemPermissionState {
+    fn state(&self, permission: SystemPermission<'_>, program: &Process) -> SystemPermissionState {
         (**self).state(permission, program)
     }
 
     fn request(
         &self,
         permission: SystemPermission<'_>,
-        program: &AppInstance,
+        program: &Process,
     ) -> SystemPermissionFuture {
         (**self).request(permission, program)
     }
@@ -167,15 +163,15 @@ impl<T: DeviceClipboard + ?Sized> DeviceClipboard for Arc<T> {
 }
 
 impl<T: DeviceOpener + ?Sized> DeviceOpener for Arc<T> {
-    fn open_link(&self, program: &AppInstance, link: &str) -> OpenFuture {
+    fn open_link(&self, program: &Process, link: &str) -> OpenFuture {
         (**self).open_link(program, link)
     }
 
-    fn open_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
+    fn open_file(&self, program: &Process, path: &Path) -> OpenFuture {
         (**self).open_file(program, path)
     }
 
-    fn reveal_file(&self, program: &AppInstance, path: &Path) -> OpenFuture {
+    fn reveal_file(&self, program: &Process, path: &Path) -> OpenFuture {
         (**self).reveal_file(program, path)
     }
 }
@@ -183,7 +179,7 @@ impl<T: DeviceOpener + ?Sized> DeviceOpener for Arc<T> {
 impl<T: DeviceMediaPlayers + ?Sized> DeviceMediaPlayers for Arc<T> {
     fn open(
         &self,
-        program: &AppInstance,
+        program: &Process,
         url: &str,
         reports: MediaPlayerReports,
     ) -> Box<dyn DeviceMediaPlayer> {
@@ -192,7 +188,7 @@ impl<T: DeviceMediaPlayers + ?Sized> DeviceMediaPlayers for Arc<T> {
 }
 
 impl<T: DeviceMediaAssets + ?Sized> DeviceMediaAssets for Arc<T> {
-    fn open(&self, program: &AppInstance, url: &str) -> Box<dyn DeviceMediaAsset> {
+    fn open(&self, program: &Process, url: &str) -> Box<dyn DeviceMediaAsset> {
         (**self).open(program, url)
     }
 }
@@ -206,11 +202,11 @@ impl<T: DeviceImageCodecs + ?Sized> DeviceImageCodecs for Arc<T> {
         (**self).encoded_formats()
     }
 
-    fn open(&self, program: &AppInstance, data: Vec<u8>) -> ImageFuture<OpenedImage> {
+    fn open(&self, program: &Process, data: Vec<u8>) -> ImageFuture<OpenedImage> {
         (**self).open(program, data)
     }
 
-    fn open_file(&self, program: &AppInstance, path: &Path) -> ImageFuture<OpenedImage> {
+    fn open_file(&self, program: &Process, path: &Path) -> ImageFuture<OpenedImage> {
         (**self).open_file(program, path)
     }
 
@@ -249,7 +245,7 @@ impl<T: DeviceCameras + ?Sized> DeviceCameras for Arc<T> {
         (**self).changed()
     }
 
-    fn open(&self, program: &AppInstance, id: &str) -> CameraOpenFuture {
+    fn open(&self, program: &Process, id: &str) -> CameraOpenFuture {
         (**self).open(program, id)
     }
 }

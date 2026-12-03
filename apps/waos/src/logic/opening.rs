@@ -2,8 +2,8 @@
 //! <file> --program <id>` asks until programs register what opens them, and a click on one of its
 //! notifications. Each goes to the installed app the id names, its instance running, whether
 //! `waos launch` started it or the library opened it, or else opened by WaOS (`WaOSApps::open`);
-//! the program hears it once it listens (`AppInstance::open_requested`,
-//! `AppInstance::notification_activated`), as a shell hands an app it opened what it was opened
+//! the program hears it once it listens (`Process::open_requested`,
+//! `Process::notification_activated`), as a shell hands an app it opened what it was opened
 //! for (`hand_over`).
 //!
 //! The invariant: a request or a click reaches a program, or the caller hears why not; nothing is
@@ -14,7 +14,7 @@ use waos::{OpenConfiguration, OpenError, OpenedFor, WaOSHandle};
 #[cfg(desktop)]
 use waos_dev_protocol::{OpenAnswer, Refusal, RefusalKind, ServerConnection};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
-use waos_engine::{AppInstance, OpenRequest};
+use waos_engine::{OpenRequest, Process};
 use waos_package::ProgramId;
 
 /// Hands `request` to the installed app `id` in `waos`, opened first where it does not run; fails
@@ -51,7 +51,7 @@ pub(crate) async fn notification_activated(
 
 /// The instance of the installed app `id` in `waos`, opened to be handed what the user did unless
 /// it runs already.
-async fn opened(waos: &WaOSHandle, id: &ProgramId) -> Result<AppInstance, OpenError> {
+async fn opened(waos: &WaOSHandle, id: &ProgramId) -> Result<Process, OpenError> {
     let configuration = OpenConfiguration::new(OpenedFor::HandOver);
     let opened = waos.apps()?.open(id, configuration).await?;
     Ok(opened.instance().clone())
@@ -67,7 +67,7 @@ async fn opened(waos: &WaOSHandle, id: &ProgramId) -> Result<AppInstance, OpenEr
     )
 )]
 pub(crate) fn hand_over(
-    instance: &AppInstance,
+    instance: &Process,
     files: OpenRequest,
     notification_click: Option<Activation>,
 ) {

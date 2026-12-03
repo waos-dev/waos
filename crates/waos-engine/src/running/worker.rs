@@ -1,11 +1,11 @@
-//! A worker as it runs: another instance of its program's code, in a store of its own, on a
-//! thread of its own with a single-threaded tokio runtime, as the program's main instance runs,
+//! A worker as it runs: another instance of its process's code, in a store of its own, on a
+//! thread of its own with a single-threaded tokio runtime, as the process's main instance runs,
 //! from its start to its end.
 //!
 //! The invariant: the worker's store lives on its thread alone, and the thread gives its place
-//! among the program's workers back only once the store is gone, so a program told it has no
+//! among its process's workers back only once the store is gone, so a process told it has no
 //! workers left has none running. The thread ends the worker when its work is done, when its
-//! `Worker` is dropped, and when its program ends.
+//! `Worker` is dropped, and when its process ends.
 
 use std::sync::Arc;
 use std::thread;
@@ -14,7 +14,7 @@ use futures::FutureExt;
 use futures::channel::mpsc;
 use futures::channel::oneshot::{self, Canceled};
 
-use super::instances::ProgramInstances;
+use super::instances::ProcessInstances;
 use super::store;
 use crate::bindings::wasdk::platform::workers::WorkerError;
 use crate::targets;
@@ -26,7 +26,7 @@ pub(super) type Acceptance = oneshot::Sender<Result<(), WorkerError>>;
 /// Starts a worker of `instances`' program at `entry`, reading `inbox`, on a thread of its own;
 /// resolves once its `run` has accepted the entry, or with why it did not start.
 pub(crate) fn start_worker(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     entry: String,
     inbox: mpsc::Receiver<Vec<u8>>,
 ) -> impl Future<Output = Result<Worker, WorkerError>> + Send + 'static + use<> {
@@ -52,11 +52,11 @@ async fn why_it_ended(finished: Finished) -> String {
 /// The worker's thread, started: what says whether its `run` accepted the entry, and the
 /// worker.
 fn spawn(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     entry: String,
     inbox: mpsc::Receiver<Vec<u8>>,
 ) -> Result<(oneshot::Receiver<Result<(), WorkerError>>, Worker), WorkerError> {
-    let place = instances.workers.admit()?;
+    let place = instances.process.workers().admit()?;
     let (outbox, messages) = message_channel();
     let (accept, accepted) = oneshot::channel();
     let (stop, stopped) = oneshot::channel();
@@ -93,19 +93,19 @@ pub(super) struct WorkerRun {
     pub(super) accept: Acceptance,
 }
 
-/// Runs the worker to its end on this thread, under its program's span, reporting into the
-/// program's activity while it is polled, until its work is done, it is dropped (`stopped`) or
-/// its program ends; then gives `place` back, the store gone.
+/// Runs the worker to its end on this thread, under its process's span, reporting into the
+/// app's activity while it is polled, until its work is done, it is dropped (`stopped`) or
+/// its process ends; then gives `place` back, the store gone.
 fn run_on_this_thread(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     run: WorkerRun,
     stopped: oneshot::Receiver<()>,
     place: WorkerPlace,
 ) -> WorkerEnd {
-    let program = &instances.program;
+    let process = &instances.process;
     let span = tracing::info_span!(
         target: targets::PROGRAM,
-        parent: &program.0.span,
+        parent: &process.0.span,
         "worker",
         entry = %run.entry
     );
@@ -117,10 +117,11 @@ fn run_on_this_thread(
         Ok(runtime) => runtime,
         Err(error) => return Err(format!("no runtime for the worker: {error}")),
     };
-    let ending = instances.workers.ending();
+    let ending = process.workers().ending();
     let end = runtime.block_on(async {
-        let run = program
+        let run = process
             .0
+            .app
             .activity
             .watch(store::run_worker(instances, run), &instances.runnable);
         tokio::select! {

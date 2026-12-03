@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use tempfile::TempDir;
 use waos_capabilities::ProgramFolders;
-use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment};
 
 use crate::test_shell::engine_with_shell;
 #[cfg(target_vendor = "apple")]
@@ -73,10 +73,7 @@ fn a_readers_frame_for_a_frames_display_time_reaches_the_program_and_its_device(
             "asked for {asked:?}, when no refresh came"
         );
     }
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
 }
 
 #[test]
@@ -86,16 +83,13 @@ fn a_shell_whose_system_hands_out_no_frames_gives_the_program_no_readers() {
     device.video_frame_readers = None;
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine);
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
     assert_eq!(run.output.lines(), ["video frame readers: none"]);
 }
 
 /// `examples/video-frames` running, a clip of its own at `/data/clip.mp4`.
 struct Run {
-    running: AppInstance,
+    running: Process,
     output: Arc<RecordedOutput>,
     _folders: TempDir,
 }
@@ -111,7 +105,7 @@ impl Run {
         fs::create_dir_all(&own.cache).unwrap();
         fs::write(own.data.join("clip.mp4"), "a clip").unwrap();
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             folders: Some(own),
             ..printing_to(&output)
         };

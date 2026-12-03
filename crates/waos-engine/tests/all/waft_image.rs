@@ -8,9 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{
-    AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramOutput, ProgramView,
-};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment, ProgramOutput, ProgramView};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::image_codecs::{
@@ -61,7 +59,7 @@ fn a_memory_image_decodes_into_the_programs_memory_without_hardware_codecs_and_d
 }
 
 /// Waft-image running on `engine`, over `shell`, and its window's view, once it has arrived.
-fn run(engine: &Engine, shell: &TestShell) -> (AppInstance, ProgramView) {
+fn run(engine: &Engine, shell: &TestShell) -> (Process, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::WAFT_IMAGE),
@@ -69,9 +67,9 @@ fn run(engine: &Engine, shell: &TestShell) -> (AppInstance, ProgramView) {
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let view = within(shell.headless.view(0))
@@ -121,8 +119,8 @@ fn middle_of(view: &ProgramView) -> Option<[u8; 4]> {
 }
 
 /// Closes the window, which ends the program.
-fn end(running: &AppInstance, view: &ProgramView) {
+fn end(running: &Process, view: &ProgramView) {
     view.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }

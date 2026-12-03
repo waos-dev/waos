@@ -1,14 +1,14 @@
-//! What every instance of one program is made from: its code, linked once, and what serves its
-//! IO side, which its main instance and each of its workers share ([`ProgramInstances`]); and its
-//! user's side, the shell's parts that show the program, hear its user or ask its user, which its
-//! main instance alone reaches ([`UserSide`]). A process of the program is made from instances of
-//! its own ([`ProgramInstances::of_process`]): its command's code, and only what its starter
-//! added, under the program's access.
+//! What every instance of one process is made from: its code, linked once, and what serves its
+//! IO side, which its main instance and each of its workers share ([`ProcessInstances`]); and, for
+//! the app's own process, the user's side, the shell's parts that show the app, hear its user or
+//! ask its user, which its main instance alone reaches ([`UserSide`]). A child's are made from its
+//! parent's ([`ProcessInstances::of_child`]): its command's code, and only what its parent added,
+//! under its parent's access.
 //!
-//! The invariant: what one instance's store holds of the program's state is the program's own,
-//! shared by every instance (its access, through which its grants are read, the files handed to
-//! it, its clock, its lifecycle and stats through `program`), so a worker reaches what its program
-//! reaches, and a process what it was added, decided by the program's grants only where it was
+//! The invariant: what one instance's store holds of its process's state is the process's own,
+//! shared by every instance of it (its access, through which its grants are read, the files handed
+//! to it, its clock, its app's lifecycle and stats through `process`), so a worker reaches what its
+//! process reaches, and a child what it was added, decided by its parent's grants only where it was
 //! given them; and a store made without the user's side answers each interface of it as a platform
 //! without it does.
 
@@ -16,15 +16,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tokio::sync::watch;
-
 use waos_capabilities::valo_fontmgr::FontManager;
-use waos_capabilities::{AudioDevices, ProgramEnvironment, ProgramOutput};
+use waos_capabilities::{AudioDevices, ProcessEnvironment, ProgramOutput};
 use wasmtime::Engine;
 use wasmtime::component::{Component, InstancePre};
 
 use super::runnable::Runnable;
-use super::{AppInstance, IncompatibleProgram, ProgramStart};
+use super::{AppStart, ChildStart, IncompatibleProgram, Process};
 use crate::access::{KeptIn, ProgramAccess, ShownRecordings};
 use crate::bindings::exports::wasdk::platform::worker_entry;
 use crate::bindings::exports::wasi::cli::run;
@@ -39,7 +37,7 @@ use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::NothingGranted;
-use crate::processes::{CommandCode, ProcessStart};
+use crate::processes::CommandCode;
 use crate::screens::Screens;
 use crate::shell::{
     DeviceCameras, DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers,
@@ -51,11 +49,10 @@ use crate::system::SystemSettings;
 use crate::views::ViewLayers;
 use crate::views::host::Compositor;
 use crate::wasi::StandardInput;
-use crate::workers::ProgramWorkers;
 
-/// One program's instances: its code, linked once to every interface, and what each instance's
+/// One process's instances: its code, linked once to every interface, and what each instance's
 /// IO side is served from.
-pub(crate) struct ProgramInstances {
+pub(crate) struct ProcessInstances {
     pub(super) engine: Engine,
     pub(super) linked: InstancePre<super::store::StoreData>,
     /// Where the program's `wasi:cli/run` is.
@@ -74,7 +71,7 @@ pub(crate) struct ProgramInstances {
     pub(super) caption_settings: Option<CaptionSettings>,
     pub(super) media_assets: Option<DevicePart<dyn DeviceMediaAssets>>,
     pub(super) image_codecs: Option<DevicePart<dyn DeviceImageCodecs>>,
-    pub(super) environment: ProgramEnvironment,
+    pub(super) environment: ProcessEnvironment,
     /// Every guarded use of the program, whichever instance makes it: its grants, or nothing
     /// granted where its environment gives none.
     pub(super) access: ProgramAccess,
@@ -86,40 +83,38 @@ pub(crate) struct ProgramInstances {
     pub(super) handed: HandedFiles,
     /// The commands every instance started on machines, which end as the program does.
     pub(super) commands: StartedCommands,
-    /// How many workers and processes of the program have started, which numbers each as its
-    /// instance: one count for the program, shared by its processes' instances.
+    /// How many workers and processes of the app have started, which numbers each as its
+    /// instance: one count for the app, shared by every process of its tree.
     instances_started: Arc<AtomicU32>,
     /// Where its `/tmp` is on the machine, where it has one.
     pub(super) temporary_folder: Option<PathBuf>,
     pub(super) clock: Clock,
-    pub(super) program: AppInstance,
-    /// The roster its workers join: the program's, or a process's own within it.
-    pub(super) workers: ProgramWorkers,
-    /// Whether its instances may run their code: not while the program is frozen, nor while the
-    /// process they are part of is stopped.
+    pub(crate) process: Process,
+    /// Whether its instances may run their code: not while the app is frozen, nor while their
+    /// process or one above it is stopped.
     pub(super) runnable: Runnable,
-    /// What it reads from its standard input: nothing for the program, what its starter gave a
-    /// process.
+    /// What it reads from its standard input: nothing for the app's own process, what its parent
+    /// gave a child.
     pub(super) input: StandardInput,
-    /// The folder it starts in, where its starter set one.
+    /// The folder it starts in, where its parent set one.
     pub(super) working_directory: Option<String>,
-    /// The machines its starter added, beside those its grants hold: none for the program.
+    /// The machines its parent added, beside those its grants hold: none for the app's own.
     pub(super) added_machines: Vec<Machine>,
     /// What turns a command's file into the code its process runs.
     pub(crate) command_code: CommandCode,
 }
 
-impl ProgramInstances {
-    /// The program `start` names, its code linked by `linker`, its uses decided through
-    /// `access`, and its user's side apart: an [`IncompatibleProgram`] when one of its imports is
-    /// not there in that shape.
+impl ProcessInstances {
+    /// The app's own process, `start` naming it, its code linked by `linker`, its uses decided
+    /// through `access`, and its user's side apart: an [`IncompatibleProgram`] when one of its
+    /// imports is not there in that shape.
     pub(super) fn link(
-        start: ProgramStart,
+        start: AppStart,
         linker: &wasmtime::component::Linker<super::store::StoreData>,
-        program: AppInstance,
+        process: Process,
         access: ProgramAccess,
         clock: Clock,
-    ) -> wasmtime::Result<(ProgramInstances, UserSide)> {
+    ) -> wasmtime::Result<(ProcessInstances, UserSide)> {
         let linked = link(linker, &start.component)?;
         let entry = run::GuestIndices::new(&linked)?;
         let worker_entry = worker_entry::GuestIndices::new(&linked).ok();
@@ -130,8 +125,7 @@ impl ProgramInstances {
             access: access.clone(),
         };
         let (shell, device) = (&start.shell, &start.device);
-        let runnable = Runnable::of_program(program.lifecycle_handle());
-        let workers = program.0.workers.clone();
+        let runnable = process.runnable();
         let user_side = UserSide {
             placement: ShellPart::of(shell, |shell| Some(&*shell.views)),
             compositor: start.compositor,
@@ -153,7 +147,7 @@ impl ProgramInstances {
             machine_picker: ShellPart::of(shell, |shell| shell.machine_picker.as_deref()),
             view_layers: start.view_layers,
         };
-        let instances = ProgramInstances {
+        let instances = ProcessInstances {
             engine: start.engine,
             linked,
             entry,
@@ -172,13 +166,12 @@ impl ProgramInstances {
             access,
             inspector_reach,
             http_proxy: start.http_proxy,
-            handed: program.handed(),
+            handed: process.handed(),
             commands: StartedCommands::default(),
             instances_started: Arc::default(),
             temporary_folder: start.temporary_folder,
             clock,
-            program,
-            workers,
+            process,
             runnable,
             input: StandardInput::none(),
             working_directory: None,
@@ -188,18 +181,16 @@ impl ProgramInstances {
         Ok((instances, user_side))
     }
 
-    /// The instances of a process this program's instance starts, `start` saying what its command
-    /// is and what it was added, its code linked by `linker`, stopped while `stopped` says so:
-    /// an [`IncompatibleProgram`] when one of its imports is not there in that shape. It joins
-    /// the program's access, deciding by nothing granted unless it was given the program's
-    /// grants, and runs its workers in `workers`, a roster of its own.
-    pub(super) fn of_process(
+    /// The instances of `child`, which this process started, `start` saying what its command is
+    /// and what it was added, its code linked by `linker`: an [`IncompatibleProgram`] when one of
+    /// its imports is not there in that shape. It joins this process's access, deciding by
+    /// nothing granted unless it was given this process's grants.
+    pub(super) fn of_child(
         &self,
-        start: ProcessStart,
+        start: ChildStart,
         linker: &wasmtime::component::Linker<super::store::StoreData>,
-        stopped: watch::Receiver<bool>,
-        workers: ProgramWorkers,
-    ) -> wasmtime::Result<ProgramInstances> {
+        child: Process,
+    ) -> wasmtime::Result<ProcessInstances> {
         let linked = link(linker, &start.component)?;
         let entry = run::GuestIndices::new(&linked)?;
         let worker_entry = worker_entry::GuestIndices::new(&linked).ok();
@@ -208,7 +199,7 @@ impl ProgramInstances {
         } else {
             self.access.deciding_by(Arc::new(NothingGranted))
         };
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             output: start.output,
             grants: Some(access.clone_grants()),
             folders: None,
@@ -217,7 +208,7 @@ impl ProgramInstances {
             arguments: start.arguments,
             inspected: None,
         };
-        Ok(ProgramInstances {
+        Ok(ProcessInstances {
             engine: self.engine.clone(),
             linked,
             entry,
@@ -241,9 +232,8 @@ impl ProgramInstances {
             instances_started: Arc::clone(&self.instances_started),
             temporary_folder: None,
             clock: self.clock,
-            program: self.program.clone(),
-            workers,
-            runnable: Runnable::of_process(self.program.lifecycle_handle(), stopped),
+            runnable: child.runnable(),
+            process: child,
             input: start.input,
             working_directory: start.working_directory,
             added_machines: start.machines,
@@ -251,35 +241,35 @@ impl ProgramInstances {
         })
     }
 
-    /// The program's access for an instance of `role`: the main one's, 0, or the next worker's or
-    /// process's, numbered from 1 as they start.
+    /// The app's access for an instance of `role`: the app's main one's, 0, or the next worker's
+    /// or child's, numbered from 1 as they start.
     pub(super) fn access_of(&self, role: super::store::InstanceRole) -> ProgramAccess {
         match role {
             super::store::InstanceRole::Main => self.access.for_instance(0),
-            super::store::InstanceRole::Worker | super::store::InstanceRole::Process => {
+            super::store::InstanceRole::Worker | super::store::InstanceRole::Child => {
                 let started = self.instances_started.fetch_add(1, Ordering::Relaxed) + 1;
                 self.access.for_instance(started)
             }
         }
     }
 
-    /// Its own standard input, and where its output goes, with none the log: what a process it
+    /// Its own standard input, and where its output goes, with none the log: what a child it
     /// starts that inherits them shares.
     pub(crate) fn standard_streams(&self) -> (StandardInput, Option<Arc<dyn ProgramOutput>>) {
         (self.input.clone(), self.environment.output.clone())
     }
 
-    /// Whether the program's code has workers: whether it exports `worker-entry`.
+    /// Whether the process's code has workers: whether it exports `worker-entry`.
     pub(crate) fn has_workers(&self) -> bool {
         self.worker_entry.is_some()
     }
 }
 
-/// The access of the program `start` names: its grants, or nothing granted where its environment
+/// The access of the app `start` names: its grants, or nothing granted where its environment
 /// gives none, its recordings shown by the shell's indicator, where the shell has one, and its
 /// days kept by the engine's audit log under its name, where the engine has one. Made before the
-/// program is linked, so what its start asks is told.
-pub(super) fn access_of(start: &ProgramStart, program: &AppInstance) -> ProgramAccess {
+/// app is linked, so what its start asks is told.
+pub(super) fn access_of(start: &AppStart, program: &Process) -> ProgramAccess {
     let grants = start
         .environment
         .grants

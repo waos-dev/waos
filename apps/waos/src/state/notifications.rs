@@ -30,7 +30,7 @@ use waft::ui::{self, NotificationActivation, Platform, PlatformRef};
 use waos::WaOSHandle;
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
 use waos_engine::{
-    AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
+    Notification, NotificationFuture, Process, ShellNotificationScheduling, ShellNotifications,
 };
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
@@ -102,7 +102,7 @@ impl WaftNotifications {
     /// Shows `program`'s `notification` now, or at `at`, and answers whether the system has it.
     fn show(
         &self,
-        program: &AppInstance,
+        program: &Process,
         notification: &Notification,
         at: Option<SystemTime>,
     ) -> NotificationFuture {
@@ -113,11 +113,11 @@ impl WaftNotifications {
 }
 
 impl ShellNotifications for WaftNotifications {
-    fn post(&self, program: &AppInstance, notification: &Notification) -> NotificationFuture {
+    fn post(&self, program: &Process, notification: &Notification) -> NotificationFuture {
         self.show(program, notification, None)
     }
 
-    fn remove(&self, program: &AppInstance, id: &str) {
+    fn remove(&self, program: &Process, id: &str) {
         let (program, id) = (program.clone(), id.to_owned());
         let removed = self.open.post(move |open| open.remove(&program, &id));
         if removed.is_err() {
@@ -138,7 +138,7 @@ impl ShellNotifications for WaftNotifications {
 impl ShellNotificationScheduling for WaftNotifications {
     fn schedule(
         &self,
-        program: &AppInstance,
+        program: &Process,
         notification: &Notification,
         at: SystemTime,
     ) -> NotificationFuture {
@@ -184,7 +184,7 @@ impl OpenNotifications {
     /// the system has answered WaOS's permission.
     fn show(
         &mut self,
-        program: &AppInstance,
+        program: &Process,
         notification: &Notification,
         at: Option<SystemTime>,
     ) -> Shown {
@@ -213,7 +213,7 @@ impl OpenNotifications {
 
     /// Takes `program`'s notification `id` away, shown or scheduled, through the identity it was
     /// posted under.
-    fn remove(&mut self, program: &AppInstance, id: &str) {
+    fn remove(&mut self, program: &Process, id: &str) {
         let own = self.posted_as(program);
         let notifications = own.as_deref().or_else(|| self.platform.notifications());
         if let Some(notifications) = notifications {
@@ -244,7 +244,7 @@ impl OpenNotifications {
 
     /// The notifications `program`'s are posted as it through, where it is installed and the
     /// system lets WaOS post as it; none where they are WaOS's, titled after the program.
-    fn posted_as(&mut self, program: &AppInstance) -> Option<Rc<dyn ui::Notifications>> {
+    fn posted_as(&mut self, program: &Process) -> Option<Rc<dyn ui::Notifications>> {
         let (_, app_id) =
             installed_app_id(program.name(), |id| self.waos.packages().ok()?.get(id))?;
         self.notifications_as(&app_id)
@@ -358,9 +358,7 @@ mod tests {
     /// Runs `examples/notifications`, installed, over a platform whose notifications are
     /// `notifications`, until it listens for activations, done posting; answers it and what it
     /// printed.
-    fn run_notifications(
-        notifications: &MockNotifications,
-    ) -> (TestSystem, AppInstance, Arc<Lines>) {
+    fn run_notifications(notifications: &MockNotifications) -> (TestSystem, Process, Arc<Lines>) {
         let system = with_notifications_installed(notifications);
         let lines = Arc::new(Lines::default());
         let program = system.run_as(waos_test_programs::NOTIFICATIONS, NOTIFICATIONS, &lines);

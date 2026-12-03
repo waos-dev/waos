@@ -1,5 +1,5 @@
 //! WaOS's in-process link: a program running in this process is reached through the engine's own
-//! types, [`AppInstance`] for the program and [`ProgramView`] for each of its views, under the
+//! types, [`Process`] for the program and [`ProgramView`] for each of its views, under the
 //! names the link's methods share with them. Its hardware buffers go to the canvas's surface from
 //! the engine's frame threads, and its calls on a view to the view's queue on the main thread.
 
@@ -12,22 +12,22 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Rect, TitleBarAction};
 use waos_engine::{
-    AppInstance, HeldModifiers, KeyHandledFuture, PlacedView, PlacedWindow, Presence, ProgramView,
+    HeldModifiers, KeyHandledFuture, PlacedView, PlacedWindow, Presence, Process, ProgramView,
 };
 
 use crate::link::{OpenedView, ProgramLink, ViewLink};
 use crate::logic::canvas_view::CanvasView;
 use crate::logic::view_calls::{ViewCalls, WindowCalls};
 
-impl ProgramLink for AppInstance {
+impl ProgramLink for Process {
     type View = ProgramView;
 
     fn name(&self) -> &str {
-        AppInstance::name(self)
+        Process::name(self)
     }
 
     fn wait(&self) -> impl Future<Output = ()> + 'static {
-        let ended = AppInstance::wait(self);
+        let ended = Process::wait(self);
         async move {
             ended.await;
         }
@@ -36,15 +36,15 @@ impl ProgramLink for AppInstance {
     /// The view, its hardware buffers presented to the canvas's surface and its calls queued for
     /// its window, carrying `request`.
     fn add_view(&self, request: RequestId, opened: OpenedView) -> ProgramView {
-        AppInstance::add_view(self, request, placed_view(opened))
+        Process::add_view(self, request, placed_view(opened))
     }
 
     fn view_request_failed(&self, request: RequestId, error: ViewError) {
-        AppInstance::view_request_failed(self, request, error);
+        Process::view_request_failed(self, request, error);
     }
 
     fn remove_view(&self, view: &ProgramView) {
-        AppInstance::remove_view(self, view.id());
+        Process::remove_view(self, view.id());
     }
 }
 

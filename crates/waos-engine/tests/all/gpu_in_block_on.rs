@@ -24,7 +24,7 @@ fn a_device_opened_inside_block_on_lets_it_return() {
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );

@@ -20,7 +20,7 @@ use tokio::sync::watch;
 #[cfg(desktop)]
 use waos::permissions::{AppQuestion, AskedQuestion, Role};
 use waos_dev_protocol::Asked;
-use waos_engine::AppInstance;
+use waos_engine::Process;
 #[cfg(desktop)]
 use waos_engine::{Question, Switch};
 
@@ -75,7 +75,7 @@ impl AskingNow {
     /// Waits for `answer`, which `program`'s user gives to `asked`, noting it as asked meanwhile.
     pub(crate) fn while_asked<T>(
         self: &Arc<AskingNow>,
-        program: &AppInstance,
+        program: &Process,
         asked: Asked,
         answer: impl Future<Output = T> + Send + 'static,
     ) -> impl Future<Output = T> + Send + 'static {

@@ -17,7 +17,7 @@ use waos_capabilities::AudioOutput;
 use crate::access::ProgramAccess;
 use crate::bindings::wasdk::platform::audio::{AudioError, MediaDeviceInfo};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::set_or_shown::{self, Outcome};
 use crate::shell::ShellAudioOutputPicker;
 use crate::sync::locked;
@@ -30,7 +30,7 @@ struct OutputsParts {
     picker: Option<ShellPart<dyn ShellAudioOutputPicker>>,
     /// Where the output the user set as the picker's answer is read.
     access: ProgramAccess,
-    program: AppInstance,
+    program: Process,
     /// The ids of the outputs the user picked for the program.
     picked: Mutex<HashSet<String>>,
 }
@@ -41,7 +41,7 @@ impl ProgramOutputs {
     pub(super) fn new(
         picker: Option<ShellPart<dyn ShellAudioOutputPicker>>,
         access: ProgramAccess,
-        program: AppInstance,
+        program: Process,
     ) -> ProgramOutputs {
         ProgramOutputs(Arc::new(OutputsParts {
             picker,

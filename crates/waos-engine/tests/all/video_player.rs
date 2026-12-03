@@ -27,7 +27,7 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::menus::{MenuEntry, MenuEntryKind, Submenu};
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, Engine, ExitStatus, Keyboard, ProgramEnvironment, ProgramOutput, ProgramView,
+    Engine, ExitStatus, Keyboard, Process, ProcessEnvironment, ProgramOutput, ProgramView,
 };
 use waos_headless::HeadlessView;
 
@@ -328,7 +328,7 @@ fn red_region(shown: &PixelBuffer) -> Option<Region> {
 /// `builtin-apps/video-player` running with this computer's fonts and folders of its own, its
 /// recent list `recents`; and its window, once it asked for it.
 struct Run {
-    running: AppInstance,
+    running: Process,
     shown: Arc<HeadlessView>,
     window: ProgramView,
     output: Arc<RecordedOutput>,
@@ -352,10 +352,10 @@ impl Run {
             cache: folders.path().join("cache"),
         };
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
             folders: Some(own),
-            ..ProgramEnvironment::default()
+            ..ProcessEnvironment::default()
         };
         let program = engine
             .load(
@@ -393,7 +393,7 @@ impl Run {
         self.window.close_requested();
         let end = within(self.running.wait());
         assert!(
-            matches!(end, ExitStatus::Returned(Ok(()))),
+            matches!(end, ExitStatus::Exited(0)),
             "closing its window quits it, not {end:?}; it printed {:#?}",
             self.output.lines()
         );

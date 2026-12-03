@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waos_capabilities::{Architecture, Machines, OperatingSystem};
-use waos_engine::{AppInstance, Engine, ProgramEnvironment, ProgramGrants};
+use waos_engine::{Engine, Process, ProcessEnvironment, ProgramGrants};
 use waos_local_processes::{LocalMachines, LoginEnvironment, THIS_COMPUTER};
 
 use crate::test_shell::engine_with_shell;
@@ -254,8 +254,8 @@ fn run(
     grants: Option<&Arc<TestGrants>>,
     machines: Vec<Arc<dyn Machines>>,
     output: &Arc<RecordedOutput>,
-) -> AppInstance {
-    let environment = ProgramEnvironment {
+) -> Process {
+    let environment = ProcessEnvironment {
         grants: grants.map(|grants| Arc::clone(grants) as Arc<dyn ProgramGrants>),
         machines,
         ..printing_to(output)

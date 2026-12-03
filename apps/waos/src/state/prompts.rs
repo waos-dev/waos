@@ -23,9 +23,9 @@ use futures::future::BoxFuture;
 use waos::permissions::{AppInfo, Prompts};
 use waos_dev_protocol::Asked as AskedNow;
 use waos_engine::{
-    AnswerFuture, AppInstance, AudioOutput, AudioOutputPickedFuture, MachineChoice,
-    MachinePickedFuture, Question, Role, SettingsClosedFuture, ShellAudioOutputPicker,
-    ShellMachinePicker, Switch,
+    AnswerFuture, AudioOutput, AudioOutputPickedFuture, MachineChoice, MachinePickedFuture,
+    Process, Question, Role, SettingsClosedFuture, ShellAudioOutputPicker, ShellMachinePicker,
+    Switch,
 };
 use waos_package::ProgramId;
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
@@ -155,7 +155,7 @@ pub(crate) struct PhoneFilesOffNotice {
 
 impl PhoneFilesOffNotice {
     /// Tells the user of `program`'s app, and resolves once they have read it, or nobody can.
-    pub(crate) fn tell(&self, program: &AppInstance) -> impl Future<Output = ()> + Send + use<> {
+    pub(crate) fn tell(&self, program: &Process) -> impl Future<Output = ()> + Send + use<> {
         let (read, reading) = oneshot::channel();
         let wait = ask_for(
             &self.questions,
@@ -175,7 +175,7 @@ pub(crate) struct WaosOutputPicker {
 }
 
 impl ShellAudioOutputPicker for WaosOutputPicker {
-    fn pick(&self, program: &AppInstance, outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
+    fn pick(&self, program: &Process, outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
         let (picked, picking) = oneshot::channel();
         let asking = Asking::Output { outputs, picked };
         let wait = ask_for(&self.questions, program, asking, picking);
@@ -198,7 +198,7 @@ pub(crate) struct WaosMachinePicker {
 }
 
 impl ShellMachinePicker for WaosMachinePicker {
-    fn pick(&self, program: &AppInstance, machines: Vec<MachineChoice>) -> MachinePickedFuture {
+    fn pick(&self, program: &Process, machines: Vec<MachineChoice>) -> MachinePickedFuture {
         let (picked, picking) = oneshot::channel();
         let asking = Asking::Machine { machines, picked };
         let wait = ask_for(&self.questions, program, asking, picking);
@@ -219,7 +219,7 @@ impl ShellMachinePicker for WaosMachinePicker {
 /// [`ask`], about the app `program` is an instance of, which the engine names.
 fn ask_for<T: Send + 'static>(
     questions: &ThreadBound<AppEntity<Questions>>,
-    program: &AppInstance,
+    program: &Process,
     asking: Asking,
     received: oneshot::Receiver<Option<T>>,
 ) -> BoxFuture<'static, Option<T>> {

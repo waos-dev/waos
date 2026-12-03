@@ -33,7 +33,7 @@ use waos_capabilities::{
 
 use crate::access::{ActiveUseKind, Asked, Happened, ProgramAccess, Refusal};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::set_or_shown::{self, Outcome};
 use crate::shell::ShellMachinePicker;
 use crate::sync::locked;
@@ -90,7 +90,7 @@ pub(crate) struct ProgramMachines {
     /// Where the machines the user picked are kept, and each run told.
     access: ProgramAccess,
     picker: Option<ShellPart<dyn ShellMachinePicker>>,
-    program: AppInstance,
+    program: Process,
     /// The commands the program started, from any of its instances, which end with it.
     commands: StartedCommands,
     /// The machines a process was added by its starter, which it holds beside its grants'.
@@ -104,7 +104,7 @@ impl ProgramMachines {
         providers: Vec<Arc<dyn Provider>>,
         access: ProgramAccess,
         picker: Option<ShellPart<dyn ShellMachinePicker>>,
-        (program, commands): (AppInstance, StartedCommands),
+        (program, commands): (Process, StartedCommands),
     ) -> ProgramMachines {
         ProgramMachines {
             providers,

@@ -64,8 +64,8 @@ use waos_engine::bindings::wasdk::platform::views::{
     KeyEvent, Metrics, RequestId, ViewError, ViewId,
 };
 use waos_engine::{
-    AppInstance, FileDialogFuture, HeldModifiers, MenuChosenFuture, Notification,
-    NotificationFuture, PlacedView, PlacedWindow, ProgramView, SystemPermissionState, ViewRequest,
+    FileDialogFuture, HeldModifiers, MenuChosenFuture, Notification, NotificationFuture,
+    PlacedView, PlacedWindow, Process, ProgramView, SystemPermissionState, ViewRequest,
 };
 use waos_package::ProgramId;
 use waos_program_window::{CanvasLayer, CanvasView, ViewCalls, WindowCalls};
@@ -137,7 +137,7 @@ pub(crate) type WindowPresences = UnboundedSender<WindowPresence>;
 pub(crate) struct WindowProcess {
     app: ProgramId,
     /// The app's instance it serves, once that reached it; never another after.
-    instance: OnceLock<AppInstance>,
+    instance: OnceLock<Process>,
     send: SendToWindow,
     canvases: Arc<CanvasesOnRequest>,
     /// Where a key's reply is awaited.
@@ -279,18 +279,18 @@ impl WindowProcess {
     }
 
     /// The app's instance it serves, once that reached it.
-    pub(crate) fn instance(&self) -> Option<&AppInstance> {
+    pub(crate) fn instance(&self) -> Option<&Process> {
         self.instance.get()
     }
 
     /// Whether it serves `program`.
-    pub(crate) fn serves(&self, program: &AppInstance) -> bool {
+    pub(crate) fn serves(&self, program: &Process) -> bool {
         self.instance() == Some(program)
     }
 
     /// `program`, the app's instance, reached it: it serves `program` from now on, unless it
     /// serves another already.
-    pub(crate) fn attach(&self, program: AppInstance) {
+    pub(crate) fn attach(&self, program: Process) {
         if let Err(program) = self.instance.set(program)
             && !self.serves(&program)
         {
@@ -300,7 +300,7 @@ impl WindowProcess {
 
     /// Hands `hear` the instance it serves; nothing where none reached it, which then has nothing
     /// to hear.
-    fn to_instance(&self, hear: impl FnOnce(&AppInstance)) {
+    fn to_instance(&self, hear: impl FnOnce(&Process)) {
         match self.instance() {
             Some(instance) => hear(instance),
             None => tracing::info!(app = %self.app, "no instance of the app runs to hear it"),
@@ -315,7 +315,7 @@ impl WindowProcess {
             .menu_bar_sending
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(bar) = self.instance().and_then(AppInstance::menu_bar) {
+        if let Some(bar) = self.instance().and_then(Process::menu_bar) {
             self.send.send(ToWindow::SetMenuBar(bar.to_vec()));
         }
     }

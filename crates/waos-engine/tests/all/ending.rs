@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use waos_engine::{
-    Compiler, Engine, EngineConfig, ExitStatus, IncompatibleProgram, ProgramEnvironment,
+    Compiler, Engine, EngineConfig, ExitStatus, IncompatibleProgram, ProcessEnvironment,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -49,7 +49,7 @@ fn a_program_that_traps_ends_failed() {
     let code = folder.path().join("code");
     engine.compiler().compile(&component, &code).unwrap();
     let trap = engine.load(&component, &code).unwrap();
-    let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
+    let running = engine.run(&trap, ProcessEnvironment::default()).unwrap();
     let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a trap is a failure");
     };
@@ -74,7 +74,7 @@ fn a_program_built_for_another_version_of_the_interface_ends_incompatible() {
         )
         .unwrap();
     let running = engine
-        .run(&incompatible, ProgramEnvironment::default())
+        .run(&incompatible, ProcessEnvironment::default())
         .unwrap();
     let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a program that cannot be linked fails");
@@ -100,7 +100,7 @@ fn a_program_built_against_an_earlier_minor_version_of_the_interface_is_linked()
             &crate::test_shell::code_of(waos_test_programs::BUILT_AGAINST_2_0),
         )
         .unwrap();
-    let running = engine.run(&earlier, ProgramEnvironment::default()).unwrap();
+    let running = engine.run(&earlier, ProcessEnvironment::default()).unwrap();
     let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a program with no `wasi:cli/run` fails once linked");
     };
@@ -119,7 +119,7 @@ fn a_trap_is_not_incompatible() {
             &crate::test_shell::code_of(waos_test_programs::TRAP),
         )
         .unwrap();
-    let running = engine.run(&trap, ProgramEnvironment::default()).unwrap();
+    let running = engine.run(&trap, ProcessEnvironment::default()).unwrap();
     let ExitStatus::Failed(error) = within(running.wait()) else {
         panic!("a trap is a failure");
     };

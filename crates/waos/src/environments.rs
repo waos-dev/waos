@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::services::app_storage::AppStorage;
 use crate::services::permissions::Permissions;
 use waos_capabilities::Machines;
-use waos_engine::{AudioOutput, Engine, MachineChoice, ProgramEnvironment};
+use waos_engine::{AudioOutput, Engine, MachineChoice, ProcessEnvironment};
 use waos_package::ProgramId;
 
 /// The environments the app's programs run in.
@@ -41,12 +41,12 @@ impl AppEnvironments {
 
     /// What the program `id`, which its user knows as `name`, runs with: its settings, and its
     /// own folders, made at its first run; folders that cannot be made refuse the run.
-    pub fn of(&self, id: &ProgramId, name: &str) -> std::io::Result<ProgramEnvironment> {
-        Ok(ProgramEnvironment {
+    pub fn of(&self, id: &ProgramId, name: &str) -> std::io::Result<ProcessEnvironment> {
+        Ok(ProcessEnvironment {
             grants: Some(self.permissions.of(id, name)),
             folders: Some(self.storage.folders(id)?),
             machines: self.machines.clone(),
-            ..ProgramEnvironment::default()
+            ..ProcessEnvironment::default()
         })
     }
 

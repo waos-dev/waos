@@ -33,12 +33,12 @@ use waft::ui::{
 };
 use waft_test::{AskedDialog, MockTrayIcons};
 use waos::permissions::Setting;
-use waos_engine::{AppInstance, ExitStatus};
+use waos_engine::{ExitStatus, Process};
 
 use crate::state::test_shell::{Environment, TestShell};
 use crate::state::test_system::Lines;
 
-fn has_ended(program: &AppInstance) -> Option<ExitStatus> {
+fn has_ended(program: &Process) -> Option<ExitStatus> {
     program.wait().now_or_never()
 }
 
@@ -74,7 +74,7 @@ fn a_requested_view_arrives_in_its_window_hears_a_resize_and_goes_with_its_windo
     desktop.run_drawing_until("survey closing its window", |_| window.closes() == 1);
     desktop.run_drawing_until("survey's end heard", |_| output.ended().is_some());
     let end = has_ended(&survey).unwrap();
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert!(output.has("view 1: asked to close"), "{:#?}", output.all());
     assert!(output.has("view 1 removed"), "{:#?}", output.all());
     assert_eq!(desktop.windows_made(), 1);
@@ -231,10 +231,7 @@ fn a_program_reads_another_apps_copy_and_its_own_copy_is_pasted_from_waft_until_
     desktop.shell.view_close_requested(window);
     desktop.run_drawing_until("its end heard", |_| output.ended().is_some());
     assert!(output.has("flushed"));
-    assert!(matches!(
-        has_ended(&program),
-        Some(ExitStatus::Returned(Ok(())))
-    ));
+    assert!(matches!(has_ended(&program), Some(ExitStatus::Exited(0))));
 }
 
 #[test]

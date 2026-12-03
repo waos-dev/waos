@@ -24,7 +24,7 @@ use crate::bindings::wasdk::platform::menus::MenuEntry;
 use crate::lifecycle::Lifecycle;
 use crate::news::{News, Pending};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{Shell, ShellContextMenus, ShellMenuBar, ShellTrayIcons};
 use crate::sync::locked;
 pub use tray_icons::TrayIconReports;
@@ -105,7 +105,7 @@ pub struct MenuBar(ShellPart<dyn ShellMenuBar>);
 
 impl MenuBar {
     /// `program`'s menu bar is `entries` from now on: kept, then told to the shell.
-    fn set(&self, program: &AppInstance, entries: Vec<MenuEntry>) {
+    fn set(&self, program: &Process, entries: Vec<MenuEntry>) {
         let bar = program.menus().set_bar(entries);
         self.0.set(program, &bar);
     }

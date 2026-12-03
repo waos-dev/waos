@@ -8,7 +8,7 @@ use waos::{
     OpenConfiguration, OpenedFor, WaOS, testing::Setup, testing::engine, testing::engine::WITHIN,
     testing::installs,
 };
-use waos_engine::{ExitStatus, OpenRequest, ProgramEnvironment};
+use waos_engine::{ExitStatus, OpenRequest, ProcessEnvironment};
 use waos_headless::testing::Changes;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, SendRight};
 use waos_window_messages::{
@@ -181,7 +181,7 @@ pub(crate) fn said_hello(
 
 /// Survey, under its id, its windows placed by `window_processes`, as the engine places an app's
 /// on macOS.
-fn survey_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
+fn survey_through(window_processes: &Arc<WindowProcesses>) -> Process {
     let placement = Arc::clone(window_processes) as Arc<dyn ViewPlacement>;
     let engine = engine::engine(placement);
     let survey = engine
@@ -193,7 +193,7 @@ fn survey_through(window_processes: &Arc<WindowProcesses>) -> AppInstance {
         .named(SURVEY);
 
     engine
-        .run(&survey, ProgramEnvironment::default())
+        .run(&survey, ProcessEnvironment::default())
         .expect("survey runs")
 }
 
@@ -209,7 +209,7 @@ fn forever_id() -> ProgramId {
 /// over, once they do.
 fn asked(
     window_processes: &WindowProcesses,
-    program: &AppInstance,
+    program: &Process,
 ) -> impl Future<Output = ReachedApp> + use<> {
     window_processes.of_instance(program)
 }
@@ -290,7 +290,7 @@ async fn an_app_that_never_comes_is_launched_once_more_then_fails_everything_tha
     let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its window fails");
-    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(1)), "{end:?}");
     assert_eq!(launches.asked().len(), 2, "no third launch");
 }
 

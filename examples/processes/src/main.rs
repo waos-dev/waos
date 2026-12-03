@@ -8,6 +8,8 @@
 //! - `unadded`: reading `/granted/note`, which the program holds, with nothing added.
 //! - `inherited`: the same, given the program's grants.
 //! - `killed`: piped, its input left open, and killed.
+//! - `running`: piped, its input left open, so it runs until the program ends; says `started`
+//!   once it has.
 //!
 //! It prints each line the command wrote as `command: <line>`, then `ended: <how>`.
 //!
@@ -37,6 +39,7 @@ async fn main() {
             read_granted(&command).await;
         }
         Some("killed") => killed(&command).await,
+        Some("running") => running(&command).await,
         other => println!("unknown: {other:?}"),
     }
 }
@@ -67,6 +70,12 @@ async fn read_granted(command: &Command) {
 async fn killed(command: &Command) {
     let (process, _left_open) = start(command).await;
     process.signal(ProcessSignal::Kill);
+    println!("ended: {}", ended(process.wait().await));
+}
+
+async fn running(command: &Command) {
+    let (process, _left_open) = start(command).await;
+    println!("started");
     println!("ended: {}", ended(process.wait().await));
 }
 

@@ -6,7 +6,7 @@
 
 use waos::WaOSHandle;
 use waos_dev_protocol::{Refusal, WindowId};
-use waos_engine::{AppInstance, ProgramView};
+use waos_engine::{Process, ProgramView};
 use waos_package::ProgramId;
 
 use crate::logic::dev_refusal;
@@ -16,7 +16,7 @@ use crate::logic::dev_refusal;
 #[derive(Clone)]
 pub(crate) struct DrivenProgram {
     pub(crate) id: ProgramId,
-    pub(crate) program: AppInstance,
+    pub(crate) program: Process,
 }
 
 impl DrivenProgram {

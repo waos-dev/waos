@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{ExitStatus, ProgramEnvironment, ProgramOutput};
+use waos_engine::{ExitStatus, ProcessEnvironment, ProgramOutput};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, within};
@@ -26,9 +26,9 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(&output) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let running = engine.run(&program, environment).unwrap();
     let view = within(shell.headless.view(0))
@@ -40,5 +40,5 @@ fn a_local_date_time_reads_the_users_hour_and_zone_name() {
 
     view.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }

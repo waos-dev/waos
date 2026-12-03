@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use futures::FutureExt as _;
-use waos_engine::{ExitStatus, ProgramEnvironment};
+use waos_engine::{ExitStatus, ProcessEnvironment};
 
 use super::*;
 use crate::testing::engine::{self, NoWindows};
@@ -45,8 +45,8 @@ async fn start(
 }
 
 /// What a start runs with in a test: nothing of WaOS's.
-fn nothing() -> anyhow::Result<ProgramEnvironment> {
-    Ok(ProgramEnvironment::default())
+fn nothing() -> anyhow::Result<ProcessEnvironment> {
+    Ok(ProcessEnvironment::default())
 }
 
 #[tokio::test(flavor = "multi_thread")]

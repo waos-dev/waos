@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 
 use waos::{OpenConfiguration, OpenedFor, WaOSHandle};
 use waos_engine::bindings::wasdk::platform::notifications::Activation;
-use waos_engine::{AppInstance, OpenRequest};
+use waos_engine::{OpenRequest, Process};
 use waos_package::ProgramId;
 use waos_window_messages::os::macos::{Arrival, ReceiveRight, Received, SendRight};
 use waos_window_messages::{
@@ -166,7 +166,7 @@ impl Hellos {
         app: &ProgramId,
         launched_for: LaunchReason,
         files: OpenRequest,
-    ) -> Result<Option<AppInstance>, String> {
+    ) -> Result<Option<Process>, String> {
         let notification_click = match launched_for {
             LaunchReason::ProgramRunning if self.table.launching(app) => return Ok(None),
             LaunchReason::ProgramRunning => {
@@ -188,7 +188,7 @@ impl Hellos {
         app: &ProgramId,
         files: OpenRequest,
         notification_click: Option<Activation>,
-    ) -> Result<AppInstance, String> {
+    ) -> Result<Process, String> {
         let hands_over =
             !(files.files.is_empty() && files.links.is_empty()) || notification_click.is_some();
         let opened_for = if hands_over {
@@ -208,12 +208,7 @@ impl Hellos {
     /// Welcomes the window process of the app `id`, `app`, with a port of the connection's, serves
     /// it as its app's, `instance` attached where the hello came of opening it, and carries out
     /// what the window process sends on a thread of its own.
-    fn serve(
-        &self,
-        id: ProgramId,
-        instance: Option<AppInstance>,
-        app: SendRight,
-    ) -> io::Result<()> {
+    fn serve(&self, id: ProgramId, instance: Option<Process>, app: SendRight) -> io::Result<()> {
         let connection = ReceiveRight::new()?;
         let welcome = Welcome {
             name: self.bundles.name(&id),

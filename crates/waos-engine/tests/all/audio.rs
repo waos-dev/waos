@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use waos_engine::{
-    Answer, AppInstance, Device, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime,
-    Presence, ProgramEnvironment, ProgramGrants, Question, RecordingDevice,
+    Answer, Device, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, Presence, Process,
+    ProcessEnvironment, ProgramGrants, Question, RecordingDevice,
 };
 
 use crate::test_shell::engine_with_shell;
@@ -62,7 +62,7 @@ fn a_program_plays_every_node_streams_picks_an_output_and_records_once_allowed()
     output.wait_for("microphone: let go");
     output.wait_for("closed: AudioContextState::Closed");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     assert_eq!(
         shell.sound.recording(),
         [
@@ -309,7 +309,7 @@ fn engine_on(shell: &TestShell, devices: &Arc<TestDevices>) -> Engine {
 }
 
 /// Runs `examples/sound` on `engine` with `grants`, and answers what it prints and the program.
-fn run_sound(engine: &Engine, grants: &Arc<TestGrants>) -> (Arc<RecordedOutput>, AppInstance) {
+fn run_sound(engine: &Engine, grants: &Arc<TestGrants>) -> (Arc<RecordedOutput>, Process) {
     let program = engine
         .load(
             Path::new(waos_test_programs::SOUND),
@@ -317,7 +317,7 @@ fn run_sound(engine: &Engine, grants: &Arc<TestGrants>) -> (Arc<RecordedOutput>,
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
         ..printing_to(&output)
     };

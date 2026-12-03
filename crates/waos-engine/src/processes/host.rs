@@ -1,8 +1,7 @@
 //! The code serving `wasdk:platform/processes` and `wasdk:platform/terminal-control` to an
-//! instance of a program: a command filled in as its starter adds to it, started as a process of
-//! the program, its pipes `machines.pipes` as a machine's command's are, waited for and
-//! signalled. A process's handle is the [`Process`] itself in the store's table: deleting it
-//! leaves the process running.
+//! instance of a process: a command filled in as its parent adds to it, started as a child, its
+//! pipes `machines.pipes` as a machine's command's are, waited for and signalled. A child's handle
+//! is the [`Process`] itself in the store's table: deleting it leaves the child running.
 //!
 //! `terminal-control` answers as for a process on no terminal, which every process is until WaOS
 //! keeps terminals: no size, no changes of it, and line editing and echo left as they are.
@@ -15,7 +14,7 @@ use wasmtime::component::{
 };
 
 use super::pipes::pipes;
-use super::{Command, CommandCode, Process, ProcessStart, Terminal};
+use super::{Command, CommandCode, Terminal};
 use crate::bindings::wasdk::platform::machines::{ExitStatus, TerminalSize};
 use crate::bindings::wasdk::platform::processes::{
     self, HostCommand, HostProcess, HostProcessWithStore, HostTerminal, HostTerminalWithStore,
@@ -25,9 +24,8 @@ use crate::bindings::wasdk::platform::terminal_control;
 use crate::code_execution::CodeError;
 use crate::files::mount_host::FolderToMount;
 use crate::files::{Descriptor, Opened, path_of};
-use crate::machines::host::exit_status_of;
 use crate::machines::{Machine, Pipes};
-use crate::running::{ProgramInstances, start_process};
+use crate::running::{ChildStart, ExitStatus as End, Process, ProcessInstances, start_child};
 use crate::source_lines::ComponentFile;
 use crate::wasi::StandardInput;
 
@@ -35,7 +33,7 @@ use crate::wasi::StandardInput;
 pub(crate) struct ProcessesCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
     /// What the instance is made from: what a process it starts is made from, with what it adds.
-    pub(crate) instances: &'a Arc<ProgramInstances>,
+    pub(crate) instances: &'a Arc<ProcessInstances>,
 }
 
 pub(crate) trait ProcessesCtxView: Send {
@@ -89,7 +87,7 @@ impl<T: ProcessesCtxView + 'static> HostWithStore<T> for HasProcesses {
             Ok(Err(refused)) => return Ok(Err(refused)),
             Err(error) => return Ok(Err(StartError::Failed(format!("{error}")))),
         };
-        let process = match start_process(&instances, start(code)).await {
+        let process = match start_child(&instances, start(code)).await {
             Ok(process) => process,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -112,7 +110,7 @@ struct Code {
 /// What a command is started with, but its code, which is compiled after.
 struct Prepared {
     file: Opened,
-    start: Box<dyn FnOnce(Code) -> ProcessStart + Send>,
+    start: Box<dyn FnOnce(Code) -> ChildStart + Send>,
     /// The starter's ends of the process's pipes, where it is piped.
     starter_pipes: Option<Pipes>,
 }
@@ -123,7 +121,7 @@ struct Prepared {
 fn prepare(
     command: &Command,
     stdio: Stdio,
-    instances: &ProgramInstances,
+    instances: &ProcessInstances,
 ) -> Result<Prepared, StartError> {
     let file = command.file.clone().map_err(StartError::NotACommand)?;
     let folders = command.folders.clone().map_err(StartError::Failed)?;
@@ -147,7 +145,7 @@ fn prepare(
     let working_directory = command.working_directory.clone();
     let inherits_grants = command.inherits_grants;
     let machines = command.machines.clone();
-    let start = move |code: Code| ProcessStart {
+    let start = move |code: Code| ChildStart {
         component: code.component,
         name: code.name,
         file: code.file,
@@ -286,7 +284,7 @@ impl HostProcess for ProcessesCtx<'_> {
         process: Resource<Process>,
         signal: ProcessSignal,
     ) -> wasmtime::Result<()> {
-        self.table.get(&process)?.control.signal(signal);
+        self.table.get(&process)?.signal(signal.into());
         Ok(())
     }
 
@@ -303,9 +301,36 @@ impl<T: ProcessesCtxView + 'static> HostProcessWithStore<T> for HasProcesses {
         process: Resource<Process>,
     ) -> wasmtime::Result<ExitStatus> {
         let ended = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access.get().table.get(&process)?.ended.clone())
+            Ok(access.get().table.get(&process)?.wait())
         })?;
         Ok(exit_status_of(ended.await))
+    }
+}
+
+/// How a child ended, as a machine's command says it: the code it exited with; the signal that
+/// ended it, without `SIG`, `KILL` where its parent's end ended it, and `ABRT` for a trap.
+fn exit_status_of(end: End) -> ExitStatus {
+    let signaled = |name: &str| ExitStatus::Signaled(name.to_owned());
+    match end {
+        End::Exited(code) => ExitStatus::Exited(code),
+        End::Signaled(signal) => signaled(signal_name(signal)),
+        End::Stopped => signaled("KILL"),
+        End::Failed(_) => signaled("ABRT"),
+    }
+}
+
+/// A signal's name, as a machine says it: without `SIG`.
+fn signal_name(
+    signal: waos_capabilities::wit::wasdk::platform::processes::ProcessSignal,
+) -> &'static str {
+    use waos_capabilities::wit::wasdk::platform::processes::ProcessSignal as Signal;
+    match signal {
+        Signal::Hangup => "HUP",
+        Signal::Interrupt => "INT",
+        Signal::Terminate => "TERM",
+        Signal::Kill => "KILL",
+        Signal::Stop => "STOP",
+        Signal::Continue => "CONT",
     }
 }
 

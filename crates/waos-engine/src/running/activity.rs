@@ -142,7 +142,7 @@ mod tests {
     use crate::lifecycle::Lifecycle;
 
     fn runnable(lifecycle: &Lifecycle) -> Runnable {
-        Runnable::of_program(lifecycle)
+        Runnable::new(lifecycle, Vec::new())
     }
 
     #[test]

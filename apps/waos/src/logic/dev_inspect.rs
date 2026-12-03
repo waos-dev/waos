@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::stream::{self, BoxStream};
 use waos::WaOSHandle;
 use waos_dev_protocol::{InspectAnswer, Inspection, ServerConnection, TracedCapability};
-use waos_engine::{AppInstance, TraceKind};
+use waos_engine::{Process, TraceKind};
 use waos_package::ProgramId;
 
 use super::dev_refusal;
@@ -27,7 +27,7 @@ pub(crate) async fn answer(
     let running = waos.apps().ok().and_then(|apps| apps.instance(id));
     let answered = match asked {
         Inspection::Summary { days } => Ok(summary(waos, id, days)),
-        Inspection::ActiveUses => match running.as_ref().and_then(AppInstance::active_uses) {
+        Inspection::ActiveUses => match running.as_ref().and_then(Process::active_uses) {
             Some((now, changes)) => {
                 let changes = changes.map(|change| json(&change)).boxed();
                 send_lines(connection, vec![json(&now)], changes).await;
@@ -78,7 +78,7 @@ fn summary(waos: &WaOSHandle, id: &ProgramId, days: u32) -> Vec<String> {
 
 /// Sends each event of `program`'s uses of `kinds` as it comes, until the connection closes or
 /// the program ends.
-async fn trace(connection: ServerConnection, program: &AppInstance, kinds: &[TraceKind]) {
+async fn trace(connection: ServerConnection, program: &Process, kinds: &[TraceKind]) {
     let streams: Vec<BoxStream<'static, waos_engine::TraceEvent>> = kinds
         .iter()
         .filter_map(|kind| program.trace(*kind))

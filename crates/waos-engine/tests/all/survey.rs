@@ -11,7 +11,7 @@ use std::sync::Arc;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::views::{PointerButtons, PointerChange};
 use waos_engine::bindings::wasdk::platform::windows::{MacosTitleBar, Size, TitleBarAction};
-use waos_engine::{AppInstance, Engine, ExitStatus, HeldModifiers, ProgramView};
+use waos_engine::{Engine, ExitStatus, HeldModifiers, Process, ProgramView};
 use waos_headless::HeadlessView;
 
 use crate::test_shell::engine_with_shell;
@@ -31,7 +31,7 @@ const MS: u64 = 1_000_000;
 struct Survey {
     shell: TestShell,
     _engine: Engine,
-    running: AppInstance,
+    running: Process,
     shown: Arc<HeadlessView>,
     view: ProgramView,
     output: Arc<RecordedOutput>,
@@ -95,7 +95,7 @@ fn asks_for_a_view_sees_it_arrive_and_ends_when_it_is_taken_away() {
 
     running.remove_view(view.id());
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
     let printed = output.lines();
     assert!(
         printed.iter().any(|line| line == "view 1 removed"),
@@ -218,7 +218,7 @@ fn moves_maximizes_minimizes_and_takes_full_screen_its_window_from_its_title_bar
 
     running.remove_view(view.id());
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 /// A mouse's press and release at `at`, in `view`'s physical pixels, going down at `time` on the
@@ -309,7 +309,7 @@ fn closes_its_window_when_asked_and_ends_once_the_window_has_closed() {
     view.close_requested();
     output.wait_for("view 1: asked to close");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 #[test]

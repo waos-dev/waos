@@ -33,7 +33,7 @@ fn a_buffer_is_read_back_by_polling() {
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );
@@ -65,7 +65,7 @@ fn a_shader_given_as_nagas_module_runs() {
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );

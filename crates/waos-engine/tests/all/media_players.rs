@@ -22,7 +22,7 @@ use waos_engine::bindings::wasdk::media::media_players::{
     MediaTrackKind, PauseReason, PlayerActivity, PlayerState, PlayerStatus,
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
-use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
 use crate::test_shell::engine_with_shell;
@@ -147,10 +147,7 @@ fn a_shell_without_players_gives_the_program_none() {
     device.media_players = None;
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
     assert_eq!(run.output.lines(), ["media players: none"]);
 }
 
@@ -219,7 +216,7 @@ fn ready(size: Option<(f64, f64)>) -> PlayerState {
 /// `examples/media-players` running with grants of the test's, the sources it plays written in
 /// its `/data/sources`, beside a clip of its own, `/data/clip.mp4`.
 struct Run {
-    running: AppInstance,
+    running: Process,
     output: Arc<RecordedOutput>,
     folders: TempDir,
 }
@@ -236,7 +233,7 @@ impl Run {
         fs::write(own.data.join("sources"), sources).unwrap();
         fs::write(own.data.join("clip.mp4"), "a clip").unwrap();
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
             folders: Some(own),
             ..printing_to(&output)

@@ -16,7 +16,7 @@ use crate::bindings::wasdk::platform::menus::{Image, MenuEntry, TrayIconError, T
 use crate::lifecycle::Lifecycle;
 use crate::news::{News, Pending};
 use crate::part::ShellPart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{MenuChosenFuture, ShellTrayIcon, ShellTrayIcons};
 use crate::sync::locked;
 
@@ -28,7 +28,7 @@ impl TrayIcons {
     /// shell has made it, or why it did not.
     pub(super) fn add(
         &self,
-        program: &AppInstance,
+        program: &Process,
         image: &Image,
         tooltip: Option<&str>,
     ) -> impl Future<Output = Result<TrayIcon, TrayIconError>> + Send + 'static + use<> {

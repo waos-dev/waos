@@ -15,7 +15,7 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size, TitleBarAction};
 use waos_engine::{
-    EngineTime, ExitStatus, OutputStream, Presence, ProgramEnvironment, ProgramOutput,
+    EngineTime, ExitStatus, OutputStream, Presence, ProcessEnvironment, ProgramOutput,
     ShellContextMenus, ShellMenuBar, ViewPlacement,
 };
 use waos_program_window::Canvas;
@@ -50,7 +50,7 @@ pub(crate) struct Served {
 
 /// The window process of `program`'s app, as WaOS serves it once it said hello, `program` attached
 /// to it as the app's instance.
-pub(crate) fn window_process(program: AppInstance) -> Served {
+pub(crate) fn window_process(program: Process) -> Served {
     let (notification_permissions, _readings) = NotificationPermissions::new();
     window_process_keeping(program, notification_permissions)
 }
@@ -58,7 +58,7 @@ pub(crate) fn window_process(program: AppInstance) -> Served {
 /// The same, what it says macOS said of the app's notifications kept in
 /// `notification_permissions`.
 pub(crate) fn window_process_keeping(
-    program: AppInstance,
+    program: Process,
     notification_permissions: NotificationPermissions,
 ) -> Served {
     let app = program
@@ -117,7 +117,7 @@ fn window_process_asking(
 }
 
 /// Survey, running, and the window it asks for as it starts.
-async fn survey() -> (AppInstance, ViewRequest) {
+async fn survey() -> (Process, ViewRequest) {
     let (placement, mut requests) = RequestsTaken::new();
     let engine = engine::engine(Arc::new(placement));
     let survey = engine
@@ -128,7 +128,7 @@ async fn survey() -> (AppInstance, ViewRequest) {
         .expect("survey loads")
         .named("dev.example.survey");
     let program = engine
-        .run(&survey, ProgramEnvironment::default())
+        .run(&survey, ProcessEnvironment::default())
         .expect("survey runs");
     let asked = tokio::time::timeout(WITHIN, requests.next())
         .await
@@ -554,7 +554,7 @@ async fn a_programs_window_opens_in_its_app_and_its_view_lives_there_until_it_cl
     let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends once its last view is gone");
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 /// A window whose canvas is made once the app is gone is never asked of it: its canvas is let go
@@ -578,7 +578,7 @@ async fn a_window_made_once_the_app_is_gone_fails_its_request() {
     let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(1)), "{end:?}");
     assert!(
         sent.try_recv().is_err(),
         "nothing is asked of an app that is gone"
@@ -604,7 +604,7 @@ async fn a_window_not_yet_open_as_the_app_goes_fails_its_request() {
     let end = tokio::time::timeout(WITHIN, program.wait())
         .await
         .expect("survey ends as its request fails");
-    assert!(matches!(end, ExitStatus::Returned(Err(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(1)), "{end:?}");
 }
 
 /// The window's new size, with the fence it waits with, as its app reports it.
@@ -818,7 +818,7 @@ async fn a_prompts_dialog_reports_to_the_main_thread_until_its_app_goes() {
 struct AppMenus(Arc<OnceLock<Arc<WindowProcess>>>);
 
 impl ShellMenuBar for AppMenus {
-    fn set(&self, _program: &AppInstance, _entries: &[MenuEntry]) {
+    fn set(&self, _program: &Process, _entries: &[MenuEntry]) {
         if let Some(process) = self.0.get() {
             process.show_menu_bar();
         }
@@ -828,7 +828,7 @@ impl ShellMenuBar for AppMenus {
 impl ShellContextMenus for AppMenus {
     fn show(
         &self,
-        _program: &AppInstance,
+        _program: &Process,
         view: ViewId,
         x: f64,
         y: f64,
@@ -880,7 +880,7 @@ impl Printed {
 
 /// Menus, running with its app's menus, what it prints into `printed`, and the window it asks for
 /// as it starts.
-async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, ViewRequest) {
+async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (Process, ViewRequest) {
     let (placement, mut requests) = RequestsTaken::new();
     let mut shell = engine::shell(Arc::new(placement));
     shell.menu_bar = Some(Box::new(app_menus.clone()));
@@ -893,9 +893,9 @@ async fn menus(app_menus: &AppMenus, printed: &Arc<Printed>) -> (AppInstance, Vi
         )
         .expect("menus loads")
         .named("dev.example.menus");
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         output: Some(Arc::clone(printed) as Arc<dyn ProgramOutput>),
-        ..ProgramEnvironment::default()
+        ..ProcessEnvironment::default()
     };
     let program = engine.run(&menus, environment).expect("menus runs");
     let asked = tokio::time::timeout(WITHIN, requests.next())
@@ -1112,11 +1112,7 @@ impl RequestsTaken {
 }
 
 impl ViewPlacement for RequestsTaken {
-    fn view_requested(
-        &self,
-        _program: &AppInstance,
-        request: ViewRequest,
-    ) -> Result<(), ViewError> {
+    fn view_requested(&self, _program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         self.0
             .unbounded_send(request)
             .map_err(|_| ViewError::Unsupported)

@@ -17,14 +17,14 @@ use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
 use crate::network::ProgramNetwork;
 use crate::part::DevicePart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::DeviceMediaAssets;
 use crate::video_frames::ProgramVideoFrame;
 
 /// What the media assets interface reads and writes in a program's store.
 pub(crate) struct MediaAssetsCtx<'a> {
     pub(crate) table: &'a mut ResourceTable,
-    pub(crate) program: &'a AppInstance,
+    pub(crate) program: &'a Process,
     /// The shell's reading of media; none where the shell has none.
     pub(crate) media_assets: Option<&'a DevicePart<dyn DeviceMediaAssets>>,
     /// The program's mounts, where a path it names is looked up.

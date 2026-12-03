@@ -14,7 +14,7 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::PixelBuffer;
 use waos_engine::bindings::wasdk::platform::views::{
     PointerButtons, PointerChange, PointerDeviceKind, PointerEvent, PointerSignalKind,
 };
-use waos_engine::{AppInstance, Engine, ExitStatus, HeldModifiers, Keyboard, ProgramView};
+use waos_engine::{Engine, ExitStatus, HeldModifiers, Keyboard, Process, ProgramView};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{
@@ -103,18 +103,11 @@ fn once_its_window_is_gone_a_wait_ends_without_a_picture_and_there_is_none_to_re
     running.remove_view(window.id());
     assert!(!within(window.picture_after_events()));
     assert!(window.picture().unwrap().is_none());
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
 }
 
 /// The program, its output into `output`, and its window once it opened.
-fn run(
-    engine: &Engine,
-    shell: &TestShell,
-    output: &Arc<RecordedOutput>,
-) -> (AppInstance, ProgramView) {
+fn run(engine: &Engine, shell: &TestShell, output: &Arc<RecordedOutput>) -> (Process, ProgramView) {
     let program = engine
         .load(
             Path::new(waos_test_programs::INPUT),
@@ -130,10 +123,10 @@ fn run(
 }
 
 /// Asks the program to close its window, and waits for it to end with its view.
-fn end(running: &AppInstance, window: &ProgramView) {
+fn end(running: &Process, window: &ProgramView) {
     window.close_requested();
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 }
 
 /// The mouse coming to `(x, y)` in `window` and its button going down there.

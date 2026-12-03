@@ -2,13 +2,13 @@
 //! else what it runs as, as a program `waos` sends runs under its id.
 
 use waos::packages::InstalledProgram;
-use waos_engine::AppInstance;
+use waos_engine::Process;
 use waos_package::ProgramId;
 
 /// `program`'s name: its name where it is installed, as `installed` answers the app installed under
 /// an id, else what it runs as.
 pub(crate) fn program_name(
-    program: &AppInstance,
+    program: &Process,
     installed: impl FnOnce(&ProgramId) -> Option<InstalledProgram>,
 ) -> String {
     name_of(program.name(), installed)

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use waos_engine::{
-    AppInstance, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
+    Process, ShellSystemPermissions, SystemPermission, SystemPermissionFuture,
     SystemPermissionState,
 };
 use waos_headless::testing::Changes;
@@ -80,11 +80,7 @@ impl TestSystemPermissions {
 }
 
 impl ShellSystemPermissions for TestSystemPermissions {
-    fn state(
-        &self,
-        permission: SystemPermission<'_>,
-        program: &AppInstance,
-    ) -> SystemPermissionState {
+    fn state(&self, permission: SystemPermission<'_>, program: &Process) -> SystemPermissionState {
         match permission {
             SystemPermission::Notifications => self.notifications.permission_state(program),
             SystemPermission::Path(path) => self.path_state(path),
@@ -94,7 +90,7 @@ impl ShellSystemPermissions for TestSystemPermissions {
     fn request(
         &self,
         permission: SystemPermission<'_>,
-        program: &AppInstance,
+        program: &Process,
     ) -> SystemPermissionFuture {
         let state = match permission {
             SystemPermission::Notifications => self.notifications.request_permission(program),

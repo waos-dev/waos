@@ -27,7 +27,7 @@ use crate::bindings::wasdk::platform::hardware_buffers::{ImageError, ImageErrorK
 use crate::bindings::wasdk::platform::windows::Size;
 use crate::files::ProgramFiles;
 use crate::part::DevicePart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::{
     DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer, ImageFuture,
     OpenedImage,
@@ -64,7 +64,7 @@ impl ImageCodecs {
     }
 
     /// The image `data` encodes, opened by the shell for `program`.
-    fn open(&self, program: &AppInstance, data: Vec<u8>) -> ImageFuture<ImageSource> {
+    fn open(&self, program: &Process, data: Vec<u8>) -> ImageFuture<ImageSource> {
         opened(self.0.open(program, data))
     }
 
@@ -73,7 +73,7 @@ impl ImageCodecs {
     /// program's.
     fn open_file(
         &self,
-        program: &AppInstance,
+        program: &Process,
         files: &mut ProgramFiles,
         path: &str,
     ) -> ImageFuture<ImageSource> {

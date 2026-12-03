@@ -428,7 +428,7 @@ pub(crate) mod tests {
         testing::engine::{self, NoWindows, REFUSAL, WITHIN},
         testing::installs,
     };
-    use waos_engine::{AppInstance, Device, Shell};
+    use waos_engine::{Device, Process, Shell};
 
     use waos_dev_protocol::{
         Answer, Asked, ClientConnection, Component, DeviceAddress, FileDialog, Fingerprint, Hello,
@@ -921,7 +921,7 @@ pub(crate) mod tests {
         }
 
         /// The programs running now, in no order.
-        pub(crate) async fn programs(&self) -> Vec<AppInstance> {
+        pub(crate) async fn programs(&self) -> Vec<Process> {
             let running = self.waos.apps().unwrap().running().borrow().clone();
             running.into_values().collect()
         }

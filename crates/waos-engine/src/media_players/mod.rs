@@ -23,7 +23,7 @@ use crate::files::ProgramFiles;
 use crate::media_sources::{self, Named};
 use crate::network::ProgramNetwork;
 use crate::part::DevicePart;
-use crate::running::AppInstance;
+use crate::running::Process;
 use crate::shell::DeviceMediaPlayers;
 pub use player::{MediaPlayer, MediaPlayerReports};
 
@@ -36,7 +36,7 @@ impl MediaPlayers {
     /// anything else, failed.
     fn open(
         &self,
-        program: &AppInstance,
+        program: &Process,
         files: &mut ProgramFiles,
         network: &ProgramNetwork,
         source: &str,
@@ -50,12 +50,7 @@ impl MediaPlayers {
 
     /// A player of the file at the program's `path`, where it is on the machine; failed for a path
     /// outside the program's files.
-    fn open_file(
-        &self,
-        program: &AppInstance,
-        files: &mut ProgramFiles,
-        path: &Path,
-    ) -> MediaPlayer {
+    fn open_file(&self, program: &Process, files: &mut ProgramFiles, path: &Path) -> MediaPlayer {
         let url = match media_sources::file_url(files, path) {
             Ok(url) => url,
             Err(reason) => return MediaPlayer::refused(reason),
@@ -71,7 +66,7 @@ impl MediaPlayers {
     /// program's thread, lets it reach the host, and failed otherwise.
     fn open_once_reachable(
         &self,
-        program: &AppInstance,
+        program: &Process,
         network: &ProgramNetwork,
         link: Url,
     ) -> MediaPlayer {

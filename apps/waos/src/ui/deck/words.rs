@@ -31,8 +31,8 @@ pub(crate) struct Ending {
 pub(crate) fn ended(name: &str, end: &ExitStatus) -> Ending {
     let plain = |said: String| Ending { said, detail: None };
     match end {
-        ExitStatus::Returned(Ok(())) => plain(format!("{name} ended.")),
-        ExitStatus::Returned(Err(())) => plain(format!("{name} ended with a failure.")),
+        ExitStatus::Exited(0) => plain(format!("{name} ended.")),
+        ExitStatus::Exited(_) => plain(format!("{name} ended with a failure.")),
         ExitStatus::Failed(error) => {
             if let Some(incompatible) = error.downcast_ref::<IncompatibleProgram>() {
                 Ending {
@@ -50,7 +50,7 @@ pub(crate) fn ended(name: &str, end: &ExitStatus) -> Ending {
                 }
             }
         }
-        ExitStatus::Stopped => plain(format!("{name} was stopped.")),
+        ExitStatus::Stopped | ExitStatus::Signaled(_) => plain(format!("{name} was stopped.")),
     }
 }
 
@@ -78,7 +78,7 @@ mod tests {
     use std::sync::Arc;
 
     use waos::testing::engine::{self, NoWindows};
-    use waos_engine::ProgramEnvironment;
+    use waos_engine::ProcessEnvironment;
 
     use super::*;
 
@@ -92,11 +92,11 @@ mod tests {
     #[test]
     fn a_tab_says_how_its_program_ended() {
         assert_eq!(
-            ended("Triangle", &ExitStatus::Returned(Ok(()))),
+            ended("Triangle", &ExitStatus::Exited(0)),
             said_alone("Triangle ended.")
         );
         assert_eq!(
-            ended("Triangle", &ExitStatus::Returned(Err(()))),
+            ended("Triangle", &ExitStatus::Exited(1)),
             said_alone("Triangle ended with a failure.")
         );
         assert_eq!(
@@ -157,7 +157,7 @@ mod tests {
             )
             .expect("it loads");
         let running = engine
-            .run(&program, ProgramEnvironment::default())
+            .run(&program, ProcessEnvironment::default())
             .expect("it starts");
         futures::executor::block_on(running.wait())
     }

@@ -1,7 +1,6 @@
-//! A program's store, one per instance of its code: what its imports read and write while it
+//! A process's store, one per instance of its code: what its imports read and write while it
 //! runs, and the run itself, from linking and instantiation to the return of `wasi:cli/run` in
-//! the main instance and in a process, and to the end of everything `worker-entry.run` started in
-//! a worker.
+//! its main instance, and to the end of everything `worker-entry.run` started in a worker.
 //!
 //! The invariant: every interface is served from the store's data through the view trait of
 //! the module that serves it, and the store's own business (its limits, its fuel, the epoch
@@ -17,11 +16,11 @@ use wasmtime::{AsContext, Engine, Store, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
-use super::instances::{ProgramInstances, UserSide};
+use super::child::Started;
+use super::instances::{ProcessInstances, UserSide};
 use super::limits::Limits;
-use super::process::Started;
 use super::worker::WorkerRun;
-use super::{AppInstance, ExitStatus, ProgramStart};
+use super::{AppStart, ChildStart, ExitStatus, Process};
 use crate::access::ProgramAccess;
 use crate::audio::ProgramAudio;
 use crate::audio::host::{AudioCtx, AudioCtxView};
@@ -62,7 +61,6 @@ use crate::opener::host::{OpenerCtx, OpenerCtxView};
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::host::{PermissionsCtx, PermissionsCtxView};
 use crate::permissions::{ProgramPermissions, ProgramSystemPermissions};
-use crate::processes::ProcessStart;
 use crate::processes::host::{ProcessesCtx, ProcessesCtxView};
 use crate::roles;
 use crate::screens::Screens;
@@ -85,8 +83,8 @@ use crate::views::host::Compositor;
 use crate::views::host::{ViewsCtx, ViewsCtxView};
 use crate::wasi;
 use crate::windows::host::{WindowsCtx, WindowsCtxView};
+use crate::workers::WorkerEnd;
 use crate::workers::host::{WorkersCtx, WorkersCtxView};
-use crate::workers::{ProgramWorkers, WorkerEnd};
 
 /// How many instances and how many memories one store may have. Its memory grows as far as
 /// wasm lets it.
@@ -99,24 +97,21 @@ const MEMORY_COUNT_LIMIT: usize = 32;
 /// still taken within a millisecond (measured).
 const YIELD_INTERVAL: u64 = 10_000_000;
 
-/// Runs the program to its end: instantiates it in a store of its own and calls its
+/// Runs the app's own process to its end: instantiates it in a store of its own and calls its
 /// `wasi:cli/run`.
 pub(super) async fn run(
-    start: ProgramStart,
-    program: AppInstance,
+    start: AppStart,
+    process: Process,
     access: ProgramAccess,
     clock: Clock,
 ) -> ExitStatus {
     let file = start.file.clone();
-    match run_in_store(start, program, access, clock).await {
-        Ok(Ok(returned)) => ExitStatus::Returned(returned),
-        Ok(Err(trap)) | Err(trap) => end_of_error(trap, &file),
-    }
+    end_of(run_in_store(start, process, access, clock).await, &file)
 }
 
 async fn run_in_store(
-    mut start: ProgramStart,
-    program: AppInstance,
+    mut start: AppStart,
+    process: Process,
     access: ProgramAccess,
     clock: Clock,
 ) -> wasmtime::Result<wasmtime::Result<Result<(), ()>>> {
@@ -126,7 +121,7 @@ async fn run_in_store(
     let roles = roles::asked_for(&start.component, &start.engine);
     roles::check(&roles, &access).await?;
     let linker = linker(&start.engine, &roles)?;
-    let (instances, user_side) = ProgramInstances::link(start, &linker, program, access, clock)?;
+    let (instances, user_side) = ProcessInstances::link(start, &linker, process, access, clock)?;
     let instances = Arc::new(instances);
     let mut store = store(&instances, user_side, InstanceRole::Main);
     arm(&mut store)?;
@@ -141,7 +136,7 @@ async fn run_in_store(
 /// user's side, and calls its `worker-entry.run`, which says whether it takes the entry; then
 /// goes on until everything the call started has finished. What `run` answered, the worker's
 /// messages, crosses to the instance that started it as it is written.
-pub(super) async fn run_worker(instances: &Arc<ProgramInstances>, run: WorkerRun) -> WorkerEnd {
+pub(super) async fn run_worker(instances: &Arc<ProcessInstances>, run: WorkerRun) -> WorkerEnd {
     let entry = run.entry.clone();
     match run_worker_in_store(instances, run).await {
         Ok(()) => Ok(()),
@@ -150,7 +145,7 @@ pub(super) async fn run_worker(instances: &Arc<ProgramInstances>, run: WorkerRun
 }
 
 async fn run_worker_in_store(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     run: WorkerRun,
 ) -> wasmtime::Result<()> {
     let WorkerRun {
@@ -203,47 +198,36 @@ fn worker_end_of_error(entry: &str, error: wasmtime::Error, file: &ComponentFile
     }
 }
 
-/// The instances of a process `starter`'s instance starts, as `start` says: its command's code
-/// linked to every interface a program may import, no role's among them, since a process holds
+/// The instances of `child`, which `parent`'s instance starts, as `start` says: its command's code
+/// linked to every interface a process may import, no role's among them, since a child holds
 /// none.
-pub(super) fn process_instances(
-    starter: &ProgramInstances,
-    start: ProcessStart,
-    stopped: tokio::sync::watch::Receiver<bool>,
-    workers: ProgramWorkers,
-) -> wasmtime::Result<ProgramInstances> {
-    let linker = linker(&starter.engine, &[])?;
-    starter.of_process(start, &linker, stopped, workers)
+pub(super) fn child_instances(
+    parent: &ProcessInstances,
+    start: ChildStart,
+    child: Process,
+) -> wasmtime::Result<ProcessInstances> {
+    let linker = linker(&parent.engine, &[])?;
+    parent.of_child(start, &linker, child)
 }
 
-/// Runs a process to its end: instantiates its command's code in a store of its own, without the
-/// user's side, tells `started` it is about to run, and calls its `wasi:cli/run`. How it ended,
-/// as a machine's command says it: the code it exited with, 1 for a run that reported failure, and
-/// a trap as an abort, `ABRT`, said in the log with its backtrace.
-pub(super) async fn run_process(
-    instances: &Arc<ProgramInstances>,
-    started: Started,
-) -> waos_capabilities::ExitStatus {
-    use waos_capabilities::ExitStatus as Status;
-    match run_process_in_store(instances, started).await {
-        Ok(Ok(Ok(()))) => Status::Exited(0),
-        Ok(Ok(Err(()))) => Status::Exited(1),
-        Ok(Err(error)) | Err(error) => match error.downcast_ref::<I32Exit>() {
-            Some(I32Exit(code)) => Status::Exited(code.cast_unsigned()),
-            None => {
-                let error = source_lines::located(error.into(), &instances.file);
-                tracing::warn!(target: targets::PROGRAM, "the process failed: {error:?}");
-                Status::Signaled("ABRT".to_owned())
-            }
-        },
+/// Runs a child to its end: instantiates its command's code in a store of its own, without the
+/// user's side, tells `started` it is about to run, and calls its `wasi:cli/run`.
+pub(super) async fn run_child(instances: &Arc<ProcessInstances>, started: Started) -> ExitStatus {
+    let end = end_of(
+        run_child_in_store(instances, started).await,
+        &instances.file,
+    );
+    if let ExitStatus::Failed(error) = &end {
+        tracing::warn!(target: targets::PROGRAM, "the process failed: {error:?}");
     }
+    end
 }
 
-async fn run_process_in_store(
-    instances: &Arc<ProgramInstances>,
+async fn run_child_in_store(
+    instances: &Arc<ProcessInstances>,
     started: Started,
 ) -> wasmtime::Result<wasmtime::Result<Result<(), ()>>> {
-    let mut store = store(instances, UserSide::none(), InstanceRole::Process);
+    let mut store = store(instances, UserSide::none(), InstanceRole::Child);
     arm(&mut store)?;
     let instance = match instances.linked.instantiate_async(&mut store).await {
         Ok(instance) => instance,
@@ -260,12 +244,19 @@ async fn run_process_in_store(
         .await
 }
 
-/// A program that exited with a code returned, with 0 for success; anything else failed, its
-/// backtrace located in the program's source (`file`).
-fn end_of_error(error: wasmtime::Error, file: &ComponentFile) -> ExitStatus {
+/// How a process's run ended: the code it exited with, 0 where its `run` returned `Ok` and 1
+/// where `Err`; anything else failed, its backtrace located in its source (`file`).
+fn end_of(
+    run: wasmtime::Result<wasmtime::Result<Result<(), ()>>>,
+    file: &ComponentFile,
+) -> ExitStatus {
+    let error = match run {
+        Ok(Ok(Ok(()))) => return ExitStatus::Exited(0),
+        Ok(Ok(Err(()))) => return ExitStatus::Exited(1),
+        Ok(Err(error)) | Err(error) => error,
+    };
     match error.downcast_ref::<I32Exit>() {
-        Some(I32Exit(0)) => ExitStatus::Returned(Ok(())),
-        Some(I32Exit(_)) => ExitStatus::Returned(Err(())),
+        Some(I32Exit(code)) => ExitStatus::Exited(code.cast_unsigned()),
         None => ExitStatus::Failed(Arc::new(source_lines::located(error.into(), file))),
     }
 }
@@ -314,20 +305,21 @@ fn linker(engine: &Engine, held: &[Role]) -> wasmtime::Result<Linker<StoreData>>
     Ok(linker)
 }
 
-/// Which of its program's instances a store is.
+/// Which of its app's instances a store is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum InstanceRole {
-    /// The one `wasi:cli/run` runs in, which hears the platform's questions to the program.
+    /// The one the app's own process's `wasi:cli/run` runs in, which hears the platform's
+    /// questions to the app.
     Main,
     /// One `worker-entry.run` runs in.
     Worker,
-    /// The one a process's `wasi:cli/run` runs in, which hears none of the program's questions.
-    Process,
+    /// The one a child's `wasi:cli/run` runs in, which hears none of the app's questions.
+    Child,
 }
 
-/// A store of `instances`' program, with its limits in force, its user's side `user_side`.
+/// A store of `instances`' process, with its limits in force, its user's side `user_side`.
 pub(super) fn store(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     user_side: UserSide,
     role: InstanceRole,
 ) -> Store<StoreData> {
@@ -339,11 +331,11 @@ pub(super) fn store(
 /// What one instance's imports read and write: the program's state, shared with its other
 /// instances, the user's side given it, and its limits counted into the program's stats.
 fn store_data(
-    instances: &Arc<ProgramInstances>,
+    instances: &Arc<ProcessInstances>,
     user_side: UserSide,
     role: InstanceRole,
 ) -> StoreData {
-    let program = &instances.program;
+    let program = &instances.process;
     let environment = &instances.environment;
     let limits = StoreLimitsBuilder::new()
         .instances(INSTANCE_LIMIT)
@@ -492,7 +484,7 @@ pub(crate) struct StoreData {
     /// wait on them all.
     devices: Arc<OpenedDevices>,
     limits: Limits,
-    program: AppInstance,
+    program: Process,
     role: InstanceRole,
     /// What places the program's views; none in an instance that has none.
     placement: Option<ShellPart<dyn ViewPlacement>>,
@@ -557,7 +549,7 @@ pub(crate) struct StoreData {
     /// `machines`. A new worker is made from it too.
     /// Where every guarded use this instance makes is decided and told, as its program's.
     access: ProgramAccess,
-    instances: Arc<ProgramInstances>,
+    instances: Arc<ProcessInstances>,
 }
 
 impl HasData for StoreData {

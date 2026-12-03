@@ -34,7 +34,7 @@ use std::time::SystemTime;
 
 use waos_engine::bindings::wasdk::platform::notifications::NotificationError;
 use waos_engine::{
-    AppInstance, Notification, NotificationFuture, ShellNotificationScheduling, ShellNotifications,
+    Notification, NotificationFuture, Process, ShellNotificationScheduling, ShellNotifications,
     ShellSystemPermissions, SystemPermission, SystemPermissionFuture, SystemPermissionState,
 };
 
@@ -65,7 +65,7 @@ impl AppNotifications {
 
     /// Puts macOS's question for `program`'s notifications in its app, launched for it if it does
     /// not run, and answers what macOS says then; what it said before where the app never came.
-    fn request_from_macos(&self, program: &AppInstance) -> SystemPermissionFuture {
+    fn request_from_macos(&self, program: &Process) -> SystemPermissionFuture {
         let app = self.window_processes.of_instance(program);
         let before = self.permission_state(program);
         Box::pin(async move {
@@ -82,7 +82,7 @@ impl AppNotifications {
 
     /// What the app of `program` last said macOS says of its notifications; not asked for a
     /// program with no app, whose question then finds no app to put it.
-    fn permission_state(&self, program: &AppInstance) -> SystemPermissionState {
+    fn permission_state(&self, program: &Process) -> SystemPermissionState {
         match app_id(program) {
             Ok(id) => self.permissions.state(&id),
             Err(_) => SystemPermissionState::NotAsked,
@@ -102,7 +102,7 @@ impl AppNotifications {
     /// it, or why not.
     fn post_in_app(
         &self,
-        program: &AppInstance,
+        program: &Process,
         notification: &Notification,
         at: Option<SystemTime>,
     ) -> NotificationFuture {
@@ -118,11 +118,11 @@ impl AppNotifications {
 }
 
 impl ShellNotifications for AppNotifications {
-    fn post(&self, program: &AppInstance, notification: &Notification) -> NotificationFuture {
+    fn post(&self, program: &Process, notification: &Notification) -> NotificationFuture {
         self.post_in_app(program, notification, None)
     }
 
-    fn remove(&self, program: &AppInstance, id: &str) {
+    fn remove(&self, program: &Process, id: &str) {
         let id = id.to_owned();
         self.window_processes
             .with_instance(program, move |app| match app {
@@ -143,7 +143,7 @@ impl ShellNotifications for AppNotifications {
 impl ShellNotificationScheduling for AppNotifications {
     fn schedule(
         &self,
-        program: &AppInstance,
+        program: &Process,
         notification: &Notification,
         at: SystemTime,
     ) -> NotificationFuture {
@@ -155,11 +155,7 @@ impl ShellNotificationScheduling for AppNotifications {
 /// put in the program's app. A file or folder the user picked is allowed: macOS gives an app what
 /// its user picks in its dialog.
 impl ShellSystemPermissions for AppNotifications {
-    fn state(
-        &self,
-        permission: SystemPermission<'_>,
-        program: &AppInstance,
-    ) -> SystemPermissionState {
+    fn state(&self, permission: SystemPermission<'_>, program: &Process) -> SystemPermissionState {
         match permission {
             SystemPermission::Notifications => self.permission_state(program),
             SystemPermission::Path(_) => SystemPermissionState::Allowed,
@@ -169,7 +165,7 @@ impl ShellSystemPermissions for AppNotifications {
     fn request(
         &self,
         permission: SystemPermission<'_>,
-        program: &AppInstance,
+        program: &Process,
     ) -> SystemPermissionFuture {
         match permission {
             SystemPermission::Notifications => self.request_from_macos(program),

@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use waos_engine::{ExitStatus, ProgramEnvironment};
+use waos_engine::{ExitStatus, ProcessEnvironment};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestShell, config, printing_to, within};
@@ -21,7 +21,7 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
         )
         .unwrap();
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         variables: vec![
             ("RUST_LOG".to_owned(), "debug".to_owned()),
             ("TMPDIR".to_owned(), "/elsewhere".to_owned()),
@@ -29,10 +29,7 @@ fn a_run_reads_the_variables_it_was_given_and_waos_s_own_win() {
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
     assert_eq!(
         output.lines(),
         ["RUST_LOG=debug", "TMPDIR=/tmp"],
@@ -52,15 +49,12 @@ fn a_runs_arguments_start_with_the_programs_name() {
         .unwrap()
         .named("dev.example.args");
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         arguments: vec!["--port".to_owned(), "8080".to_owned()],
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
     assert_eq!(
         output.lines(),
         [

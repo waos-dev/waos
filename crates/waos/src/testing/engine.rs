@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
 use waos_engine::{
-    AppInstance, Device, Engine, EngineConfig, EngineTime, HttpProxy, NoPrompts, Shell,
-    ViewPlacement, ViewRequest, VsyncWaiter,
+    Device, Engine, EngineConfig, EngineTime, HttpProxy, NoPrompts, Process, Shell, ViewPlacement,
+    ViewRequest, VsyncWaiter,
 };
 
 /// How long a test waits for a program or the app to do something before it fails. No wait
@@ -25,11 +25,7 @@ pub const REFUSAL: &str = "the tests make no windows";
 pub struct NoWindows;
 
 impl ViewPlacement for NoWindows {
-    fn view_requested(
-        &self,
-        _program: &AppInstance,
-        _request: ViewRequest,
-    ) -> Result<(), ViewError> {
+    fn view_requested(&self, _program: &Process, _request: ViewRequest) -> Result<(), ViewError> {
         Err(ViewError::Failed(REFUSAL.to_owned()))
     }
 }
@@ -97,7 +93,7 @@ fn engine_of(config: EngineConfig, shell: Shell) -> Engine {
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub mod drawing {
     use waos_engine::bindings::wasdk::platform::views::RequestId;
-    use waos_engine::{AppInstance, ProgramView, ViewRequest, WindowConfig};
+    use waos_engine::{Process, ProgramView, ViewRequest, WindowConfig};
 
     use waos_headless::{Display, HeadlessShell, Refreshes};
 
@@ -124,7 +120,7 @@ pub mod drawing {
     }
 
     /// Opens a view for `program`'s `request` in a window of its own, filling the test screen.
-    pub fn add_window(program: &AppInstance, request: RequestId) -> ProgramView {
+    pub fn add_window(program: &Process, request: RequestId) -> ProgramView {
         let request = ViewRequest {
             id: request,
             config: WindowConfig::default(),

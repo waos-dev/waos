@@ -31,8 +31,8 @@ use waos_engine::bindings::wasdk::platform::hardware_buffers::{
 };
 use waos_engine::bindings::wasdk::platform::windows::Size;
 use waos_engine::{
-    AppInstance, DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer,
-    ImageFuture, OpenedImage,
+    DeviceHardwareImageCodecs, DeviceImageCodecs, DeviceImageSource, HardwareBuffer, ImageFuture,
+    OpenedImage, Process,
 };
 
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
@@ -108,7 +108,7 @@ enum ImageSource {
 
 impl WaftImageCodecs {
     /// The image `source` holds, opened on the main thread for `program`.
-    fn open(&self, program: &AppInstance, source: ImageSource) -> ImageFuture<OpenedImage> {
+    fn open(&self, program: &Process, source: ImageSource) -> ImageFuture<OpenedImage> {
         tracing::info!(program = program.name(), "a program opens an image");
         let image = self.last_image.fetch_add(1, Ordering::Relaxed) + 1;
         let handle = self.images.clone();
@@ -127,11 +127,11 @@ impl DeviceImageCodecs for WaftImageCodecs {
         self.encoded_formats.clone()
     }
 
-    fn open(&self, program: &AppInstance, data: Vec<u8>) -> ImageFuture<OpenedImage> {
+    fn open(&self, program: &Process, data: Vec<u8>) -> ImageFuture<OpenedImage> {
         WaftImageCodecs::open(self, program, ImageSource::Bytes(data))
     }
 
-    fn open_file(&self, program: &AppInstance, path: &Path) -> ImageFuture<OpenedImage> {
+    fn open_file(&self, program: &Process, path: &Path) -> ImageFuture<OpenedImage> {
         WaftImageCodecs::open(self, program, ImageSource::File(path.to_owned()))
     }
 
@@ -382,7 +382,7 @@ mod tests {
     struct Ran {
         system: TestSystem,
         lines: Arc<Lines>,
-        running: waos_engine::AppInstance,
+        running: waos_engine::Process,
         data: std::path::PathBuf,
     }
 
@@ -402,7 +402,7 @@ mod tests {
                 .run_tasks_until("the program ends", || ended().is_some());
             let end = ended().expect("ended");
             assert!(
-                matches!(end, ExitStatus::Returned(Ok(()))),
+                matches!(end, ExitStatus::Exited(0)),
                 "{end:?}, having said {:#?}",
                 self.lines.all()
             );

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 use waos_capabilities::{AppFiles, InspectedApps};
-use waos_engine::{AppInstance, CodeError, OpenRequest, ProgramEnvironment, Role};
+use waos_engine::{CodeError, OpenRequest, Process, ProcessEnvironment, Role};
 use waos_package::{ProgramId, ProgramKind};
 
 use crate::app_instances::StartError;
@@ -85,7 +85,7 @@ impl WaOSApps {
     }
 
     /// The instance of `app` running now, if one is, to drive or read it.
-    pub fn instance(&self, app: &ProgramId) -> Option<AppInstance> {
+    pub fn instance(&self, app: &ProgramId) -> Option<Process> {
         self.waos.app_instances.instance(app)
     }
 
@@ -230,13 +230,13 @@ fn environment_of(
     installed: &InstalledProgram,
     configuration: &OpenConfiguration,
     inspects: bool,
-) -> anyhow::Result<ProgramEnvironment> {
+) -> anyhow::Result<ProcessEnvironment> {
     let environment = waos.environments.of(app, &installed.name())?;
     let inspected = inspects.then(|| {
         let apps = AppsOnThisComputer::new(handle.clone(), waos.runtime.clone());
         Arc::new(apps) as Arc<dyn InspectedApps>
     });
-    Ok(ProgramEnvironment {
+    Ok(ProcessEnvironment {
         arguments: configuration.arguments.clone(),
         variables: configuration.variables.clone(),
         inspected,

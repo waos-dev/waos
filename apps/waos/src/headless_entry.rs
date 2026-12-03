@@ -23,8 +23,8 @@ use waos::{Config, EngineCompiler, FreezePolicy, Stores, WaOS, WaOSHandle};
 use waos_dev_protocol::Asked as AskedNow;
 use waos_engine::bindings::wasdk::platform::system::Locale;
 use waos_engine::{
-    AnswerFuture, AppInstance, AudioOutput, AudioOutputPickedFuture, Compiler, Device, EngineTime,
-    HttpProxy, MachineChoice, MachinePickedFuture, Question, Role, SettingsClosedFuture, Shell,
+    AnswerFuture, AudioOutput, AudioOutputPickedFuture, Compiler, Device, EngineTime, HttpProxy,
+    MachineChoice, MachinePickedFuture, Process, Question, Role, SettingsClosedFuture, Shell,
     ShellAudioOutputPicker, ShellMachinePicker, Switch,
 };
 use waos_headless::{Display, HeadlessClipboard, HeadlessShell, Refreshes};
@@ -212,7 +212,7 @@ impl Prompts for HeadlessPrompts {
 }
 
 impl ShellAudioOutputPicker for HeadlessPrompts {
-    fn pick(&self, program: &AppInstance, _outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
+    fn pick(&self, program: &Process, _outputs: Vec<AudioOutput>) -> AudioOutputPickedFuture {
         Box::pin(
             self.asking
                 .while_asked(program, AskedNow::AudioOutput, pending()),
@@ -221,7 +221,7 @@ impl ShellAudioOutputPicker for HeadlessPrompts {
 }
 
 impl ShellMachinePicker for HeadlessPrompts {
-    fn pick(&self, program: &AppInstance, _machines: Vec<MachineChoice>) -> MachinePickedFuture {
+    fn pick(&self, program: &Process, _machines: Vec<MachineChoice>) -> MachinePickedFuture {
         Box::pin(
             self.asking
                 .while_asked(program, AskedNow::Machine, pending()),

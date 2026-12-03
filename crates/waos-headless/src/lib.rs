@@ -36,8 +36,8 @@ use waos_engine::bindings::wasdk::platform::views::{
 };
 use waos_engine::bindings::wasdk::platform::windows::{Point, Rect, Size};
 use waos_engine::{
-    AppInstance, HardwareBuffer, NoPrompts, OnRefresh, PlacedView, PlacedWindow, Presence,
-    ProgramView, Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
+    HardwareBuffer, NoPrompts, OnRefresh, PlacedView, PlacedWindow, Presence, Process, ProgramView,
+    Screen, Shell, ShellCompositionLayer, ShellTextInput, ShellView, ShellWindow,
     ShellWindowSizeLimits, ViewPlacement, ViewRequest, VsyncWaiter, WeakProgramView, WindowConfig,
 };
 
@@ -144,7 +144,7 @@ impl HeadlessShell {
 
     /// Gives `program` a view for its request `request`, as the shell gives one for each request:
     /// what a test that places a view itself calls.
-    pub fn add_view(&self, program: &AppInstance, request: ViewRequest) -> ProgramView {
+    pub fn add_view(&self, program: &Process, request: ViewRequest) -> ProgramView {
         self.views.add_view(program, request)
     }
 }
@@ -424,7 +424,7 @@ struct HeadlessPlacement {
 }
 
 impl HeadlessPlacement {
-    fn add_view(&self, program: &AppInstance, request: ViewRequest) -> ProgramView {
+    fn add_view(&self, program: &Process, request: ViewRequest) -> ProgramView {
         let display = self.display;
         let window = display.windows.then(|| {
             Arc::new(HeadlessWindow {
@@ -491,7 +491,7 @@ impl HeadlessPlacement {
 }
 
 impl ViewPlacement for HeadlessPlacement {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         self.add_view(program, request);
         Ok(())
     }

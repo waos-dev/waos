@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, Mount, ProgramFolders};
-use waos_engine::{ExitStatus, ProgramEnvironment, ProgramGrants};
+use waos_engine::{ExitStatus, ProcessEnvironment, ProgramGrants};
 
 use crate::test_shell::engine_with_shell;
 use crate::test_shell::{RecordedOutput, TestGrants, TestShell, config, printing_to, within};
@@ -59,7 +59,7 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
         .unwrap();
     let grants = mounting(machine.mounts());
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         grants: Some(Arc::clone(&grants) as Arc<dyn ProgramGrants>),
         folders: Some(machine.own_folders()),
         ..printing_to(&output)
@@ -74,7 +74,7 @@ fn a_program_uses_its_mounts_and_nothing_outside_them() {
     output.wait_for("later gone: NotFound");
     output.wait_for("later read through the kept file: hi");
     let end = within(running.wait());
-    assert!(matches!(end, ExitStatus::Returned(Ok(()))), "{end:?}");
+    assert!(matches!(end, ExitStatus::Exited(0)), "{end:?}");
 
     machine.assert_changed_only_where_the_program_may();
 }

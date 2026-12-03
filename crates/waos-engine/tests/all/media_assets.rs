@@ -20,7 +20,7 @@ use waos_capabilities::ProgramFolders;
 use waos_engine::bindings::wasdk::media::media_players::{
     MediaMetadata, MediaTrack, MediaTrackKind, PlayerError, PlayerErrorKind,
 };
-use waos_engine::{AppInstance, Engine, ExitStatus, ProgramEnvironment, ProgramGrants};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment, ProgramGrants};
 
 use crate::reaching::{granting, off};
 use crate::test_shell::engine_with_shell;
@@ -41,10 +41,7 @@ fn an_asset_of_a_file_reads_its_length_tracks_title_and_a_picture() {
     run.output.wait_for(&format!(
         "/data/clip.mp4: picture {FRAME_WIDTH}x{FRAME_HEIGHT}"
     ));
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
 
     let opened = shell.media_assets.opened();
     assert_eq!(opened.len(), 1);
@@ -120,10 +117,7 @@ fn a_shell_without_a_reading_of_media_gives_the_program_none() {
     device.media_assets = None;
     let engine = engine_with_shell(config(), shell.shell(), device).unwrap();
     let run = Run::start(&engine, &granting(off(), false), "/data/clip.mp4\n");
-    assert!(matches!(
-        within(run.running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(run.running.wait()), ExitStatus::Exited(0)));
     assert_eq!(run.output.lines(), ["media assets: none"]);
 }
 
@@ -160,7 +154,7 @@ fn track(id: &str, kind: MediaTrackKind, language: &str, selected: bool) -> Medi
 /// `examples/media-assets` running with grants of the test's, the sources it reads written in its
 /// `/data/sources`, beside a clip of its own, `/data/clip.mp4`.
 struct Run {
-    running: AppInstance,
+    running: Process,
     output: Arc<RecordedOutput>,
     folders: TempDir,
 }
@@ -177,7 +171,7 @@ impl Run {
         fs::write(own.data.join("sources"), sources).unwrap();
         fs::write(own.data.join("clip.mp4"), "a clip").unwrap();
         let output = Arc::new(RecordedOutput::default());
-        let environment = ProgramEnvironment {
+        let environment = ProcessEnvironment {
             folders: Some(own),
             grants: Some(Arc::clone(grants) as Arc<dyn ProgramGrants>),
             ..printing_to(&output)

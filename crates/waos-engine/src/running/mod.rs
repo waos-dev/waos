@@ -1,25 +1,33 @@
-//! One program as it runs: its main instance on a thread of its own, with a single-threaded
-//! tokio runtime and one store, and each of its workers likewise (`worker`), from the moment `run`
-//! starts it to the moment it ends. [`AppInstance`] is the handle the shell and the engine hold
-//! on it; [`ExitStatus`] is how it ended.
+//! Processes as they run: each an instance of an app's code on a thread of its own, with a
+//! single-threaded tokio runtime and one store, and each of its workers likewise (`worker`), from
+//! the moment it starts to the moment it ends. [`Process`] is the handle the shell, the engine and
+//! a parent hold on one; [`ExitStatus`] is how it ended.
 //!
-//! The invariant: each store lives on its instance's thread alone, and nothing of the program is
-//! touched from another thread but through its state (its views, its lifecycle, its stats, its
-//! workers and processes, what the system says of its notifications) and the one stop. A process
-//! the program starts (`process`) is an instance of another component run as part of it, on a
-//! thread of its own as a worker is, ended with the program as its workers are. Dropping every handle
-//! stops nothing: the main thread owns the program, and ends it when its `wasi:cli/run` returns,
-//! when it traps, or when `stop` is called, and every worker with it before the end is told. All
-//! of a program's instances run under its one span, read its one clock and are frozen by its one
-//! lifecycle. Every program joins [`Programs`] before its code runs, for what the engine does to
-//! all of them at once.
+//! **Processes form a tree.** WaOS starts one when the user opens an app ([`Process::start`]); a
+//! process starts others (`child`, through `processes.start`). A child gets only what its parent
+//! gives it, ends with its parent, and freezes with it: whether an instance may run reads its
+//! app's freeze and the stop of its process and of every process above it (`runnable`).
+//!
+//! **A process acts for the app the user opened**, its tree's root: every process of the tree
+//! shares that app's state ([`RunningApp`]: its views, lifecycle, stats, access, what it is
+//! doing), so what a child costs and uses shows as the app's, and its access is the app's, decided
+//! by the app's grants only where it was given them.
+//!
+//! The invariant: each store lives on its instance's thread alone, and nothing of a process is
+//! touched from another thread but through its state (its app's views, lifecycle, stats, workers
+//! and children, what the system says of its notifications) and the one end. Dropping every handle
+//! ends nothing: a process's thread owns it, and ends it when its `wasi:cli/run` returns, when it
+//! traps, when `stop` or a signal ends it, or when its parent ends, and every worker and child with
+//! it before its end is told. All of an app's instances run under its span, read its one clock and
+//! are frozen by its one lifecycle. Every app's process joins [`Programs`] before its code runs,
+//! for what the engine does to all of them at once.
 
 mod activity;
+mod child;
 mod held;
 mod incompatible;
 mod instances;
 mod limits;
-mod process;
 mod programs;
 mod runnable;
 mod store;
@@ -35,7 +43,9 @@ use anyhow::{Context as _, Result};
 use futures::FutureExt;
 use futures::channel::oneshot::{self, Canceled};
 use futures::future::{Map, Shared};
-use waos_capabilities::ProgramEnvironment;
+use tokio::sync::watch;
+use waos_capabilities::ProcessEnvironment;
+use waos_capabilities::wit::wasdk::platform::processes::ProcessSignal;
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
@@ -76,46 +86,72 @@ use crate::views::host::Compositor;
 use crate::views::{ProgramView, ProgramViews, ScreenRefreshes, ViewLayers, Watching};
 use crate::workers::ProgramWorkers;
 use activity::Activity;
+pub(crate) use child::{ChildStart, start_child};
 pub use held::HeldProgram;
 pub(crate) use held::{Hold, hold};
 pub use incompatible::IncompatibleProgram;
-pub(crate) use instances::ProgramInstances;
-pub(crate) use process::start_process;
+pub(crate) use instances::ProcessInstances;
 pub(crate) use programs::Programs;
 use runnable::Runnable;
 pub(crate) use worker::start_worker;
 
-/// How a program ended.
+/// How a process ended.
 #[derive(Clone, Debug)]
 pub enum ExitStatus {
-    /// Its `main` returned: `Err` for a run that reported failure, by its result or by exiting
-    /// with a code other than 0.
-    Returned(Result<(), ()>),
+    /// It exited with `code`, 0 for success: by calling `exit`, or by its `main` returning, `Ok`
+    /// as 0 and `Err` as 1.
+    Exited(u32),
+    /// A signal its parent sent ended it.
+    Signaled(ProcessSignal),
     /// It trapped, or could not run: with an [`IncompatibleProgram`] in the error's chain when it
     /// was built for another version of the interface, and a
     /// [`RoleNotGranted`](crate::RoleNotGranted) when it asks for a role its user did not grant.
     Failed(Arc<anyhow::Error>),
-    /// `stop` ended it.
+    /// `stop` ended it, or its parent's end did.
     Stopped,
 }
 
-/// One instance of an app, its program as it runs, shared by the shell and the engine. Every
-/// clone is the same instance, and equal to it; two runs of one component are two instances.
+/// A running instance of an app's code: the app's own, which WaOS started as the user opened it,
+/// or one a process started, its child. Every clone is the same process, and equal to it; two
+/// runs of one component are two processes.
 #[derive(Clone)]
-pub struct AppInstance(Arc<Running>);
+pub struct Process(Arc<ProcessState>);
 
-impl PartialEq for AppInstance {
-    fn eq(&self, other: &AppInstance) -> bool {
+impl PartialEq for Process {
+    fn eq(&self, other: &Process) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for AppInstance {}
+impl Eq for Process {}
 
-struct Running {
+/// One process: the app it acts for, and what is its own.
+struct ProcessState {
+    /// The app it acts for, shared by every process of its tree.
+    app: Arc<RunningApp>,
     name: Arc<str>,
+    /// The process that started it; none for the one WaOS started as the user opened the app.
+    parent: Option<Process>,
+    /// Its workers and its children, which end as it does, each counted among its parent's too,
+    /// so the app's limit and stats count the whole tree.
+    workers: ProgramWorkers,
+    /// Whether it was stopped (`SIGSTOP`), until it is continued: its instances run none of their
+    /// code, nor do its children's.
+    stopped: watch::Sender<bool>,
+    /// Ends it with the end given: taken by the first `stop` or ending signal.
+    end: Mutex<Option<oneshot::Sender<ExitStatus>>>,
+    ended: Ended,
+    /// What its every instance runs under, within its parent's.
+    span: tracing::Span,
+    /// The folders it was handed: what the user hands the app while it runs, for the app's own
+    /// process; the folders its parent added, for a child.
+    handed: HandedFiles,
+}
+
+/// The app a tree of processes acts for, as it runs: what every process of the tree shares.
+struct RunningApp {
     views: ProgramViews,
-    /// The mouse a tool moves over the program's views as its user would.
+    /// The mouse a tool moves over the app's views as its user would.
     mouse: Mouse,
     lifecycle: Lifecycle,
     /// The engine it runs on, whose epoch a freeze moves so that busy code steps out at once.
@@ -131,10 +167,6 @@ struct Running {
     stats: Arc<Stats>,
     /// Whether any of its instances is in its code now.
     activity: Arc<Activity>,
-    /// The workers it runs now.
-    workers: ProgramWorkers,
-    /// What its every instance runs under.
-    span: tracing::Span,
     /// The devices it opened, which the store tells of.
     devices: Arc<OpenedDevices>,
     /// What it put on the clipboard, asked for its promised forms before the engine ends it.
@@ -147,47 +179,41 @@ struct Running {
     programs_adapter: ProgramsAdapter,
     /// Whether it has been warned of reading a hardware buffer it did not ask to read.
     unasked_read: UnaskedRead,
-    /// Taken by the first `stop`.
-    stop: Mutex<Option<oneshot::Sender<()>>>,
-    ended: Ended,
     /// Its access, once its code is linked, held without keeping it: the access holds the
-    /// program in turn.
+    /// process in turn.
     access: OnceLock<WeakAccess>,
-    /// The files the user hands it while it runs, mounted for every instance and for an
-    /// inspector.
-    handed: HandedFiles,
     /// What it sees of this computer's files, as its settings, grants and handed files make them
     /// now, for an inspector.
     storage: ProgramStorage,
 }
 
-/// The program's end, as every `ended` resolves with it.
+/// A process's end, as every `ended` resolves with it.
 type Ended =
     Shared<Map<oneshot::Receiver<ExitStatus>, fn(Result<ExitStatus, Canceled>) -> ExitStatus>>;
 
-/// What a program is started with, besides its views.
-pub(crate) struct ProgramStart {
+/// What an app's own process is started with, besides its views.
+pub(crate) struct AppStart {
     pub(crate) engine: Engine,
     pub(crate) gpu: GpuInstance,
     /// What its pictures are kept in.
     pub(crate) hardware_buffers: BufferKind,
     /// The adapter its `request-adapter` gives.
     pub(crate) programs_adapter: ProgramsAdapter,
-    /// What draws the screenshots of the program's views.
+    /// What draws the screenshots of the app's views.
     pub(crate) screenshots: Arc<Screenshots>,
     pub(crate) component: Component,
     pub(crate) name: String,
     /// The file its component was loaded from, which a failure is located in.
     pub(crate) file: ComponentFile,
     /// The shell and the device, each the whole the engine keeps once; an empty shell where the
-    /// engine had none as the program started.
+    /// engine had none as the app started.
     pub(crate) shell: Arc<Shell>,
     pub(crate) device: Arc<Device>,
-    /// The system's compositor, which makes the program's composition layers, where the shell
-    /// has one.
+    /// The system's compositor, which makes the app's composition layers, where the shell has
+    /// one.
     pub(crate) compositor: Option<Compositor>,
     pub(crate) screens: Screens,
-    /// The screens' refreshes the engine waits for, which the program's frames wait on.
+    /// The screens' refreshes the engine waits for, which the app's frames wait on.
     pub(crate) refreshes: ScreenRefreshes,
     pub(crate) settings: SystemSettings,
     /// The user's caption settings, where the system keeps them.
@@ -196,38 +222,41 @@ pub(crate) struct ProgramStart {
     pub(crate) clipboard: PlatformClipboard,
     /// The shell's places for menus.
     pub(crate) menus: MenuPlaces,
-    pub(crate) environment: ProgramEnvironment,
+    pub(crate) environment: ProcessEnvironment,
     /// Where its `/tmp` is on the machine, where it has one.
     pub(crate) temporary_folder: Option<PathBuf>,
-    /// The days of what programs did, which its summary counts into, where the engine keeps
-    /// them.
+    /// The days of what apps did, which its summary counts into, where the engine keeps them.
     pub(crate) days: Option<Days>,
     /// The engine's time, which its lifecycle and its hardware buffers read.
     pub(crate) clock: EngineClock,
     /// The proxy its HTTP goes through.
     pub(crate) http_proxy: HttpProxy,
-    /// The programs it joins.
+    /// The apps it joins.
     pub(crate) programs: Programs,
     /// What turns the file of a command it starts into the code its process runs.
     pub(crate) command_code: CommandCode,
     /// The layers its views will hold, which its store keeps and its views let go of as they go.
     pub(crate) view_layers: Arc<ViewLayers>,
-    /// What holds it before its first instruction, for a program started held.
+    /// What holds it before its first instruction, for an app started held.
     pub(crate) hold: Option<Hold>,
     /// Whether it is frozen before its first instruction, where it starts out of sight.
     pub(crate) frozen: bool,
 }
 
-impl AppInstance {
-    /// Starts the program on a thread of its own; `temporary`, its `/tmp`, goes once it and its
-    /// workers have ended, before its end is told.
-    pub(crate) fn start(
-        start: ProgramStart,
-        temporary: Option<TemporaryFolder>,
-    ) -> Result<AppInstance> {
+/// What a process's thread is handed by whoever made the process: what asks it to end, and what
+/// it tells its end with.
+struct EndChannels {
+    asked: oneshot::Receiver<ExitStatus>,
+    told: oneshot::Sender<ExitStatus>,
+}
+
+impl Process {
+    /// Starts the app's own process on a thread of its own; `temporary`, its `/tmp`, goes once
+    /// it, its workers and its children have ended, before its end is told.
+    pub(crate) fn start(start: AppStart, temporary: Option<TemporaryFolder>) -> Result<Process> {
         let clock = Clock::start();
         let lifecycle = Lifecycle::new(start.clock.clone());
-        let program_views = ProgramViews::new(
+        let app_views = ProgramViews::new(
             clock,
             lifecycle.clone(),
             start.refreshes.clone(),
@@ -235,8 +264,6 @@ impl AppInstance {
             Arc::clone(&start.screenshots),
             Arc::downgrade(&start.view_layers),
         );
-        let (stop, stopped) = oneshot::channel();
-        let (end, ended) = oneshot::channel();
         let stats = Arc::new(Stats::default());
         let handed = HandedFiles::default();
         let storage = ProgramStorage::with_handed(
@@ -245,199 +272,274 @@ impl AppInstance {
             (start.environment.grants.clone()).unwrap_or_else(|| Arc::new(NothingGranted)),
             handed.clone(),
         );
-        let program = AppInstance(Arc::new(Running {
-            name: Arc::from(start.name.as_str()),
-            mouse: Mouse::new(program_views.clone()),
-            views: program_views,
+        let app = Arc::new(RunningApp {
+            mouse: Mouse::new(app_views.clone()),
+            views: app_views,
             menus: ProgramMenus::new(lifecycle.clone()),
             notifications: ProgramNotifications::new(lifecycle.clone()),
             service_extensions: ProgramServiceExtensions::new(lifecycle.clone()),
             lifecycle,
             engine: start.engine.weak(),
             clock: start.clock.clone(),
-            workers: ProgramWorkers::new(Arc::clone(&stats)),
-            stats,
+            stats: Arc::clone(&stats),
             activity: Arc::new(Activity::new()),
-            span: tracing::info_span!(target: targets::PROGRAM, "program", name = %start.name),
             devices: OpenedDevices::new(Arc::clone(&start.gpu)),
             sources: ProgramSources::default(),
             in_flight: InFlight::new(),
             hardware_buffers: start.hardware_buffers,
             programs_adapter: start.programs_adapter,
             unasked_read: UnaskedRead::default(),
-            stop: Mutex::new(Some(stop)),
-            ended: ended.map(end_of_thread as fn(_) -> _).shared(),
             access: OnceLock::new(),
-            handed,
             storage,
-        }));
-        // Made before its thread starts, so a tool inspecting the program the moment it starts
+        });
+        let span = tracing::info_span!(target: targets::PROGRAM, "program", name = %start.name);
+        let (process, ends) = Process::new(
+            app,
+            &start.name,
+            None,
+            ProgramWorkers::new(stats),
+            span,
+            handed,
+        );
+        // Made before its thread starts, so a tool inspecting the app the moment it starts
         // reaches it.
-        let access = instances::access_of(&start, &program);
-        program.attach_access(&access);
-        start.programs.add(&program);
+        let access = instances::access_of(&start, &process);
+        process.attach_access(&access);
+        start.programs.add(&process);
         // Before its thread starts, so none of its code runs: paused already where WaOS is
         // suspended, it is out of sight.
         if start.frozen {
-            program.0.lifecycle.freeze();
+            process.0.app.lifecycle.freeze();
         }
-        let on_thread = program.clone();
+        let on_thread = process.clone();
         let thread_name = format!("program {}", start.name);
         let days = start.days.clone().map(|days| (days, start.name.clone()));
         thread::Builder::new()
             .name(thread_name.clone())
             .spawn(move || {
-                let ending = run_on_this_thread(start, on_thread, access, clock, stopped);
+                let run = store::run(start, on_thread.clone(), access, clock);
+                let ending = on_thread.run_to_its_end(run, ends.asked);
                 // Its day is kept at its end, by the engine's writer.
                 if let Some((days, name)) = days {
                     days.keep_now(&name);
                 }
                 drop(temporary);
                 // Nobody waiting for the end is not an error.
-                let _ = end.send(ending);
+                let _ = ends.told.send(ending);
             })
             .with_context(|| format!("a thread for {thread_name}"))?;
-        Ok(program)
+        Ok(process)
     }
 
-    /// Adds the view that arrives for `request`: the program has it from now on, and hears of it.
+    /// A process of `app` named `name`, started by `parent`, its workers and children in
+    /// `workers`, its instances under `span`, handed `handed`; and what its thread ends it by.
+    fn new(
+        app: Arc<RunningApp>,
+        name: &str,
+        parent: Option<Process>,
+        workers: ProgramWorkers,
+        span: tracing::Span,
+        handed: HandedFiles,
+    ) -> (Process, EndChannels) {
+        let (end, asked) = oneshot::channel();
+        let (told, ended) = oneshot::channel();
+        let process = Process(Arc::new(ProcessState {
+            app,
+            name: Arc::from(name),
+            parent,
+            workers,
+            stopped: watch::Sender::new(false),
+            end: Mutex::new(Some(end)),
+            ended: ended.map(end_of_thread as fn(_) -> _).shared(),
+            span,
+            handed,
+        }));
+        (process, EndChannels { asked, told })
+    }
+
+    /// Ends the process with `end`, from any thread: nothing after the first.
+    fn end_with(&self, end: ExitStatus) {
+        if let Some(asked) = locked(&self.0.end).take() {
+            // A process that ended already has nobody to end.
+            let _ = asked.send(end);
+        }
+    }
+
+    /// Acts on `signal`, which its parent sent: a stop freezes the process and its children, code
+    /// busy now stepping out at once, until a continue; any other ends it where it stands,
+    /// stopped or not, since WebAssembly has no handlers to run.
+    pub(crate) fn signal(&self, signal: ProcessSignal) {
+        match signal {
+            ProcessSignal::Stop => {
+                self.0.stopped.send_replace(true);
+                if let Some(engine) = self.0.app.engine.upgrade() {
+                    engine.increment_epoch();
+                }
+            }
+            ProcessSignal::Continue => {
+                self.0.stopped.send_replace(false);
+            }
+            ending => self.end_with(ExitStatus::Signaled(ending)),
+        }
+    }
+
+    /// Whether its instances may run their code now: not while its app is frozen, nor while it
+    /// or a process above it is stopped.
+    fn runnable(&self) -> Runnable {
+        let mut stops = Vec::new();
+        let mut process = Some(self);
+        while let Some(stopped) = process {
+            stops.push(stopped.0.stopped.subscribe());
+            process = stopped.0.parent.as_ref();
+        }
+        Runnable::new(&self.0.app.lifecycle, stops)
+    }
+
+    /// The process that started it; none for the one WaOS started as the user opened the app.
+    pub fn parent(&self) -> Option<&Process> {
+        self.0.parent.as_ref()
+    }
+
+    /// Its workers and its children.
+    pub(crate) fn workers(&self) -> &ProgramWorkers {
+        &self.0.workers
+    }
+
     pub fn add_view(&self, request: RequestId, view: PlacedView) -> ProgramView {
-        self.0.views.add(request, view)
+        self.0.app.views.add(request, view)
     }
 
-    /// The shell took the view away: its events end, and the program hears of it.
+    /// The shell took the view away: its events end, and the app hears of it.
     pub fn remove_view(&self, view: ViewId) {
-        self.0.views.remove(view);
+        self.0.app.views.remove(view);
     }
 
-    /// The shell could not place the view asked for with `request`: the program hears why.
+    /// The shell could not place the view asked for with `request`: the app hears why.
     pub fn view_request_failed(&self, request: RequestId, error: ViewError) {
-        self.0.views.request_failed(request, error);
+        self.0.app.views.request_failed(request, error);
     }
 
-    /// A tool watches the program, as `waos run` does while it is attached, until the answer is
-    /// dropped: the program's views count as in sight though other windows cover them, so their
-    /// frames are served and the program is neither hidden nor frozen for being covered, while a
+    /// A tool watches the app, as `waos run` does while it is attached, until the answer is
+    /// dropped: the app's views count as in sight though other windows cover them, so their
+    /// frames are served and the app is neither hidden nor frozen for being covered, while a
     /// minimized or hidden window stays out of sight. Nothing is forced: a frame a view waits for
-    /// is asked for, and the program hears its state change only as its views' standing changes it.
+    /// is asked for, and the app hears its state change only as its views' standing changes it.
     pub fn watch(&self) -> Watching {
-        self.0.views.watch()
+        self.0.app.views.watch()
     }
 
-    /// The program's service extensions, which a development tool calls: what each answers, and
-    /// whether the program serves any now.
+    /// The app's service extensions, which a development tool calls: what each answers, and
+    /// whether the app serves any now.
     pub fn service_extensions(&self) -> &ProgramServiceExtensions {
-        &self.0.service_extensions
+        &self.0.app.service_extensions
     }
 
-    /// Asks the program whether it may end: resolves once every stream it opened has answered,
+    /// Asks the app whether it may end: resolves once every stream it opened has answered,
     /// at once when none is open. Cancel if any cancelled, exit otherwise.
     pub fn request_exit(&self) -> impl Future<Output = AppExitResponse> + Send + 'static + use<> {
-        self.0.lifecycle.request_exit()
+        self.0.app.lifecycle.request_exit()
     }
 
-    /// Freezes the program, as whoever decides what runs tells it: none of its code runs from now
+    /// Freezes the app, as whoever decides what runs tells it: none of its code runs from now
     /// on, code busy now stepping out at once, until [`unfreeze`](Self::unfreeze), or until it
-    /// comes in sight, since a program on screen draws; nothing for a program in sight. While
+    /// comes in sight, since an app on screen draws; nothing for an app in sight. While
     /// something it does keeps it running (sound it plays that is audible, a recording, a camera,
     /// a request it has yet to answer, as to end or to close a view) it runs, and is frozen again
     /// once that is over. What tells it has taken is [`frozen`](Self::frozen).
     pub fn freeze(&self) {
-        self.0.lifecycle.freeze();
-        if self.0.lifecycle.is_frozen()
-            && let Some(engine) = self.0.engine.upgrade()
+        self.0.app.lifecycle.freeze();
+        if self.0.app.lifecycle.is_frozen()
+            && let Some(engine) = self.0.app.engine.upgrade()
         {
             engine.increment_epoch();
         }
     }
 
-    /// Unfreezes the program: it runs from now on, drawing nothing while WaOS is suspended.
+    /// Unfreezes the app: it runs from now on, drawing nothing while WaOS is suspended.
     pub fn unfreeze(&self) {
-        self.0.lifecycle.unfreeze();
+        self.0.app.lifecycle.unfreeze();
     }
 
-    /// How the program stands in sight now, by the engine's clock: its lifecycle state, how long
+    /// How the app stands in sight now, by the engine's clock: its lifecycle state, how long
     /// it has held it, and how long it has been out of sight. What whoever decides its freeze
     /// reads, with what keeps it running.
     pub fn lifecycle(&self) -> AppLifecycle {
-        self.0.lifecycle.read()
+        self.0.app.lifecycle.read()
     }
 
-    /// What keeps the program running now (sound it plays that is audible, a recording, a
+    /// What keeps the app running now (sound it plays that is audible, a recording, a
     /// camera, a request it has yet to answer), and how long ago the last of it went, by the
     /// engine's clock.
     pub fn work(&self) -> AppWork {
-        self.0.lifecycle.work()
+        self.0.app.lifecycle.work()
     }
 
-    /// Ends the program, from any thread, its store with it: first it is asked for every form its
-    /// copy on the clipboard still promises, files aside, which is kept for later pastes, as a
-    /// flush asks, and it ends where it stands once each is given or has timed out. Nothing after
-    /// the first call.
+    /// Ends the process, from any thread, its store, workers and children with it. The app's own
+    /// process is first asked for every form its copy on the clipboard still promises, files
+    /// aside, which is kept for later pastes, as a flush asks, and ends where it stands once each
+    /// is given or has timed out. Nothing after the first call.
     pub fn stop(&self) {
-        if let Some(stop) = locked(&self.0.stop).take() {
-            // A program that ended already has nobody to stop.
-            let _ = stop.send(());
-        }
+        self.end_with(ExitStatus::Stopped);
     }
 
-    /// Whether the program has ended.
+    /// Whether the process has ended.
     pub(crate) fn has_ended(&self) -> bool {
         self.0.ended.peek().is_some()
     }
 
-    /// How the program ended, once it has. Any number of times; each resolves with the same end.
+    /// How the process ended, once it has. Any number of times; each resolves with the same end.
     /// Dropping it stops nothing.
     pub fn wait(&self) -> impl Future<Output = ExitStatus> + Send + 'static + use<> {
         self.0.ended.clone()
     }
 
-    /// The user opened `request`'s files and links with the program: every stream of its open
-    /// requests hears it, or, while none is open, as before the program has started listening,
-    /// the next one it opens; the program unfrozen until it has read it. Each file is mounted
-    /// writable at its own path as the program reads the request, and kept among its mounts as a
+    /// The user opened `request`'s files and links with the app: every stream of its open
+    /// requests hears it, or, while none is open, as before the app has started listening,
+    /// the next one it opens; the app unfrozen until it has read it. Each file is mounted
+    /// writable at its own path as the app reads the request, and kept among its mounts as a
     /// pick is.
     pub fn open_requested(&self, request: OpenRequest) {
-        self.0.lifecycle.open_requested(request);
+        self.0.app.lifecycle.open_requested(request);
     }
 
-    /// The user did `activation` to one of the program's notifications, at launch or while it
+    /// The user did `activation` to one of the app's notifications, at launch or while it
     /// runs: every stream of its activations hears it, or, while none is open, as before the
-    /// program has started listening, the next one it opens; the program unfrozen until it has read
+    /// program has started listening, the next one it opens; the app unfrozen until it has read
     /// it.
     pub fn notification_activated(&self, activation: Activation) {
-        self.0.notifications.activated(activation);
+        self.0.app.notifications.activated(activation);
     }
 
-    /// The menu bar the program set last, whole; none while it has set none, and then the
-    /// platform's standard one is its own. What the shell shows where it shows this program's.
+    /// The menu bar the app set last, whole; none while it has set none, and then the
+    /// platform's standard one is its own. What the shell shows where it shows this app's.
     pub fn menu_bar(&self) -> Option<Arc<[MenuEntry]>> {
-        self.0.menus.bar()
+        self.0.app.menus.bar()
     }
 
-    /// The user chose the item `id` in the program's menu bar: every stream of its choices hears
-    /// it, the program unfrozen until it has handled it.
+    /// The user chose the item `id` in the app's menu bar: every stream of its choices hears
+    /// it, the app unfrozen until it has handled it.
     pub fn menu_chosen(&self, id: u32) {
-        self.0.menus.chosen(id);
+        self.0.app.menus.chosen(id);
     }
 
-    /// What the program has cost so far, its workers' cost among it.
+    /// What the app it acts for has cost so far, its every process's and worker's cost among it.
     pub fn stats(&self) -> &Stats {
-        &self.0.stats
+        &self.0.app.stats
     }
 
+    /// Its name: its app's, for the app's own process, and its command's, for a child.
     pub fn name(&self) -> &str {
         &self.0.name
     }
 
-    /// What the program does with `kind` from now on, live, for as long as the stream is held:
+    /// What the app does with `kind` from now on, live, for as long as the stream is held:
     /// none once it and every use it held have ended.
     pub fn trace(&self, kind: TraceKind) -> Option<TraceStream> {
-        let access = self.0.access.get()?.upgrade()?;
+        let access = self.0.app.access.get()?.upgrade()?;
         Some(access.subscribe(kind))
     }
 
-    /// What the program uses now, as `wasdk:inspect` says it, and each change from then on,
+    /// What the app uses now, as `wasdk:inspect` says it, and each change from then on,
     /// until it and every use it made have ended; none once that has happened.
     pub fn active_uses(
         &self,
@@ -449,7 +551,7 @@ impl AppInstance {
         >,
     )> {
         use futures::StreamExt;
-        let access = self.0.access.get()?.upgrade()?;
+        let access = self.0.app.access.get()?.upgrade()?;
         let (now, changes) = access.subscribe_active_uses();
         let now = now
             .into_iter()
@@ -463,21 +565,22 @@ impl AppInstance {
 
     /// What its pictures are kept in, as the engine chose.
     pub(crate) fn hardware_buffers(&self) -> BufferKind {
-        self.0.hardware_buffers
+        self.0.app.hardware_buffers
     }
 
     /// The adapter its `request-adapter` gives, as the engine chose.
     pub(crate) fn programs_adapter(&self) -> &ProgramsAdapter {
-        &self.0.programs_adapter
+        &self.0.app.programs_adapter
     }
 
     /// Its access, from its start on.
     pub(crate) fn attach_access(&self, access: &ProgramAccess) {
         // Attached once, as it starts.
-        let _ = self.0.access.set(access.downgrade());
+        let _ = self.0.app.access.set(access.downgrade());
     }
 
-    /// The files the user handed it, which every instance mounts.
+    /// The folders it was handed, which every instance of it mounts: what the user handed the
+    /// app, for its own process, and what its parent added, for a child.
     pub(crate) fn handed(&self) -> HandedFiles {
         self.0.handed.clone()
     }
@@ -485,92 +588,92 @@ impl AppInstance {
     /// What it sees of this computer's files now, as its settings, grants and handed files make
     /// them, for an inspector.
     pub fn storage(&self) -> ProgramStorage {
-        self.0.storage.clone()
+        self.0.app.storage.clone()
     }
 
-    /// Now on the program's clock, in nanoseconds: what the program's `wasi:clocks` read, and what
+    /// Now on the app's clock, in nanoseconds: what the app's `wasi:clocks` read, and what
     /// its views' pointer and key events are stamped on, as `ProgramView::now` reads it.
     pub fn now(&self) -> u64 {
-        self.0.views.now()
+        self.0.app.views.now()
     }
 
-    /// The views the program has now, in the order they arrived: what a tool numbers its windows
+    /// The views the app has now, in the order they arrived: what a tool numbers its windows
     /// by.
     pub fn views(&self) -> Vec<ProgramView> {
-        self.0.views.views()
+        self.0.app.views.views()
     }
 
-    /// The program's own mouse, which a tool that drives the program moves over its views as the
-    /// program's user moves theirs; a tool's keys go through [`Keyboard`](crate::Keyboard), which
+    /// The app's own mouse, which a tool that drives the app moves over its views as the
+    /// app's user moves theirs; a tool's keys go through [`Keyboard`](crate::Keyboard), which
     /// needs only the view.
     pub fn mouse(&self) -> &Mouse {
-        &self.0.mouse
+        &self.0.app.mouse
     }
 
     pub(crate) fn program_views(&self) -> &ProgramViews {
-        &self.0.views
+        &self.0.app.views
     }
 
-    /// The program's lifecycle itself, which the engine's parts start work on and read the
+    /// The app's lifecycle itself, which the engine's parts start work on and read the
     /// execution state of.
     pub(crate) fn lifecycle_handle(&self) -> &Lifecycle {
-        &self.0.lifecycle
+        &self.0.app.lifecycle
     }
 
     pub(crate) fn menus(&self) -> &ProgramMenus {
-        &self.0.menus
+        &self.0.app.menus
     }
 
     pub(crate) fn notifications(&self) -> &ProgramNotifications {
-        &self.0.notifications
+        &self.0.app.notifications
     }
 
     pub(crate) fn engine_clock(&self) -> &EngineClock {
-        &self.0.clock
+        &self.0.app.clock
     }
 
     pub(crate) fn shared_stats(&self) -> Arc<Stats> {
-        Arc::clone(&self.0.stats)
+        Arc::clone(&self.0.app.stats)
     }
 
     pub(crate) fn sources(&self) -> &ProgramSources {
-        &self.0.sources
+        &self.0.app.sources
     }
 
     pub(crate) fn devices(&self) -> &Arc<OpenedDevices> {
-        &self.0.devices
+        &self.0.app.devices
     }
 
     /// What warns it, once, of reading a hardware buffer it did not ask to read.
     pub(crate) fn unasked_read(&self) -> &UnaskedRead {
-        &self.0.unasked_read
+        &self.0.app.unasked_read
     }
 
     pub(crate) fn in_flight(&self) -> &Arc<InFlight> {
-        &self.0.in_flight
+        &self.0.app.in_flight
     }
 
-    /// Resolves once the program is frozen and none of its instances is in its code, at once
+    /// Resolves once the app is frozen and none of its instances is in its code, at once
     /// while that is so: from then on nothing of it runs until it is unfrozen. Code busy when a
     /// freeze takes again, as the last thing keeping it running goes, steps out at the next epoch
-    /// tick. What a test waits on to see a program frozen.
+    /// tick. What a test waits on to see an app frozen.
     pub fn frozen(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
-        let mut execution_state = self.0.lifecycle.execution_state();
-        let activity = Arc::clone(&self.0.activity);
+        let mut execution_state = self.0.app.lifecycle.execution_state();
+        let activity = Arc::clone(&self.0.app.activity);
         async move {
-            // A lifecycle gone is a program gone, which runs nothing.
+            // A lifecycle gone is an app gone, which runs nothing.
             let frozen = |state: &ExecutionState| *state == ExecutionState::Frozen;
             let _ = execution_state.wait_for(frozen).await;
             activity.idle().await;
         }
     }
 
-    /// Resolves once the program is not running its code at this moment, each of its instances
+    /// Resolves once the app is not running its code at this moment, each of its instances
     /// frozen, waiting in a host call or ended, and none of its GPU work is in flight. It says
-    /// nothing of the next moment: what keeps a program from running again is its freeze. What
-    /// a test waits on to see a program at rest, rather than watching it for a while.
+    /// nothing of the next moment: what keeps an app from running again is its freeze. What
+    /// a test waits on to see an app at rest, rather than watching it for a while.
     pub fn idle(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
-        let idle = self.0.activity.idle();
+        let idle = self.0.app.activity.idle();
         let gpu_work_done = self.gpu_work_done();
         async move {
             idle.await;
@@ -578,13 +681,13 @@ impl AppInstance {
         }
     }
 
-    /// Resolves once none of the program's GPU work is in flight: every device it opened is
-    /// waited for, and that wait is over with the frames it presented. For a program that
+    /// Resolves once none of the app's GPU work is in flight: every device it opened is
+    /// waited for, and that wait is over with the frames it presented. For an app that
     /// submits no more, as none does while WaOS is suspended, what is on the GPU then is all
     /// there is.
     pub(crate) fn gpu_work_done(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
-        let devices = Arc::clone(&self.0.devices);
-        let in_flight = Arc::clone(&self.0.in_flight);
+        let devices = Arc::clone(&self.0.app.devices);
+        let in_flight = Arc::clone(&self.0.app.in_flight);
         async move {
             devices.wait_for_all(&in_flight);
             in_flight.none().await;
@@ -592,69 +695,85 @@ impl AppInstance {
     }
 }
 
-/// The program's thread ended without saying how: it panicked.
+/// The process's thread ended without saying how: it panicked.
 fn end_of_thread(end: Result<ExitStatus, Canceled>) -> ExitStatus {
     end.unwrap_or_else(|Canceled| {
         ExitStatus::Failed(Arc::new(anyhow::anyhow!(
-            "the program's thread ended without saying how"
+            "the process's thread ended without saying how"
         )))
     })
 }
 
-/// Runs the program to its end on this thread: on a single-threaded runtime of its own, so a
-/// program that blocks stalls itself and nobody else, until it ends, or `stopped` fires and it has
-/// given, or failed to give in time, the forms its copy on the clipboard promises, files aside;
-/// then ends its workers, and answers once they have ended. The run reports into the program's
-/// activity while it is polled.
-fn run_on_this_thread(
-    start: ProgramStart,
-    program: AppInstance,
-    access: ProgramAccess,
-    clock: Clock,
-    stopped: oneshot::Receiver<()>,
-) -> ExitStatus {
-    let _entered = program.0.span.enter();
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => return ExitStatus::Failed(Arc::new(error.into())),
-    };
-    let workers = program.0.workers.clone();
-    runtime.block_on(async {
-        let end = run_until_stopped(start, program.clone(), access, clock, stopped).await;
-        workers.end_all().await;
-        end
-    })
+impl Process {
+    /// Runs `run`, the process's main instance, to the process's end on this thread: on a
+    /// single-threaded runtime of its own, so a process that blocks stalls itself and nobody else,
+    /// until it ends, `asked` ends it or its parent ends; then ends its workers and children, and
+    /// answers once they have ended. The run reports into the app's activity while it is polled.
+    fn run_to_its_end(
+        &self,
+        run: impl Future<Output = ExitStatus> + Send,
+        asked: oneshot::Receiver<ExitStatus>,
+    ) -> ExitStatus {
+        let _entered = self.0.span.enter();
+        let runtime = match tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(error) => return ExitStatus::Failed(Arc::new(error.into())),
+        };
+        runtime.block_on(async {
+            let end = self.run_until_ended(run, asked).await;
+            self.0.workers.end_all().await;
+            end
+        })
+    }
+
+    /// Runs the main instance until it ends, `asked` ends it, or its parent ends. The app's own
+    /// process, asked to end, gives first what its copy on the clipboard promises.
+    async fn run_until_ended(
+        &self,
+        run: impl Future<Output = ExitStatus> + Send,
+        asked: oneshot::Receiver<ExitStatus>,
+    ) -> ExitStatus {
+        let runnable = self.runnable();
+        let mut run = pin!(self.0.app.activity.watch(run, &runnable));
+        let parent_ending = self.parent_ending();
+        let end = tokio::select! {
+            end = &mut run => return end,
+            end = end_asked(asked) => end,
+            () = parent_ending => return ExitStatus::Stopped,
+        };
+        if self.0.parent.is_some() {
+            return end;
+        }
+        // The app runs on while it gives what it promised.
+        tokio::select! {
+            end = run => end,
+            () = self.0.app.sources.keep_promised() => end,
+        }
+    }
+
+    /// Resolves once its parent is ending; never for the app's own process.
+    fn parent_ending(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
+        let ending = self
+            .0
+            .parent
+            .as_ref()
+            .map(|parent| parent.0.workers.ending());
+        async move {
+            match ending {
+                Some(ending) => ending.await,
+                None => future::pending().await,
+            }
+        }
+    }
 }
 
-/// Runs the main instance until it ends, or `stopped` fires and it has given what it promised.
-async fn run_until_stopped(
-    start: ProgramStart,
-    program: AppInstance,
-    access: ProgramAccess,
-    clock: Clock,
-    stopped: oneshot::Receiver<()>,
-) -> ExitStatus {
-    let activity = Arc::clone(&program.0.activity);
-    let sources = program.0.sources.clone();
-    let runnable = Runnable::of_program(program.lifecycle_handle());
-    let mut run = pin!(activity.watch(store::run(start, program, access, clock), &runnable));
-    tokio::select! {
-        end = &mut run => return end,
-        () = stop_asked(stopped) => {}
-    }
-    // The program runs on while it gives what it promised.
-    tokio::select! {
-        end = run => end,
-        () = sources.keep_promised() => ExitStatus::Stopped,
-    }
-}
-
-/// Resolves when `stop` is called, and never when every handle is dropped instead.
-async fn stop_asked(stopped: oneshot::Receiver<()>) {
-    if stopped.await.is_err() {
-        future::pending::<()>().await;
+/// The end asked of a process; never once every handle is dropped instead.
+async fn end_asked(asked: oneshot::Receiver<ExitStatus>) -> ExitStatus {
+    match asked.await {
+        Ok(end) => end,
+        Err(Canceled) => future::pending().await,
     }
 }

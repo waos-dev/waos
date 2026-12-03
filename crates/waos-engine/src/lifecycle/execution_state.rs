@@ -2,7 +2,7 @@
 //! for whoever decides its freeze. The name is the systems' own: Windows'
 //! `ApplicationExecutionState`, Apple's execution states.
 //!
-//! An app runs unless it was frozen (`AppInstance::freeze`). A freeze holds until the app is
+//! An app runs unless it was frozen (`Process::freeze`). A freeze holds until the app is
 //! unfrozen or comes in sight, since an app on screen draws; while the app does work that keeps
 //! it running (`work`) it runs, since one with a request to answer answers, and is
 //! frozen again once that is over. While WaOS is suspended an app that runs draws nothing:

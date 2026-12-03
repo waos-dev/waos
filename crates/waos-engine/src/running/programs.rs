@@ -13,7 +13,7 @@ use crate::bindings::wasdk::platform::screens::ScreenId;
 use crate::sync::locked;
 use crate::views::Refresh;
 
-use super::{AppInstance, Running};
+use super::{Process, ProcessState};
 
 /// The programs running now. Every clone reaches the same list.
 #[derive(Clone, Default)]
@@ -21,14 +21,14 @@ pub(crate) struct Programs(Arc<Mutex<Roster>>);
 
 #[derive(Default)]
 struct Roster {
-    programs: Vec<Weak<Running>>,
+    programs: Vec<Weak<ProcessState>>,
     waos_is_suspended: bool,
 }
 
 impl Programs {
     /// `program` joins: told what every program is told from now on, and paused at once while
     /// WaOS is suspended.
-    pub(crate) fn add(&self, program: &AppInstance) {
+    pub(crate) fn add(&self, program: &Process) {
         let mut roster = locked(&self.0);
         roster.programs.push(Arc::downgrade(&program.0));
         if roster.waos_is_suspended {
@@ -38,7 +38,7 @@ impl Programs {
 
     /// The program running under `name`, the one that started last where an earlier one is still
     /// ending; none once it ended.
-    pub(crate) fn named(&self, name: &str) -> Option<AppInstance> {
+    pub(crate) fn named(&self, name: &str) -> Option<Process> {
         let programs = locked(&self.0).live();
         programs
             .into_iter()
@@ -82,12 +82,12 @@ impl Programs {
 
 impl Roster {
     /// The programs still held, the gone ones forgotten.
-    fn live(&mut self) -> Vec<AppInstance> {
+    fn live(&mut self) -> Vec<Process> {
         self.programs.retain(|program| program.strong_count() > 0);
         self.programs
             .iter()
             .filter_map(Weak::upgrade)
-            .map(AppInstance)
+            .map(Process)
             .collect()
     }
 }

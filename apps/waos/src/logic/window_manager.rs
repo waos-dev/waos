@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::{Process, ViewPlacement, ViewRequest};
 
 /// What an app's views open in, as Chromium's `apps::LaunchContainer` says it; the user's choice
 /// of it is Chrome's "Open as window".
@@ -125,7 +125,7 @@ pub(crate) struct WindowManager {
 }
 
 impl ViewPlacement for WindowManager {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         let first = program.views().is_empty();
         match self.policy.container_of_view(program.name(), first) {
             LaunchContainer::Tab => self.tabs.view_requested(program, request),

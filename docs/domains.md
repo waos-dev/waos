@@ -36,7 +36,7 @@ WaOSApps::open(&self, app, configuration) -> Result<Opened, OpenError>
 WaOSApps::stop(&self, app)
 WaOSApps::running(&self)                         // the apps that run, and each change
 WaOSApps::opening(&self)                         // the opens under way, each with its stage
-WaOSApps::instance(&self, app) -> Option<AppInstance>
+WaOSApps::instance(&self, app) -> Option<Process> // the process WaOS started as the app was opened
 WaOSApps::output(&self, app)                     // what an app a developer launched writes, and how it ended
 
 // what is installed
@@ -86,22 +86,23 @@ Serves an app and the interface, and nothing else: it compiles, loads, runs and 
 Engine::new(config, device) -> Result<Engine>
 Engine::set_shell(&self, shell)                  // once
 Engine::load(&self, component, code) -> Result<Program>
-Engine::run(&self, program, environment) -> Result<AppInstance>
-Engine::run_frozen(&self, program, environment) -> Result<AppInstance> // frozen before its first instruction, as while WaOS is suspended
+Engine::run(&self, program, environment) -> Result<Process>
+Engine::run_frozen(&self, program, environment) -> Result<Process> // frozen before its first instruction, as while WaOS is suspended
 Engine::audio_outputs(&self) -> Vec<AudioOutput> // the device's sound outputs, for the settings
 Engine::clock(&self) -> EngineClock             // real time or a test's; clock.interval(period).tick() waits in it
 
-// one running app
-AppInstance::freeze(&self)                       // until unfreeze or in sight; it runs while something keeps it running
-AppInstance::unfreeze(&self)
-AppInstance::lifecycle(&self) -> AppLifecycle   // its lifecycle state, how long it has held it and been out of sight
-AppInstance::work(&self) -> AppWork             // what keeps it running: its sound, a recording, a camera, a request to answer
-AppInstance::stop(&self)
-AppInstance::request_exit(&self) -> AppExitResponse
-AppInstance::wait(&self) -> ExitStatus
-AppInstance::open_requested(&self, request)
-AppInstance::notification_activated(&self, activation)
-AppInstance::active_uses(&self)                  // what it is doing: sound, a recording
+// one running process, which acts for the app the user opened: its tree's root
+Process::freeze(&self)                           // the app's, until unfreeze or in sight; it runs while something keeps it running
+Process::unfreeze(&self)
+Process::lifecycle(&self) -> AppLifecycle       // its app's lifecycle state, how long it has held it and been out of sight
+Process::work(&self) -> AppWork                 // what keeps its app running: its sound, a recording, a camera, a request to answer
+Process::stop(&self)                             // ends it, its workers and the processes it started
+Process::request_exit(&self) -> AppExitResponse
+Process::wait(&self) -> ExitStatus               // the code it exited with, the signal that ended it, a failure, or stopped
+Process::parent(&self) -> Option<&Process>       // none for the one WaOS started as the app was opened
+Process::open_requested(&self, request)
+Process::notification_activated(&self, activation)
+Process::active_uses(&self)                      // what its app is doing: sound, a recording
 ```
 
 - *Today:* the engine suspends and resumes every app, and answers an app's days.

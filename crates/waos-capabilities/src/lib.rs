@@ -1,6 +1,6 @@
 //! The capability traits and their records, in WIT's shape: a trait for each service a provider
 //! outside the engine serves, sound devices and machines, each in the shape of its
-//! `wasdk:platform` or `wasdk:media` interface; [`ProgramEnvironment`], which holds one program's providers, what
+//! `wasdk:platform` or `wasdk:media` interface; [`ProcessEnvironment`], which holds one program's providers, what
 //! the user lets it use and where its output goes; and [`ProgramGrants`], what the user lets one
 //! program use, with its values, which WaOS's Permissions implement over the user's settings.
 //!
@@ -83,14 +83,14 @@ pub use prompts::{AppInfo, NoPrompts, Prompts};
 pub use valo_fontmgr;
 pub use web_audio_api;
 
-/// The providers one program is served by, chosen when it starts: one field per capability,
-/// each a provider of that capability's trait, and where the program's output goes. The engine
-/// takes one with every program it runs.
+/// The providers one process is served by, chosen when it starts: one field per capability,
+/// each a provider of that capability's trait, and where the process's output goes. The engine
+/// takes one with every app it runs; a child's is made from what its parent added.
 ///
 /// Step 7 of the design's work order adds each capability's field as it arrives, with its
 /// interface shown to the lead first.
 #[derive(Default)]
-pub struct ProgramEnvironment {
+pub struct ProcessEnvironment {
     /// Where what the program writes to its standard output and error goes, as it writes it; with
     /// none, the engine writes it to its log.
     pub output: Option<Arc<dyn ProgramOutput>>,
@@ -124,9 +124,9 @@ pub struct ProgramFolders {
     pub cache: PathBuf,
 }
 
-impl fmt::Debug for ProgramEnvironment {
+impl fmt::Debug for ProcessEnvironment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProgramEnvironment")
+        f.debug_struct("ProcessEnvironment")
             .field("output", &self.output.as_ref().map(|_| "chosen"))
             .field("grants", &self.grants.as_ref().map(|_| "given"))
             .field("folders", &self.folders)
@@ -172,16 +172,16 @@ mod tests {
             }
         }
         assert_eq!(
-            format!("{:?}", ProgramEnvironment::default()),
-            "ProgramEnvironment { output: None, grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
+            format!("{:?}", ProcessEnvironment::default()),
+            "ProcessEnvironment { output: None, grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
         );
-        let chosen = ProgramEnvironment {
+        let chosen = ProcessEnvironment {
             output: Some(Arc::new(Nowhere)),
-            ..ProgramEnvironment::default()
+            ..ProcessEnvironment::default()
         };
         assert_eq!(
             format!("{chosen:?}"),
-            "ProgramEnvironment { output: Some(\"chosen\"), grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
+            "ProcessEnvironment { output: Some(\"chosen\"), grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
         );
     }
 }

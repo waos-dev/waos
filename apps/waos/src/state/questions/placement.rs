@@ -17,7 +17,7 @@ use futures::channel::mpsc::{self, UnboundedSender};
 use futures::channel::oneshot;
 use waft::ui::ViewId;
 use waft::{App, Entity, WidgetRef};
-use waos_engine::AppInstance;
+use waos_engine::Process;
 use waos_package::ProgramId;
 use waos_program_window::{PromptPlacement, PromptWindows, ShownPrompt};
 
@@ -72,7 +72,7 @@ impl AppPromptPlacement {
 
     /// The Waft view a dialog of `program` shows over: its front window's, or else the deck's,
     /// where it shows in a tab; none where it has no view.
-    pub(crate) fn screen_of(&self, app: &App, program: &AppInstance) -> Option<ViewId> {
+    pub(crate) fn screen_of(&self, app: &App, program: &Process) -> Option<ViewId> {
         let window = self.view_windows.read(app).screen_of(program);
         window.or_else(|| {
             let id = program.name().parse::<ProgramId>().ok()?;

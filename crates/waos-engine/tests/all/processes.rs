@@ -1,6 +1,6 @@
 //! `examples/processes` under the test shell, starting `examples/echo-command` as a process of
 //! its own: its pipes, how it ended, a folder added, nothing of the program reached unless added,
-//! the program's grants given, and a kill.
+//! the program's grants given, a kill, and its end with the program.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use tempfile::TempDir;
 use waos_capabilities::{FileSystemGrant, Mount};
-use waos_engine::{ExitStatus, ProgramEnvironment};
+use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment};
 
 use crate::test_shell::{
     RecordedOutput, TestGrants, TestShell, config, engine_with_shell, printing_to, within,
@@ -67,15 +67,36 @@ fn a_process_given_its_programs_grants_reaches_what_they_grant() {
 }
 
 #[test]
+fn a_program_stopped_with_a_process_running_is_told_stopped_once_the_process_has_ended() {
+    let (_engine, running, output, _granted) = start("running");
+    output.wait_for("started");
+    running.stop();
+    assert!(matches!(within(running.wait()), ExitStatus::Stopped));
+    assert_eq!(running.stats().processes(), 0);
+}
+
+#[test]
 fn a_process_killed_ends_by_the_kill() {
     let output = run("killed");
     assert!(output.has("ended: signaled KILL"), "{:#?}", output.lines());
 }
 
-/// Runs `processes` with `scenario` to its end, the command's file granted to it at
-/// `/commands/echo-command.wasm`, and a folder holding `note`, which says `granted`, at
-/// `/granted`; what it printed.
+/// Runs `processes` with `scenario` to its end; what it printed.
 fn run(scenario: &str) -> Arc<RecordedOutput> {
+    let (_engine, running, output, _granted) = start(scenario);
+    let end = within(running.wait());
+    assert!(
+        matches!(end, ExitStatus::Exited(0)),
+        "{end:?}: {:#?}",
+        output.lines()
+    );
+    output
+}
+
+/// Starts `processes` with `scenario`, the command's file granted to it at
+/// `/commands/echo-command.wasm`, and a folder holding `note`, which says `granted`, at
+/// `/granted`: the engine, the program, what it prints and the folder, which goes when dropped.
+fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
@@ -97,19 +118,13 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
         ],
     });
     let output = Arc::new(RecordedOutput::default());
-    let environment = ProgramEnvironment {
+    let environment = ProcessEnvironment {
         arguments: vec![scenario.to_owned()],
         grants: Some(grants),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
-    let end = within(running.wait());
-    assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
-        "{end:?}: {:#?}",
-        output.lines()
-    );
-    output
+    (engine, running, output, granted)
 }
 
 fn read_only(host: &Path, at: &str) -> Mount {

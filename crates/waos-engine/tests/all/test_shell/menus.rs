@@ -21,8 +21,8 @@ use waos_engine::bindings::wasdk::platform::menus::{
 };
 use waos_engine::bindings::wasdk::platform::views::ViewId;
 use waos_engine::{
-    AppInstance, MenuChosenFuture, ShellAttachedMenu, ShellContextMenus, ShellMenuAtIcon,
-    ShellMenuBar, ShellTrayIcon, ShellTrayIcons, TrayIconAddFuture, TrayIconReports,
+    MenuChosenFuture, Process, ShellAttachedMenu, ShellContextMenus, ShellMenuAtIcon, ShellMenuBar,
+    ShellTrayIcon, ShellTrayIcons, TrayIconAddFuture, TrayIconReports,
 };
 
 use waos_headless::testing::Changes;
@@ -168,7 +168,7 @@ impl OpenedMenus {
 }
 
 impl ShellMenuBar for TestMenus {
-    fn set(&self, program: &AppInstance, entries: &[MenuEntry]) {
+    fn set(&self, program: &Process, entries: &[MenuEntry]) {
         let set = (program.name().to_owned(), entries.to_vec());
         self.bars.lock().unwrap().push(set);
         self.changes.announce();
@@ -178,7 +178,7 @@ impl ShellMenuBar for TestMenus {
 impl ShellContextMenus for TestMenus {
     fn show(
         &self,
-        program: &AppInstance,
+        program: &Process,
         view: ViewId,
         x: f64,
         y: f64,
@@ -197,7 +197,7 @@ impl ShellContextMenus for TestMenus {
 impl ShellTrayIcons for TestMenus {
     fn add(
         &self,
-        program: &AppInstance,
+        program: &Process,
         image: &Image,
         tooltip: Option<&str>,
         reports: TrayIconReports,

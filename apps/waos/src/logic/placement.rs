@@ -10,7 +10,7 @@
 //! request is refused.
 
 use waos_engine::bindings::wasdk::platform::views::ViewError;
-use waos_engine::{AppInstance, ViewPlacement, ViewRequest};
+use waos_engine::{Process, ViewPlacement, ViewRequest};
 use waos_program_window::{AppEntity, ViewWindows, WindowRequest};
 use waos_thread_bound::{ThreadBound, ThreadBoundCalls};
 
@@ -20,7 +20,7 @@ use super::program_faces::ProgramFaces;
 /// windows on the main thread.
 pub(crate) struct WaosWindows {
     /// WaOS's own windows on the main thread, as any thread reaches them.
-    windows: ThreadBound<AppEntity<ViewWindows<AppInstance>>>,
+    windows: ThreadBound<AppEntity<ViewWindows<Process>>>,
     /// The programs' names, icons and identities.
     faces: ProgramFaces,
 }
@@ -32,7 +32,7 @@ impl WaosWindows {
         faces: ProgramFaces,
     ) -> (
         WaosWindows,
-        ThreadBoundCalls<AppEntity<ViewWindows<AppInstance>>>,
+        ThreadBoundCalls<AppEntity<ViewWindows<Process>>>,
     ) {
         let (windows, requests) = ThreadBound::new();
         (WaosWindows { windows, faces }, requests)
@@ -40,7 +40,7 @@ impl WaosWindows {
 }
 
 impl ViewPlacement for WaosWindows {
-    fn view_requested(&self, program: &AppInstance, request: ViewRequest) -> Result<(), ViewError> {
+    fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
         let title = request.config.title.clone();
         let asked = WindowRequest {
             program: program.clone(),

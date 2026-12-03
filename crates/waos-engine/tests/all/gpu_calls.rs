@@ -28,7 +28,7 @@ fn a_program_calling_the_gpu_itself_is_answered_as_wgpu_answers() {
     let running = engine.run(&program, printing_to(&output)).unwrap();
     let end = within(running.wait());
     assert!(
-        matches!(end, ExitStatus::Returned(Ok(()))),
+        matches!(end, ExitStatus::Exited(0)),
         "{end:?}: {:?}",
         output.lines()
     );

@@ -19,7 +19,7 @@ use std::sync::{Arc, OnceLock};
 use anyhow::{Context as _, Result, ensure};
 use futures::FutureExt;
 use futures::future::join_all;
-use waos_capabilities::{AudioOutput, AuditDay, AuditLog, ProgramEnvironment};
+use waos_capabilities::{AudioOutput, AuditDay, AuditLog, ProcessEnvironment};
 use wasmtime::{Config, WasmBacktraceDetails};
 
 use crate::access::Days;
@@ -38,7 +38,7 @@ use crate::part::ShellPart;
 use crate::processes::CommandCode;
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
-use crate::running::{AppInstance, HeldProgram, Hold, ProgramStart, Programs};
+use crate::running::{AppStart, HeldProgram, Hold, Process, Programs};
 use crate::screens::Screens;
 use crate::shell::{GpuId, Shell};
 use crate::source_lines::ComponentFile;
@@ -275,7 +275,7 @@ impl Engine {
     /// Starts `program` on a thread of its own, with `environment` as its capabilities and a
     /// `/tmp` of its own. It has no view until it asks for one, and every request goes to the
     /// shell's placement.
-    pub fn run(&self, program: &Program, environment: ProgramEnvironment) -> Result<AppInstance> {
+    pub fn run(&self, program: &Program, environment: ProcessEnvironment) -> Result<Process> {
         self.start(program, environment, None, false)
     }
 
@@ -286,8 +286,8 @@ impl Engine {
     pub fn run_frozen(
         &self,
         program: &Program,
-        environment: ProgramEnvironment,
-    ) -> Result<AppInstance> {
+        environment: ProcessEnvironment,
+    ) -> Result<Process> {
         self.start(program, environment, None, true)
     }
 
@@ -297,8 +297,8 @@ impl Engine {
     pub fn run_held(
         &self,
         program: &Program,
-        environment: ProgramEnvironment,
-    ) -> Result<(AppInstance, HeldProgram)> {
+        environment: ProcessEnvironment,
+    ) -> Result<(Process, HeldProgram)> {
         let (held, hold) = crate::running::hold();
         let running = self.start(program, environment, Some(hold), false)?;
         Ok((running, held))
@@ -307,10 +307,10 @@ impl Engine {
     fn start(
         &self,
         program: &Program,
-        environment: ProgramEnvironment,
+        environment: ProcessEnvironment,
         hold: Option<Hold>,
         frozen: bool,
-    ) -> Result<AppInstance> {
+    ) -> Result<Process> {
         ensure!(
             wasmtime::Engine::same(&self.engine, program.component().engine()),
             "{} was loaded by another engine",
@@ -319,7 +319,7 @@ impl Engine {
         let temporary = self.temporary_folders.make(program.name());
         let shell = Arc::clone(self.shell());
         let compositor = self.compositor_config();
-        let start = ProgramStart {
+        let start = AppStart {
             engine: wasmtime::Engine::clone(&self.engine),
             gpu: Arc::clone(&self.gpu),
             hardware_buffers: compositor.hardware_buffers,
@@ -348,14 +348,14 @@ impl Engine {
             hold,
             frozen,
         };
-        AppInstance::start(start, temporary)
+        Process::start(start, temporary)
     }
 
     /// The system suspended WaOS (iOS's `didEnterBackground`, Android's `ProcessLifecycleOwner`
     /// `ON_STOP`): every program is `paused` and draws nothing from now; one started before WaOS
     /// resumes starts so. Resolves once no GPU work of any program is in flight, which the shell
     /// awaits before it lets the system suspend WaOS: iOS refuses GPU work from a suspended app.
-    /// Whoever decides the programs' freeze freezes them ([`AppInstance::freeze`]).
+    /// Whoever decides the programs' freeze freezes them ([`Process::freeze`]).
     pub fn suspend(&self) -> impl Future<Output = ()> + Send + 'static + use<> {
         let gpu_work_done = self.programs.suspend();
         join_all(gpu_work_done).map(|_: Vec<()>| ())
@@ -525,11 +525,7 @@ mod tests {
     struct PlacedOn(Arc<Refreshing>);
 
     impl ViewPlacement for PlacedOn {
-        fn view_requested(
-            &self,
-            program: &AppInstance,
-            request: ViewRequest,
-        ) -> Result<(), ViewError> {
+        fn view_requested(&self, program: &Process, request: ViewRequest) -> Result<(), ViewError> {
             program.add_view(request.id, placed_view(&self.0));
             Ok(())
         }
@@ -681,7 +677,7 @@ mod tests {
             let before = GpuHoldings::read(&engine, &metal);
             let presented = shell.presents();
             let running = engine
-                .run(&triangle, ProgramEnvironment::default())
+                .run(&triangle, ProcessEnvironment::default())
                 .expect("triangle runs");
             shell.wait_for_presents(presented + 10);
             let drawing = GpuHoldings::read(&engine, &metal);

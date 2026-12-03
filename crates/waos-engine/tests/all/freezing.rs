@@ -11,7 +11,7 @@
 //! A frozen program stops at its next epoch check, before more of its code runs: a freeze moves
 //! the epoch, and wasmtime checks it right after a fuel yield too. So forever, which only runs,
 //! stands at its freeze at once; survey, which waits in a host call, stands there once an event
-//! has woken it and it has reached one. A test sees that through `AppInstance::frozen` rather
+//! has woken it and it has reached one. A test sees that through `Process::frozen` rather
 //! than watching for a while. Each test reads only its own programs' outputs.
 
 use std::path::Path;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use waos_engine::bindings::wasdk::platform::lifecycle::AppExitResponse;
 use waos_engine::bindings::wasdk::platform::views::Metrics;
 use waos_engine::{
-    AppInstance, Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, Presence, ProgramView,
+    Engine, EngineConfig, EngineTime, ExitStatus, ManualTime, Presence, Process, ProgramView,
 };
 use waos_headless::{Display, HeadlessShell, Refreshes};
 
@@ -208,10 +208,7 @@ fn a_program_run_frozen_while_the_app_is_suspended_runs_no_instruction_until_unf
     );
 
     running.unfreeze();
-    assert!(matches!(
-        within(running.wait()),
-        ExitStatus::Returned(Ok(()))
-    ));
+    assert!(matches!(within(running.wait()), ExitStatus::Exited(0)));
     assert!(
         !output.lines().is_empty(),
         "unfrozen, it says its variables"
@@ -270,7 +267,7 @@ fn a_frozen_program_whose_last_view_is_taken_away_hears_it_and_ends() {
     let mark = output.lines().len();
     running.remove_view(view.id());
     assert!(
-        matches!(within(running.wait()), ExitStatus::Returned(Ok(()))),
+        matches!(within(running.wait()), ExitStatus::Exited(0)),
         "unfrozen to hear its view go, it ends"
     );
     assert!(output.lines()[mark..].contains(&"view 1 removed".to_owned()));
@@ -363,7 +360,7 @@ fn run_forever_shown(
     engine: &Engine,
     shell: &TestShell,
     view_index: usize,
-) -> (AppInstance, ProgramView, Arc<RecordedOutput>) {
+) -> (Process, ProgramView, Arc<RecordedOutput>) {
     let forever = engine
         .load(
             Path::new(waos_test_programs::FOREVER_SHOWN),
@@ -384,7 +381,7 @@ fn run_survey_shown(
     engine: &Engine,
     shell: &TestShell,
     view_index: usize,
-) -> (AppInstance, ProgramView, Arc<RecordedOutput>) {
+) -> (Process, ProgramView, Arc<RecordedOutput>) {
     let survey = engine
         .load(
             Path::new(waos_test_programs::SURVEY),
@@ -408,12 +405,7 @@ fn run_survey_shown(
 /// Freezes survey, hidden and waiting for its events; then changes its view's metrics to
 /// `changed`, which wakes it, and waits until it stands at its freeze: at the epoch check it
 /// reaches before it can hear of the change.
-fn freeze_then_change(
-    survey: &AppInstance,
-    time: &ManualTime,
-    view: &ProgramView,
-    changed: Metrics,
-) {
+fn freeze_then_change(survey: &Process, time: &ManualTime, view: &ProgramView, changed: Metrics) {
     survey.freeze();
     view.metrics_changed(changed);
     time.elapse(TICK);

@@ -90,7 +90,7 @@ mod tests {
         system.run_tasks_until("the program ends", || ended().is_some());
         let end = ended().expect("ended");
         assert!(
-            matches!(end, ExitStatus::Returned(Ok(()))),
+            matches!(end, ExitStatus::Exited(0)),
             "{end:?}, having said {:#?}",
             lines.all()
         );
