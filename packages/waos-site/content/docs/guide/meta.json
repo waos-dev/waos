@@ -27,8 +27,8 @@
     "opener",
     "menus",
     "notifications",
+    "machines",
     "processes",
-    "commands",
     "workers",
     "threads",
     "blocking"

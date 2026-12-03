@@ -242,7 +242,7 @@ const capabilityGroups: readonly { label: string; icon: LucideIcon; tint: string
     label: 'Files & system',
     icon: FolderOpen,
     tint: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-    slugs: ['file-dialogs', 'file-watching', 'clipboard', 'processes'],
+    slugs: ['file-dialogs', 'file-watching', 'clipboard', 'machines'],
   },
   {
     label: 'Connected',
