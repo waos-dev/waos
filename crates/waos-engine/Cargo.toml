@@ -66,8 +66,6 @@ valo-geometry.workspace = true
 # the contexts its devices make.
 web-audio-api.workspace = true
 symphonia.workspace = true
-# `wasdk:platform/processes`: the code folder of a command an app starts, named by its content.
-sha2.workspace = true
 
 # The example programs the tests run, built as components by that crate's build script.
 [dev-dependencies]

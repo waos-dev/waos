@@ -39,7 +39,6 @@ impl Setup {
         let config = Config {
             app_folders: folder.join("store"),
             temporary_folders: folder.join("tmp"),
-            command_code: folder.join("commands"),
             compiler: Compiler::new(CodeExecution::default(), false).expect("a compiler"),
             install_compiler: Arc::new(installs::test_compiler()),
             source_proxy: SourceProxy::None,

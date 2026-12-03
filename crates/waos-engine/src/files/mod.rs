@@ -3,7 +3,8 @@
 //! longest mount containing it, then beneath that mount's folder on the machine. A folder above
 //! a mount lists only what is mounted under it, and a path outside every mount is not found, so a
 //! program cannot probe what the machine holds. The mounts are its own `/data` and `/cache`, its
-//! `/tmp`, emptied when it ends (`temporary_folders`), its grants' folders, read live, the files
+//! `/tmp`, emptied when it ends (`temporary_folders`), the installed apps' commands at `/bin`,
+//! read-only and read live, its grants' folders, read live, the files
 //! and folders the user picked, each at its own path, kept among its grants where they keep them
 //! and for the run otherwise ([`Picks`]), and what it pasted, at its own path for the run: a mount
 //! added or removed applies at the program's next call, and a handle already open stays valid. A path stays beneath its mount's
@@ -60,15 +61,16 @@ mod windows;
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use waos_capabilities::ProgramFolders;
+use waos_capabilities::{InstalledCommands, ProgramFolders};
 use wasmtime::component::{HasData, ResourceTable};
 
 use crate::access::{
     Asked, Cause, FileChange, Noted, ProgramAccess, Refused, Resolution, Resolved,
 };
-use descriptor::DirectoryEntry;
-pub(crate) use descriptor::{Descriptor, OpenMode, Opened};
+pub(crate) use descriptor::{Descriptor, OpenMode};
+use descriptor::{DirectoryEntry, Opened};
 pub(crate) use errors::ErrorCode;
 pub(crate) use handle_path::path_of;
 pub(crate) use held_folder::HeldFolder;
@@ -138,15 +140,17 @@ pub(crate) struct FilesRefusal {
 
 impl ProgramFiles {
     /// The files of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, and the files the user hands it, `handed`.
+    /// them, the grants `access` reads, the files the user hands it, `handed`, and the installed
+    /// `commands` at `/bin`, where it is given them.
     pub(crate) fn new(
         folders: Option<&ProgramFolders>,
         temporary: Option<&Path>,
         access: ProgramAccess,
         handed: HandedFiles,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> ProgramFiles {
         ProgramFiles {
-            mounts: LiveMounts::new(folders, temporary, access.clone(), handed),
+            mounts: LiveMounts::new(folders, temporary, access.clone(), handed, commands),
             access,
         }
     }

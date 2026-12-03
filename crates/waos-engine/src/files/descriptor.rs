@@ -294,22 +294,6 @@ impl Opened {
         self.open_mode
     }
 
-    /// Everything in the file, from its start, for what takes a file whole, as starting the
-    /// command in it does: `PermissionDenied` where it was not opened to be read.
-    pub(crate) fn read_whole(&self) -> io::Result<Vec<u8>> {
-        if !self.open_mode.read {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let mut whole = Vec::new();
-        let mut buffer = vec![0; READ_LIMIT];
-        loop {
-            match read_into(&self.handle, &mut buffer, whole.len() as u64)? {
-                0 => return Ok(whole),
-                read => whole.extend_from_slice(&buffer[..read]),
-            }
-        }
-    }
-
     /// Whether this is the first write through the handle, and from now on it is written.
     pub(crate) fn first_write(&self) -> bool {
         !self.written.swap(true, Ordering::Relaxed)

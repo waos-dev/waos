@@ -10,22 +10,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures::channel::mpsc;
-use waos_capabilities::ProgramOutput;
+use waos_capabilities::{InstalledCommands, ProgramOutput};
 use wasmtime::component::{
     Access, Accessor, HasData, Linker, Resource, ResourceTable, StreamReader,
 };
 
 use super::pipes::OutputPipes;
-use super::{Child, Command, CommandCode, Terminal};
+use super::{Child, Command, Terminal};
 use crate::bindings::wasdk::platform::machines::{ExitStatus, TerminalSize};
 use crate::bindings::wasdk::platform::processes::{
     self, HostCommand, HostCommandWithStore, HostProcess, HostProcessWithStore, HostTerminal,
     HostTerminalWithStore, HostWithStore, ProcessSignal, StartError,
 };
 use crate::bindings::wasdk::platform::terminal_control;
-use crate::code_execution::CodeError;
+use crate::compiler::Compiler;
 use crate::files::mount_host::FolderToMount;
-use crate::files::{Descriptor, Opened, path_of};
+use crate::files::{Descriptor, MountKind};
 use crate::machines::Machine;
 use crate::running::{ChildStart, ExitStatus as End, ProcessInstances, start_child};
 use crate::source_lines::ComponentFile;
@@ -59,8 +59,8 @@ pub(crate) fn add_to_linker<T: ProcessesCtxView + 'static>(
 impl processes::Host for ProcessesCtx<'_> {}
 
 impl<T: ProcessesCtxView + 'static> HostWithStore<T> for HasProcesses {
-    /// Resolves once the child's code is instantiated and about to run, its file compiled first
-    /// where its code is not, off the instance's thread.
+    /// Resolves once the child's code is loaded, off the instance's thread, instantiated and
+    /// about to run.
     async fn start(
         accessor: &Accessor<T, Self>,
         command: Resource<Command>,
@@ -77,10 +77,12 @@ impl<T: ProcessesCtxView + 'static> HostWithStore<T> for HasProcesses {
             Ok(prepared) => prepared,
             Err(refused) => return Ok(Err(refused)),
         };
-        let Prepared { file, start } = prepared;
-        let command_code = instances.command_code.clone();
-        let code = tokio::task::spawn_blocking(move || code_of(&command_code, &file)).await;
-        let code = match code {
+        let Prepared { name, start } = prepared;
+        let commands = instances.environment.commands.clone();
+        let compiler = instances.compiler.clone();
+        let code =
+            tokio::task::spawn_blocking(move || code_of(commands.as_deref(), &compiler, name));
+        let code = match code.await {
             Ok(Ok(code)) => code,
             Ok(Err(refused)) => return Ok(Err(refused)),
             Err(error) => return Ok(Err(StartError::Failed(format!("{error}")))),
@@ -99,23 +101,24 @@ impl<T: ProcessesCtxView + 'static> HostWithStore<T> for HasProcesses {
     }
 }
 
-/// A command's code, as its file holds it.
+/// A command's code, as its app's install compiled it.
 struct Code {
     component: wasmtime::component::Component,
     name: String,
     file: ComponentFile,
 }
 
-/// What a command is started with, but its code, which is compiled after, and where it writes.
+/// What a command is started with, but its code, which is loaded after, and where it writes.
 struct Prepared {
-    file: Opened,
+    /// Its name in `/bin`.
+    name: String,
     start: Box<dyn FnOnce(Code, Arc<dyn ProgramOutput>) -> ChildStart + Send>,
 }
 
-/// What `command` is started with: why not, where its file or a folder it was added is no longer
-/// one, or it is on a terminal.
+/// What `command` is started with: why not, where its file is no command, a folder it was added
+/// is no longer one, or it is on a terminal.
 fn prepare(command: &Command) -> Result<Prepared, StartError> {
-    let file = command.file.clone().map_err(StartError::NotACommand)?;
+    let name = command.name.clone().map_err(StartError::NotACommand)?;
     let folders = command.folders.clone().map_err(StartError::Failed)?;
     if command.on_terminal {
         return Err(StartError::Failed(
@@ -141,49 +144,50 @@ fn prepare(command: &Command) -> Result<Prepared, StartError> {
         output,
     };
     Ok(Prepared {
-        file,
+        name,
         start: Box::new(start),
     })
 }
 
-/// The code of the command in `file`, compiled by `command_code` where it is not yet: blocks for
-/// seconds then. `not-a-command` for a file that is no component this engine runs.
-fn code_of(command_code: &CommandCode, file: &Opened) -> Result<Code, StartError> {
-    let bytes = file
-        .read_whole()
-        .map_err(|error| StartError::Failed(format!("reading the command's file: {error}")))?;
-    if !wasmparser::Parser::is_component(&bytes) {
-        return Err(StartError::NotACommand(
-            "the file is no WebAssembly component".to_owned(),
-        ));
-    }
-    let component = command_code
-        .component_of(&bytes)
-        .map_err(|error| match error {
-            CodeError::NoCertificate => StartError::Failed(error.to_string()),
-            CodeError::Failed(_) => StartError::NotACommand(error.to_string()),
-        })?;
-    let path = path_of(file.handle()).ok();
-    let name = path.as_deref().and_then(Path::file_stem).map_or_else(
-        || "command".to_owned(),
-        |stem| stem.to_string_lossy().into_owned(),
-    );
-    let file = ComponentFile::at(path.as_deref().unwrap_or(Path::new(&name)));
+/// The code of the command `name`, as the installed `commands` say it now, its app's install
+/// having compiled it, loaded by `compiler`: `not-a-command` where no installed app declares it
+/// any more. Blocks while the code maps.
+fn code_of(
+    commands: Option<&dyn InstalledCommands>,
+    compiler: &Compiler,
+    name: String,
+) -> Result<Code, StartError> {
+    let installed = commands
+        .map(InstalledCommands::commands)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|command| command.name == name)
+        .ok_or_else(|| StartError::NotACommand(format!("no installed app declares {name}")))?;
+    let component = compiler
+        .load(&installed.code)
+        .map_err(|error| StartError::Failed(format!("loading {name}: {error}")))?;
     Ok(Code {
         component,
         name,
-        file,
+        file: ComponentFile::at(&installed.component),
     })
 }
 
 impl HostCommand for ProcessesCtx<'_> {
-    /// A folder, or a folder above the mounts, is no command: its start answers `not-a-command`.
+    /// A file anywhere but `/bin` is no command: its start answers `not-a-command`.
     fn new(&mut self, file: Resource<Descriptor>) -> wasmtime::Result<Resource<Command>> {
-        let file = match self.table.get(&file)? {
-            Descriptor::File(opened) => Ok(opened.clone()),
-            _ => Err("a folder is no command".to_owned()),
+        let name = match self.table.get(&file)? {
+            Descriptor::File(opened) if opened.mount().kind == MountKind::Command => {
+                let at = &opened.mount().at;
+                Ok(at
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned())
+            }
+            _ => Err("only a command in /bin starts".to_owned()),
         };
-        Ok(self.table.push(Command::new(file))?)
+        Ok(self.table.push(Command::new(name))?)
     }
 
     fn add_argument(

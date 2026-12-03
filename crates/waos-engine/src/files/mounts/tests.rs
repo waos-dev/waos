@@ -16,6 +16,7 @@ use crate::files::status::FileStat;
 use crate::files::target::Target;
 use crate::files::{Picks, machine_paths};
 use crate::permissions::NothingGranted;
+use waos_capabilities::{InstalledCommand, InstalledCommands};
 
 #[test]
 fn a_path_leads_beneath_the_longest_mount_containing_it() {
@@ -26,6 +27,71 @@ fn a_path_leads_beneath_the_longest_mount_containing_it() {
     assert_eq!(machine.leads(&table, "a/b"), "beneath a: b");
     assert_eq!(machine.leads(&table, "a/b/c"), "the mount c");
     assert_eq!(machine.leads(&table, "a"), "the mount a");
+}
+
+#[test]
+fn an_installed_command_is_in_bin_read_only_and_one_installed_later_at_the_next_call() {
+    let machine = Machine::new(&["ls", "cat"]);
+    let commands = Arc::new(Installed::default());
+    commands.install("ls", machine.file("ls", "program.wasm"));
+    let mut mounts = LiveMounts::new(
+        None,
+        None,
+        ProgramAccess::new(Arc::new(NothingGranted)),
+        HandedFiles::default(),
+        Some(Arc::clone(&commands) as Arc<dyn InstalledCommands>),
+    );
+    assert_eq!(
+        machine.leads(mounts.now(), "bin/ls"),
+        "beneath ls: program.wasm"
+    );
+    assert_eq!(
+        machine.leads(mounts.now(), "bin/cat"),
+        "outside, in a folder above"
+    );
+    let Target::Beneath(ls) = mounts
+        .now()
+        .resolve(Path::new("/"), Path::new("bin/ls"))
+        .unwrap()
+    else {
+        panic!("ls is beneath its folder");
+    };
+    assert_eq!(
+        (ls.mount.kind, ls.mount.writable),
+        (MountKind::Command, false)
+    );
+
+    commands.install("cat", machine.file("cat", "program.wasm"));
+    assert_eq!(
+        machine.leads(mounts.now(), "bin/cat"),
+        "beneath cat: program.wasm"
+    );
+}
+
+/// The commands installed, each as a test installs it, counting the installs.
+#[derive(Default)]
+struct Installed(Mutex<(u64, Vec<InstalledCommand>)>);
+
+impl Installed {
+    fn install(&self, name: &str, component: PathBuf) {
+        let mut installed = self.0.lock().unwrap();
+        installed.0 += 1;
+        installed.1.push(InstalledCommand {
+            name: name.to_owned(),
+            component,
+            code: PathBuf::from("code"),
+        });
+    }
+}
+
+impl InstalledCommands for Installed {
+    fn changes(&self) -> u64 {
+        self.0.lock().unwrap().0
+    }
+
+    fn commands(&self) -> Vec<InstalledCommand> {
+        self.0.lock().unwrap().1.clone()
+    }
 }
 
 #[test]
@@ -175,6 +241,7 @@ fn a_file_handed_is_mounted_read_only_at_its_own_path_and_nothing_else_of_its_fo
         None,
         ProgramAccess::new(Arc::new(TestGrants::default())),
         handed,
+        None,
     );
     let table = mounts.now();
     let Target::Beneath(beneath) = table.resolve(Path::new("/"), &from_root(&note)).unwrap() else {
@@ -249,6 +316,7 @@ fn a_mount_added_or_removed_applies_at_the_next_call() {
         None,
         ProgramAccess::new(grants.clone()),
         HandedFiles::default(),
+        None,
     );
     assert_eq!(
         machine.leads(mounts.now(), "later"),
@@ -330,7 +398,7 @@ fn a_folder_the_program_mounts_at_the_root_is_under_its_own_folders_until_it_let
     };
     let handed = HandedFiles::default();
     let access = ProgramAccess::new(Arc::new(TestGrants::default()));
-    let mut mounts = LiveMounts::new(Some(&folders), None, access, handed.clone());
+    let mut mounts = LiveMounts::new(Some(&folders), None, access, handed.clone(), None);
     let number = handed
         .mount(
             &machine.folder("machine"),
@@ -384,7 +452,7 @@ fn a_folder_is_never_mounted_inside_the_programs_own_nor_twice_at_one_path() {
 fn picks_of(grants: Arc<dyn ProgramGrants>) -> (Picks, LiveMounts) {
     let access = ProgramAccess::new(grants);
     let handed = HandedFiles::default();
-    let mounts = LiveMounts::new(None, None, access.clone(), handed.clone());
+    let mounts = LiveMounts::new(None, None, access.clone(), handed.clone(), None);
     (Picks::new(handed, access), mounts)
 }
 

@@ -35,7 +35,6 @@ use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::DevicePart;
 use crate::part::ShellPart;
-use crate::processes::CommandCode;
 use crate::program::Program;
 use crate::reports::{self, Followers, Reports};
 use crate::running::{AppStart, HeldProgram, Hold, Process, Programs};
@@ -82,10 +81,6 @@ pub struct EngineConfig {
     /// renamed from one into the other is one rename. One the engine starts on is cleared of what
     /// a crash left there.
     pub temporary_folders: PathBuf,
-    /// Where the code of the commands apps start from their own files is compiled, a code folder
-    /// for each component, named by its content: a folder of the app's own among its caches,
-    /// which only the engine writes in, since the code mapped from it is trusted.
-    pub command_code: PathBuf,
     /// Where each program's audit summary is kept, day by day: the store, for the WaOS app;
     /// nowhere for an engine given none, as the tests' are.
     pub audit: Option<Arc<dyn AuditLog>>,
@@ -95,8 +90,6 @@ pub struct EngineConfig {
 pub struct Engine {
     engine: Arc<wasmtime::Engine>,
     compiler: Compiler,
-    /// What turns the file of a command an app starts into the code its process runs.
-    command_code: CommandCode,
     gpu: GpuInstance,
     /// The shell, once it is handed one; before, an empty one (`no_shell`), as on a Linux with no
     /// desktop. A run keeps the one it started with for its life.
@@ -142,7 +135,6 @@ impl Engine {
         let device = Arc::new(device);
         let temporary_folders = Arc::new(TemporaryFolders::new(config.temporary_folders)?);
         let engine = Arc::clone(config.compiler.engine());
-        let command_code = CommandCode::new(config.compiler.clone(), config.command_code);
         let compiler = config.compiler;
         let programs = Programs::default();
         let clock = config.time.start(&engine)?;
@@ -172,7 +164,6 @@ impl Engine {
         Ok(Engine {
             engine,
             compiler,
-            command_code,
             shell: OnceLock::new(),
             no_shell: Arc::new(Shell::default()),
             compositor: OnceLock::new(),
@@ -343,7 +334,7 @@ impl Engine {
             http_proxy: self.http_proxy,
             clock: self.clock.clone(),
             programs: self.programs.clone(),
-            command_code: self.command_code.clone(),
+            compiler: self.compiler.clone(),
             view_layers: Arc::default(),
             hold,
             frozen,
@@ -538,7 +529,6 @@ mod tests {
             http_proxy: HttpProxy::None,
             time: EngineTime::Real,
             temporary_folders: std::env::temp_dir().join("waos-tests"),
-            command_code: std::env::temp_dir().join("waos-tests-commands"),
             audit: None,
         };
         let shell_parts = Shell {

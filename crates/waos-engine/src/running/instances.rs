@@ -29,6 +29,7 @@ use crate::bindings::exports::wasi::cli::run;
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::PlatformClipboard;
 use crate::clock::Clock;
+use crate::compiler::Compiler;
 use crate::files::HandedFiles;
 use crate::gpu::GpuInstance;
 use crate::inspection::host::InspectorReach;
@@ -37,7 +38,6 @@ use crate::menus::MenuPlaces;
 use crate::network::HttpProxy;
 use crate::part::{DevicePart, ShellPart};
 use crate::permissions::NothingGranted;
-use crate::processes::CommandCode;
 use crate::screens::Screens;
 use crate::shell::{
     DeviceCameras, DeviceGpus, DeviceImageCodecs, DeviceMediaAssets, DeviceMediaPlayers,
@@ -71,7 +71,7 @@ pub(crate) struct ProcessInstances {
     pub(super) caption_settings: Option<CaptionSettings>,
     pub(super) media_assets: Option<DevicePart<dyn DeviceMediaAssets>>,
     pub(super) image_codecs: Option<DevicePart<dyn DeviceImageCodecs>>,
-    pub(super) environment: ProcessEnvironment,
+    pub(crate) environment: ProcessEnvironment,
     /// Every guarded use of the program, whichever instance makes it: its grants, or nothing
     /// granted where its environment gives none.
     pub(super) access: ProgramAccess,
@@ -100,8 +100,8 @@ pub(crate) struct ProcessInstances {
     pub(super) working_directory: Option<String>,
     /// The machines its parent added, beside those its grants hold: none for the app's own.
     pub(super) added_machines: Vec<Machine>,
-    /// What turns a command's file into the code its process runs.
-    pub(crate) command_code: CommandCode,
+    /// What loads the code of the commands it starts, which their apps' installs compiled.
+    pub(crate) compiler: Compiler,
 }
 
 impl ProcessInstances {
@@ -176,7 +176,7 @@ impl ProcessInstances {
             input: StandardInput::none(),
             working_directory: None,
             added_machines: Vec::new(),
-            command_code: start.command_code,
+            compiler: start.compiler,
         };
         Ok((instances, user_side))
     }
@@ -207,6 +207,7 @@ impl ProcessInstances {
             variables: start.variables,
             arguments: start.arguments,
             inspected: None,
+            commands: self.environment.commands.clone(),
         };
         Ok(ProcessInstances {
             engine: self.engine.clone(),
@@ -237,7 +238,7 @@ impl ProcessInstances {
             input: start.input,
             working_directory: start.working_directory,
             added_machines: start.machines,
-            command_code: self.command_code.clone(),
+            compiler: self.compiler.clone(),
         })
     }
 

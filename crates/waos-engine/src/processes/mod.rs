@@ -11,8 +11,9 @@
 //! decided by nothing granted, and told as the app's all the same, so an inspector sees it as the
 //! app's.
 //!
-//! **What a command's file runs** is its component's code ([`CommandCode`]): one owner turns the
-//! file into the code the engine runs, compiled into a code folder named by the file's content.
+//! **A command is a file in `/bin`**, where every process sees the commands installed apps declare,
+//! each named by its command (`files`): it runs its app's code, which WaOS compiled at install,
+//! loaded as the child starts. A file anywhere else is no command, `not-a-command`.
 //!
 //! **Its standard streams** are streams ([`pipes`]): its input the one its parent set, empty with
 //! none, and its output and errors each read by its parent, the child waiting as it writes until
@@ -29,23 +30,20 @@
 //! holds, as writable as the parent holds it, and every use it makes is decided through its
 //! parent's access, by its parent's grants only where they were inherited.
 
-mod command_code;
 pub(crate) mod host;
 pub(crate) mod pipes;
 
-pub(crate) use command_code::CommandCode;
-
 use futures::channel::mpsc;
 
-use crate::files::{HandedFiles, Opened};
+use crate::files::HandedFiles;
 use crate::machines::Machine;
 use crate::running::Process;
 use crate::wasi::StandardInput;
 
 /// `processes.command`: what a child is started with, as its parent adds it.
 pub struct Command {
-    /// The file it is in, as its parent opened it; or why that is no command file.
-    file: Result<Opened, String>,
+    /// Its name in `/bin`, which its file was opened as; or why that file is no command.
+    name: Result<String, String>,
     arguments: Vec<String>,
     variables: Vec<(String, String)>,
     working_directory: Option<String>,
@@ -73,10 +71,10 @@ pub struct Child {
 pub struct Terminal;
 
 impl Command {
-    /// A command to start from `file`: what it is in, or why that is no command's file.
-    fn new(file: Result<Opened, String>) -> Command {
+    /// A command to start by its `name` in `/bin`, or why its file is no command.
+    fn new(name: Result<String, String>) -> Command {
         Command {
-            file,
+            name,
             arguments: Vec::new(),
             variables: Vec::new(),
             working_directory: None,

@@ -52,6 +52,7 @@
 
 mod audio;
 mod audit;
+mod commands;
 mod grants;
 mod inspection;
 mod machines;
@@ -68,6 +69,7 @@ pub use audit::{
     AskedQuestion, AuditDay, AuditLog, DAYS_KEPT, DeviceSession, FolderUses, LIST_CAPS, ListCaps,
     MachineCommand, MountKind, NamedUses, Overflow, Uses,
 };
+pub use commands::{InstalledCommand, InstalledCommands};
 pub use grants::{
     Answer, AnswerFuture, ChangedFuture, Domain, DomainError, DomainRule, FileDialog,
     FileSystemGrant, Mount, NetworkGrant, ProgramGrants, Question, Role, Setting,
@@ -113,6 +115,9 @@ pub struct ProcessEnvironment {
     /// The other apps on this device, as the program sees them while it holds the inspector role.
     /// With none, an inspector sees no device.
     pub inspected: Option<Arc<dyn InspectedApps>>,
+    /// The commands installed apps declare, which the process and every process it starts see
+    /// read-only at `/bin`, and start. With none, `/bin` is empty.
+    pub commands: Option<Arc<dyn InstalledCommands>>,
 }
 
 /// A program's own folders on the machine, free of any grant: what it keeps, which it sees at
@@ -133,6 +138,7 @@ impl fmt::Debug for ProcessEnvironment {
             .field("machines", &self.machines.len())
             .field("variables", &self.variables.len())
             .field("inspected", &self.inspected.as_ref().map(|_| "given"))
+            .field("commands", &self.commands.as_ref().map(|_| "given"))
             .finish()
     }
 }
@@ -173,7 +179,7 @@ mod tests {
         }
         assert_eq!(
             format!("{:?}", ProcessEnvironment::default()),
-            "ProcessEnvironment { output: None, grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
+            "ProcessEnvironment { output: None, grants: None, folders: None, machines: 0, variables: 0, inspected: None, commands: None }"
         );
         let chosen = ProcessEnvironment {
             output: Some(Arc::new(Nowhere)),
@@ -181,7 +187,7 @@ mod tests {
         };
         assert_eq!(
             format!("{chosen:?}"),
-            "ProcessEnvironment { output: Some(\"chosen\"), grants: None, folders: None, machines: 0, variables: 0, inspected: None }"
+            "ProcessEnvironment { output: Some(\"chosen\"), grants: None, folders: None, machines: 0, variables: 0, inspected: None, commands: None }"
         );
     }
 }

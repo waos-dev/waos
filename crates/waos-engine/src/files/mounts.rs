@@ -29,7 +29,9 @@ use std::sync::{Arc, Mutex};
 use futures::FutureExt;
 use tracing::warn;
 pub(crate) use waos_capabilities::MountKind;
-use waos_capabilities::{ChangedFuture, FileSystemGrant, Mount, ProgramFolders, ProgramGrants};
+use waos_capabilities::{
+    ChangedFuture, FileSystemGrant, InstalledCommands, Mount, ProgramFolders, ProgramGrants,
+};
 
 use super::FilesRefusal;
 use super::descriptor::DirectoryEntry;
@@ -47,13 +49,16 @@ pub(crate) const ROOT: &str = "/";
 const DATA: &str = "/data";
 const CACHE: &str = "/cache";
 const TMP: &str = "/tmp";
+/// Where every process sees the installed apps' commands.
+const BIN: &str = "/bin";
 
 /// What a path beneath a mount keeps of the mount: whether the program may change what is in it,
-/// what it is to the program, and where it is on the machine.
+/// what it is to the program, where the program sees it, and where it is on the machine.
 #[derive(Clone, Debug)]
 pub(crate) struct MountOf {
     pub(crate) writable: bool,
     pub(crate) kind: MountKind,
+    pub(crate) at: Arc<Path>,
     pub(crate) place: Arc<Path>,
 }
 
@@ -64,6 +69,7 @@ impl MountOf {
         MountOf {
             writable,
             kind: MountKind::Granted,
+            at: Arc::from(Path::new(ROOT)),
             place: Arc::from(Path::new("/")),
         }
     }
@@ -73,6 +79,7 @@ impl MountOf {
         MountOf {
             writable: true,
             kind: MountKind::Machine,
+            at: Arc::from(Path::new(ROOT)),
             place: Arc::from(Path::new("/")),
         }
     }
@@ -165,6 +172,7 @@ impl Mounted {
         MountOf {
             writable: self.writable,
             kind: self.kind,
+            at: Arc::from(self.at.as_path()),
             place: Arc::clone(&self.host),
         }
     }
@@ -577,12 +585,19 @@ impl MountTable {
 
 /// A program's mount table as its grants and the files the user handed it hold it now: rebuilt
 /// when the grants change and mount other folders, or the user hands it a file, so a mount added
-/// or removed applies at the next call.
+/// or removed applies at the next call; and the installed commands at `/bin`, read again at the
+/// next call once what is installed changed.
 pub(crate) struct LiveMounts {
     /// Where the grants are read, which the table is compiled from.
     access: ProgramAccess,
     /// The program's own folders, opened once for its run.
     own: Vec<Mounted>,
+    /// The commands installed, which every process sees at `/bin`, and how many changes of what
+    /// is installed the mounts of them were made at; none where it was given none.
+    commands: Option<(Arc<dyn InstalledCommands>, u64)>,
+    /// The own folders and the commands' mounts, which the grants and the files handed are mounted
+    /// beside.
+    fixed: Vec<Mounted>,
     handed: HandedFiles,
     /// What the table was built from: the grants, and how many handings made the files handed.
     granted: FileSystemGrant,
@@ -594,21 +609,30 @@ pub(crate) struct LiveMounts {
 
 impl LiveMounts {
     /// The mounts of a program with its own `folders` and its `temporary` folder, where it has
-    /// them, the grants `access` reads, and the files the user hands it, `handed`.
+    /// them, the grants `access` reads, the files the user hands it, `handed`, and the installed
+    /// `commands`, where it is given them.
     pub(crate) fn new(
         folders: Option<&ProgramFolders>,
         temporary: Option<&Path>,
         access: ProgramAccess,
         handed: HandedFiles,
+        commands: Option<Arc<dyn InstalledCommands>>,
     ) -> LiveMounts {
         let own = own_mounts(folders, temporary);
+        let commands = commands.map(|commands| {
+            let changes = commands.changes();
+            (commands, changes)
+        });
+        let fixed = fixed_mounts(&own, commands.as_ref().map(|(commands, _)| commands));
         let changed = access.grants().changed();
         let granted = access.grants().file_system();
         let handed_now = handed.now();
-        let table = MountTable::new(&own, &granted, &handed_now);
+        let table = MountTable::new(&fixed, &granted, &handed_now);
         LiveMounts {
             access,
             own,
+            commands,
+            fixed,
             handed,
             granted,
             handings: handed_now.handings,
@@ -626,17 +650,46 @@ impl LiveMounts {
             self.changed = self.access.grants().changed();
         }
         let handed_changed = self.handed.handings() != self.handings;
-        if grants_changed || handed_changed {
+        let commands_changed = self.commands_changed();
+        if grants_changed || handed_changed || commands_changed {
             let granted = self.access.grants().file_system();
-            if handed_changed || granted != self.granted {
+            if handed_changed || commands_changed || granted != self.granted {
                 let handed = self.handed.now();
-                self.table = MountTable::new(&self.own, &granted, &handed);
+                self.table = MountTable::new(&self.fixed, &granted, &handed);
                 self.granted = granted;
                 self.handings = handed.handings;
             }
         }
         &self.table
     }
+
+    /// Whether what is installed changed since the commands were mounted, which mounts them
+    /// again.
+    fn commands_changed(&mut self) -> bool {
+        let Some((commands, seen)) = &mut self.commands else {
+            return false;
+        };
+        let changes = commands.changes();
+        if changes == *seen {
+            return false;
+        }
+        *seen = changes;
+        self.fixed = fixed_mounts(&self.own, Some(&*commands));
+        true
+    }
+}
+
+/// The mounts WaOS gives a program whatever its grants: its `own` folders, and each of the
+/// installed `commands` at `/bin`, read-only.
+fn fixed_mounts(own: &[Mounted], commands: Option<&Arc<dyn InstalledCommands>>) -> Vec<Mounted> {
+    let installed = commands
+        .map(|commands| commands.commands())
+        .unwrap_or_default();
+    let in_bin = installed.iter().filter_map(|command| {
+        let at = Path::new(BIN).join(&command.name);
+        Mounted::open(&command.component, &at, false, MountKind::Command)
+    });
+    own.iter().cloned().chain(in_bin).collect()
 }
 
 /// The files and folders the user handed a program for its run: what it pasted, read-only at its

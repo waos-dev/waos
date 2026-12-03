@@ -58,6 +58,7 @@ use crate::bindings::wasdk::platform::views::{RequestId, ViewError, ViewId};
 use crate::caption_settings::CaptionSettings;
 use crate::clipboard::{PlatformClipboard, ProgramSources};
 use crate::clock::Clock;
+use crate::compiler::Compiler;
 use crate::device::Device;
 use crate::engine_time::EngineClock;
 use crate::files::HandedFiles;
@@ -69,7 +70,6 @@ use crate::menus::{MenuPlaces, ProgramMenus};
 use crate::network::HttpProxy;
 use crate::notifications::ProgramNotifications;
 use crate::permissions::NothingGranted;
-use crate::processes::CommandCode;
 use crate::screens::Screens;
 use crate::screenshots::Screenshots;
 use crate::service_extensions::ProgramServiceExtensions;
@@ -233,8 +233,9 @@ pub(crate) struct AppStart {
     pub(crate) http_proxy: HttpProxy,
     /// The apps it joins.
     pub(crate) programs: Programs,
-    /// What turns the file of a command it starts into the code its process runs.
-    pub(crate) command_code: CommandCode,
+    /// What loads the code of the commands its processes start, which their apps' installs
+    /// compiled.
+    pub(crate) compiler: Compiler,
     /// The layers its views will hold, which its store keeps and its views let go of as they go.
     pub(crate) view_layers: Arc<ViewLayers>,
     /// What holds it before its first instruction, for an app started held.
@@ -555,12 +556,11 @@ impl Process {
         let (now, changes) = access.subscribe_active_uses();
         let now = now
             .into_iter()
-            .map(crate::inspection::active_use_of)
+            .filter_map(crate::inspection::active_use_of)
             .collect();
-        Some((
-            now,
-            changes.map(crate::inspection::active_use_change_of).boxed(),
-        ))
+        let changes = changes
+            .filter_map(|change| future::ready(crate::inspection::active_use_change_of(change)));
+        Some((now, changes.boxed()))
     }
 
     /// What its pictures are kept in, as the engine chose.

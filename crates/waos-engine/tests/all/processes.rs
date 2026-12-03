@@ -1,13 +1,14 @@
-//! `examples/processes` under the test shell, starting `examples/echo-command` as a process of
-//! its own: its input and output, a pipeline, how it ended, a folder added, nothing of the program
-//! reached unless added, the program's grants given, a kill, and its end with the program.
+//! `examples/processes` under the test shell, starting `examples/echo-command`, installed as the
+//! command `echo` at `/bin`, as a process of its own: its input and output, a pipeline, how it
+//! ended, a folder added, nothing of the program reached unless added, the program's grants
+//! given, a kill, its end with the program, and a file outside `/bin` refused.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tempfile::TempDir;
-use waos_capabilities::{FileSystemGrant, Mount};
+use waos_capabilities::{FileSystemGrant, InstalledCommand, InstalledCommands, Mount};
 use waos_engine::{Engine, ExitStatus, Process, ProcessEnvironment};
 
 use crate::test_shell::{
@@ -90,6 +91,27 @@ fn a_program_stopped_with_a_process_running_is_told_stopped_once_the_process_has
 }
 
 #[test]
+fn a_command_in_bin_runs_its_installed_apps_code_and_its_parent_hears_its_exit_code() {
+    let (_engine, running, output, _granted) = start("exit-code");
+    let end = within(running.wait());
+    assert!(
+        matches!(end, ExitStatus::Exited(3)),
+        "{end:?}: {:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_file_outside_bin_is_no_command() {
+    let output = run("not-in-bin");
+    assert!(
+        output.has("refused: StartError::NotACommand(\"only a command in /bin starts\")"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
 fn a_process_killed_ends_by_the_kill() {
     let output = run("killed");
     assert!(output.has("ended: signaled KILL"), "{:#?}", output.lines());
@@ -107,9 +129,9 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
     output
 }
 
-/// Starts `processes` with `scenario`, the command's file granted to it at
-/// `/commands/echo-command.wasm`, and a folder holding `note`, which says `granted`, at
-/// `/granted`: the engine, the program, what it prints and the folder, which goes when dropped.
+/// Starts `processes` with `scenario`, `echo-command` installed as the command `echo`, and a
+/// folder holding `note`, which says `granted`, granted at `/granted`: the engine, the program,
+/// what it prints and the folder, which goes when dropped.
 fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
@@ -123,22 +145,35 @@ fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     fs::write(granted.path().join("note"), "granted").unwrap();
     let grants = TestGrants::new();
     grants.set_file_system(FileSystemGrant {
-        mounts: vec![
-            read_only(
-                Path::new(waos_test_programs::ECHO_COMMAND),
-                "/commands/echo-command.wasm",
-            ),
-            read_only(granted.path(), "/granted"),
-        ],
+        mounts: vec![read_only(granted.path(), "/granted")],
     });
     let output = Arc::new(RecordedOutput::default());
     let environment = ProcessEnvironment {
         arguments: vec![scenario.to_owned()],
         grants: Some(grants),
+        commands: Some(Arc::new(Echo)),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
     (engine, running, output, granted)
+}
+
+/// The commands installed: `echo-command`, as an app that declares `echo`, its code compiled as
+/// its install would.
+struct Echo;
+
+impl InstalledCommands for Echo {
+    fn changes(&self) -> u64 {
+        0
+    }
+
+    fn commands(&self) -> Vec<InstalledCommand> {
+        vec![InstalledCommand {
+            name: "echo".to_owned(),
+            component: PathBuf::from(waos_test_programs::ECHO_COMMAND),
+            code: crate::test_shell::code_of(waos_test_programs::ECHO_COMMAND),
+        }]
+    }
 }
 
 fn read_only(host: &Path, at: &str) -> Mount {

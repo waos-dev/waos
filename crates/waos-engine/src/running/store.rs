@@ -350,6 +350,7 @@ fn store_data(
         instances.temporary_folder.as_deref(),
         access.clone(),
         handed.clone(),
+        environment.commands.clone(),
     );
     let network = ProgramNetwork::new(access.clone());
     let clipboard = ProgramClipboard::new(

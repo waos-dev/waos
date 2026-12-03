@@ -1,6 +1,6 @@
 //! The app's own folders on this machine: among its caches, which the system may clear, the copies
-//! of the packages handed without a path while they are asked about, the running programs'
-//! `/tmp`, each emptied when its program ends, and the code of the commands they start; WaOS's data folder, with the store in it, the
+//! of the packages handed without a path while they are asked about, and the running programs'
+//! `/tmp`, each emptied when its program ends; WaOS's data folder, with the store in it, the
 //! programs installed, their code compiled, and the sources added, which the user keeps; and, on
 //! macOS, where the installed programs' apps go, among the user's applications.
 //!
@@ -15,9 +15,6 @@ pub(crate) struct AppFolders {
     /// caches: on the volume of the user's home, where the store and the programs' `/data` are,
     /// so a program's file renamed from `/tmp` into `/data` is one rename.
     pub(crate) temporary_folders: PathBuf,
-    /// Where the code of the commands programs start from their own files is compiled,
-    /// `WaOSConfig::command_code`, under the caches.
-    pub(crate) command_code: PathBuf,
     /// The copies of the packages handed without a path while they are asked about
     /// (`logic::package_copies`), under the caches.
     pub(crate) package_copies: PathBuf,
@@ -65,7 +62,6 @@ pub(crate) fn app_folders() -> AppFolders {
     let caches = caches_folder();
     AppFolders {
         temporary_folders: caches.join("tmp"),
-        command_code: caches.join("commands"),
         package_copies: caches.join("packages"),
         store: data_folder().join("store"),
         preferences: data_folder().join("preferences.toml"),

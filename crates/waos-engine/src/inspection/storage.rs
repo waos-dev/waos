@@ -62,11 +62,13 @@ impl ProgramStorage {
     pub fn mounts(&self) -> Vec<storage::Mount> {
         let table = self.table();
         (table.mounts().into_iter())
-            .map(|mounted| storage::Mount {
-                path: mounted.at.display().to_string(),
-                kind: mount_kind(mounted.kind),
-                writable: mounted.writable,
-                place: mounted.place.display().to_string(),
+            .filter_map(|mounted| {
+                Some(storage::Mount {
+                    path: mounted.at.display().to_string(),
+                    kind: mount_kind(mounted.kind)?,
+                    writable: mounted.writable,
+                    place: mounted.place.display().to_string(),
+                })
             })
             .collect()
     }
@@ -99,9 +101,10 @@ impl ProgramStorage {
     }
 }
 
-/// What a mount is to the inspector, as `wasdk:inspect` names it.
-fn mount_kind(kind: MountKind) -> storage::MountKind {
-    match kind {
+/// What a mount is to the inspector, as `wasdk:inspect` names it; none for a command in `/bin`,
+/// which is WaOS's, no storage of the app's.
+fn mount_kind(kind: MountKind) -> Option<storage::MountKind> {
+    Some(match kind {
         MountKind::OwnData => storage::MountKind::OwnData,
         MountKind::OwnCache => storage::MountKind::OwnCache,
         MountKind::OwnTemporary => storage::MountKind::OwnTemporary,
@@ -109,7 +112,8 @@ fn mount_kind(kind: MountKind) -> storage::MountKind {
         MountKind::Picked | MountKind::Pasted => storage::MountKind::HandedFile,
         // A machine's root is no folder a program sees at a path of its own.
         MountKind::Machine => storage::MountKind::GrantedFolder,
-    }
+        MountKind::Command => return None,
+    })
 }
 
 /// Why a folder was not read, in the words an inspector shows.

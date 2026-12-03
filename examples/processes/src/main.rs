@@ -1,5 +1,5 @@
-//! A program that starts a command as a process of its own: `echo-command`, whose file it holds
-//! at `/commands/echo-command.wasm`, in the way its first argument names, then says how it ended.
+//! A program that starts a command as a process of its own: `echo`, an installed app's command at
+//! `/bin/echo` (`echo-command`'s), in the way its first argument names, then says how it ended.
 //!
 //! - `piped`: with two arguments and the variables `GREETING` and `EXIT_CODE`, two lines as its
 //!   input, its output read.
@@ -11,6 +11,9 @@
 //! - `killed`: its input left open, and killed.
 //! - `running`: its input left open, so it runs until the program ends; says `started` once it
 //!   has.
+//! - `exit-code`: with `EXIT_CODE` 3, the program exiting with the code the command exits with.
+//! - `not-in-bin`: `/granted/note`, a file outside `/bin`, started as a command, saying why it
+//!   does not start.
 //!
 //! It prints each line the command wrote as `command: <line>`, then `ended: <how>`.
 //!
@@ -25,7 +28,7 @@ use wasdk::processes::{self, Command, Process, ProcessSignal};
 use wasdk::{StreamWriter, wit_stream};
 
 /// The command's file, from the root.
-const COMMAND: &str = "commands/echo-command.wasm";
+const COMMAND: &str = "bin/echo";
 
 #[wasdk::main]
 async fn main() {
@@ -43,6 +46,8 @@ async fn main() {
         }
         Some("killed") => killed(&command).await,
         Some("running") => running(&command).await,
+        Some("exit-code") => exit_code(&command).await,
+        Some("not-in-bin") => not_in_bin(&root).await,
         other => println!("unknown: {other:?}"),
     }
 }
@@ -95,6 +100,24 @@ async fn running(command: &Command) {
     let process = start(command).await;
     println!("started");
     println!("ended: {}", ended(process.wait().await));
+}
+
+async fn exit_code(command: &Command) {
+    command.set_variable("EXIT_CODE", "3");
+    let process = start(command).await;
+    let output = process.stdout().expect("its output");
+    let _written = output.collect().await;
+    if let ExitStatus::Exited(code) = process.wait().await {
+        std::process::exit(code.cast_signed());
+    }
+}
+
+async fn not_in_bin(root: &Descriptor) {
+    let file = open(root, "granted/note", OpenFlags::empty()).await;
+    match processes::start(&Command::new(&file)).await {
+        Ok(_) => println!("started"),
+        Err(refused) => println!("refused: {refused:?}"),
+    }
 }
 
 async fn start(command: &Command) -> Process {

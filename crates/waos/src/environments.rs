@@ -1,5 +1,6 @@
 //! What each app runs with: the machines its user may pick from, made once and shared; what the
-//! user lets it use, its permissions, read live; and its own folders, which app storage keeps.
+//! user lets it use, its permissions, read live; its own folders, which app storage keeps; and the
+//! installed apps' commands at `/bin`, which the package manager keeps, read live.
 //! The sound outputs its user picks from are the device's. A program is the one its id names,
 //! whether the library opened it or `waos launch` started it, a development install under its
 //! development id: it has its own settings over the global ones, and its own `/data` and `/cache`.
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 use crate::services::app_storage::AppStorage;
 use crate::services::permissions::Permissions;
-use waos_capabilities::Machines;
+use waos_capabilities::{InstalledCommands, Machines};
 use waos_engine::{AudioOutput, Engine, MachineChoice, ProcessEnvironment};
 use waos_package::ProgramId;
 
@@ -20,22 +21,25 @@ pub struct AppEnvironments {
     engine: Arc<Engine>,
     permissions: Permissions,
     storage: AppStorage,
+    commands: Arc<dyn InstalledCommands>,
 }
 
 impl AppEnvironments {
     /// Environments with `machines` to pick from, the sound outputs of `engine`'s device,
-    /// `permissions`, and the apps' own folders in `storage`.
+    /// `permissions`, the apps' own folders in `storage`, and the installed `commands`.
     pub fn new(
         machines: Vec<Arc<dyn Machines>>,
         engine: Arc<Engine>,
         permissions: Permissions,
         storage: AppStorage,
+        commands: Arc<dyn InstalledCommands>,
     ) -> Arc<AppEnvironments> {
         Arc::new(AppEnvironments {
             machines,
             engine,
             permissions,
             storage,
+            commands,
         })
     }
 
@@ -46,6 +50,7 @@ impl AppEnvironments {
             grants: Some(self.permissions.of(id, name)),
             folders: Some(self.storage.folders(id)?),
             machines: self.machines.clone(),
+            commands: Some(Arc::clone(&self.commands)),
             ..ProcessEnvironment::default()
         })
     }

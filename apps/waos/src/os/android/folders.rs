@@ -25,7 +25,6 @@ pub(crate) fn app_folders(app: &AndroidApp) -> Result<AppFolders> {
     let caches = cache_folder(app).context("reading WaOS's cache folder from Android")?;
     Ok(AppFolders {
         temporary_folders: caches.join("tmp"),
-        command_code: caches.join("commands"),
         package_copies: caches.join("packages"),
         store: files.join("store"),
         preferences: files.join("preferences.toml"),
