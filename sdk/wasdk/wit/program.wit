@@ -104,6 +104,15 @@ world program {
   export wasi:cli/run@0.3.0;
 }
 
+/// A program with the package manager role: everything a program has, and `packages`, which WaOS
+/// links only for a program its user granted the role. Not served yet: a program that imports it
+/// fails to start, naming it.
+@since(version = 2.4.0)
+world package-manager-base {
+  include program-base;
+  import wasdk:platform/packages@2.4.0;
+}
+
 /// A program with the inspector role: everything a program has, and `wasdk:inspect`, which WaOS
 /// links only for a program its user granted the role.
 world inspector-base {
@@ -113,4 +122,13 @@ world inspector-base {
   import wasdk:inspect/active-uses@1.0.0;
   import wasdk:inspect/trace@1.0.0;
   import wasdk:inspect/storage@1.0.0;
+}
+
+/// What wasdk's bindings are generated from: everything a program has, and every role's
+/// interfaces. A program imports only what it calls, so one that never calls a role's functions
+/// asks for no role.
+@since(version = 2.4.0)
+world every-role-base {
+  include inspector-base;
+  include package-manager-base;
 }

@@ -60,7 +60,7 @@ pub mod bindings {
         // The program's world without its `wasi:cli/run`, which Rust's `std` exports, with every
         // role's interfaces: a component imports only what it calls, so a program that never
         // calls a role's functions imports nothing of it, and asks for no role.
-        world: "wasdk:program/inspector-base",
+        world: "wasdk:program/every-role-base",
         generate_all,
         pub_export_macro: true,
         // Plain blocking calls, though `async` in the WIT: `device.poll`, which waits on the GPU
@@ -103,7 +103,7 @@ pub use bindings::wasdk::media::{
 };
 pub use bindings::wasdk::platform::{
     audio, clipboard, file_dialogs, file_watching, fonts, gpu_interop, hardware_buffers, lifecycle,
-    machines, menus, mounts, notifications, opener, permissions, processes, screens,
+    machines, menus, mounts, notifications, opener, packages, permissions, processes, screens,
     service_extensions, system, terminal_control, trust, views, windows, workers,
 };
 pub use bindings::wasi::clocks::{monotonic_clock, system_clock};
