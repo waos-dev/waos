@@ -32,8 +32,9 @@
 //! the numbers a key event carries, as plain constants; and, with the `raw-window-handle`
 //! feature, a view as the window other libraries take, `raw-window-handle`'s traits on
 //! [`views::View`] and `view_of_window_handle` to read one back. No hand-written wrapper over a
-//! generated type. It names nothing of the engine or the capabilities, and pins one wit-bindgen
-//! per release.
+//! generated type, but one: [`process`], `std::process`'s API over [`processes`], so code
+//! written for `std` changes its `use`. It names nothing of the engine or the capabilities, and
+//! pins one wit-bindgen per release.
 //!
 //! ```ignore
 //! use wasdk::views::{self, ViewChange};
@@ -79,6 +80,7 @@ pub mod bindings {
 pub mod __entry;
 
 pub mod keys;
+pub mod process;
 
 #[cfg(feature = "raw-window-handle")]
 mod window_handle;

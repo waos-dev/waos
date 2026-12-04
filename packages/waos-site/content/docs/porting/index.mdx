@@ -11,7 +11,7 @@ An app ports well when its UI is drawn by a framework WaOS has a platform for, a
 
 - **GPUI** apps run over `wasdk-adapter-gpui`, on WaOS's fork of Zed's GPUI. **Waft** apps run over `wasdk-adapter-waft`.
 - **Files** the user picks are mounted at their own paths, so `std::fs` reads them as on a desktop ([File dialogs](/docs/guide/file-dialogs)); the program's own folders are `/data`, `/cache` and `/tmp`.
-- **Processes**, a terminal, git and language servers run on a machine the user gives the program ([Processes](/docs/guide/processes)).
+- **Processes**, a terminal, git and language servers run on a machine the user gives the program ([Machines](/docs/guide/machines)).
 - **Sound** is Web Audio's graph, and samples the program makes go through a stream input ([Audio](/docs/guide/audio)).
 - **Threads** run, taking turns on one core ([Threads](/docs/guide/threads)); parallel work is [workers](/docs/guide/workers).
 

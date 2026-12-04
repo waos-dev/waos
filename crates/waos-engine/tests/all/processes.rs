@@ -3,7 +3,10 @@
 //! ended, a folder added, nothing of the program reached unless added or inherited, the
 //! program's folders, variables, grants and machines each inherited, a folder added at a path
 //! taken refused, a kill, its end with the program, a file outside `/bin` refused, `/dev/null`,
-//! and the standard variables under those its parent sets.
+//! and the standard variables under those its parent sets. Then `examples/commands`, which starts
+//! `echo` with `wasdk::process`, `std::process`'s API: a name found along `PATH`, its output
+//! collected, a pipeline, a name not found, its output and input the program's own, its output
+//! dropped, and its variables cleared.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -228,9 +231,106 @@ fn a_variable_its_parent_sets_wins_over_a_standard_one() {
     );
 }
 
+#[test]
+fn a_command_named_without_a_path_is_found_along_path() {
+    let output = run_program(waos_test_programs::COMMANDS, "found");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.contains(&"argument: hello".to_owned()),
+        "{written:#?}"
+    );
+}
+
+#[test]
+fn a_commands_output_is_collected_with_the_code_it_exits_with() {
+    let output = run_program(waos_test_programs::COMMANDS, "output");
+    assert!(output.has("code: Some(3)"), "{:#?}", output.lines());
+}
+
+#[test]
+fn a_commands_output_set_as_the_next_ones_input_makes_a_pipeline() {
+    let output = run_program(waos_test_programs::COMMANDS, "pipeline");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.ends_with(&[
+            "input: input: first".to_owned(),
+            "input: input: second".to_owned()
+        ]),
+        "{written:#?}"
+    );
+    assert!(
+        output.has("first ended: exit status: 0"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_name_no_command_has_is_not_found() {
+    let output = run_program(waos_test_programs::COMMANDS, "unknown");
+    assert!(output.has("error: NotFound"), "{:#?}", output.lines());
+}
+
+#[test]
+fn a_childs_output_inherited_reaches_the_programs_own_beside_what_it_prints() {
+    let output = run_program(waos_test_programs::COMMANDS, "inherited-output");
+    for line in ["argument: first", "argument: second", "the program's own"] {
+        assert!(output.has(line), "{line:?} in {:#?}", output.lines());
+    }
+}
+
+#[test]
+fn waiting_for_a_child_answers_once_its_inherited_output_has_reached_the_programs_own() {
+    let output = run_program(waos_test_programs::COMMANDS, "inherited-output");
+    let lines = output.lines();
+    let at = |line: &str| lines.iter().position(|printed| printed == line);
+    assert!(
+        at("argument: first") < at("first ended: exit status: 0"),
+        "{lines:#?}"
+    );
+}
+
+#[test]
+fn a_childs_output_set_to_null_goes_nowhere_and_never_holds_it() {
+    let output = run_program(waos_test_programs::COMMANDS, "null-output");
+    assert!(
+        output.has("ended: exit status: 0") && !output.has("argument: hello"),
+        "{:#?}",
+        output.lines()
+    );
+}
+
+#[test]
+fn a_child_given_its_parents_input_reads_what_the_parent_is_given() {
+    let output = run_program(waos_test_programs::COMMANDS, "inherited-input");
+    let written = written_by_the_command(&output);
+    assert!(
+        written.ends_with(&[
+            "input: first".to_owned(),
+            "input: second".to_owned(),
+            "echo ended: exit status: 0".to_owned()
+        ]),
+        "{written:#?}"
+    );
+}
+
+#[test]
+fn a_commands_variables_cleared_leave_only_the_standard_ones_and_those_set_after() {
+    let output = run_program(waos_test_programs::COMMANDS, "cleared");
+    assert_eq!(
+        written_by_the_command(&output),
+        ["HOME=/data", "KEPT=set after", "PATH=/bin", "USER=user"]
+    );
+}
+
 /// Runs `processes` with `scenario` to its end; what it printed.
 fn run(scenario: &str) -> Arc<RecordedOutput> {
-    let (_engine, running, output, _granted) = start(scenario);
+    run_program(waos_test_programs::PROCESSES, scenario)
+}
+
+/// Runs `program` with `scenario` to its end; what it printed.
+fn run_program(program: &str, scenario: &str) -> Arc<RecordedOutput> {
+    let (_engine, running, output, _granted) = start_program(program, scenario);
     let end = within(running.wait());
     assert!(
         matches!(end, ExitStatus::Exited(0)),
@@ -240,19 +340,21 @@ fn run(scenario: &str) -> Arc<RecordedOutput> {
     output
 }
 
-/// Starts `processes` with `scenario`, `echo-command`, `environment` and `processes` installed as
-/// the commands `echo`, `env` and `processes`; its own folders, its `/data` holding `note`, which
+/// Starts `processes` with `scenario`, as [`start_program`].
+fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
+    start_program(waos_test_programs::PROCESSES, scenario)
+}
+
+/// Starts `program` with `scenario`, `echo-command`, `environment`, `processes` and `commands`
+/// installed as the commands `echo`, `env`, `processes` and `commands`; its own folders, its `/data` holding `note`, which
 /// says `from data`; the variable `GREETING`, `from the app`; and granted a folder holding `note`,
 /// which says `granted`, at `/granted`, clipboard writes and this computer: the engine, the
 /// program, what it prints and its folders, which go when dropped.
-fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
+fn start_program(program: &str, scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
     let shell = TestShell::new();
     let engine = engine_with_shell(config(), shell.shell(), shell.device()).unwrap();
     let program = engine
-        .load(
-            Path::new(waos_test_programs::PROCESSES),
-            &crate::test_shell::code_of(waos_test_programs::PROCESSES),
-        )
+        .load(Path::new(program), &crate::test_shell::code_of(program))
         .unwrap();
     let folders = TempDir::new().unwrap();
     let (granted, data) = (folders.path().join("granted"), folders.path().join("data"));
@@ -277,7 +379,7 @@ fn start(scenario: &str) -> (Engine, Process, Arc<RecordedOutput>, TempDir) {
         }),
         grants: Some(grants),
         machines: vec![this_computer()],
-        commands: Some(Arc::new(Commands)),
+        commands: Some(Arc::new(Commands::compiled())),
         ..printing_to(&output)
     };
     let running = engine.run(&program, environment).unwrap();
@@ -293,9 +395,22 @@ fn this_computer() -> Arc<dyn Machines> {
 }
 
 /// The commands installed: `echo-command`, as an app that declares `echo`, `environment`, as one
-/// that declares `env`, and `processes`, as one that declares `processes`, their code compiled as
-/// their installs would.
-struct Commands;
+/// that declares `env`, `processes`, as one that declares `processes`, and `commands`, as one
+/// that declares `commands`.
+struct Commands(Vec<InstalledCommand>);
+
+impl Commands {
+    /// The commands, their code compiled as their installs would, before the program runs: a
+    /// compile waits its turn behind every other test's, which a test's wait must not count.
+    fn compiled() -> Commands {
+        Commands(vec![
+            installed("echo", waos_test_programs::ECHO_COMMAND),
+            installed("env", waos_test_programs::ENVIRONMENT),
+            installed("processes", waos_test_programs::PROCESSES),
+            installed("commands", waos_test_programs::COMMANDS),
+        ])
+    }
+}
 
 impl InstalledCommands for Commands {
     fn changes(&self) -> u64 {
@@ -303,11 +418,7 @@ impl InstalledCommands for Commands {
     }
 
     fn commands(&self) -> Vec<InstalledCommand> {
-        vec![
-            installed("echo", waos_test_programs::ECHO_COMMAND),
-            installed("env", waos_test_programs::ENVIRONMENT),
-            installed("processes", waos_test_programs::PROCESSES),
-        ]
+        self.0.clone()
     }
 }
 

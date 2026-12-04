@@ -44,6 +44,7 @@ const GUIDE_TOPICS = [
   ['opener', 'Opener'],
   ['menus', 'Menus'],
   ['notifications', 'Notifications'],
+  ['machines', 'Machines'],
   ['processes', 'Processes'],
   ['workers', 'Workers'],
   ['threads', 'Threads'],

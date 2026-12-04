@@ -32,7 +32,7 @@ while let Some(batch) = changes.next().await {
 // dropping `changes` ends the watch
 ```
 
-A machine's root, `machine.root()`, is watched the same way, as are the folders opened from it. To read a large file from a descriptor without buffering it whole at once, stream its bytes with `file.read_via_stream(0)` and `StreamReader::read(buf)` in a loop (passing a `Vec<u8>` buffer and checking `StreamResult::Dropped`, as in [Processes](/docs/guide/processes)).
+A machine's root, `machine.root()`, is watched the same way, as are the folders opened from it. To read a large file from a descriptor without buffering it whole at once, stream its bytes with `file.read_via_stream(0)` and `StreamReader::read(buf)` in a loop (passing a `Vec<u8>` buffer and checking `StreamResult::Dropped`, as in [Machines](/docs/guide/machines)).
 
 ## With Waft
 

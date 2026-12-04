@@ -1241,6 +1241,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commands"
+version = "0.9.0"
+dependencies = [
+ "wasdk",
+]
+
+[[package]]
 name = "composition-layers"
 version = "0.9.0"
 dependencies = [
