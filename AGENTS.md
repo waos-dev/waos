@@ -18,6 +18,7 @@ cargo xtask sync-wit                               # after editing wit/
 
 ## Rules
 
+- **Code follows the design, never a patch.** Before writing code, answer what it must do (its essential complexity), how that is said well in code, who owns the logic, and whether the architecture holds it as it is; if it doesn't, stop and improve the architecture first. `inherit-grants` was added for one need and missed the app's own folders; Fuchsia's one copy flag per kind of thing answered all of it at once. `~/.claude/skills/essential-first/SKILL.md` says it at length.
 - **Changes to this file go to the lead first.** It steers every agent.
 - **Before changing `wit/`, read [the interface's rules](docs/engine/interface.md).**
 - **The lead settles the WIT before it is written.** It is what every app is built against.
