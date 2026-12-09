@@ -1,0 +1,17 @@
+[package]
+name = "waos-kernel"
+description = "Execution and capability lifecycle primitives: Job, Process, HandleTable, and hierarchical RevokeGate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

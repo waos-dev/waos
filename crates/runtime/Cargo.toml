@@ -1,0 +1,22 @@
+[package]
+name = "waos-runtime"
+description = "Thin capability assembly and policy layer: composes Kernel, Runner, Bridges, and per-app RevokeGates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+waos-bridge-wasi-fs.workspace = true
+waos-files.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true
