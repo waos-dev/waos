@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use waos_kernel::{ExitStatus, HandleError, Kernel, RevokeGate};
+use waos_kernel::{ExitStatus, HandleError, Kernel, ProcessEnv, RevokeGate};
 
 #[tokio::test]
 async fn job_kill_cascades_and_closes_handles() {
@@ -39,4 +39,23 @@ async fn hierarchical_revoke_gate_cascades() {
 
     app_gate.revoke();
     assert!(tok_b.is_revoked());
+}
+
+#[tokio::test]
+async fn process_env_installs_capabilities_into_handle_table() {
+    let kernel = Kernel::new(tokio::runtime::Handle::current());
+    let proc = kernel.root_job().create_process("demo").unwrap();
+
+    let env = ProcessEnv::new()
+        .capability("answer", Arc::new(42u32))
+        .arg("demo");
+    let startup = env.install(&proc).unwrap();
+
+    let handle = startup.handle("answer").unwrap();
+    assert_eq!(*proc.handles().get::<u32>(handle).unwrap(), 42);
+    assert_eq!(*startup.get::<u32>(&proc, "answer").unwrap(), 42);
+
+    proc.kill();
+    assert_eq!(proc.wait().await, ExitStatus::Killed);
+    assert!(startup.get::<u32>(&proc, "answer").is_none());
 }

@@ -1,6 +1,6 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use waos_clocks::{MonotonicClock, SimulatedClock, SystemClock};
+use waos_cap_clocks::{MonotonicClock, SimulatedClock, SystemClock};
 
 #[tokio::test]
 async fn simulated_clock_advances_and_wakes_waiters() {

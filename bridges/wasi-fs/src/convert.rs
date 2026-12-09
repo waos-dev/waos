@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use waos_files::{DirRights, FileError, FsNodeCap, Kind, Metadata, OpenOptions};
+use waos_cap_files::{DirRights, FileError, FsNodeCap, Kind, Metadata, OpenOptions};
 
 use crate::bindings::wasi::clocks::system_clock::Instant;
 use crate::bindings::wasi::filesystem::types::{

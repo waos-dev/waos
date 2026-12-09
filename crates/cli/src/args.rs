@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use waos_files::DirRights;
+use waos_cap_files::DirRights;
 
 pub enum Command {
     Help,

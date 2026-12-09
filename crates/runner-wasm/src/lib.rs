@@ -4,14 +4,13 @@
 //! Individual WIT bridges live in separate crates and attach via `Interface::add_to_linker`
 //! using Wasmtime's `HasData` projection over `ProcessContext`.
 //!
-//! Boundary between the two tables a running process has:
-//! - `ProcessContext.capabilities`: immutable initial capabilities granted at startup.
-//! - `Process.handles()`: live runtime resources opened while the process runs (closed on exit).
+//! Every capability a process holds lives in `Process.handles()` (single handle table).
+//! `ProcessContext` holds only `Process` and a `StartupTable` mapping initial names to `Handle`s.
 
 use std::fmt;
 use std::sync::Arc;
 
-use waos_kernel::{Handle, HandleError, Process, ProcessEnv, StartError};
+use waos_kernel::{Handle, HandleError, Process, ProcessEnv, StartError, StartupTable};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
@@ -69,18 +68,26 @@ impl Runner {
         })
     }
 
-    /// Starts `program` inside `process` with its initial `ProcessEnv`.
+    /// Installs `env`'s capabilities into `process.handles()` and starts `program`.
     pub fn start(
         &self,
         process: &Process,
         program: &Program,
         env: ProcessEnv,
     ) -> Result<(), StartError> {
+        let startup = env.install(process).map_err(|_| StartError::Ended)?;
         let context = ProcessContext {
             process: process.clone(),
-            env,
+            startup,
         };
-        process.start(run(program.clone(), context))
+        let rollback_handles = context.startup.handle_list();
+        let started = process.start(run(program.clone(), context));
+        if started.is_err() {
+            for handle in rollback_handles {
+                let _ = process.handles().close(handle);
+            }
+        }
+        started
     }
 }
 
@@ -95,7 +102,7 @@ pub struct Program {
 /// `wasmtime::component::HasData`.
 pub struct ProcessContext {
     process: Process,
-    env: ProcessEnv,
+    startup: StartupTable,
 }
 
 impl ProcessContext {
@@ -103,8 +110,8 @@ impl ProcessContext {
         &self.process
     }
 
-    pub fn env(&self) -> &ProcessEnv {
-        &self.env
+    pub fn startup(&self) -> &StartupTable {
+        &self.startup
     }
 
     /// Resolves a WIT resource handle to its canonical capability object in `HandleTable`.
@@ -129,22 +136,22 @@ impl ProcessContext {
         self.process.handles().close(handle_of(&resource))
     }
 
-    /// Looks up a named initial capability matching type `T`.
+    /// Looks up a named initial capability from `Process::handles()` matching type `T`.
     pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        self.env.capability_by_name(name)
+        self.startup.get(&self.process, name)
     }
 
-    /// Returns all initial capabilities matching type `T` in grant order.
+    /// Returns all initial capabilities from `Process::handles()` matching type `T` in grant order.
     pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.env.capabilities_of()
+        self.startup.all_of(&self.process)
     }
 
     pub fn args(&self) -> &[String] {
-        self.env.args()
+        self.startup.args()
     }
 
     pub fn env_vars(&self) -> &[(String, String)] {
-        self.env.env_vars()
+        self.startup.env_vars()
     }
 }
 

@@ -1,11 +1,14 @@
-//! Runner-agnostic startup environment granted to a process.
+//! Runner-agnostic startup environment and handle-backed `StartupTable`.
+//!
+//! When a process starts, `ProcessEnv::install` places every initial capability into
+//! `Process::handles()`, returning a `StartupTable` that maps names to `Handle`s.
+//! `Process::handles()` is therefore the single owner of every capability a process holds.
 
 use std::sync::Arc;
 
-use crate::Object;
+use crate::{Handle, HandleError, Object, Process};
 
-/// Initial capabilities, arguments, and environment variables granted to a process at startup.
-/// Shared identically by Wasm runners, native Rust runners, and any future runner.
+/// Initial capabilities, arguments, and environment variables prepared before a process starts.
 #[derive(Default)]
 pub struct ProcessEnv {
     capabilities: Vec<(String, Object)>,
@@ -33,24 +36,77 @@ impl ProcessEnv {
         self
     }
 
-    /// Looks up a named initial capability matching type `T`.
-    pub fn capability_by_name<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        name: &str,
-    ) -> Option<Arc<T>> {
-        self.capabilities
+    /// Installs every initial capability into `process.handles()`, returning a handle index.
+    /// Rolls back inserted handles if `process` has already ended.
+    pub fn install(self, process: &Process) -> Result<StartupTable, HandleError> {
+        let mut entries = Vec::with_capacity(self.capabilities.len());
+        for (name, object) in self.capabilities {
+            match process.handles().add(object) {
+                Ok(handle) => entries.push((name, handle)),
+                Err(err) => {
+                    for (_, h) in entries {
+                        let _ = process.handles().close(h);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(StartupTable {
+            entries,
+            args: self.args,
+            env_vars: self.env_vars,
+        })
+    }
+}
+
+/// Name-to-`Handle` index for a started process's initial capabilities.
+/// Holds only `Handle` numbers; the actual objects live exclusively in `Process::handles()`.
+pub struct StartupTable {
+    entries: Vec<(String, Handle)>,
+    args: Vec<String>,
+    env_vars: Vec<(String, String)>,
+}
+
+impl StartupTable {
+    /// Returns the kernel `Handle` registered under `name` (e.g. for explicit `spawn` delegation).
+    pub fn handle(&self, name: &str) -> Option<Handle> {
+        self.entries
             .iter()
             .rev()
             .find(|(n, _)| n == name)
-            .and_then(|(_, obj)| obj.get::<T>())
+            .map(|(_, h)| *h)
     }
 
-    /// Returns all initial capabilities matching type `T` in grant order.
-    pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.capabilities
+    /// Resolves a named initial capability from `process.handles()` as `Arc<T>`.
+    pub fn get<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        process: &Process,
+        name: &str,
+    ) -> Option<Arc<T>> {
+        let handle = self.handle(name)?;
+        process.handles().get::<T>(handle).ok()
+    }
+
+    /// Resolves all initial capabilities matching `T` from `process.handles()` in grant order.
+    pub fn all_of<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        process: &Process,
+    ) -> Vec<(String, Arc<T>)> {
+        self.entries
             .iter()
-            .filter_map(|(name, obj)| obj.get::<T>().map(|typed| (name.clone(), typed)))
+            .filter_map(|(name, handle)| {
+                process
+                    .handles()
+                    .get::<T>(*handle)
+                    .ok()
+                    .map(|typed| (name.clone(), typed))
+            })
             .collect()
+    }
+
+    /// Returns all installed `Handle`s (e.g. for rolling back if process start fails).
+    pub fn handle_list(&self) -> Vec<Handle> {
+        self.entries.iter().map(|(_, h)| *h).collect()
     }
 
     pub fn args(&self) -> &[String] {

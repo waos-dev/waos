@@ -8,8 +8,8 @@ use std::time::Duration;
 use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, with_stdio};
 use waos_bridge_wasi_clocks::{ClocksBridge, with_clocks};
 use waos_bridge_wasi_fs::{FilesystemBridge, mount as mount_dir};
-use waos_clocks::HostClock;
-use waos_files::{DirCap, HostDirectory};
+use waos_cap_clocks::HostClock;
+use waos_cap_files::{DirCap, HostDirectory};
 use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::{Program, Runner};
 

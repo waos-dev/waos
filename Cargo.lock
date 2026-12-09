@@ -1299,7 +1299,7 @@ dependencies = [
 name = "waos-bridge-wasi-clocks"
 version = "0.1.0"
 dependencies = [
- "waos-clocks",
+ "waos-cap-clocks",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -1310,10 +1310,31 @@ name = "waos-bridge-wasi-fs"
 version = "0.1.0"
 dependencies = [
  "tokio",
- "waos-files",
+ "waos-cap-files",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
+]
+
+[[package]]
+name = "waos-cap-clocks"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+]
+
+[[package]]
+name = "waos-cap-files"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cap-fs-ext",
+ "cap-std",
+ "rustix",
+ "tempfile",
+ "tokio",
+ "waos-kernel",
 ]
 
 [[package]]
@@ -1324,31 +1345,10 @@ dependencies = [
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
- "waos-clocks",
- "waos-files",
+ "waos-cap-clocks",
+ "waos-cap-files",
  "waos-kernel",
  "waos-runner-wasm",
-]
-
-[[package]]
-name = "waos-clocks"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "tokio",
-]
-
-[[package]]
-name = "waos-files"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "cap-fs-ext",
- "cap-std",
- "rustix",
- "tempfile",
- "tokio",
- "waos-kernel",
 ]
 
 [[package]]

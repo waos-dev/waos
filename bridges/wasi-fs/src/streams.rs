@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tokio::sync::oneshot;
-use waos_files::{DirCap, Entry, FileCap, FileError};
+use waos_cap_files::{DirCap, Entry, FileCap, FileError};
 use wasmtime::component::{
     Destination, Source, StreamConsumer, StreamProducer, StreamResult, VecBuffer,
 };

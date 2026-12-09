@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use waos_files::{DirCap, DirRights, FileError, FsNodeCap, HostDirectory, OpenOptions};
+use waos_cap_files::{DirCap, DirRights, FileError, FsNodeCap, HostDirectory, OpenOptions};
 use waos_kernel::{RevokeGate, RevokeToken};
 
 #[tokio::test]

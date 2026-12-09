@@ -1,5 +1,5 @@
 [package]
-name = "waos-clocks"
+name = "waos-cap-clocks"
 description = "Clock capabilities (MonotonicClock, SystemClock) with HostClock and deterministic SimulatedClock"
 version.workspace = true
 edition.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "capabilities/*", "bridges/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,13 +13,16 @@ async-trait = "0.1"
 futures = "0.3"
 tokio = { version = "1", features = ["rt", "sync"] }
 wasmtime = { version = "51.0.0", features = ["component-model-async"] }
+
 waos-kernel = { path = "crates/kernel" }
-waos-clocks = { path = "crates/clocks" }
-waos-files = { path = "crates/files" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
-waos-bridge-wasi-cli = { path = "crates/bridge-wasi-cli" }
-waos-bridge-wasi-clocks = { path = "crates/bridge-wasi-clocks" }
-waos-bridge-wasi-fs = { path = "crates/bridge-wasi-fs" }
+
+waos-cap-files = { path = "capabilities/files" }
+waos-cap-clocks = { path = "capabilities/clocks" }
+
+waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }
+waos-bridge-wasi-clocks = { path = "bridges/wasi-clocks" }
+waos-bridge-wasi-fs = { path = "bridges/wasi-fs" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

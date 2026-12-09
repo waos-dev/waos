@@ -1,42 +1,34 @@
 # WaOS 4 Architecture
 
-WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities + WASI 0.3 async at the Wasm boundary, zero in-process channels/ports, and no premature App/Component tree abstraction**.
+WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities + WASI 0.3 async at the Wasm boundary, zero in-process channels/ports, and a single per-process handle table**.
 
-## Layering
+## Workspace Layout
 
 ```text
-┌──────────────────────────────────────────────────────────┐
-│  waos-cli (host entrypoint; future GUI/app layer sits    │
-│  here once manifests & permission UI exist)              │
-├──────────────────────┬────────────────────┬──────────────┤
-│ bridge-wasi-fs       │ bridge-wasi-cli    │ bridge-wasi- │
-│ (HasData -> FsView)  │ (HasData -> Cli)   │ clocks       │
-├──────────────────────┴────────────────────┴──────────────┤
-│  waos-runner-wasm (Zero WASI / FS / Clocks coupling)     │
-│  Engine, Linker<ProcessContext>, Interface               │
-├────────────────────────────┬─────────────────────────────┤
-│  waos-files                │  waos-clocks                │
-│  Directory/File +          │  MonotonicClock/SystemClock │
-│  DirCap/FileCap/FsNodeCap  │  HostClock / SimulatedClock │
-├────────────────────────────┴─────────────────────────────┤
-│  waos-kernel                                             │
-│  Job, Process, ProcessEnv, HandleTable, RevokeGate/Token │
-└──────────────────────────────────────────────────────────┘
+waos4/
+├── crates/                  # Core kernel, runners, and CLI entrypoint
+│   ├── kernel/              # waos-kernel: Job, Process, ProcessEnv, StartupTable, HandleTable, RevokeGate
+│   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<ProcessContext>, Interface
+│   └── cli/                 # waos-cli: `waos run`
+├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
+│   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
+│   └── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
+└── bridges/                 # Standalone WIT bridges via Wasmtime HasData (`waos-bridge-*`)
+    ├── wasi-fs/             # waos-bridge-wasi-fs
+    ├── wasi-cli/            # waos-bridge-wasi-cli
+    └── wasi-clocks/         # waos-bridge-wasi-clocks
 ```
 
 ## Key Decisions
 
-1. **Everything granted to a process is a Capability (`ProcessEnv::capabilities`).**
-   - No artificial split between `mounts` and `services`. Directories (`"/home"`, `"/pkg"`), stdio (`"cli.stdout"`), clocks, or remote proxies all enter through `ProcessEnv::capability(name, object)`.
-   - Each bridge owns its capability registration helper (`mount`, `with_stdio`) so key names stay private.
+1. **Single handle table per process (`Process::handles()`).**
+   - `ProcessEnv::install` places every initial capability (directories, stdio, clocks, etc.) into `Process::handles()` and returns a `StartupTable` (`name -> Handle`).
+   - Every capability a process holds—initial or dynamically opened—has a `Handle(u32)` in the same table, making future `spawn` delegation uniform and ensuring `Process` exit drops everything via `close_all()`.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
-   - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken` (the in-process equivalent of a server closing its channel endpoint).
-   - `waos-files` provides `DirCap` / `FileCap` / `FsNodeCap` carrying monotonic rights + `RevokeToken`.
-   - `HandleTable` and WASI `descriptor` resources both reference `Arc<FsNodeCap>` directly.
+   - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken`.
+   - `waos-cap-files` is the sole owner of filesystem rights and revocation checks (`DirCap`/`FileCap`).
 
-3. **`waos-runner-wasm` is decoupled from all WIT interfaces via Wasmtime `HasData`.**
-   - Each WIT bridge lives in its own crate and projects `&mut ProcessContext` into a local view struct (`FsView`, `CliView`).
-
-4. **Stay at the `Job` / `Process` level until higher-level App concepts are actually needed.**
-   - Callers (like `waos-cli`) directly create a `Job`, `Process`, `RevokeGate`, and `ProcessEnv`, avoiding premature `AppSpec` / `AppInstance` wrappers.
+3. **Each WIT bridge is decoupled via Wasmtime `HasData` and owns its registration helper.**
+   - `waos-runner-wasm` depends only on `waos-kernel` and `wasmtime`.
+   - Each bridge (`waos-bridge-*`) projects `&mut ProcessContext` into a local view (`FsView`, `CliView`, `ClocksView`) and exposes typed registration helpers (`mount`, `with_stdio`, `with_clocks`) so capability key names stay private.

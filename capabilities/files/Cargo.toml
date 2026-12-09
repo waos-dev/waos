@@ -1,5 +1,5 @@
 [package]
-name = "waos-files"
+name = "waos-cap-files"
 description = "Filesystem capabilities: Directory/File traits, rights-checked & revocable DirCap/FileCap, and HostDirectory"
 version.workspace = true
 edition.workspace = true

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use waos_clocks::{MonotonicClock, SystemClock};
+use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_kernel::ProcessEnv;
 use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{Accessor, HasData, Linker};

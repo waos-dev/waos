@@ -11,7 +11,7 @@ use std::iter;
 use std::sync::Arc;
 
 use tokio::sync::oneshot;
-use waos_files::{DirCap, FileCap, FileError, FsNodeCap};
+use waos_cap_files::{DirCap, FileCap, FileError, FsNodeCap};
 use waos_kernel::ProcessEnv;
 use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{
