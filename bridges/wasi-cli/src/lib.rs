@@ -1,45 +1,67 @@
-//! Standalone WASI 0.3 CLI bridge (`environment`, `stdout`, `stderr`).
+//! Standalone WASI 0.3 CLI bridge (`environment`, `stdin`, `stdout`, `stderr`).
 //!
-//! Attaches to `waos-runner-wasm` via Wasmtime's `HasData` projection (`CliHost` -> `CliView`)
-//! with zero coupling in `waos-runner-wasm`.
+//! Backed directly by `waos_kernel::{ByteReader, ByteWriter}`, so any kernel `pipe()`, host
+//! stdio, or in-memory buffer works identically across Wasm and native Rust processes.
 
 mod sink_writer;
 
 use std::io;
+use std::iter;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
-use waos_kernel::{Process, ProcessEnv};
+use waos_kernel::{ByteReader, ByteWriter, Process, ProcessEnv};
 use waos_runner_wasm::Interface;
-use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
+use wasmtime::component::{Access, Accessor, FutureReader, HasData, Linker, StreamReader};
 
-use sink_writer::SinkWriter;
+use sink_writer::{SinkWriter, SourceReader};
 
+const STDIN_PATH: &str = "/svc/cli.stdin";
 const STDOUT_PATH: &str = "/svc/cli.stdout";
 const STDERR_PATH: &str = "/svc/cli.stderr";
 
-/// Registers stdout and stderr output sinks in `ProcessEnv`.
-/// Keeps the namespace paths private to `waos-bridge-wasi-cli`.
+/// Registers stdin, stdout, and stderr capabilities in `ProcessEnv`.
 pub fn with_stdio(
     env: ProcessEnv,
-    stdout: Arc<dyn OutputSink>,
-    stderr: Arc<dyn OutputSink>,
+    stdin: Arc<dyn ByteReader>,
+    stdout: Arc<dyn ByteWriter>,
+    stderr: Arc<dyn ByteWriter>,
 ) -> ProcessEnv {
-    env.bind(STDOUT_PATH, stdout).bind(STDERR_PATH, stderr)
+    env.bind(STDIN_PATH, stdin)
+        .bind(STDOUT_PATH, stdout)
+        .bind(STDERR_PATH, stderr)
 }
 
-/// Capability trait for process output streams (host stdio, in-memory buffer, UI terminal, etc.).
+/// Host stdin capability.
+pub struct HostStdin;
+
 #[async_trait]
-pub trait OutputSink: Send + Sync + 'static {
-    async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()>;
+impl ByteReader for HostStdin {
+    async fn read_chunk(&self, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let mut buf = vec![0u8; max_bytes];
+        let n = tokio::io::stdin().read(&mut buf).await?;
+        buf.truncate(n);
+        Ok(buf)
+    }
 }
 
+/// Empty stdin capability (always immediately returns EOF).
+pub struct EmptyStdin;
+
+#[async_trait]
+impl ByteReader for EmptyStdin {
+    async fn read_chunk(&self, _max_bytes: usize) -> io::Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+}
+
+/// Host stdout capability.
 pub struct HostStdout;
 
 #[async_trait]
-impl OutputSink for HostStdout {
+impl ByteWriter for HostStdout {
     async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()> {
         let mut out = tokio::io::stdout();
         out.write_all(&bytes).await?;
@@ -47,10 +69,11 @@ impl OutputSink for HostStdout {
     }
 }
 
+/// Host stderr capability.
 pub struct HostStderr;
 
 #[async_trait]
-impl OutputSink for HostStderr {
+impl ByteWriter for HostStderr {
     async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()> {
         let mut err = tokio::io::stderr();
         err.write_all(&bytes).await?;
@@ -73,25 +96,28 @@ mod bindings {
             world host {
                 import wasi:cli/types@0.3.0;
                 import wasi:cli/environment@0.3.0;
+                import wasi:cli/stdin@0.3.0;
                 import wasi:cli/stdout@0.3.0;
                 import wasi:cli/stderr@0.3.0;
             }
         ",
         path: ["wit/wasi-cli"],
         imports: {
+            "wasi:cli/stdin.read-via-stream": store | trappable,
             default: trappable,
         },
     });
 }
 
 pub(crate) use bindings::wasi::cli::types::ErrorCode;
-use bindings::wasi::cli::{environment, stderr, stdout};
+use bindings::wasi::cli::{environment, stderr, stdin, stdout};
 
 pub struct CliBridge;
 
 impl Interface for CliBridge {
     fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
         environment::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        stdin::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
         stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
         stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))
     }
@@ -111,8 +137,29 @@ impl environment::Host for CliView<'_> {
     }
 }
 
+impl stdin::Host for CliView<'_> {}
 impl stdout::Host for CliView<'_> {}
 impl stderr::Host for CliView<'_> {}
+
+impl<T: Send + 'static> stdin::HostWithStore<T> for CliHost {
+    fn read_via_stream(
+        mut access: Access<'_, T, Self>,
+    ) -> wasmtime::Result<(StreamReader<u8>, FutureReader<Result<(), ErrorCode>>)> {
+        let source = access.get().0.namespace().get::<dyn ByteReader>(STDIN_PATH);
+        let (tx, rx) = oneshot::channel();
+        let stream = match source {
+            Some(source) => StreamReader::new(&mut access, SourceReader::new(source, tx))?,
+            None => {
+                let _ = tx.send(Err(ErrorCode::Pipe));
+                StreamReader::new(&mut access, iter::empty())?
+            }
+        };
+        let done = FutureReader::new(&mut access, async move {
+            wasmtime::error::Ok(rx.await.unwrap_or(Ok(())))
+        })?;
+        Ok((stream, done))
+    }
+}
 
 impl<T: Send + 'static> stdout::HostWithStore<T> for CliHost {
     async fn write_via_stream(
@@ -137,8 +184,8 @@ async fn pipe_to_sink<T: Send + 'static>(
     cap_name: &str,
     mut data: StreamReader<u8>,
 ) -> wasmtime::Result<Result<(), ErrorCode>> {
-    let sink: Option<Arc<dyn OutputSink>> =
-        accessor.with(|mut access| access.get().0.namespace().get::<dyn OutputSink>(cap_name));
+    let sink: Option<Arc<dyn ByteWriter>> =
+        accessor.with(|mut access| access.get().0.namespace().get::<dyn ByteWriter>(cap_name));
     let Some(sink) = sink else {
         accessor.with(|mut access| data.close(&mut access))?;
         return Ok(Err(ErrorCode::Pipe));

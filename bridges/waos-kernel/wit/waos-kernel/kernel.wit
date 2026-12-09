@@ -15,6 +15,26 @@ interface namespace {
   get-handle: func(path: string) -> option<handle>;
 }
 
+interface pipe {
+  use handles.{handle};
+
+  resource reader {
+    /// Reads up to `max-bytes`; returns an empty list on EOF.
+    read: async func(max-bytes: u64) -> result<list<u8>, string>;
+    /// Exports this reader as a `handle` (`Arc<dyn ByteReader>`) for passing to a child process.
+    to-handle: func() -> handle;
+  }
+
+  resource writer {
+    write: async func(data: list<u8>) -> result<_, string>;
+    /// Exports this writer as a `handle` (`Arc<dyn ByteWriter>`) for passing to a child process.
+    to-handle: func() -> handle;
+  }
+
+  /// Creates an in-memory byte pipe `(writer, reader)`.
+  create-pipe: func() -> tuple<writer, reader>;
+}
+
 interface process {
   use handles.{handle};
 
@@ -43,5 +63,6 @@ interface process {
 world imports {
   import handles;
   import namespace;
+  import pipe;
   import process;
 }

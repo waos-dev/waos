@@ -5,14 +5,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_bridge_wasi_cli::{HostStderr, HostStdout, OutputSink, with_stdio};
+use waos_bridge_wasi_cli::{HostStderr, HostStdin, HostStdout, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirCap, HostDirectory};
 use waos_cap_random::HostRandom;
-use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
+use waos_kernel::{ByteReader, ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::{Program, Runner};
 
 use args::{Command, RunConfig};
@@ -89,12 +89,13 @@ fn build_process_env(
     config: &RunConfig,
     gate: &RevokeGate,
 ) -> Result<ProcessEnv, String> {
-    let stdout: Arc<dyn OutputSink> = Arc::new(HostStdout);
-    let stderr: Arc<dyn OutputSink> = Arc::new(HostStderr);
+    let stdin: Arc<dyn ByteReader> = Arc::new(HostStdin);
+    let stdout: Arc<dyn ByteWriter> = Arc::new(HostStdout);
+    let stderr: Arc<dyn ByteWriter> = Arc::new(HostStderr);
     let clock = Arc::new(HostClock::new());
     let random = Arc::new(HostRandom);
 
-    let env = with_stdio(ProcessEnv::new(), stdout, stderr);
+    let env = with_stdio(ProcessEnv::new(), stdin, stdout, stderr);
     let env = with_clocks(env, clock.clone(), clock);
     let mut env = with_random(env, random).arg(name);
 

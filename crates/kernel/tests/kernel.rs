@@ -76,3 +76,16 @@ async fn process_namespace_isolates_paths_and_prefixes() {
     assert_eq!(proc.wait().await, ExitStatus::Killed);
     assert!(proc.namespace().get::<u32>("/svc/private_dir").is_none());
 }
+
+#[tokio::test]
+async fn pipe_streams_partial_chunks_and_signals_eof_on_writer_drop() {
+    use waos_kernel::{ByteReader, ByteWriter, pipe};
+
+    let (writer, reader) = pipe(4);
+    writer.write_chunk(b"hello world".to_vec()).await.unwrap();
+    drop(writer);
+
+    assert_eq!(reader.read_chunk(5).await.unwrap(), b"hello");
+    assert_eq!(reader.read_chunk(16).await.unwrap(), b" world");
+    assert_eq!(reader.read_chunk(16).await.unwrap(), b"");
+}

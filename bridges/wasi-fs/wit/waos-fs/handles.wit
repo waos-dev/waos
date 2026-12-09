@@ -1,0 +1,10 @@
+package waos:fs@0.1.0;
+
+interface handles {
+  use wasi:filesystem/types@0.3.0.{descriptor};
+  use waos:kernel/handles@0.1.0.{handle};
+
+  /// Exports an open WASI directory or file descriptor (preserving its attenuated rights and
+  /// revocation token) as a `waos:kernel/handles.handle` for passing to a child process.
+  export-descriptor: func(d: borrow<descriptor>) -> handle;
+}

@@ -1333,6 +1333,7 @@ name = "waos-bridge-wasi-fs"
 version = "0.1.0"
 dependencies = [
  "tokio",
+ "waos-bridge-waos-kernel",
  "waos-cap-files",
  "waos-kernel",
  "waos-runner-wasm",
@@ -1407,6 +1408,7 @@ dependencies = [
 name = "waos-kernel"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "futures",
  "tokio",
 ]

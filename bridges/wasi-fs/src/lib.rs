@@ -11,8 +11,9 @@ use std::iter;
 use std::sync::Arc;
 
 use tokio::sync::oneshot;
+use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_files::{DirCap, FileCap, FileError, FsNodeCap};
-use waos_kernel::{Process, ProcessEnv};
+use waos_kernel::{Handle, Process, ProcessEnv};
 use waos_runner_wasm::{Interface, ProcessResources};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
@@ -57,9 +58,15 @@ pub(crate) mod bindings {
             world host {
                 import wasi:filesystem/types@0.3.0;
                 import wasi:filesystem/preopens@0.3.0;
+                import waos:fs/handles@0.1.0;
             }
         ",
-        path: ["wit/wasi-clocks", "wit/wasi-filesystem"],
+        path: [
+            "wit/wasi-clocks",
+            "wit/wasi-filesystem",
+            "../waos-kernel/wit/waos-kernel",
+            "wit/waos-fs",
+        ],
         imports: {
             "wasi:filesystem/types.[method]descriptor.read-via-stream": store | trappable,
             "wasi:filesystem/types.[method]descriptor.write-via-stream": store | trappable,
@@ -67,10 +74,14 @@ pub(crate) mod bindings {
             "wasi:filesystem/types.[method]descriptor.read-directory": store | trappable,
             default: trappable,
         },
-        with: { "wasi:filesystem/types.descriptor": super::DescriptorObject },
+        with: {
+            "wasi:filesystem/types.descriptor": super::DescriptorObject,
+            "waos:kernel/handles.handle": waos_bridge_waos_kernel::HandleRep,
+        },
     });
 }
 
+use bindings::waos::fs::handles as fs_handles;
 use bindings::wasi::filesystem::{preopens, types};
 use types::{
     Advice, DescriptorFlags, DescriptorStat, DescriptorType, DirectoryEntry, ErrorCode, Filesize,
@@ -82,7 +93,22 @@ pub struct FilesystemBridge;
 impl Interface for FilesystemBridge {
     fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
         types::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))?;
-        preopens::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))
+        preopens::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))?;
+        fs_handles::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))
+    }
+}
+
+impl fs_handles::Host for FsView<'_> {
+    fn export_descriptor(
+        &mut self,
+        descriptor: Resource<DescriptorObject>,
+    ) -> wasmtime::Result<Resource<HandleRep>> {
+        let obj = self
+            .0
+            .handles()
+            .clone_object(Handle::from_raw(descriptor.rep()))?;
+        let dup = self.0.handles().add(obj)?;
+        Ok(Resource::new_own(dup.raw()))
     }
 }
 

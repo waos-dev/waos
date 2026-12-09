@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use tokio::sync::Notify;
 use waos_bridge_waos_kernel::{WasmExecutable, with_spawner};
-use waos_bridge_wasi_cli::{OutputSink, with_stdio};
+use waos_bridge_wasi_cli::{EmptyStdin, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
@@ -18,7 +18,7 @@ use waos_cap_clocks::SimulatedClock;
 use waos_cap_files::{DirCap, DirRights, FsNodeCap, HostDirectory, OpenOptions};
 use waos_cap_random::{RandomSource, SeededRandom};
 use waos_cap_spawn::{LocalSpawner, MapResolver, NativeExecutable, SchemeResolver};
-use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
+use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::Runner;
 
 struct BufferSink {
@@ -38,7 +38,7 @@ impl BufferSink {
 }
 
 #[async_trait]
-impl OutputSink for BufferSink {
+impl ByteWriter for BufferSink {
     async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()> {
         self.buf.lock().unwrap().extend_from_slice(&bytes);
         Ok(())
@@ -82,7 +82,12 @@ async fn wasm_parent_spawns_wasm_child_with_explicit_namespace() {
         gate.token(),
     );
 
-    let env = with_stdio(ProcessEnv::new(), stdout.clone(), BufferSink::new());
+    let env = with_stdio(
+        ProcessEnv::new(),
+        Arc::new(EmptyStdin),
+        stdout.clone(),
+        BufferSink::new(),
+    );
     let env = with_clocks(env, clock.clone(), clock);
     let env = with_random(env, Arc::new(SeededRandom::new(99)));
     let env = with_spawner(env, spawner);
@@ -138,7 +143,7 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
 
         let out = proc
             .namespace()
-            .get::<dyn OutputSink>("/svc/cli.stdout")
+            .get::<dyn ByteWriter>("/svc/cli.stdout")
             .unwrap();
         out.write_chunk(b"native child ok\n".to_vec())
             .await
@@ -159,7 +164,12 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
         gate.token(),
     );
 
-    let env = with_stdio(ProcessEnv::new(), stdout.clone(), BufferSink::new());
+    let env = with_stdio(
+        ProcessEnv::new(),
+        Arc::new(EmptyStdin),
+        stdout.clone(),
+        BufferSink::new(),
+    );
     let env = with_spawner(env, spawner);
     let env = mount(env, "/home", dir)
         .unwrap()

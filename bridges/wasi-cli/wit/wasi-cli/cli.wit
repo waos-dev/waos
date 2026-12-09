@@ -21,6 +21,14 @@ interface environment {
 }
 
 @since(version = 0.3.0)
+interface stdin {
+  @since(version = 0.3.0)
+  use types.{error-code};
+  @since(version = 0.3.0)
+  read-via-stream: func() -> tuple<stream<u8>, future<result<_, error-code>>>;
+}
+
+@since(version = 0.3.0)
 interface stdout {
   @since(version = 0.3.0)
   use types.{error-code};

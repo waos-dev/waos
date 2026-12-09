@@ -6,14 +6,14 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
-use waos_bridge_wasi_cli::{OutputSink, with_stdio};
+use waos_bridge_wasi_cli::{EmptyStdin, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
 use waos_cap_files::{DirCap, DirRights, HostDirectory};
 use waos_cap_random::{RandomSource, SeededRandom};
-use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
+use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::{Program, Runner};
 
 struct BufferSink {
@@ -46,7 +46,7 @@ impl BufferSink {
 }
 
 #[async_trait]
-impl OutputSink for BufferSink {
+impl ByteWriter for BufferSink {
     async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()> {
         self.buf.lock().unwrap().extend_from_slice(&bytes);
         self.changed.notify_waiters();
@@ -81,7 +81,12 @@ async fn demo_guest_rw_with_simulated_clock_and_seeded_random() {
         gate.token(),
     );
 
-    let env = with_stdio(ProcessEnv::new(), stdout.clone(), stderr);
+    let env = with_stdio(
+        ProcessEnv::new(),
+        Arc::new(EmptyStdin),
+        stdout.clone(),
+        stderr,
+    );
     let env = with_clocks(env, clock.clone(), clock);
     let env = with_random(env, random);
     let env = mount(env, "/home", dir)
@@ -124,7 +129,12 @@ async fn demo_guest_read_only_mount_refuses_write() {
         gate.token(),
     );
 
-    let env = with_stdio(ProcessEnv::new(), stdout.clone(), BufferSink::new());
+    let env = with_stdio(
+        ProcessEnv::new(),
+        Arc::new(EmptyStdin),
+        stdout.clone(),
+        BufferSink::new(),
+    );
     let env = with_clocks(env, clock.clone(), clock);
     let env = with_random(env, Arc::new(SeededRandom::new(7)));
     let env = mount(env, "/home", ro_dir).unwrap().arg("demo");
@@ -153,7 +163,12 @@ async fn demo_guest_live_revocation_blocks_second_read_without_sleeping() {
         gate.token(),
     );
 
-    let env = with_stdio(ProcessEnv::new(), stdout.clone(), BufferSink::new());
+    let env = with_stdio(
+        ProcessEnv::new(),
+        Arc::new(EmptyStdin),
+        stdout.clone(),
+        BufferSink::new(),
+    );
     let env = with_clocks(env, clock.clone(), clock.clone());
     let env = with_random(env, Arc::new(SeededRandom::new(9)));
     let env = mount(env, "/home", dir).unwrap().arg("demo").arg("--wait");

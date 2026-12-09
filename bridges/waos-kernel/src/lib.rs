@@ -1,16 +1,21 @@
-//! Native WaOS kernel WIT bridge (`waos:kernel/{handles,namespace,process}`).
+//! Native WaOS kernel WIT bridge (`waos:kernel/{handles,namespace,pipe,process}`).
 //!
-//! Exposes a process's own `Namespace` and explicit `Handle`-based child `spawn` without
-//! depending on any `wasi:*` interface.
+//! Exposes a process's own `Namespace`, kernel `pipe()`, and explicit `Handle`-based child
+//! `spawn` without depending on any `wasi:*` interface.
 
 use std::sync::Arc;
 
 use waos_cap_spawn::{Executable, SpawnedProcess, Spawner};
-use waos_kernel::{ExitStatus as KernelExitStatus, Handle, Process, ProcessEnv, StartError};
+use waos_kernel::{
+    ByteReader, ByteWriter, ExitStatus as KernelExitStatus, Handle, Process, ProcessEnv,
+    StartError, pipe as kernel_pipe,
+};
 use waos_runner_wasm::{Interface, ProcessResources, Program, Runner};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
 const SPAWNER_PATH: &str = "/svc/kernel.spawner";
+const DEFAULT_PIPE_CAPACITY: usize = 32;
+const MAX_PIPE_READ: usize = 1024 * 1024;
 
 /// Registers a `Spawner` capability at `/svc/kernel.spawner`.
 pub fn with_spawner(env: ProcessEnv, spawner: Arc<dyn Spawner>) -> ProcessEnv {
@@ -38,8 +43,9 @@ impl Executable for WasmExecutable {
 /// Marker type for opaque `waos:kernel/handles.handle` resources (whose `rep()` IS `Handle(u32)`).
 pub struct HandleRep;
 
-/// Resource representation for `waos:kernel/process.child`.
 pub type ChildObject = Arc<SpawnedProcess>;
+pub type ReaderObject = Arc<dyn ByteReader>;
+pub type WriterObject = Arc<dyn ByteWriter>;
 
 pub struct KernelHost;
 
@@ -56,6 +62,7 @@ mod bindings {
             world host {
                 import waos:kernel/handles@0.1.0;
                 import waos:kernel/namespace@0.1.0;
+                import waos:kernel/pipe@0.1.0;
                 import waos:kernel/process@0.1.0;
             }
         ",
@@ -65,12 +72,14 @@ mod bindings {
         },
         with: {
             "waos:kernel/handles.handle": super::HandleRep,
+            "waos:kernel/pipe.reader": super::ReaderObject,
+            "waos:kernel/pipe.writer": super::WriterObject,
             "waos:kernel/process.child": super::ChildObject,
         },
     });
 }
 
-use bindings::waos::kernel::{handles, namespace, process};
+use bindings::waos::kernel::{handles, namespace, pipe, process};
 use process::{ExitStatus, SpawnConfig};
 
 pub struct KernelBridge;
@@ -79,6 +88,7 @@ impl Interface for KernelBridge {
     fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
         handles::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
         namespace::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
+        pipe::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
         process::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))
     }
 }
@@ -106,6 +116,70 @@ impl namespace::Host for KernelView<'_> {
         };
         let dup = self.0.handles().add(object)?;
         Ok(Some(Resource::new_own(dup.raw())))
+    }
+}
+
+impl pipe::Host for KernelView<'_> {
+    fn create_pipe(
+        &mut self,
+    ) -> wasmtime::Result<(Resource<WriterObject>, Resource<ReaderObject>)> {
+        let (writer, reader) = kernel_pipe(DEFAULT_PIPE_CAPACITY);
+        let writer: Arc<dyn ByteWriter> = writer;
+        let reader: Arc<dyn ByteReader> = reader;
+        Ok((self.0.resource_add(writer)?, self.0.resource_add(reader)?))
+    }
+}
+
+impl pipe::HostReader for KernelView<'_> {
+    fn to_handle(
+        &mut self,
+        reader: Resource<ReaderObject>,
+    ) -> wasmtime::Result<Resource<HandleRep>> {
+        duplicate_as_cap_handle(self.0, Handle::from_raw(reader.rep()))
+    }
+
+    fn drop(&mut self, reader: Resource<ReaderObject>) -> wasmtime::Result<()> {
+        self.0.resource_close(reader)?;
+        Ok(())
+    }
+}
+
+impl<T: Send + 'static> pipe::HostReaderWithStore<T> for KernelHost {
+    async fn read(
+        accessor: &Accessor<T, Self>,
+        reader: Resource<ReaderObject>,
+        max_bytes: u64,
+    ) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        let cap = usize::try_from(max_bytes)
+            .unwrap_or(MAX_PIPE_READ)
+            .min(MAX_PIPE_READ);
+        let reader = accessor.with(|mut access| access.get().0.resource_get(&reader))?;
+        Ok(reader.read_chunk(cap).await.map_err(|e| e.to_string()))
+    }
+}
+
+impl pipe::HostWriter for KernelView<'_> {
+    fn to_handle(
+        &mut self,
+        writer: Resource<WriterObject>,
+    ) -> wasmtime::Result<Resource<HandleRep>> {
+        duplicate_as_cap_handle(self.0, Handle::from_raw(writer.rep()))
+    }
+
+    fn drop(&mut self, writer: Resource<WriterObject>) -> wasmtime::Result<()> {
+        self.0.resource_close(writer)?;
+        Ok(())
+    }
+}
+
+impl<T: Send + 'static> pipe::HostWriterWithStore<T> for KernelHost {
+    async fn write(
+        accessor: &Accessor<T, Self>,
+        writer: Resource<WriterObject>,
+        data: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        let writer = accessor.with(|mut access| access.get().0.resource_get(&writer))?;
+        Ok(writer.write_chunk(data).await.map_err(|e| e.to_string()))
     }
 }
 
@@ -154,6 +228,15 @@ impl<T: Send + 'static> process::HostChildWithStore<T> for KernelHost {
         let spawned = accessor.with(|mut access| access.get().0.resource_get(&child))?;
         Ok(to_exit_status(spawned.wait().await))
     }
+}
+
+fn duplicate_as_cap_handle(
+    process: &Process,
+    orig: Handle,
+) -> wasmtime::Result<Resource<HandleRep>> {
+    let object = process.handles().clone_object(orig)?;
+    let dup = process.handles().add(object)?;
+    Ok(Resource::new_own(dup.raw()))
 }
 
 fn prepare_spawn(
