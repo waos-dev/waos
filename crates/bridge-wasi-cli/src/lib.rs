@@ -11,7 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
-use waos_runner_wasm::{Interface, ProcessContext, ProcessEnv};
+use waos_kernel::ProcessEnv;
+use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
 use sink_writer::SinkWriter;

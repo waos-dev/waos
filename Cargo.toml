@@ -14,9 +14,11 @@ futures = "0.3"
 tokio = { version = "1", features = ["rt", "sync"] }
 wasmtime = { version = "51.0.0", features = ["component-model-async"] }
 waos-kernel = { path = "crates/kernel" }
+waos-clocks = { path = "crates/clocks" }
 waos-files = { path = "crates/files" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
 waos-bridge-wasi-cli = { path = "crates/bridge-wasi-cli" }
+waos-bridge-wasi-clocks = { path = "crates/bridge-wasi-clocks" }
 waos-bridge-wasi-fs = { path = "crates/bridge-wasi-fs" }
 
 [workspace.lints.rust]

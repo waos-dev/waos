@@ -3,11 +3,13 @@
 //! - `Process`: an async task with a `HandleTable` whose entries are dropped on exit.
 //! - `RevokeGate` / `RevokeToken`: hierarchical live revocation for capabilities.
 
+mod env;
 mod handles;
 mod job;
 mod process;
 mod revoke;
 
+pub use env::ProcessEnv;
 pub use handles::{Handle, HandleError, HandleTable, Object};
 pub use job::{Job, Killed};
 pub use process::{ExitStatus, Process, StartError};

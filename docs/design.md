@@ -8,21 +8,19 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 ┌──────────────────────────────────────────────────────────┐
 │  waos-cli (host entrypoint; future GUI/app layer sits    │
 │  here once manifests & permission UI exist)              │
+├──────────────────────┬────────────────────┬──────────────┤
+│ bridge-wasi-fs       │ bridge-wasi-cli    │ bridge-wasi- │
+│ (HasData -> FsView)  │ (HasData -> Cli)   │ clocks       │
+├──────────────────────┴────────────────────┴──────────────┤
+│  waos-runner-wasm (Zero WASI / FS / Clocks coupling)     │
+│  Engine, Linker<ProcessContext>, Interface               │
 ├────────────────────────────┬─────────────────────────────┤
-│  waos-bridge-wasi-fs       │  waos-bridge-wasi-cli       │
-│  Standalone crate via      │  Standalone crate via       │
-│  Wasmtime HasData view     │  Wasmtime HasData view      │
-├────────────────────────────┴─────────────────────────────┤
-│  waos-runner-wasm (Zero WASI / FS coupling)              │
-│  Engine, Linker<ProcessContext>, ProcessEnv, Interface   │
-├────────────────────────────┬─────────────────────────────┤
-│  waos-files                │  (future capability crates) │
-│  Directory/File traits +   │  Clock, Network, View, ...  │
-│  DirCap/FileCap/FsNodeCap  │  All carry Rights +         │
-│  (Rights + RevokeToken)    │  RevokeToken                │
+│  waos-files                │  waos-clocks                │
+│  Directory/File +          │  MonotonicClock/SystemClock │
+│  DirCap/FileCap/FsNodeCap  │  HostClock / SimulatedClock │
 ├────────────────────────────┴─────────────────────────────┤
 │  waos-kernel                                             │
-│  Job, Process, HandleTable, Object, RevokeGate/Token     │
+│  Job, Process, ProcessEnv, HandleTable, RevokeGate/Token │
 └──────────────────────────────────────────────────────────┘
 ```
 

@@ -1290,6 +1290,17 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-wasi-clocks"
+version = "0.1.0"
+dependencies = [
+ "waos-clocks",
+ "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
 ]
@@ -1300,6 +1311,7 @@ version = "0.1.0"
 dependencies = [
  "tokio",
  "waos-files",
+ "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
 ]
@@ -1310,10 +1322,20 @@ version = "0.1.0"
 dependencies = [
  "tokio",
  "waos-bridge-wasi-cli",
+ "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
+ "waos-clocks",
  "waos-files",
  "waos-kernel",
  "waos-runner-wasm",
+]
+
+[[package]]
+name = "waos-clocks"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
 ]
 
 [[package]]

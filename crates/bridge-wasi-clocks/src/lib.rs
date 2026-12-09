@@ -1,0 +1,139 @@
+//! Standalone WASI 0.3 clocks bridge (`monotonic-clock`, `system-clock`).
+//!
+//! Projects `&mut ProcessContext` into `ClocksView<'_>` via Wasmtime's `HasData`.
+//! Owns the private capability keys via `with_clocks`.
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use waos_clocks::{MonotonicClock, SystemClock};
+use waos_kernel::ProcessEnv;
+use waos_runner_wasm::{Interface, ProcessContext};
+use wasmtime::component::{Accessor, HasData, Linker};
+
+const MONOTONIC_CAP: &str = "clocks.monotonic";
+const SYSTEM_CAP: &str = "clocks.system";
+
+/// Registers monotonic and system clock capabilities in `ProcessEnv`.
+pub fn with_clocks(
+    env: ProcessEnv,
+    monotonic: Arc<dyn MonotonicClock>,
+    system: Arc<dyn SystemClock>,
+) -> ProcessEnv {
+    env.capability(MONOTONIC_CAP, monotonic)
+        .capability(SYSTEM_CAP, system)
+}
+
+pub struct ClocksHost;
+
+impl HasData for ClocksHost {
+    type Data<'a> = ClocksView<'a>;
+}
+
+pub struct ClocksView<'a>(pub &'a mut ProcessContext);
+
+mod bindings {
+    wasmtime::component::bindgen!({
+        inline: "
+            package waos:clocks-host;
+            world host {
+                import wasi:clocks/types@0.3.0;
+                import wasi:clocks/monotonic-clock@0.3.0;
+                import wasi:clocks/system-clock@0.3.0;
+            }
+        ",
+        path: ["wit/wasi-clocks"],
+        imports: {
+            default: trappable,
+        },
+    });
+}
+
+use bindings::wasi::clocks::{
+    monotonic_clock,
+    system_clock::{self, Instant},
+    types::Duration,
+};
+
+pub struct ClocksBridge;
+
+impl Interface for ClocksBridge {
+    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
+        monotonic_clock::add_to_linker::<ProcessContext, ClocksHost>(linker, |ctx| {
+            ClocksView(ctx)
+        })?;
+        system_clock::add_to_linker::<ProcessContext, ClocksHost>(linker, |ctx| ClocksView(ctx))
+    }
+}
+
+impl monotonic_clock::Host for ClocksView<'_> {
+    fn now(&mut self) -> wasmtime::Result<monotonic_clock::Mark> {
+        Ok(require_monotonic(self.0)?.now_nanos())
+    }
+
+    fn get_resolution(&mut self) -> wasmtime::Result<Duration> {
+        Ok(require_monotonic(self.0)?.resolution_nanos())
+    }
+}
+
+impl<T: Send + 'static> monotonic_clock::HostWithStore<T> for ClocksHost {
+    async fn wait_until(
+        accessor: &Accessor<T, Self>,
+        when: monotonic_clock::Mark,
+    ) -> wasmtime::Result<()> {
+        let clock = accessor.with(|mut access| require_monotonic(access.get().0))?;
+        clock.wait_until(when).await;
+        Ok(())
+    }
+
+    async fn wait_for(accessor: &Accessor<T, Self>, how_long: Duration) -> wasmtime::Result<()> {
+        let clock = accessor.with(|mut access| require_monotonic(access.get().0))?;
+        clock.wait_for(how_long).await;
+        Ok(())
+    }
+}
+
+impl system_clock::Host for ClocksView<'_> {
+    fn now(&mut self) -> wasmtime::Result<Instant> {
+        let now = require_system(self.0)?.now();
+        Ok(to_instant(now))
+    }
+
+    fn get_resolution(&mut self) -> wasmtime::Result<Duration> {
+        Ok(require_system(self.0)?.resolution_nanos())
+    }
+}
+
+fn require_monotonic(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn MonotonicClock>> {
+    ctx.capability::<dyn MonotonicClock>(MONOTONIC_CAP)
+        .ok_or_else(|| wasmtime::format_err!("process was not granted a monotonic clock"))
+}
+
+fn require_system(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn SystemClock>> {
+    ctx.capability::<dyn SystemClock>(SYSTEM_CAP)
+        .ok_or_else(|| wasmtime::format_err!("process was not granted a system clock"))
+}
+
+fn to_instant(time: SystemTime) -> Instant {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(d) => Instant {
+            seconds: i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+            nanoseconds: d.subsec_nanos(),
+        },
+        Err(e) => {
+            let d = e.duration();
+            let secs = i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
+            if d.subsec_nanos() == 0 {
+                Instant {
+                    seconds: -secs,
+                    nanoseconds: 0,
+                }
+            } else {
+                Instant {
+                    seconds: -secs - 1,
+                    nanoseconds: 1_000_000_000 - d.subsec_nanos(),
+                }
+            }
+        }
+    }
+}

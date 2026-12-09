@@ -6,10 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, with_stdio};
+use waos_bridge_wasi_clocks::{ClocksBridge, with_clocks};
 use waos_bridge_wasi_fs::{FilesystemBridge, mount as mount_dir};
+use waos_clocks::HostClock;
 use waos_files::{DirCap, HostDirectory};
-use waos_kernel::{ExitStatus, Kernel, RevokeGate};
-use waos_runner_wasm::{ProcessEnv, Program, Runner};
+use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
+use waos_runner_wasm::{Program, Runner};
 
 use args::{Command, RunConfig};
 
@@ -75,6 +77,7 @@ fn build_runner() -> Result<Runner, String> {
     Runner::builder()
         .interface(FilesystemBridge)
         .interface(CliBridge)
+        .interface(ClocksBridge)
         .build()
         .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))
 }
@@ -94,8 +97,10 @@ fn build_process_env(
 ) -> Result<ProcessEnv, String> {
     let stdout: Arc<dyn OutputSink> = Arc::new(HostStdout);
     let stderr: Arc<dyn OutputSink> = Arc::new(HostStderr);
+    let clock = Arc::new(HostClock::new());
 
-    let mut env = with_stdio(ProcessEnv::new(), stdout, stderr).arg(name);
+    let env = with_stdio(ProcessEnv::new(), stdout, stderr);
+    let mut env = with_clocks(env, clock.clone(), clock).arg(name);
 
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)

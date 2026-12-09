@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 use waos_files::{DirCap, FileCap, FileError, FsNodeCap};
-use waos_runner_wasm::{Interface, ProcessContext, ProcessEnv};
+use waos_kernel::ProcessEnv;
+use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };

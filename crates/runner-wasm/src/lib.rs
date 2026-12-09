@@ -11,7 +11,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use waos_kernel::{Handle, HandleError, Object, Process, StartError};
+use waos_kernel::{Handle, HandleError, Process, ProcessEnv, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
@@ -78,9 +78,7 @@ impl Runner {
     ) -> Result<(), StartError> {
         let context = ProcessContext {
             process: process.clone(),
-            capabilities: env.capabilities,
-            args: env.args,
-            env_vars: env.env_vars,
+            env,
         };
         process.start(run(program.clone(), context))
     }
@@ -92,50 +90,21 @@ pub struct Program {
     run_interface: Arc<str>,
 }
 
-/// Startup environment granted to a process:
-/// - `capabilities`: named initial capabilities (e.g. directories, stdio, clocks)
-/// - `args` / `env_vars`: CLI arguments and environment variables
-#[derive(Default)]
-pub struct ProcessEnv {
-    pub capabilities: Vec<(String, Object)>,
-    pub args: Vec<String>,
-    pub env_vars: Vec<(String, String)>,
-}
-
-impl ProcessEnv {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn capability(mut self, name: impl Into<String>, object: impl Into<Object>) -> Self {
-        self.capabilities.push((name.into(), object.into()));
-        self
-    }
-
-    pub fn arg(mut self, arg: impl Into<String>) -> Self {
-        self.args.push(arg.into());
-        self
-    }
-
-    pub fn env_var(mut self, key: impl Into<String>, val: impl Into<String>) -> Self {
-        self.env_vars.push((key.into(), val.into()));
-        self
-    }
-}
-
 /// Per-process runtime context stored in Wasmtime's `Store<ProcessContext>`.
 /// External WIT bridge crates project `&mut ProcessContext` into their own local view type via
 /// `wasmtime::component::HasData`.
 pub struct ProcessContext {
     process: Process,
-    capabilities: Vec<(String, Object)>,
-    args: Vec<String>,
-    env_vars: Vec<(String, String)>,
+    env: ProcessEnv,
 }
 
 impl ProcessContext {
     pub fn process(&self) -> &Process {
         &self.process
+    }
+
+    pub fn env(&self) -> &ProcessEnv {
+        &self.env
     }
 
     /// Resolves a WIT resource handle to its canonical capability object in `HandleTable`.
@@ -162,27 +131,20 @@ impl ProcessContext {
 
     /// Looks up a named initial capability matching type `T`.
     pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        self.capabilities
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .and_then(|(_, obj)| obj.get::<T>())
+        self.env.capability_by_name(name)
     }
 
     /// Returns all initial capabilities matching type `T` in grant order.
     pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.capabilities
-            .iter()
-            .filter_map(|(name, obj)| obj.get::<T>().map(|typed| (name.clone(), typed)))
-            .collect()
+        self.env.capabilities_of()
     }
 
     pub fn args(&self) -> &[String] {
-        &self.args
+        self.env.args()
     }
 
     pub fn env_vars(&self) -> &[(String, String)] {
-        &self.env_vars
+        self.env.env_vars()
     }
 }
 

@@ -1,0 +1,17 @@
+[package]
+name = "waos-clocks"
+description = "Clock capabilities (MonotonicClock, SystemClock) with HostClock and deterministic SimulatedClock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true
