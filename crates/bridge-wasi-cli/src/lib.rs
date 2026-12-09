@@ -1,35 +1,30 @@
 //! Standalone WASI 0.3 CLI bridge (`environment`, `stdout`, `stderr`).
 //!
-//! Demonstrates a second independent WIT bridge crate attaching to `waos-runner-wasm` via
-//! `HasData` projection (`CliHost` -> `CliView<'_>`) with zero changes to `waos-runner-wasm`.
+//! Attaches to `waos-runner-wasm` via Wasmtime's `HasData` projection (`CliHost` -> `CliView`)
+//! with zero coupling in `waos-runner-wasm`.
 
-use std::future::Future;
+mod sink_writer;
+
 use std::io;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
 use waos_runner_wasm::{HostContext, Interface};
-use wasmtime::StoreContextMut;
-use wasmtime::component::{
-    Accessor, HasData, Linker, Source, StreamConsumer, StreamReader, StreamResult,
-};
+use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
-/// Service name for the process's stdout capability in `ProcessEnv::services`.
+use sink_writer::SinkWriter;
+
 pub const STDOUT_SERVICE: &str = "waos.cli.stdout";
-/// Service name for the process's stderr capability in `ProcessEnv::services`.
 pub const STDERR_SERVICE: &str = "waos.cli.stderr";
 
-/// Capability trait for writing process output streams (host stdio, memory buffer, UI terminal, etc.).
+/// Capability trait for process output streams (host stdio, in-memory buffer, UI terminal, etc.).
 #[async_trait]
 pub trait OutputSink: Send + Sync + 'static {
     async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()>;
 }
 
-/// Default sink forwarding directly to host stdout.
 pub struct HostStdout;
 
 #[async_trait]
@@ -41,7 +36,6 @@ impl OutputSink for HostStdout {
     }
 }
 
-/// Default sink forwarding directly to host stderr.
 pub struct HostStderr;
 
 #[async_trait]
@@ -53,7 +47,6 @@ impl OutputSink for HostStderr {
     }
 }
 
-/// `HasData` marker projecting `&mut HostContext` into `CliView<'_>`.
 pub struct CliHost;
 
 impl HasData for CliHost {
@@ -80,9 +73,9 @@ mod bindings {
     });
 }
 
-use bindings::wasi::cli::{environment, stderr, stdout, types::ErrorCode};
+pub(crate) use bindings::wasi::cli::types::ErrorCode;
+use bindings::wasi::cli::{environment, stderr, stdout};
 
-/// Pluggable WASI 0.3 CLI interface for `waos-runner-wasm::RunnerBuilder`.
 pub struct CliBridge;
 
 impl Interface for CliBridge {
@@ -143,79 +136,4 @@ async fn pipe_to_sink<T: Send + 'static>(
     let (tx, rx) = oneshot::channel();
     accessor.with(|mut access| data.pipe(&mut access, SinkWriter::new(sink, tx)))?;
     Ok(rx.await.unwrap_or(Ok(())))
-}
-
-type PendingWrite = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
-
-struct SinkWriter {
-    sink: Arc<dyn OutputSink>,
-    writing: Option<(PendingWrite, usize)>,
-    done: Option<oneshot::Sender<Result<(), ErrorCode>>>,
-}
-
-impl SinkWriter {
-    fn new(sink: Arc<dyn OutputSink>, done: oneshot::Sender<Result<(), ErrorCode>>) -> Self {
-        Self {
-            sink,
-            writing: None,
-            done: Some(done),
-        }
-    }
-
-    fn finish(&mut self, res: Result<(), ErrorCode>) {
-        if let Some(tx) = self.done.take() {
-            let _ = tx.send(res);
-        }
-    }
-}
-
-impl Drop for SinkWriter {
-    fn drop(&mut self) {
-        self.finish(Ok(()));
-    }
-}
-
-impl<D> StreamConsumer<D> for SinkWriter {
-    type Item = u8;
-
-    fn poll_consume(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        store: StoreContextMut<D>,
-        source: Source<'_, u8>,
-        finish: bool,
-    ) -> Poll<wasmtime::Result<StreamResult>> {
-        let mut source = source.as_direct(store);
-        let me = &mut *self;
-        if me.writing.is_none() {
-            let bytes = source.remaining()?;
-            if bytes.is_empty() {
-                return Poll::Ready(Ok(StreamResult::Completed));
-            }
-            if finish {
-                return Poll::Ready(Ok(StreamResult::Cancelled));
-            }
-            let chunk = bytes.to_vec();
-            let len = chunk.len();
-            let sink = me.sink.clone();
-            me.writing = Some((
-                Box::pin(async move { sink.write_chunk(chunk).await }),
-                len,
-            ));
-        }
-        let (fut, len) = me.writing.as_mut().expect("write in flight");
-        let res = std::task::ready!(fut.as_mut().poll(cx));
-        let len = *len;
-        me.writing = None;
-        match res {
-            Ok(()) => {
-                source.mark_read(len);
-                Poll::Ready(Ok(StreamResult::Completed))
-            }
-            Err(_) => {
-                me.finish(Err(ErrorCode::Io));
-                Poll::Ready(Ok(StreamResult::Dropped))
-            }
-        }
-    }
 }

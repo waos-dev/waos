@@ -8,6 +8,7 @@
 
 mod cap;
 mod host;
+mod host_file;
 
 use std::any::Any;
 use std::fmt;

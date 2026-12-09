@@ -133,7 +133,8 @@ impl DirCap {
         if requested.read && !self.rights.read {
             return Err(FileError::AccessDenied);
         }
-        let needs_mutate = requested.write || requested.mutate || options.create || options.truncate;
+        let needs_mutate =
+            requested.write || requested.mutate || options.create || options.truncate;
         if needs_mutate && !self.rights.mutate {
             return Err(FileError::ReadOnlyFileSystem);
         }

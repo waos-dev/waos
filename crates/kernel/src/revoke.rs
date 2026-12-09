@@ -113,17 +113,21 @@ impl RevokeToken {
         if self.is_revoked() {
             return;
         }
+        let futures = self.ancestor_receivers().into_iter().map(|mut rx| {
+            Box::pin(async move {
+                let _ = rx.wait_for(|&revoked| revoked).await;
+            })
+        });
+        let _ = futures::future::select_all(futures).await;
+    }
+
+    fn ancestor_receivers(&self) -> Vec<watch::Receiver<bool>> {
         let mut rxs = Vec::new();
         let mut cursor = Some(self.state.clone());
         while let Some(node) = cursor {
             rxs.push(node.tx.subscribe());
             cursor = node.parent.clone();
         }
-        let futures = rxs.into_iter().map(|mut rx| {
-            Box::pin(async move {
-                let _ = rx.wait_for(|&revoked| revoked).await;
-            })
-        });
-        let _ = futures::future::select_all(futures).await;
+        rxs
     }
 }

@@ -21,7 +21,10 @@ async fn live_revocation_cascades_to_opened_files() {
         create: true,
         ..Default::default()
     };
-    let FsNodeCap::File(file) = root.open("a.txt", create, DirRights::READ_WRITE).await.unwrap()
+    let FsNodeCap::File(file) = root
+        .open("a.txt", create, DirRights::READ_WRITE)
+        .await
+        .unwrap()
     else {
         panic!("expected file");
     };
@@ -70,14 +73,28 @@ async fn cross_subdirectory_rename_succeeds() {
     root.create_directory("b").await.unwrap();
 
     let FsNodeCap::Dir(dir_a) = root
-        .open("a", OpenOptions { directory: true, ..Default::default() }, DirRights::READ_WRITE)
+        .open(
+            "a",
+            OpenOptions {
+                directory: true,
+                ..Default::default()
+            },
+            DirRights::READ_WRITE,
+        )
         .await
         .unwrap()
     else {
         panic!("expected dir a");
     };
     let FsNodeCap::Dir(dir_b) = root
-        .open("b", OpenOptions { directory: true, ..Default::default() }, DirRights::READ_WRITE)
+        .open(
+            "b",
+            OpenOptions {
+                directory: true,
+                ..Default::default()
+            },
+            DirRights::READ_WRITE,
+        )
         .await
         .unwrap()
     else {
@@ -90,15 +107,28 @@ async fn cross_subdirectory_rename_succeeds() {
         create: true,
         ..Default::default()
     };
-    let FsNodeCap::File(f) = dir_a.open("doc.txt", create, DirRights::READ_WRITE).await.unwrap()
+    let FsNodeCap::File(f) = dir_a
+        .open("doc.txt", create, DirRights::READ_WRITE)
+        .await
+        .unwrap()
     else {
         panic!("expected file");
     };
     f.write(0, b"moved".to_vec()).await.unwrap();
 
-    dir_a.rename_to("doc.txt", &dir_b, "doc2.txt").await.unwrap();
+    dir_a
+        .rename_to("doc.txt", &dir_b, "doc2.txt")
+        .await
+        .unwrap();
     let FsNodeCap::File(f2) = dir_b
-        .open("doc2.txt", OpenOptions { read: true, ..Default::default() }, DirRights::READ_ONLY)
+        .open(
+            "doc2.txt",
+            OpenOptions {
+                read: true,
+                ..Default::default()
+            },
+            DirRights::READ_ONLY,
+        )
         .await
         .unwrap()
     else {

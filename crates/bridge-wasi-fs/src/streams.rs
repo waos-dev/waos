@@ -11,7 +11,8 @@ use wasmtime::component::{
 };
 use wasmtime::{AsContextMut, StoreContextMut};
 
-use super::{DirectoryEntry, ErrorCode, descriptor_type, error_code};
+use super::convert::{to_descriptor_type as descriptor_type, to_error_code as error_code};
+use super::{DirectoryEntry, ErrorCode};
 
 const CHUNK: usize = 64 * 1024;
 type Pending<T> = Pin<Box<dyn Future<Output = Result<T, FileError>> + Send>>;

@@ -75,7 +75,10 @@ impl Runner {
     ) -> Result<(), StartError> {
         let mut handoff_handles = HashMap::with_capacity(env.handoff.len());
         for (name, object) in env.handoff {
-            let handle = process.handles().add(object).map_err(|_| StartError::Ended)?;
+            let handle = process
+                .handles()
+                .add(object)
+                .map_err(|_| StartError::Ended)?;
             handoff_handles.insert(name, handle);
         }
         let added: Vec<Handle> = handoff_handles.values().copied().collect();

@@ -165,20 +165,7 @@ impl Runtime {
         let job = self.kernel.root_job().create_child()?;
         let process = job.create_process(&spec.name)?;
         let app_gate = RevokeGate::new();
-        let mut mount_gates = HashMap::with_capacity(spec.mounts.len());
-
-        let mut env = ProcessEnv::new();
-        for mount in spec.mounts {
-            let gate = app_gate.child();
-            let cap = DirCap::new(mount.directory, mount.rights, gate.token());
-            mount_gates.insert(mount.path.clone(), gate);
-            env = env.mount(mount.path, Arc::new(FsNodeCap::Dir(cap)));
-        }
-        for (name, obj) in spec.services {
-            env = env.service(name, obj);
-        }
-        env.args = spec.args;
-        env.env_vars = spec.env_vars;
+        let (env, mount_gates) = assemble_env(spec, &app_gate);
 
         self.runner.start(&process, program, env)?;
         Ok(AppInstance {
@@ -188,6 +175,24 @@ impl Runtime {
             mount_gates,
         })
     }
+}
+
+fn assemble_env(spec: AppSpec, app_gate: &RevokeGate) -> (ProcessEnv, HashMap<String, RevokeGate>) {
+    let mut mount_gates = HashMap::with_capacity(spec.mounts.len());
+    let mut env = ProcessEnv::new();
+
+    for mount in spec.mounts {
+        let gate = app_gate.child();
+        let cap = DirCap::new(mount.directory, mount.rights, gate.token());
+        mount_gates.insert(mount.path.clone(), gate);
+        env = env.mount(mount.path, Arc::new(FsNodeCap::Dir(cap)));
+    }
+    for (name, obj) in spec.services {
+        env = env.service(name, obj);
+    }
+    env.args = spec.args;
+    env.env_vars = spec.env_vars;
+    (env, mount_gates)
 }
 
 struct BoxedInterface(Box<dyn Interface>);

@@ -1,40 +1,36 @@
 //! Standalone WASI 0.3 filesystem bridge.
 //!
-//! Key architectural differences from waos3:
-//! 1. Lives in its own crate (zero coupling in `waos-runner-wasm`), using Wasmtime's `HasData`
-//!    projection (`FsHost` -> `FsView<'_>`) to satisfy Rust's orphan rule cleanly.
-//! 2. Resource representation is `Arc<FsNodeCap>` directly—no private `Descriptor` wrapper and
-//!    no hardcoded `ALL_RIGHTS`. Rights and live revocation live in `waos-files`.
+//! Uses Wasmtime's `HasData` projection (`FsHost` -> `FsView<'_>`) so this crate lives
+//! independently of `waos-runner-wasm`. Every WASI `descriptor` maps directly to
+//! `Arc<FsNodeCap>` in the process's `HandleTable`.
 
+mod convert;
 mod streams;
 
 use std::iter;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::oneshot;
-use waos_files::{DirCap, DirRights, FileCap, FileError, FsNodeCap, Kind, Metadata, OpenOptions};
+use waos_files::{DirCap, FileCap, FsNodeCap};
 use waos_runner_wasm::{HostContext, Interface};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };
 
+use convert::{to_descriptor_flags, to_descriptor_stat, to_error_code, to_open_request};
 use streams::{EntriesReader, FileReader, FileWriter, Placement};
 
-/// Canonical resource representation shared directly with `HandleTable`.
 pub type DescriptorObject = Arc<FsNodeCap>;
 
-/// `HasData` marker projecting `&mut HostContext` into `FsView<'_>`.
 pub struct FsHost;
 
 impl HasData for FsHost {
     type Data<'a> = FsView<'a>;
 }
 
-/// Local view over `HostContext` so all Wasmtime `bindgen!` traits can be implemented in this crate.
 pub struct FsView<'a>(pub &'a mut HostContext);
 
-mod bindings {
+pub(crate) mod bindings {
     wasmtime::component::bindgen!({
         inline: "
             package waos:host;
@@ -55,14 +51,12 @@ mod bindings {
     });
 }
 
-use bindings::wasi::clocks::system_clock::Instant;
 use bindings::wasi::filesystem::{preopens, types};
 use types::{
     Advice, DescriptorFlags, DescriptorStat, DescriptorType, DirectoryEntry, ErrorCode, Filesize,
     MetadataHashValue, NewTimestamp, OpenFlags, PathFlags,
 };
 
-/// Pluggable WASI 0.3 filesystem interface for `waos-runner-wasm::RunnerBuilder`.
 pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
@@ -93,7 +87,7 @@ impl types::HostDescriptor for FsView<'_> {
     }
 }
 
-type FilesystemResult<T> = wasmtime::Result<Result<T, ErrorCode>>;
+type FsResult<T> = wasmtime::Result<Result<T, ErrorCode>>;
 
 impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
     fn read_via_stream(
@@ -106,7 +100,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         let (ending, ended) = oneshot::channel();
         let stream = match file {
             Ok(file) => StreamReader::new(&mut program, FileReader::new(file, offset, ending))?,
-            Err(refused) => refused_stream(&mut program, ending, refused)?,
+            Err(err) => refused_stream(&mut program, ending, err)?,
         };
         Ok((stream, settled_by(&mut program, ended)?))
     }
@@ -144,7 +138,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         let (ending, ended) = oneshot::channel();
         let stream = match dir {
             Ok(dir) => StreamReader::new(&mut program, EntriesReader::new(dir, ending))?,
-            Err(refused) => refused_stream(&mut program, ending, refused)?,
+            Err(err) => refused_stream(&mut program, ending, err)?,
         };
         Ok((stream, settled_by(&mut program, ended)?))
     }
@@ -155,81 +149,52 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         _: Filesize,
         _: Filesize,
         _: Advice,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         Ok(Ok(()))
     }
 
     async fn sync_data(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
-    ) -> FilesystemResult<()> {
-        let node = node_of(program, &descriptor)?;
-        Ok(match node.as_ref() {
-            FsNodeCap::File(f) => f.sync().await.map_err(error_code),
-            FsNodeCap::Dir(_) => Ok(()),
-        })
+    ) -> FsResult<()> {
+        sync_node(node_of(program, &descriptor)?).await
+    }
+
+    async fn sync(
+        program: &Accessor<T, Self>,
+        descriptor: Resource<DescriptorObject>,
+    ) -> FsResult<()> {
+        sync_node(node_of(program, &descriptor)?).await
     }
 
     async fn get_flags(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
-    ) -> FilesystemResult<DescriptorFlags> {
+    ) -> FsResult<DescriptorFlags> {
         let node = node_of(program, &descriptor)?;
-        let flags = match node.as_ref() {
-            FsNodeCap::Dir(dir) => {
-                let r = dir.rights();
-                flag(r.read, DescriptorFlags::READ)
-                    | flag(r.write, DescriptorFlags::WRITE)
-                    | flag(r.mutate, DescriptorFlags::MUTATE_DIRECTORY)
-            }
-            FsNodeCap::File(file) => {
-                let r = file.rights();
-                flag(r.read, DescriptorFlags::READ) | flag(r.write, DescriptorFlags::WRITE)
-            }
-        };
-        Ok(Ok(flags))
+        Ok(Ok(to_descriptor_flags(&node)))
     }
 
     async fn get_type(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
-    ) -> FilesystemResult<DescriptorType> {
-        let node = node_of(program, &descriptor)?;
-        Ok(Ok(match node.as_ref() {
+    ) -> FsResult<DescriptorType> {
+        let ty = match node_of(program, &descriptor)?.as_ref() {
             FsNodeCap::Dir(_) => DescriptorType::Directory,
             FsNodeCap::File(_) => DescriptorType::RegularFile,
-        }))
+        };
+        Ok(Ok(ty))
     }
 
     async fn set_size(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
         size: Filesize,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         let node = node_of(program, &descriptor)?;
         Ok(match node.as_file() {
-            Ok(file) => file.set_size(size).await.map_err(error_code),
-            Err(err) => Err(error_code(err)),
-        })
-    }
-
-    async fn set_times(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: NewTimestamp,
-        _: NewTimestamp,
-    ) -> FilesystemResult<()> {
-        Ok(Err(ErrorCode::Unsupported))
-    }
-
-    async fn sync(
-        program: &Accessor<T, Self>,
-        descriptor: Resource<DescriptorObject>,
-    ) -> FilesystemResult<()> {
-        let node = node_of(program, &descriptor)?;
-        Ok(match node.as_ref() {
-            FsNodeCap::File(f) => f.sync().await.map_err(error_code),
-            FsNodeCap::Dir(_) => Ok(()),
+            Ok(file) => file.set_size(size).await.map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
         })
     }
 
@@ -237,20 +202,24 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
         path: String,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         let node = node_of(program, &descriptor)?;
         Ok(match node.as_dir() {
-            Ok(dir) => dir.create_directory(&path).await.map_err(error_code),
-            Err(err) => Err(error_code(err)),
+            Ok(dir) => dir.create_directory(&path).await.map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
         })
     }
 
     async fn stat(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
-    ) -> FilesystemResult<DescriptorStat> {
+    ) -> FsResult<DescriptorStat> {
         let node = node_of(program, &descriptor)?;
-        Ok(node.stat().await.map(descriptor_stat).map_err(error_code))
+        Ok(node
+            .stat()
+            .await
+            .map(to_descriptor_stat)
+            .map_err(to_error_code))
     }
 
     async fn stat_at(
@@ -258,39 +227,17 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
         path_flags: PathFlags,
         path: String,
-    ) -> FilesystemResult<DescriptorStat> {
+    ) -> FsResult<DescriptorStat> {
         let node = node_of(program, &descriptor)?;
         let follow = path_flags.contains(PathFlags::SYMLINK_FOLLOW);
         Ok(match node.as_dir() {
             Ok(dir) => dir
                 .stat(&path, follow)
                 .await
-                .map(descriptor_stat)
-                .map_err(error_code),
-            Err(err) => Err(error_code(err)),
+                .map(to_descriptor_stat)
+                .map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
         })
-    }
-
-    async fn set_times_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: PathFlags,
-        _: String,
-        _: NewTimestamp,
-        _: NewTimestamp,
-    ) -> FilesystemResult<()> {
-        Ok(Err(ErrorCode::Unsupported))
-    }
-
-    async fn link_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: PathFlags,
-        _: String,
-        _: Resource<DescriptorObject>,
-        _: String,
-    ) -> FilesystemResult<()> {
-        Ok(Err(ErrorCode::Unsupported))
     }
 
     async fn open_at(
@@ -300,50 +247,29 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         path: String,
         open_flags: OpenFlags,
         flags: DescriptorFlags,
-    ) -> FilesystemResult<Resource<DescriptorObject>> {
+    ) -> FsResult<Resource<DescriptorObject>> {
         let parent = node_of(program, &descriptor)?;
         let dir = match parent.as_dir() {
             Ok(dir) => dir,
-            Err(err) => return Ok(Err(error_code(err))),
+            Err(err) => return Ok(Err(to_error_code(err))),
         };
-        let requested = DirRights {
-            read: flags.contains(DescriptorFlags::READ),
-            write: flags.contains(DescriptorFlags::WRITE),
-            mutate: flags.contains(DescriptorFlags::MUTATE_DIRECTORY),
-        };
-        let options = OpenOptions {
-            read: requested.read,
-            write: requested.write,
-            create: open_flags.contains(OpenFlags::CREATE),
-            exclusive: open_flags.contains(OpenFlags::EXCLUSIVE),
-            truncate: open_flags.contains(OpenFlags::TRUNCATE),
-            directory: open_flags.contains(OpenFlags::DIRECTORY),
-            follow_links: path_flags.contains(PathFlags::SYMLINK_FOLLOW),
-        };
-        let opened = match dir.open(&path, options, requested).await {
+        let (options, rights) = to_open_request(path_flags, open_flags, flags);
+        let opened = match dir.open(&path, options, rights).await {
             Ok(node) => Arc::new(node),
-            Err(err) => return Ok(Err(error_code(err))),
+            Err(err) => return Ok(Err(to_error_code(err))),
         };
         Ok(Ok(program.with(|mut access| access.get().0.add(opened))?))
-    }
-
-    async fn readlink_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: String,
-    ) -> FilesystemResult<String> {
-        Ok(Err(ErrorCode::Unsupported))
     }
 
     async fn remove_directory_at(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
         path: String,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         let node = node_of(program, &descriptor)?;
         Ok(match node.as_dir() {
-            Ok(dir) => dir.remove_directory(&path).await.map_err(error_code),
-            Err(err) => Err(error_code(err)),
+            Ok(dir) => dir.remove_directory(&path).await.map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
         })
     }
 
@@ -353,36 +279,27 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         from: String,
         to_descriptor: Resource<DescriptorObject>,
         to: String,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         let from_node = node_of(program, &descriptor)?;
         let to_node = node_of(program, &to_descriptor)?;
         Ok(match (from_node.as_dir(), to_node.as_dir()) {
             (Ok(from_dir), Ok(to_dir)) => from_dir
                 .rename_to(&from, to_dir, &to)
                 .await
-                .map_err(error_code),
-            (Err(err), _) | (_, Err(err)) => Err(error_code(err)),
+                .map_err(to_error_code),
+            (Err(err), _) | (_, Err(err)) => Err(to_error_code(err)),
         })
-    }
-
-    async fn symlink_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: String,
-        _: String,
-    ) -> FilesystemResult<()> {
-        Ok(Err(ErrorCode::Unsupported))
     }
 
     async fn unlink_file_at(
         program: &Accessor<T, Self>,
         descriptor: Resource<DescriptorObject>,
         path: String,
-    ) -> FilesystemResult<()> {
+    ) -> FsResult<()> {
         let node = node_of(program, &descriptor)?;
         Ok(match node.as_dir() {
-            Ok(dir) => dir.remove_file(&path).await.map_err(error_code),
-            Err(err) => Err(error_code(err)),
+            Ok(dir) => dir.remove_file(&path).await.map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
         })
     }
 
@@ -396,10 +313,58 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         Ok(matches!((first, second), (Ok(a), Ok(b)) if a.identity == b.identity))
     }
 
+    async fn set_times(
+        _: &Accessor<T, Self>,
+        _: Resource<DescriptorObject>,
+        _: NewTimestamp,
+        _: NewTimestamp,
+    ) -> FsResult<()> {
+        Ok(Err(ErrorCode::Unsupported))
+    }
+
+    async fn set_times_at(
+        _: &Accessor<T, Self>,
+        _: Resource<DescriptorObject>,
+        _: PathFlags,
+        _: String,
+        _: NewTimestamp,
+        _: NewTimestamp,
+    ) -> FsResult<()> {
+        Ok(Err(ErrorCode::Unsupported))
+    }
+
+    async fn link_at(
+        _: &Accessor<T, Self>,
+        _: Resource<DescriptorObject>,
+        _: PathFlags,
+        _: String,
+        _: Resource<DescriptorObject>,
+        _: String,
+    ) -> FsResult<()> {
+        Ok(Err(ErrorCode::Unsupported))
+    }
+
+    async fn readlink_at(
+        _: &Accessor<T, Self>,
+        _: Resource<DescriptorObject>,
+        _: String,
+    ) -> FsResult<String> {
+        Ok(Err(ErrorCode::Unsupported))
+    }
+
+    async fn symlink_at(
+        _: &Accessor<T, Self>,
+        _: Resource<DescriptorObject>,
+        _: String,
+        _: String,
+    ) -> FsResult<()> {
+        Ok(Err(ErrorCode::Unsupported))
+    }
+
     async fn metadata_hash(
         _: &Accessor<T, Self>,
         _: Resource<DescriptorObject>,
-    ) -> FilesystemResult<MetadataHashValue> {
+    ) -> FsResult<MetadataHashValue> {
         Ok(Err(ErrorCode::Unsupported))
     }
 
@@ -408,9 +373,16 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         _: Resource<DescriptorObject>,
         _: PathFlags,
         _: String,
-    ) -> FilesystemResult<MetadataHashValue> {
+    ) -> FsResult<MetadataHashValue> {
         Ok(Err(ErrorCode::Unsupported))
     }
+}
+
+async fn sync_node(node: Arc<FsNodeCap>) -> FsResult<()> {
+    Ok(match node.as_ref() {
+        FsNodeCap::File(f) => f.sync().await.map_err(to_error_code),
+        FsNodeCap::Dir(_) => Ok(()),
+    })
 }
 
 fn node_of<T: Send + 'static>(
@@ -421,35 +393,27 @@ fn node_of<T: Send + 'static>(
 }
 
 fn readable_file(node: &FsNodeCap) -> Result<FileCap, ErrorCode> {
-    let file = node.as_file().map_err(error_code)?;
-    if !file.rights().read {
-        return Err(ErrorCode::BadDescriptor);
-    }
-    Ok(file.clone())
+    let file = node.as_file().map_err(to_error_code)?;
+    file.rights()
+        .read
+        .then(|| file.clone())
+        .ok_or(ErrorCode::BadDescriptor)
 }
 
 fn writable_file(node: &FsNodeCap) -> Result<FileCap, ErrorCode> {
-    let file = node.as_file().map_err(error_code)?;
-    if !file.rights().write {
-        return Err(ErrorCode::BadDescriptor);
-    }
-    Ok(file.clone())
+    let file = node.as_file().map_err(to_error_code)?;
+    file.rights()
+        .write
+        .then(|| file.clone())
+        .ok_or(ErrorCode::BadDescriptor)
 }
 
 fn readable_dir(node: &FsNodeCap) -> Result<DirCap, ErrorCode> {
-    let dir = node.as_dir().map_err(error_code)?;
-    if !dir.rights().read {
-        return Err(ErrorCode::BadDescriptor);
-    }
-    Ok(dir.clone())
-}
-
-fn flag(enabled: bool, bit: DescriptorFlags) -> DescriptorFlags {
-    if enabled {
-        bit
-    } else {
-        DescriptorFlags::empty()
-    }
+    let dir = node.as_dir().map_err(to_error_code)?;
+    dir.rights()
+        .read
+        .then(|| dir.clone())
+        .ok_or(ErrorCode::BadDescriptor)
 }
 
 fn write_stream<T: Send + 'static>(
@@ -484,53 +448,5 @@ fn settled_by<T: Send + 'static>(
 ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
     FutureReader::new(program, async move {
         wasmtime::error::Ok(ended.await.unwrap_or(Ok(())))
-    })
-}
-
-fn error_code(error: FileError) -> ErrorCode {
-    match error {
-        FileError::NotFound => ErrorCode::NoEntry,
-        FileError::Exists => ErrorCode::Exist,
-        FileError::NotDirectory => ErrorCode::NotDirectory,
-        FileError::IsDirectory => ErrorCode::IsDirectory,
-        FileError::NotEmpty => ErrorCode::NotEmpty,
-        FileError::AccessDenied | FileError::Revoked => ErrorCode::NotPermitted,
-        FileError::Invalid => ErrorCode::Invalid,
-        FileError::NameTooLong => ErrorCode::NameTooLong,
-        FileError::Loop => ErrorCode::Loop,
-        FileError::FileTooLarge => ErrorCode::FileTooLarge,
-        FileError::StorageFull => ErrorCode::InsufficientSpace,
-        FileError::ReadOnlyFileSystem => ErrorCode::ReadOnly,
-        FileError::Busy => ErrorCode::Busy,
-        FileError::CrossDevice => ErrorCode::CrossDevice,
-        FileError::Io(reason) => ErrorCode::Other(Some(reason)),
-    }
-}
-
-fn descriptor_type(kind: Kind) -> DescriptorType {
-    match kind {
-        Kind::Directory => DescriptorType::Directory,
-        Kind::File => DescriptorType::RegularFile,
-        Kind::Link => DescriptorType::SymbolicLink,
-        Kind::Other => DescriptorType::Other(None),
-    }
-}
-
-fn descriptor_stat(metadata: Metadata) -> DescriptorStat {
-    DescriptorStat {
-        type_: descriptor_type(metadata.kind),
-        link_count: metadata.links,
-        size: metadata.size,
-        data_access_timestamp: metadata.accessed.and_then(instant),
-        data_modification_timestamp: metadata.modified.and_then(instant),
-        status_change_timestamp: None,
-    }
-}
-
-fn instant(time: SystemTime) -> Option<Instant> {
-    let since = time.duration_since(UNIX_EPOCH).ok()?;
-    Some(Instant {
-        seconds: i64::try_from(since.as_secs()).ok()?,
-        nanoseconds: since.subsec_nanos(),
     })
 }

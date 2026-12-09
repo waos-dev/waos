@@ -1312,6 +1312,7 @@ dependencies = [
  "waos-bridge-wasi-cli",
  "waos-files",
  "waos-kernel",
+ "waos-runner-wasm",
  "waos-runtime",
 ]
 

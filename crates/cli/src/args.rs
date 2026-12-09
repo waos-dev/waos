@@ -1,0 +1,157 @@
+//! Command-line argument parsing for `waos`.
+
+use std::path::PathBuf;
+
+use waos_files::DirRights;
+
+pub enum Command {
+    Help,
+    Run(RunConfig),
+}
+
+pub struct MountArg {
+    pub guest_path: String,
+    pub host_path: PathBuf,
+    pub rights: DirRights,
+}
+
+pub struct RunConfig {
+    pub wasm_path: PathBuf,
+    pub mounts: Vec<MountArg>,
+    pub env_vars: Vec<(String, String)>,
+    pub guest_args: Vec<String>,
+    pub revoke_after_ms: Option<u64>,
+    pub verbose: bool,
+}
+
+pub fn print_usage() {
+    eprintln!(
+        "\
+Usage:
+  waos run <component.wasm> [OPTIONS] [-- <guest-args>...]
+
+Options:
+  --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
+  --rw <guest_path>=<host_path>   Mount host directory read-write (repeatable)
+  --env <KEY=VALUE>               Pass environment variable (repeatable)
+  --revoke-after <ms>             Revoke all mounts after N ms (live revocation demo)
+  -v, --verbose                   Print assembled capability spec before running
+  -h, --help                      Show this help message"
+    );
+}
+
+pub fn parse() -> Result<Command, String> {
+    let mut args = std::env::args().skip(1);
+    let Some(subcommand) = args.next() else {
+        return Ok(Command::Help);
+    };
+    match subcommand.as_str() {
+        "-h" | "--help" => Ok(Command::Help),
+        "run" => parse_run(args),
+        other => Err(format!("unknown subcommand `{other}` (expected `run`)")),
+    }
+}
+
+fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut builder = RunConfigBuilder::default();
+    while let Some(arg) = args.next() {
+        if arg == "-h" || arg == "--help" {
+            return Ok(Command::Help);
+        }
+        if arg == "--" {
+            builder.guest_args.extend(args);
+            break;
+        }
+        builder.apply(arg, &mut args)?;
+    }
+    builder.finish().map(Command::Run)
+}
+
+#[derive(Default)]
+struct RunConfigBuilder {
+    wasm_path: Option<PathBuf>,
+    mounts: Vec<MountArg>,
+    env_vars: Vec<(String, String)>,
+    guest_args: Vec<String>,
+    revoke_after_ms: Option<u64>,
+    verbose: bool,
+}
+
+impl RunConfigBuilder {
+    fn apply(
+        &mut self,
+        arg: String,
+        rest: &mut impl Iterator<Item = String>,
+    ) -> Result<(), String> {
+        match arg.as_str() {
+            "-v" | "--verbose" => self.verbose = true,
+            "--ro" => self.push_mount("--ro", DirRights::READ_ONLY, rest)?,
+            "--rw" => self.push_mount("--rw", DirRights::READ_WRITE, rest)?,
+            "--env" => {
+                let raw = next_value("--env", rest)?;
+                self.env_vars.push(split_pair(&raw, "--env")?);
+            }
+            "--revoke-after" => {
+                let raw = next_value("--revoke-after", rest)?;
+                let ms = raw
+                    .parse::<u64>()
+                    .map_err(|_| format!("invalid milliseconds `{raw}`"))?;
+                self.revoke_after_ms = Some(ms);
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            positional => self.push_positional(positional),
+        }
+        Ok(())
+    }
+
+    fn push_mount(
+        &mut self,
+        flag: &str,
+        rights: DirRights,
+        rest: &mut impl Iterator<Item = String>,
+    ) -> Result<(), String> {
+        let raw = next_value(flag, rest)?;
+        let (guest_path, host_path) = split_pair(&raw, flag)?;
+        self.mounts.push(MountArg {
+            guest_path,
+            host_path: PathBuf::from(host_path),
+            rights,
+        });
+        Ok(())
+    }
+
+    fn push_positional(&mut self, value: &str) {
+        if self.wasm_path.is_none() {
+            self.wasm_path = Some(PathBuf::from(value));
+        } else {
+            self.guest_args.push(value.to_owned());
+        }
+    }
+
+    fn finish(self) -> Result<RunConfig, String> {
+        let wasm_path = self.wasm_path.ok_or("missing <component.wasm> path")?;
+        Ok(RunConfig {
+            wasm_path,
+            mounts: self.mounts,
+            env_vars: self.env_vars,
+            guest_args: self.guest_args,
+            revoke_after_ms: self.revoke_after_ms,
+            verbose: self.verbose,
+        })
+    }
+}
+
+fn next_value(flag: &str, rest: &mut impl Iterator<Item = String>) -> Result<String, String> {
+    rest.next()
+        .ok_or_else(|| format!("{flag} requires a value"))
+}
+
+fn split_pair(raw: &str, flag: &str) -> Result<(String, String), String> {
+    let (left, right) = raw
+        .split_once('=')
+        .ok_or_else(|| format!("{flag} expects LEFT=RIGHT, got `{raw}`"))?;
+    if left.is_empty() || right.is_empty() {
+        return Err(format!("{flag} expects non-empty LEFT=RIGHT, got `{raw}`"));
+    }
+    Ok((left.to_owned(), right.to_owned()))
+}
