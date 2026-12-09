@@ -5,11 +5,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_bridge_wasi_cli::{HostStderr, HostStdout, OutputSink, STDERR_SERVICE, STDOUT_SERVICE};
-use waos_files::HostDirectory;
-use waos_kernel::ExitStatus;
-use waos_runner_wasm::Program;
-use waos_runtime::{AppInstance, AppSpec, Runtime};
+use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, STDERR_CAP, STDOUT_CAP};
+use waos_bridge_wasi_fs::FilesystemBridge;
+use waos_files::{DirCap, FsNodeCap, HostDirectory};
+use waos_kernel::{ExitStatus, Kernel, RevokeGate};
+use waos_runner_wasm::{ProcessEnv, Program, Runner};
 
 use args::{Command, RunConfig};
 
@@ -40,63 +40,82 @@ async fn execute_or_report(config: RunConfig) -> ExitCode {
 }
 
 async fn run_component(config: RunConfig) -> Result<ExitCode, String> {
-    let runtime = Runtime::new(tokio::runtime::Handle::current())
-        .map_err(|e| format!("failed to initialize WaOS runtime: {e:#}"))?;
-    let program = load_program(&runtime, &config.wasm_path)?;
-    let spec = build_app_spec(&config)?;
-    let app_name = spec.name.clone();
+    let kernel = Kernel::new(tokio::runtime::Handle::current());
+    let runner = build_runner()?;
+    let program = load_program(&runner, &config.wasm_path)?;
+
+    let name = derive_process_name(&config.wasm_path);
+    let gate = RevokeGate::new();
+    let env = build_process_env(&name, &config, &gate)?;
 
     if config.verbose {
-        print_launch_summary(&app_name, &config);
+        print_launch_summary(&name, &config);
     }
 
-    let instance = Arc::new(
-        runtime
-            .launch(&program, spec)
-            .map_err(|e| format!("failed to launch `{app_name}`: {e}"))?,
-    );
+    let job = kernel
+        .root_job()
+        .create_child()
+        .map_err(|e| format!("failed to create job: {e}"))?;
+    let process = job
+        .create_process(&name)
+        .map_err(|e| format!("failed to create process: {e}"))?;
+    runner
+        .start(&process, &program, env)
+        .map_err(|e| format!("failed to start `{name}`: {e}"))?;
 
     if let Some(ms) = config.revoke_after_ms {
-        schedule_revocation(instance.clone(), ms, config.verbose);
+        schedule_revocation(gate, ms, config.verbose);
     }
 
-    let status = instance.wait().await;
-    Ok(map_exit_status(&app_name, status, config.verbose))
+    let status = process.wait().await;
+    Ok(map_exit_status(&name, status, config.verbose))
 }
 
-fn load_program(runtime: &Runtime, path: &Path) -> Result<Program, String> {
+fn build_runner() -> Result<Runner, String> {
+    Runner::builder()
+        .interface(FilesystemBridge)
+        .interface(CliBridge)
+        .build()
+        .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))
+}
+
+fn load_program(runner: &Runner, path: &Path) -> Result<Program, String> {
     let bytes =
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    runtime
+    runner
         .compile(&bytes)
         .map_err(|e| format!("failed to compile component: {e}"))
 }
 
-fn build_app_spec(config: &RunConfig) -> Result<AppSpec, String> {
-    let app_name = derive_app_name(&config.wasm_path);
+fn build_process_env(
+    name: &str,
+    config: &RunConfig,
+    gate: &RevokeGate,
+) -> Result<ProcessEnv, String> {
     let stdout: Arc<dyn OutputSink> = Arc::new(HostStdout);
     let stderr: Arc<dyn OutputSink> = Arc::new(HostStderr);
 
-    let mut spec = AppSpec::new(&app_name)
-        .service(STDOUT_SERVICE, stdout)
-        .service(STDERR_SERVICE, stderr)
-        .arg(app_name);
+    let mut env = ProcessEnv::new()
+        .capability(STDOUT_CAP, stdout)
+        .capability(STDERR_CAP, stderr)
+        .arg(name);
 
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
             .map_err(|e| format!("failed to open mount {}: {e}", mount.host_path.display()))?;
-        spec = spec.mount(mount.guest_path.clone(), Arc::new(dir), mount.rights);
+        let cap = DirCap::new(Arc::new(dir), mount.rights, gate.child().token());
+        env = env.capability(&mount.guest_path, Arc::new(FsNodeCap::Dir(cap)));
     }
     for (k, v) in &config.env_vars {
-        spec = spec.env_var(k.clone(), v.clone());
+        env = env.env_var(k, v);
     }
     for arg in &config.guest_args {
-        spec = spec.arg(arg.clone());
+        env = env.arg(arg);
     }
-    Ok(spec)
+    Ok(env)
 }
 
-fn derive_app_name(wasm_path: &Path) -> String {
+fn derive_process_name(wasm_path: &Path) -> String {
     wasm_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -104,11 +123,8 @@ fn derive_app_name(wasm_path: &Path) -> String {
         .to_owned()
 }
 
-fn print_launch_summary(app_name: &str, config: &RunConfig) {
-    eprintln!(
-        "[waos] launching `{app_name}` ({})",
-        config.wasm_path.display()
-    );
+fn print_launch_summary(name: &str, config: &RunConfig) {
+    eprintln!("[waos] launching `{name}` ({})", config.wasm_path.display());
     for mount in &config.mounts {
         let mode = if mount.rights.mutate { "rw" } else { "ro" };
         eprintln!(
@@ -125,30 +141,30 @@ fn print_launch_summary(app_name: &str, config: &RunConfig) {
     }
 }
 
-fn schedule_revocation(instance: Arc<AppInstance>, delay_ms: u64, verbose: bool) {
+fn schedule_revocation(gate: RevokeGate, delay_ms: u64, verbose: bool) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         if verbose {
             eprintln!("[waos] revoking all capabilities after {delay_ms}ms");
         }
-        instance.revoke_all();
+        gate.revoke();
     });
 }
 
-fn map_exit_status(app_name: &str, status: ExitStatus, verbose: bool) -> ExitCode {
+fn map_exit_status(name: &str, status: ExitStatus, verbose: bool) -> ExitCode {
     match status {
         ExitStatus::Exited(code) => {
             if verbose {
-                eprintln!("[waos] `{app_name}` exited with code {code}");
+                eprintln!("[waos] `{name}` exited with code {code}");
             }
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
         ExitStatus::Killed => {
-            eprintln!("[waos] `{app_name}` was killed");
+            eprintln!("[waos] `{name}` was killed");
             ExitCode::from(137)
         }
         ExitStatus::Crashed(reason) => {
-            eprintln!("[waos] `{app_name}` crashed: {reason}");
+            eprintln!("[waos] `{name}` crashed: {reason}");
             ExitCode::FAILURE
         }
     }

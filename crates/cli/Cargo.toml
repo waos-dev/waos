@@ -13,10 +13,10 @@ path = "src/main.rs"
 [dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 waos-bridge-wasi-cli.workspace = true
+waos-bridge-wasi-fs.workspace = true
 waos-files.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
-waos-runtime.workspace = true
 
 [lints]
 workspace = true

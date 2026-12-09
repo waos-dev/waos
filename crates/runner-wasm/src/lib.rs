@@ -85,8 +85,7 @@ impl Runner {
 
         let context = HostContext {
             process: process.clone(),
-            mounts: env.mounts,
-            services: env.services,
+            capabilities: env.capabilities,
             handoff: handoff_handles,
             args: env.args,
             env_vars: env.env_vars,
@@ -109,14 +108,12 @@ pub struct Program {
 }
 
 /// Structured startup environment for a process:
-/// - `mounts`: repeatable named mounts (e.g. `/pkg`, `/data`) queried by filesystem bridges
-/// - `services`: repeatable named service capabilities (e.g. `clock`, `network`)
+/// - `capabilities`: named reusable capabilities (e.g. `"/home"`, `"cli.stdout"`, `"clock"`)
 /// - `handoff`: one-shot handles explicitly passed by a parent on `spawn`
 /// - `args` / `env_vars`: CLI arguments and environment variables
 #[derive(Default)]
 pub struct ProcessEnv {
-    pub mounts: Vec<(String, Object)>,
-    pub services: HashMap<String, Object>,
+    pub capabilities: Vec<(String, Object)>,
     pub handoff: HashMap<String, Object>,
     pub args: Vec<String>,
     pub env_vars: Vec<(String, String)>,
@@ -127,13 +124,8 @@ impl ProcessEnv {
         Self::default()
     }
 
-    pub fn mount(mut self, path: impl Into<String>, object: impl Into<Object>) -> Self {
-        self.mounts.push((path.into(), object.into()));
-        self
-    }
-
-    pub fn service(mut self, name: impl Into<String>, object: impl Into<Object>) -> Self {
-        self.services.insert(name.into(), object.into());
+    pub fn capability(mut self, name: impl Into<String>, object: impl Into<Object>) -> Self {
+        self.capabilities.push((name.into(), object.into()));
         self
     }
 
@@ -158,8 +150,7 @@ impl ProcessEnv {
 /// `wasmtime::component::HasData`.
 pub struct HostContext {
     process: Process,
-    mounts: Vec<(String, Object)>,
-    services: HashMap<String, Object>,
+    capabilities: Vec<(String, Object)>,
     handoff: HashMap<String, Handle>,
     args: Vec<String>,
     env_vars: Vec<(String, String)>,
@@ -192,17 +183,21 @@ impl HostContext {
         self.process.handles().close(handle_of(&resource))
     }
 
-    /// Returns all mounted objects matching type `T` (repeatable, e.g. for WASI `preopens`).
-    pub fn mounts_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.mounts
+    /// Looks up a named capability matching type `T` (repeatable).
+    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
+        self.capabilities
             .iter()
-            .filter_map(|(path, obj)| obj.get::<T>().map(|typed| (path.clone(), typed)))
-            .collect()
+            .rev()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, obj)| obj.get::<T>())
     }
 
-    /// Looks up a named service capability matching type `T` (repeatable).
-    pub fn service<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        self.services.get(name)?.get::<T>()
+    /// Returns all capabilities matching type `T` in grant order (repeatable).
+    pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
+        self.capabilities
+            .iter()
+            .filter_map(|(name, obj)| obj.get::<T>().map(|typed| (name.clone(), typed)))
+            .collect()
     }
 
     /// Takes a one-shot handoff handle passed at startup (e.g. from parent `spawn`).

@@ -16,8 +16,8 @@ use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
 use sink_writer::SinkWriter;
 
-pub const STDOUT_SERVICE: &str = "waos.cli.stdout";
-pub const STDERR_SERVICE: &str = "waos.cli.stderr";
+pub const STDOUT_CAP: &str = "cli.stdout";
+pub const STDERR_CAP: &str = "cli.stderr";
 
 /// Capability trait for process output streams (host stdio, in-memory buffer, UI terminal, etc.).
 #[async_trait]
@@ -108,7 +108,7 @@ impl<T: Send + 'static> stdout::HostWithStore<T> for CliHost {
         accessor: &Accessor<T, Self>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDOUT_SERVICE, data).await
+        pipe_to_sink(accessor, STDOUT_CAP, data).await
     }
 }
 
@@ -117,17 +117,17 @@ impl<T: Send + 'static> stderr::HostWithStore<T> for CliHost {
         accessor: &Accessor<T, Self>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDERR_SERVICE, data).await
+        pipe_to_sink(accessor, STDERR_CAP, data).await
     }
 }
 
 async fn pipe_to_sink<T: Send + 'static>(
     accessor: &Accessor<T, CliHost>,
-    service_name: &str,
+    cap_name: &str,
     mut data: StreamReader<u8>,
 ) -> wasmtime::Result<Result<(), ErrorCode>> {
     let sink: Option<Arc<dyn OutputSink>> =
-        accessor.with(|mut access| access.get().0.service::<dyn OutputSink>(service_name));
+        accessor.with(|mut access| access.get().0.capability::<dyn OutputSink>(cap_name));
     let Some(sink) = sink else {
         accessor.with(|mut access| data.close(&mut access))?;
         return Ok(Err(ErrorCode::Pipe));

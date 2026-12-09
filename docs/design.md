@@ -1,17 +1,17 @@
 # WaOS 4 Architecture
 
-WaOS 4 keeps WaOS 3's core insight (**in-process Rust trait capabilities + WASI 0.3 async at the Wasm boundary, no in-process channels/ports**) while fixing the four structural cracks found in WaOS 3.
+WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities + WASI 0.3 async at the Wasm boundary, zero in-process channels/ports, and no premature App/Component tree abstraction**.
 
 ## Layering
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│  waos-runtime (Assembly & Policy Layer)                  │
-│  AppSpec -> per-app Job + per-mount RevokeGate -> Launch │
+│  waos-cli (host entrypoint; future GUI/app layer sits    │
+│  here once manifests & permission UI exist)              │
 ├────────────────────────────┬─────────────────────────────┤
-│  waos-bridge-wasi-fs       │  (future bridges: clocks,   │
-│  Standalone crate via      │   sockets, cli, views, gpu) │
-│  Wasmtime HasData view     │  Each in its own crate      │
+│  waos-bridge-wasi-fs       │  waos-bridge-wasi-cli       │
+│  Standalone crate via      │  Standalone crate via       │
+│  Wasmtime HasData view     │  Wasmtime HasData view      │
 ├────────────────────────────┴─────────────────────────────┤
 │  waos-runner-wasm (Zero WASI / FS coupling)              │
 │  Engine, Linker<HostContext>, ProcessEnv, Interface      │
@@ -26,24 +26,19 @@ WaOS 4 keeps WaOS 3's core insight (**in-process Rust trait capabilities + WASI 
 └──────────────────────────────────────────────────────────┘
 ```
 
-## Key Decisions (What Changed from WaOS 3)
+## Key Decisions
 
-1. **Rights & Live Revocation belong in the capability layer, not the Wasm bridge.**
-   - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken`.
-   - `waos-files` provides `DirCap` / `FileCap` / `FsNodeCap` carrying monotonic `DirRights`/`FileRights` + `RevokeToken`.
-   - `HandleTable` and WASI `descriptor` resources both reference `Arc<FsNodeCap>` directly—no private `Descriptor` wrapper, no hardcoded `ALL_RIGHTS`, and ready for cross-process `spawn` delegation.
+1. **Everything granted to a process is a Capability (`ProcessEnv::capabilities`).**
+   - No artificial split between `mounts` and `services`. Directories (`"/home"`, `"/pkg"`), stdio (`"cli.stdout"`), clocks, or remote proxies all enter through `ProcessEnv::capability(name, object)`.
+   - `handoff` is separate only because parent->child `spawn` handoff handles are one-shot.
 
-2. **`waos-runner-wasm` is decoupled from all WIT interfaces via Wasmtime `HasData`.**
-   - `waos-runner-wasm` depends only on `waos-kernel` and `wasmtime`.
-   - Each WIT bridge (`waos-bridge-wasi-fs`, future `waos-bridge-wasi-clocks`, etc.) lives in its own crate and projects `&mut HostContext` into a local view struct (`FsView<'a>`) via `impl HasData for FsHost`.
+2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
+   - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken` (the in-process equivalent of a server closing its channel endpoint).
+   - `waos-files` provides `DirCap` / `FileCap` / `FsNodeCap` carrying monotonic rights + `RevokeToken`.
+   - `HandleTable` and WASI `descriptor` resources both reference `Arc<FsNodeCap>` directly.
 
-3. **Structured `ProcessEnv` replaces flat one-shot `Startup`.**
-   - `mounts`: repeatable mounted capabilities (e.g. read-only `/pkg`, read-write `/data`).
-   - `services`: repeatable named service capabilities.
-   - `handoff`: one-shot handles explicitly passed on `spawn`.
-   - `args` / `env_vars`: CLI arguments and environment variables.
+3. **`waos-runner-wasm` is decoupled from all WIT interfaces via Wasmtime `HasData`.**
+   - Each WIT bridge lives in its own crate and projects `&mut HostContext` into a local view struct (`FsView`, `CliView`).
 
-4. **Real filesystem semantics in `waos-files`.**
-   - Cross-subdirectory `rename_to` works across any two `HostDirectory` instances (no `Arc::ptr_eq` limitation).
-   - Lock-free concurrent `pread`/`pwrite` on Unix via `rustix::io`.
-   - Transparent trait decorators (`Directory` / `File`) make auditing, mocking, and remote-machine proxying zero-cost to plug into `AppSpec`.
+4. **Stay at the `Job` / `Process` level until higher-level App concepts are actually needed.**
+   - Callers (like `waos-cli`) directly create a `Job`, `Process`, `RevokeGate`, and `ProcessEnv`, avoiding premature `AppSpec` / `AppInstance` wrappers.

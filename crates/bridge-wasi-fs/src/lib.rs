@@ -69,8 +69,8 @@ impl Interface for FilesystemBridge {
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
         let mut preopened = Vec::new();
-        for (path, node) in self.0.mounts_of::<FsNodeCap>() {
-            if matches!(node.as_ref(), FsNodeCap::Dir(_)) {
+        for (path, node) in self.0.capabilities_of::<FsNodeCap>() {
+            if path.starts_with('/') && matches!(node.as_ref(), FsNodeCap::Dir(_)) {
                 preopened.push((self.0.add(node)?, path));
             }
         }

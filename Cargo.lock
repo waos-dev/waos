@@ -1310,10 +1310,10 @@ version = "0.1.0"
 dependencies = [
  "tokio",
  "waos-bridge-wasi-cli",
+ "waos-bridge-wasi-fs",
  "waos-files",
  "waos-kernel",
  "waos-runner-wasm",
- "waos-runtime",
 ]
 
 [[package]]
@@ -1342,20 +1342,6 @@ name = "waos-runner-wasm"
 version = "0.1.0"
 dependencies = [
  "waos-kernel",
- "wasmtime",
-]
-
-[[package]]
-name = "waos-runtime"
-version = "0.1.0"
-dependencies = [
- "tempfile",
- "tokio",
- "waos-bridge-wasi-cli",
- "waos-bridge-wasi-fs",
- "waos-files",
- "waos-kernel",
- "waos-runner-wasm",
  "wasmtime",
 ]
 
