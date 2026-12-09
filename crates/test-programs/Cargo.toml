@@ -1,0 +1,27 @@
+[package]
+name = "waos-test-programs"
+description = "Builds WASI 0.3 guest components via build.rs and runs deterministic end-to-end tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+wit-component = "0.263"
+
+[dev-dependencies]
+async-trait.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+waos-bridge-wasi-cli.workspace = true
+waos-bridge-wasi-clocks.workspace = true
+waos-bridge-wasi-fs.workspace = true
+waos-bridge-wasi-random.workspace = true
+waos-cap-clocks.workspace = true
+waos-cap-files.workspace = true
+waos-cap-random.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+
+[lints]
+workspace = true

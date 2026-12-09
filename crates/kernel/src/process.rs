@@ -12,8 +12,8 @@ use futures::FutureExt;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use crate::env::ProcessEnv;
-use crate::handles::{Handle, HandleTable};
+use crate::env::{Namespace, ProcessEnv};
+use crate::handles::HandleTable;
 use crate::job::{Job, Killed};
 
 #[derive(Clone)]
@@ -23,7 +23,7 @@ pub(crate) struct ProcessObject {
     name: String,
     job: Job,
     handles: HandleTable,
-    startup_handles: Vec<(String, Handle)>,
+    namespace: Namespace,
     args: Vec<String>,
     env_vars: Vec<(String, String)>,
     state: Mutex<State>,
@@ -39,17 +39,13 @@ enum State {
 impl Process {
     pub(crate) fn new(job: &Job, name: &str, env: ProcessEnv) -> Result<Process, Killed> {
         let handles = HandleTable::default();
-        let mut startup_handles = Vec::with_capacity(env.capabilities.len());
-        for (cap_name, object) in env.capabilities {
-            let handle = handles.add(object).expect("fresh handle table is open");
-            startup_handles.push((cap_name, handle));
-        }
+        let namespace = Namespace::install(env.entries, &handles);
 
         let process = Arc::new(ProcessObject {
             name: name.to_owned(),
             job: job.clone(),
             handles,
-            startup_handles,
+            namespace,
             args: env.args,
             env_vars: env.env_vars,
             state: Mutex::new(State::Initial),
@@ -67,35 +63,21 @@ impl Process {
         &self.0.handles
     }
 
-    /// Returns the kernel `Handle` registered under `name` at startup.
-    pub fn capability_handle(&self, name: &str) -> Option<Handle> {
-        self.0
-            .startup_handles
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .map(|(_, h)| *h)
+    pub fn namespace(&self) -> &Namespace {
+        &self.0.namespace
     }
 
-    /// Resolves a named startup capability from `handles()` as `Arc<T>`.
-    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        let handle = self.capability_handle(name)?;
-        self.0.handles.get::<T>(handle).ok()
+    /// Resolves the capability bound at exact `path` in this process's namespace.
+    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, path: &str) -> Option<Arc<T>> {
+        self.0.namespace.get(&self.0.handles, path)
     }
 
-    /// Resolves all startup capabilities matching `T` from `handles()` in grant order.
-    pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.0
-            .startup_handles
-            .iter()
-            .filter_map(|(name, handle)| {
-                self.0
-                    .handles
-                    .get::<T>(*handle)
-                    .ok()
-                    .map(|typed| (name.clone(), typed))
-            })
-            .collect()
+    /// Resolves all capabilities bound under `prefix` (e.g. `"/fs"`).
+    pub fn capabilities_under<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        prefix: &str,
+    ) -> Vec<(String, Arc<T>)> {
+        self.0.namespace.entries_under(&self.0.handles, prefix)
     }
 
     pub fn args(&self) -> &[String] {

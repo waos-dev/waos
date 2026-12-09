@@ -9,7 +9,7 @@ mod job;
 mod process;
 mod revoke;
 
-pub use env::ProcessEnv;
+pub use env::{Namespace, ProcessEnv};
 pub use handles::{Handle, HandleError, HandleTable, Object};
 pub use job::{Job, Killed};
 pub use process::{ExitStatus, Process, StartError};

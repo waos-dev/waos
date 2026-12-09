@@ -42,21 +42,36 @@ async fn hierarchical_revoke_gate_cascades() {
 }
 
 #[tokio::test]
-async fn process_owns_startup_capabilities_in_handle_table() {
+async fn process_namespace_isolates_paths_and_prefixes() {
     let kernel = Kernel::new(tokio::runtime::Handle::current());
     let env = ProcessEnv::new()
-        .capability("answer", Arc::new(42u32))
+        .bind("/fs/home", Arc::new(1u32))
+        .bind("/fs/pkg", Arc::new(2u32))
+        .bind("/svc/private_dir", Arc::new(3u32))
         .arg("demo")
         .env_var("K", "V");
     let proc = kernel.root_job().create_process("demo", env).unwrap();
 
-    let handle = proc.capability_handle("answer").unwrap();
-    assert_eq!(*proc.handles().get::<u32>(handle).unwrap(), 42);
-    assert_eq!(*proc.capability::<u32>("answer").unwrap(), 42);
+    // Exact path lookup
+    let handle = proc.namespace().handle("/svc/private_dir").unwrap();
+    assert_eq!(*proc.handles().get::<u32>(handle).unwrap(), 3);
+    assert_eq!(*proc.capability::<u32>("/svc/private_dir").unwrap(), 3);
+
+    // Prefix lookup under `/fs` never leaks `/svc/private_dir` even with the same type `u32`
+    let fs_entries: Vec<(String, u32)> = proc
+        .capabilities_under::<u32>("/fs")
+        .into_iter()
+        .map(|(p, v)| (p, *v))
+        .collect();
+    assert_eq!(
+        fs_entries,
+        vec![("/home".to_owned(), 1), ("/pkg".to_owned(), 2)]
+    );
+
     assert_eq!(proc.args(), &["demo"]);
     assert_eq!(proc.env_vars(), &[("K".to_owned(), "V".to_owned())]);
 
     proc.kill();
     assert_eq!(proc.wait().await, ExitStatus::Killed);
-    assert!(proc.capability::<u32>("answer").is_none());
+    assert!(proc.capability::<u32>("/svc/private_dir").is_none());
 }

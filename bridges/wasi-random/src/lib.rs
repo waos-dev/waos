@@ -10,12 +10,12 @@ use waos_kernel::ProcessEnv;
 use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{HasData, Linker};
 
-const RANDOM_CAP: &str = "random.source";
+const RANDOM_PATH: &str = "/svc/random.source";
 const MAX_RANDOM_LEN: usize = 64 * 1024 * 1024;
 
 /// Registers a randomness capability in `ProcessEnv`.
 pub fn with_random(env: ProcessEnv, source: Arc<dyn RandomSource>) -> ProcessEnv {
-    env.capability(RANDOM_CAP, source)
+    env.bind(RANDOM_PATH, source)
 }
 
 pub struct RandomHost;
@@ -83,7 +83,7 @@ impl insecure_seed::Host for RandomView<'_> {
 }
 
 fn require_random(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn RandomSource>> {
-    ctx.capability::<dyn RandomSource>(RANDOM_CAP)
+    ctx.capability::<dyn RandomSource>(RANDOM_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a random source"))
 }
 

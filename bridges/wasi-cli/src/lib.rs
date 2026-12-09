@@ -17,18 +17,17 @@ use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
 use sink_writer::SinkWriter;
 
-const STDOUT_CAP: &str = "cli.stdout";
-const STDERR_CAP: &str = "cli.stderr";
+const STDOUT_PATH: &str = "/svc/cli.stdout";
+const STDERR_PATH: &str = "/svc/cli.stderr";
 
 /// Registers stdout and stderr output sinks in `ProcessEnv`.
-/// Keeps the capability key names private to `waos-bridge-wasi-cli`.
+/// Keeps the namespace paths private to `waos-bridge-wasi-cli`.
 pub fn with_stdio(
     env: ProcessEnv,
     stdout: Arc<dyn OutputSink>,
     stderr: Arc<dyn OutputSink>,
 ) -> ProcessEnv {
-    env.capability(STDOUT_CAP, stdout)
-        .capability(STDERR_CAP, stderr)
+    env.bind(STDOUT_PATH, stdout).bind(STDERR_PATH, stderr)
 }
 
 /// Capability trait for process output streams (host stdio, in-memory buffer, UI terminal, etc.).
@@ -120,7 +119,7 @@ impl<T: Send + 'static> stdout::HostWithStore<T> for CliHost {
         accessor: &Accessor<T, Self>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDOUT_CAP, data).await
+        pipe_to_sink(accessor, STDOUT_PATH, data).await
     }
 }
 
@@ -129,7 +128,7 @@ impl<T: Send + 'static> stderr::HostWithStore<T> for CliHost {
         accessor: &Accessor<T, Self>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDERR_CAP, data).await
+        pipe_to_sink(accessor, STDERR_PATH, data).await
     }
 }
 

@@ -7,9 +7,10 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 ```text
 waos4/
 ├── crates/                  # Core kernel, runners, and CLI entrypoint
-│   ├── kernel/              # waos-kernel: Job, Process, ProcessEnv, HandleTable, RevokeGate
+│   ├── kernel/              # waos-kernel: Job, Process, Namespace, ProcessEnv, HandleTable, RevokeGate
 │   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<ProcessContext>, Interface
-│   └── cli/                 # waos-cli: `waos run`
+│   ├── cli/                 # waos-cli: `waos run`
+│   └── test-programs/       # waos-test-programs: build.rs guest builder + deterministic E2E tests
 ├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
 │   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
 │   ├── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
@@ -23,8 +24,9 @@ waos4/
 
 ## Key Decisions
 
-1. **Single owner (`Process`) and single handle table (`Process::handles()`).**
-   - `job.create_process(name, env)` installs every initial capability into `Process::handles()` and records its `name -> Handle` index directly on `Process`.
+1. **Path-based `Namespace` (`/fs/...` + `/svc/...`) backed by a single `HandleTable`.**
+   - `job.create_process(name, env)` installs every initial capability into `Process::handles()` and binds its path in `Process::namespace()`.
+   - Lookups always locate by exact path (`/svc/clocks.monotonic`) or prefix (`/fs`); `HandleTable::get::<T>` only performs safety type checking, never type-scanning.
    - `ProcessContext(Process)` is a 1-field newtype for Wasmtime's `Store`; native Rust processes and Wasm bridges read the exact same `Process`.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**

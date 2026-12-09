@@ -113,14 +113,17 @@ impl ProcessContext {
         self.0.handles().close(handle_of(&resource))
     }
 
-    /// Looks up a named startup capability from `Process` matching type `T`.
-    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        self.0.capability(name)
+    /// Looks up the capability bound at exact `path` in `Process::namespace()`.
+    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, path: &str) -> Option<Arc<T>> {
+        self.0.capability(path)
     }
 
-    /// Returns all startup capabilities from `Process` matching type `T` in grant order.
-    pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.0.capabilities_of()
+    /// Returns all capabilities bound under `prefix` (e.g. `"/fs"`) in grant order.
+    pub fn capabilities_under<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        prefix: &str,
+    ) -> Vec<(String, Arc<T>)> {
+        self.0.capabilities_under(prefix)
     }
 
     pub fn args(&self) -> &[String] {

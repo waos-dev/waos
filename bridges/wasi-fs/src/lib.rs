@@ -29,7 +29,9 @@ impl HasData for FsHost {
     type Data<'a> = FsView<'a>;
 }
 
-/// Registers a directory capability as a WASI preopened mount.
+const FS_PREFIX: &str = "/fs";
+
+/// Registers a directory capability as a WASI preopened mount under `/fs<guest_path>`.
 /// Sole owner of the mount path invariant (must start with `/`).
 pub fn mount(
     env: ProcessEnv,
@@ -42,7 +44,8 @@ pub fn mount(
             "mount path must start with `/`, got `{guest_path}`"
         ));
     }
-    Ok(env.capability(guest_path, Arc::new(FsNodeCap::Dir(dir))))
+    let ns_path = format!("{FS_PREFIX}{guest_path}");
+    Ok(env.bind(ns_path, Arc::new(FsNodeCap::Dir(dir))))
 }
 
 pub struct FsView<'a>(pub &'a mut ProcessContext);
@@ -86,9 +89,9 @@ impl Interface for FilesystemBridge {
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
         let mut preopened = Vec::new();
-        for (path, node) in self.0.capabilities_of::<FsNodeCap>() {
-            if path.starts_with('/') && matches!(node.as_ref(), FsNodeCap::Dir(_)) {
-                preopened.push((self.0.add(node)?, path));
+        for (guest_path, node) in self.0.capabilities_under::<FsNodeCap>(FS_PREFIX) {
+            if matches!(node.as_ref(), FsNodeCap::Dir(_)) {
+                preopened.push((self.0.add(node)?, guest_path));
             }
         }
         Ok(preopened)

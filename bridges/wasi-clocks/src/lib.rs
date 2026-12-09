@@ -11,8 +11,8 @@ use waos_kernel::ProcessEnv;
 use waos_runner_wasm::{Interface, ProcessContext};
 use wasmtime::component::{Accessor, HasData, Linker};
 
-const MONOTONIC_CAP: &str = "clocks.monotonic";
-const SYSTEM_CAP: &str = "clocks.system";
+const MONOTONIC_PATH: &str = "/svc/clocks.monotonic";
+const SYSTEM_PATH: &str = "/svc/clocks.system";
 
 /// Registers monotonic and system clock capabilities in `ProcessEnv`.
 pub fn with_clocks(
@@ -20,8 +20,8 @@ pub fn with_clocks(
     monotonic: Arc<dyn MonotonicClock>,
     system: Arc<dyn SystemClock>,
 ) -> ProcessEnv {
-    env.capability(MONOTONIC_CAP, monotonic)
-        .capability(SYSTEM_CAP, system)
+    env.bind(MONOTONIC_PATH, monotonic)
+        .bind(SYSTEM_PATH, system)
 }
 
 pub struct ClocksHost;
@@ -105,12 +105,12 @@ impl system_clock::Host for ClocksView<'_> {
 }
 
 fn require_monotonic(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn MonotonicClock>> {
-    ctx.capability::<dyn MonotonicClock>(MONOTONIC_CAP)
+    ctx.capability::<dyn MonotonicClock>(MONOTONIC_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a monotonic clock"))
 }
 
 fn require_system(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn SystemClock>> {
-    ctx.capability::<dyn SystemClock>(SYSTEM_CAP)
+    ctx.capability::<dyn SystemClock>(SYSTEM_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a system clock"))
 }
 
