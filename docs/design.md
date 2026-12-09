@@ -9,6 +9,7 @@ waos4/
 ├── crates/                  # Core kernel, runners, and CLI entrypoint
 │   ├── kernel/              # waos-kernel: Job, Process, Namespace, ProcessEnv, HandleTable, RevokeGate
 │   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<Process>, Interface, ProcessResources
+│   ├── boot/                # waos-boot: single owner of built-in bridge assembly (`wasm_runner()`)
 │   ├── cli/                 # waos-cli: `waos run`
 │   └── test-programs/       # waos-test-programs: build.rs guest builder + deterministic E2E tests
 ├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)

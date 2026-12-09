@@ -16,6 +16,7 @@ wasmtime = { version = "51.0.0", features = ["component-model-async"] }
 
 waos-kernel = { path = "crates/kernel" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
+waos-boot = { path = "crates/boot" }
 
 waos-cap-files = { path = "capabilities/files" }
 waos-cap-clocks = { path = "capabilities/clocks" }

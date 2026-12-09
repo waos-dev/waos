@@ -13,6 +13,7 @@ wit-component = "0.263"
 async-trait.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+waos-boot.workspace = true
 waos-bridge-waos-kernel.workspace = true
 waos-bridge-wasi-cli.workspace = true
 waos-bridge-wasi-clocks.workspace = true

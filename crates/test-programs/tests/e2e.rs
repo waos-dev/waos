@@ -6,10 +6,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
-use waos_bridge_wasi_cli::{CliBridge, OutputSink, with_stdio};
-use waos_bridge_wasi_clocks::{ClocksBridge, with_clocks};
-use waos_bridge_wasi_fs::{FilesystemBridge, mount};
-use waos_bridge_wasi_random::{RandomBridge, with_random};
+use waos_bridge_wasi_cli::{OutputSink, with_stdio};
+use waos_bridge_wasi_clocks::with_clocks;
+use waos_bridge_wasi_fs::mount;
+use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
 use waos_cap_files::{DirCap, DirRights, HostDirectory};
 use waos_cap_random::{RandomSource, SeededRandom};
@@ -55,13 +55,7 @@ impl OutputSink for BufferSink {
 }
 
 fn build_runner_and_demo() -> (Runner, Program) {
-    let runner = Runner::builder()
-        .interface(FilesystemBridge)
-        .interface(CliBridge)
-        .interface(ClocksBridge)
-        .interface(RandomBridge)
-        .build()
-        .unwrap();
+    let runner = waos_boot::wasm_runner().unwrap();
     let bytes = std::fs::read(waos_test_programs::DEMO_GUEST).unwrap();
     let program = runner.compile(&bytes).unwrap();
     (runner, program)

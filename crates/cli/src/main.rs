@@ -5,10 +5,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, with_stdio};
-use waos_bridge_wasi_clocks::{ClocksBridge, with_clocks};
-use waos_bridge_wasi_fs::{FilesystemBridge, mount as mount_dir};
-use waos_bridge_wasi_random::{RandomBridge, with_random};
+use waos_bridge_wasi_cli::{HostStderr, HostStdout, OutputSink, with_stdio};
+use waos_bridge_wasi_clocks::with_clocks;
+use waos_bridge_wasi_fs::mount as mount_dir;
+use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirCap, HostDirectory};
 use waos_cap_random::HostRandom;
@@ -45,7 +45,8 @@ async fn execute_or_report(config: RunConfig) -> ExitCode {
 
 async fn run_component(config: RunConfig) -> Result<ExitCode, String> {
     let kernel = Kernel::new(tokio::runtime::Handle::current());
-    let runner = build_runner()?;
+    let runner =
+        waos_boot::wasm_runner().map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?;
     let program = load_program(&runner, &config.wasm_path)?;
 
     let name = derive_process_name(&config.wasm_path);
@@ -73,16 +74,6 @@ async fn run_component(config: RunConfig) -> Result<ExitCode, String> {
 
     let status = process.wait().await;
     Ok(map_exit_status(&name, status, config.verbose))
-}
-
-fn build_runner() -> Result<Runner, String> {
-    Runner::builder()
-        .interface(FilesystemBridge)
-        .interface(CliBridge)
-        .interface(ClocksBridge)
-        .interface(RandomBridge)
-        .build()
-        .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))
 }
 
 fn load_program(runner: &Runner, path: &Path) -> Result<Program, String> {
