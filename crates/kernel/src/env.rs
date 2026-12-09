@@ -55,6 +55,11 @@ impl Namespace {
         Self { entries, handles }
     }
 
+    /// Lists all paths bound in this namespace in binding order.
+    pub fn paths(&self) -> Vec<String> {
+        self.entries.iter().map(|(p, _)| p.clone()).collect()
+    }
+
     /// Returns the `Handle` bound at exact `path`.
     pub fn handle(&self, path: &str) -> Option<Handle> {
         self.entries

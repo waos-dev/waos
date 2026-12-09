@@ -2,41 +2,49 @@
 //! with `wit-component` so `cargo test` always exercises real, up-to-date `.wasm` components.
 
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGET: &str = "wasm32-unknown-unknown";
+const GUESTS: [(&str, &str, &str); 2] = [
+    ("DEMO_GUEST", "demo-guest", "demo_guest.wasm"),
+    ("SPAWNER_GUEST", "spawner-guest", "spawner_guest.wasm"),
+];
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let demo_dir = manifest_dir.join("../../examples/demo-guest");
+    let target_dir = out_dir.join("target");
 
-    println!("cargo:rerun-if-changed={}", demo_dir.join("src").display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        demo_dir.join("Cargo.toml").display()
-    );
     println!(
         "cargo:rerun-if-changed={}",
         manifest_dir.join("../../bridges").display()
     );
 
-    let target_dir = out_dir.join("target");
-    build_guest(&demo_dir, &target_dir);
+    let mut generated = String::new();
+    for (const_name, dir_name, wasm_name) in GUESTS {
+        let guest_dir = manifest_dir.join("../../examples").join(dir_name);
+        println!("cargo:rerun-if-changed={}", guest_dir.join("src").display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            guest_dir.join("Cargo.toml").display()
+        );
 
-    let core_wasm = target_dir
-        .join(TARGET)
-        .join("release")
-        .join("demo_guest.wasm");
-    let component_wasm = out_dir.join("demo-guest.wasm");
-    encode_component(&core_wasm, &component_wasm);
+        build_guest(&guest_dir, &target_dir);
+        let core_wasm = target_dir.join(TARGET).join("release").join(wasm_name);
+        let component_wasm = out_dir.join(format!("{dir_name}.wasm"));
+        encode_component(&core_wasm, &component_wasm);
 
-    let generated = format!(
-        "pub const DEMO_GUEST: &str = {:?};\n",
-        component_wasm.display().to_string()
-    );
+        writeln!(
+            generated,
+            "pub const {const_name}: &str = {:?};",
+            component_wasm.display().to_string()
+        )
+        .unwrap();
+    }
+
     fs::write(out_dir.join("programs.rs"), generated).unwrap();
 }
 
@@ -50,7 +58,7 @@ fn build_guest(guest_dir: &Path, target_dir: &Path) {
         .env_remove("RUSTFLAGS")
         .status()
         .expect("failed to invoke cargo for guest build");
-    assert!(status.success(), "building demo-guest failed");
+    assert!(status.success(), "building {} failed", guest_dir.display());
 }
 
 fn encode_component(module_path: &Path, output_path: &Path) {

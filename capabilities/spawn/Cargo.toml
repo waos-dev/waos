@@ -1,0 +1,17 @@
+[package]
+name = "waos-cap-spawn"
+description = "Runner-agnostic process spawning: Executable trait, SchemeResolver/MapResolver, and LocalSpawner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+waos-kernel.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

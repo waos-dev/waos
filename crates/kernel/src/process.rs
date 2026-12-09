@@ -59,6 +59,10 @@ impl Process {
         &self.0.name
     }
 
+    pub fn job(&self) -> &Job {
+        &self.0.job
+    }
+
     pub fn handles(&self) -> &HandleTable {
         &self.0.handles
     }

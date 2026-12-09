@@ -20,7 +20,9 @@ waos-runner-wasm = { path = "crates/runner-wasm" }
 waos-cap-files = { path = "capabilities/files" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
+waos-cap-spawn = { path = "capabilities/spawn" }
 
+waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }
 waos-bridge-wasi-clocks = { path = "bridges/wasi-clocks" }
 waos-bridge-wasi-fs = { path = "bridges/wasi-fs" }

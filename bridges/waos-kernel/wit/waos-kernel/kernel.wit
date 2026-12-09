@@ -1,0 +1,47 @@
+package waos:kernel@0.1.0;
+
+interface handles {
+  /// Opaque capability handle backed by `Process::handles()`.
+  resource handle {}
+}
+
+interface namespace {
+  use handles.{handle};
+
+  /// Lists all paths bound in this process's namespace.
+  list-paths: func() -> list<string>;
+
+  /// Duplicates the capability handle bound at `path` for passing to a child process.
+  get-handle: func(path: string) -> option<handle>;
+}
+
+interface process {
+  use handles.{handle};
+
+  variant exit-status {
+    exited(s64),
+    killed,
+    crashed(string),
+  }
+
+  record spawn-config {
+    name: string,
+    /// Explicit (target-path, handle) entries for the child process's namespace.
+    namespace: list<tuple<string, borrow<handle>>>,
+    args: list<string>,
+    env: list<tuple<string, string>>,
+  }
+
+  resource child {
+    wait: async func() -> exit-status;
+    kill: func();
+  }
+
+  spawn: async func(url: string, config: spawn-config) -> result<child, string>;
+}
+
+world imports {
+  import handles;
+  import namespace;
+  import process;
+}

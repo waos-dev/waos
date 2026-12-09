@@ -14,8 +14,10 @@ waos4/
 ├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
 │   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
 │   ├── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
-│   └── random/              # waos-cap-random: RandomSource + HostRandom/SeededRandom
+│   ├── random/              # waos-cap-random: RandomSource + HostRandom/SeededRandom
+│   └── spawn/               # waos-cap-spawn: Executable trait, SchemeResolver/MapResolver, LocalSpawner
 └── bridges/                 # Standalone WIT bridges via Wasmtime HasData (`waos-bridge-*`)
+    ├── waos-kernel/         # waos-bridge-waos-kernel: waos:kernel/{handles,namespace,process}
     ├── wasi-fs/             # waos-bridge-wasi-fs
     ├── wasi-cli/            # waos-bridge-wasi-cli
     ├── wasi-clocks/         # waos-bridge-wasi-clocks

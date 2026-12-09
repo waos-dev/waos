@@ -13,6 +13,7 @@ wit-component = "0.263"
 async-trait.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+waos-bridge-waos-kernel.workspace = true
 waos-bridge-wasi-cli.workspace = true
 waos-bridge-wasi-clocks.workspace = true
 waos-bridge-wasi-fs.workspace = true
@@ -20,6 +21,7 @@ waos-bridge-wasi-random.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
 waos-cap-random.workspace = true
+waos-cap-spawn.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
 
