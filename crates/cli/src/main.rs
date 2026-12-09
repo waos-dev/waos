@@ -5,9 +5,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, STDERR_CAP, STDOUT_CAP};
-use waos_bridge_wasi_fs::FilesystemBridge;
-use waos_files::{DirCap, FsNodeCap, HostDirectory};
+use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, with_stdio};
+use waos_bridge_wasi_fs::{FilesystemBridge, mount as mount_dir};
+use waos_files::{DirCap, HostDirectory};
 use waos_kernel::{ExitStatus, Kernel, RevokeGate};
 use waos_runner_wasm::{ProcessEnv, Program, Runner};
 
@@ -95,16 +95,13 @@ fn build_process_env(
     let stdout: Arc<dyn OutputSink> = Arc::new(HostStdout);
     let stderr: Arc<dyn OutputSink> = Arc::new(HostStderr);
 
-    let mut env = ProcessEnv::new()
-        .capability(STDOUT_CAP, stdout)
-        .capability(STDERR_CAP, stderr)
-        .arg(name);
+    let mut env = with_stdio(ProcessEnv::new(), stdout, stderr).arg(name);
 
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
             .map_err(|e| format!("failed to open mount {}: {e}", mount.host_path.display()))?;
         let cap = DirCap::new(Arc::new(dir), mount.rights, gate.child().token());
-        env = env.capability(&mount.guest_path, Arc::new(FsNodeCap::Dir(cap)));
+        env = mount_dir(env, &mount.guest_path, cap)?;
     }
     for (k, v) in &config.env_vars {
         env = env.env_var(k, v);

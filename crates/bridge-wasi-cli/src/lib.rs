@@ -11,13 +11,24 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
-use waos_runner_wasm::{HostContext, Interface};
+use waos_runner_wasm::{Interface, ProcessContext, ProcessEnv};
 use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
 use sink_writer::SinkWriter;
 
-pub const STDOUT_CAP: &str = "cli.stdout";
-pub const STDERR_CAP: &str = "cli.stderr";
+const STDOUT_CAP: &str = "cli.stdout";
+const STDERR_CAP: &str = "cli.stderr";
+
+/// Registers stdout and stderr output sinks in `ProcessEnv`.
+/// Keeps the capability key names private to `waos-bridge-wasi-cli`.
+pub fn with_stdio(
+    env: ProcessEnv,
+    stdout: Arc<dyn OutputSink>,
+    stderr: Arc<dyn OutputSink>,
+) -> ProcessEnv {
+    env.capability(STDOUT_CAP, stdout)
+        .capability(STDERR_CAP, stderr)
+}
 
 /// Capability trait for process output streams (host stdio, in-memory buffer, UI terminal, etc.).
 #[async_trait]
@@ -53,7 +64,7 @@ impl HasData for CliHost {
     type Data<'a> = CliView<'a>;
 }
 
-pub struct CliView<'a>(pub &'a mut HostContext);
+pub struct CliView<'a>(pub &'a mut ProcessContext);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -79,10 +90,10 @@ use bindings::wasi::cli::{environment, stderr, stdout};
 pub struct CliBridge;
 
 impl Interface for CliBridge {
-    fn add_to_linker(&self, linker: &mut Linker<HostContext>) -> wasmtime::Result<()> {
-        environment::add_to_linker::<HostContext, CliHost>(linker, |ctx| CliView(ctx))?;
-        stdout::add_to_linker::<HostContext, CliHost>(linker, |ctx| CliView(ctx))?;
-        stderr::add_to_linker::<HostContext, CliHost>(linker, |ctx| CliView(ctx))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
+        environment::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))?;
+        stdout::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))?;
+        stderr::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))
     }
 }
 

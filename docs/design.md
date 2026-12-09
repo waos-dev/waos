@@ -14,7 +14,7 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 │  Wasmtime HasData view     │  Wasmtime HasData view      │
 ├────────────────────────────┴─────────────────────────────┤
 │  waos-runner-wasm (Zero WASI / FS coupling)              │
-│  Engine, Linker<HostContext>, ProcessEnv, Interface      │
+│  Engine, Linker<ProcessContext>, ProcessEnv, Interface   │
 ├────────────────────────────┬─────────────────────────────┤
 │  waos-files                │  (future capability crates) │
 │  Directory/File traits +   │  Clock, Network, View, ...  │
@@ -30,7 +30,7 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 
 1. **Everything granted to a process is a Capability (`ProcessEnv::capabilities`).**
    - No artificial split between `mounts` and `services`. Directories (`"/home"`, `"/pkg"`), stdio (`"cli.stdout"`), clocks, or remote proxies all enter through `ProcessEnv::capability(name, object)`.
-   - `handoff` is separate only because parent->child `spawn` handoff handles are one-shot.
+   - Each bridge owns its capability registration helper (`mount`, `with_stdio`) so key names stay private.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
    - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken` (the in-process equivalent of a server closing its channel endpoint).
@@ -38,7 +38,7 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
    - `HandleTable` and WASI `descriptor` resources both reference `Arc<FsNodeCap>` directly.
 
 3. **`waos-runner-wasm` is decoupled from all WIT interfaces via Wasmtime `HasData`.**
-   - Each WIT bridge lives in its own crate and projects `&mut HostContext` into a local view struct (`FsView`, `CliView`).
+   - Each WIT bridge lives in its own crate and projects `&mut ProcessContext` into a local view struct (`FsView`, `CliView`).
 
 4. **Stay at the `Job` / `Process` level until higher-level App concepts are actually needed.**
    - Callers (like `waos-cli`) directly create a `Job`, `Process`, `RevokeGate`, and `ProcessEnv`, avoiding premature `AppSpec` / `AppInstance` wrappers.

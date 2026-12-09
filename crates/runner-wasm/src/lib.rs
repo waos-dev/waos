@@ -1,10 +1,13 @@
 //! Decoupled WebAssembly component runner.
 //!
-//! This crate intentionally knows nothing about WASI filesystem, clocks, sockets, or GUI.
+//! This crate knows nothing about WASI filesystem, clocks, sockets, or GUI.
 //! Individual WIT bridges live in separate crates and attach via `Interface::add_to_linker`
-//! using Wasmtime's `HasData` projection over `HostContext`.
+//! using Wasmtime's `HasData` projection over `ProcessContext`.
+//!
+//! Boundary between the two tables a running process has:
+//! - `ProcessContext.capabilities`: immutable initial capabilities granted at startup.
+//! - `Process.handles()`: live runtime resources opened while the process runs (closed on exit).
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -14,13 +17,13 @@ use wasmtime::{Config, Engine, Store};
 
 /// A pluggable WIT interface bridge (lives in its own crate, projected via `HasData`).
 pub trait Interface: Send + Sync {
-    fn add_to_linker(&self, linker: &mut Linker<HostContext>) -> wasmtime::Result<()>;
+    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()>;
 }
 
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
     engine: Engine,
-    linker: Linker<HostContext>,
+    linker: Linker<ProcessContext>,
 }
 
 #[derive(Default)]
@@ -66,55 +69,35 @@ impl Runner {
         })
     }
 
-    /// Starts `program` inside `process` with a structured `ProcessEnv`.
+    /// Starts `program` inside `process` with its initial `ProcessEnv`.
     pub fn start(
         &self,
         process: &Process,
         program: &Program,
         env: ProcessEnv,
     ) -> Result<(), StartError> {
-        let mut handoff_handles = HashMap::with_capacity(env.handoff.len());
-        for (name, object) in env.handoff {
-            let handle = process
-                .handles()
-                .add(object)
-                .map_err(|_| StartError::Ended)?;
-            handoff_handles.insert(name, handle);
-        }
-        let added: Vec<Handle> = handoff_handles.values().copied().collect();
-
-        let context = HostContext {
+        let context = ProcessContext {
             process: process.clone(),
             capabilities: env.capabilities,
-            handoff: handoff_handles,
             args: env.args,
             env_vars: env.env_vars,
         };
-
-        let started = process.start(run(program.clone(), context));
-        if started.is_err() {
-            for handle in added {
-                let _ = process.handles().close(handle);
-            }
-        }
-        started
+        process.start(run(program.clone(), context))
     }
 }
 
 #[derive(Clone)]
 pub struct Program {
-    linked: InstancePre<HostContext>,
+    linked: InstancePre<ProcessContext>,
     run_interface: Arc<str>,
 }
 
-/// Structured startup environment for a process:
-/// - `capabilities`: named reusable capabilities (e.g. `"/home"`, `"cli.stdout"`, `"clock"`)
-/// - `handoff`: one-shot handles explicitly passed by a parent on `spawn`
+/// Startup environment granted to a process:
+/// - `capabilities`: named initial capabilities (e.g. directories, stdio, clocks)
 /// - `args` / `env_vars`: CLI arguments and environment variables
 #[derive(Default)]
 pub struct ProcessEnv {
     pub capabilities: Vec<(String, Object)>,
-    pub handoff: HashMap<String, Object>,
     pub args: Vec<String>,
     pub env_vars: Vec<(String, String)>,
 }
@@ -129,11 +112,6 @@ impl ProcessEnv {
         self
     }
 
-    pub fn handoff(mut self, name: impl Into<String>, object: impl Into<Object>) -> Self {
-        self.handoff.insert(name.into(), object.into());
-        self
-    }
-
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
         self.args.push(arg.into());
         self
@@ -145,18 +123,17 @@ impl ProcessEnv {
     }
 }
 
-/// Per-process host state stored in Wasmtime's `Store<HostContext>`.
-/// External WIT bridge crates project `&mut HostContext` into their own local view type via
+/// Per-process runtime context stored in Wasmtime's `Store<ProcessContext>`.
+/// External WIT bridge crates project `&mut ProcessContext` into their own local view type via
 /// `wasmtime::component::HasData`.
-pub struct HostContext {
+pub struct ProcessContext {
     process: Process,
     capabilities: Vec<(String, Object)>,
-    handoff: HashMap<String, Handle>,
     args: Vec<String>,
     env_vars: Vec<(String, String)>,
 }
 
-impl HostContext {
+impl ProcessContext {
     pub fn process(&self) -> &Process {
         &self.process
     }
@@ -169,7 +146,7 @@ impl HostContext {
         self.process.handles().get(handle_of(resource))
     }
 
-    /// Registers a capability object in the process's `HandleTable` and returns an owned resource.
+    /// Registers a runtime capability object in `HandleTable` and returns an owned resource.
     pub fn add<T: ?Sized + Send + Sync + 'static>(
         &self,
         object: Arc<T>,
@@ -183,7 +160,7 @@ impl HostContext {
         self.process.handles().close(handle_of(&resource))
     }
 
-    /// Looks up a named capability matching type `T` (repeatable).
+    /// Looks up a named initial capability matching type `T`.
     pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
         self.capabilities
             .iter()
@@ -192,23 +169,12 @@ impl HostContext {
             .and_then(|(_, obj)| obj.get::<T>())
     }
 
-    /// Returns all capabilities matching type `T` in grant order (repeatable).
+    /// Returns all initial capabilities matching type `T` in grant order.
     pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
         self.capabilities
             .iter()
             .filter_map(|(name, obj)| obj.get::<T>().map(|typed| (name.clone(), typed)))
             .collect()
-    }
-
-    /// Takes a one-shot handoff handle passed at startup (e.g. from parent `spawn`).
-    pub fn take_handoff<T: ?Sized + Send + Sync + 'static>(
-        &mut self,
-        name: &str,
-    ) -> Option<Resource<Arc<T>>> {
-        let handle = *self.handoff.get(name)?;
-        self.process.handles().get::<T>(handle).ok()?;
-        self.handoff.remove(name);
-        Some(Resource::new_own(handle.raw()))
     }
 
     pub fn args(&self) -> &[String] {
@@ -224,7 +190,7 @@ fn handle_of<T: 'static>(resource: &Resource<T>) -> Handle {
     Handle::from_raw(resource.rep())
 }
 
-async fn run(program: Program, context: HostContext) -> Result<i64, String> {
+async fn run(program: Program, context: ProcessContext) -> Result<i64, String> {
     let mut store = Store::new(program.linked.engine(), context);
     let instance = program
         .linked
@@ -254,7 +220,7 @@ fn run_interface(engine: &Engine, component: &Component) -> Option<String> {
 type RunFunction = TypedFunc<(), (Result<(), ()>,)>;
 
 fn run_function(
-    store: &mut Store<HostContext>,
+    store: &mut Store<ProcessContext>,
     instance: Instance,
     interface: &str,
 ) -> Result<RunFunction, String> {

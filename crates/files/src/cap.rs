@@ -107,7 +107,7 @@ impl DirCap {
         }
     }
 
-    fn check_read(&self) -> Result<(), FileError> {
+    pub fn check_read(&self) -> Result<(), FileError> {
         self.check_alive()?;
         if !self.rights.read {
             return Err(FileError::AccessDenied);
@@ -217,27 +217,34 @@ impl FileCap {
         }
     }
 
-    pub async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
+    pub fn check_read(&self) -> Result<(), FileError> {
         self.check_alive()?;
         if !self.rights.read {
             return Err(FileError::AccessDenied);
         }
+        Ok(())
+    }
+
+    pub fn check_write(&self) -> Result<(), FileError> {
+        self.check_alive()?;
+        if !self.rights.write {
+            return Err(FileError::AccessDenied);
+        }
+        Ok(())
+    }
+
+    pub async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
+        self.check_read()?;
         self.inner.read(offset, length).await
     }
 
     pub async fn write(&self, offset: u64, bytes: Vec<u8>) -> Result<(), FileError> {
-        self.check_alive()?;
-        if !self.rights.write {
-            return Err(FileError::AccessDenied);
-        }
+        self.check_write()?;
         self.inner.write(offset, bytes).await
     }
 
     pub async fn append(&self, bytes: Vec<u8>) -> Result<(), FileError> {
-        self.check_alive()?;
-        if !self.rights.write {
-            return Err(FileError::AccessDenied);
-        }
+        self.check_write()?;
         self.inner.append(bytes).await
     }
 
@@ -247,10 +254,7 @@ impl FileCap {
     }
 
     pub async fn set_size(&self, size: u64) -> Result<(), FileError> {
-        self.check_alive()?;
-        if !self.rights.write {
-            return Err(FileError::AccessDenied);
-        }
+        self.check_write()?;
         self.inner.set_size(size).await
     }
 

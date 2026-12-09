@@ -11,8 +11,8 @@ use std::iter;
 use std::sync::Arc;
 
 use tokio::sync::oneshot;
-use waos_files::{DirCap, FileCap, FsNodeCap};
-use waos_runner_wasm::{HostContext, Interface};
+use waos_files::{DirCap, FileCap, FileError, FsNodeCap};
+use waos_runner_wasm::{Interface, ProcessContext, ProcessEnv};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };
@@ -28,7 +28,23 @@ impl HasData for FsHost {
     type Data<'a> = FsView<'a>;
 }
 
-pub struct FsView<'a>(pub &'a mut HostContext);
+/// Registers a directory capability as a WASI preopened mount.
+/// Sole owner of the mount path invariant (must start with `/`).
+pub fn mount(
+    env: ProcessEnv,
+    guest_path: impl Into<String>,
+    dir: DirCap,
+) -> Result<ProcessEnv, String> {
+    let guest_path = guest_path.into();
+    if !guest_path.starts_with('/') {
+        return Err(format!(
+            "mount path must start with `/`, got `{guest_path}`"
+        ));
+    }
+    Ok(env.capability(guest_path, Arc::new(FsNodeCap::Dir(dir))))
+}
+
+pub struct FsView<'a>(pub &'a mut ProcessContext);
 
 pub(crate) mod bindings {
     wasmtime::component::bindgen!({
@@ -60,9 +76,9 @@ use types::{
 pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
-    fn add_to_linker(&self, linker: &mut Linker<HostContext>) -> wasmtime::Result<()> {
-        types::add_to_linker::<HostContext, FsHost>(linker, |ctx| FsView(ctx))?;
-        preopens::add_to_linker::<HostContext, FsHost>(linker, |ctx| FsView(ctx))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
+        types::add_to_linker::<ProcessContext, FsHost>(linker, |ctx| FsView(ctx))?;
+        preopens::add_to_linker::<ProcessContext, FsHost>(linker, |ctx| FsView(ctx))
     }
 }
 
@@ -394,26 +410,27 @@ fn node_of<T: Send + 'static>(
 
 fn readable_file(node: &FsNodeCap) -> Result<FileCap, ErrorCode> {
     let file = node.as_file().map_err(to_error_code)?;
-    file.rights()
-        .read
-        .then(|| file.clone())
-        .ok_or(ErrorCode::BadDescriptor)
+    file.check_read().map_err(stream_check_error)?;
+    Ok(file.clone())
 }
 
 fn writable_file(node: &FsNodeCap) -> Result<FileCap, ErrorCode> {
     let file = node.as_file().map_err(to_error_code)?;
-    file.rights()
-        .write
-        .then(|| file.clone())
-        .ok_or(ErrorCode::BadDescriptor)
+    file.check_write().map_err(stream_check_error)?;
+    Ok(file.clone())
 }
 
 fn readable_dir(node: &FsNodeCap) -> Result<DirCap, ErrorCode> {
     let dir = node.as_dir().map_err(to_error_code)?;
-    dir.rights()
-        .read
-        .then(|| dir.clone())
-        .ok_or(ErrorCode::BadDescriptor)
+    dir.check_read().map_err(stream_check_error)?;
+    Ok(dir.clone())
+}
+
+fn stream_check_error(err: FileError) -> ErrorCode {
+    match err {
+        FileError::AccessDenied => ErrorCode::BadDescriptor,
+        other => to_error_code(other),
+    }
 }
 
 fn write_stream<T: Send + 'static>(
