@@ -8,7 +8,7 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 waos4/
 ├── crates/                  # Core kernel, runners, and CLI entrypoint
 │   ├── kernel/              # waos-kernel: Job, Process, Namespace, ProcessEnv, HandleTable, RevokeGate
-│   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<ProcessContext>, Interface
+│   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<Process>, Interface, ProcessResources
 │   ├── cli/                 # waos-cli: `waos run`
 │   └── test-programs/       # waos-test-programs: build.rs guest builder + deterministic E2E tests
 ├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
@@ -27,7 +27,7 @@ waos4/
 1. **Path-based `Namespace` (`/fs/...` + `/svc/...`) backed by a single `HandleTable`.**
    - `job.create_process(name, env)` installs every initial capability into `Process::handles()` and binds its path in `Process::namespace()`.
    - Lookups always locate by exact path (`/svc/clocks.monotonic`) or prefix (`/fs`); `HandleTable::get::<T>` only performs safety type checking, never type-scanning.
-   - `ProcessContext(Process)` is a 1-field newtype for Wasmtime's `Store`; native Rust processes and Wasm bridges read the exact same `Process`.
+   - `Process` is placed directly in Wasmtime's `Store<Process>` (no extra `ProcessContext` wrapper); native Rust processes and Wasm bridges read the exact same `Process`.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
    - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken`.
@@ -35,4 +35,4 @@ waos4/
 
 3. **Each WIT bridge is decoupled via Wasmtime `HasData` and owns its registration helper.**
    - `waos-runner-wasm` depends only on `waos-kernel` and `wasmtime`.
-   - Each bridge (`waos-bridge-*`) projects `&mut ProcessContext` into a local view (`FsView`, `CliView`, `ClocksView`) and exposes typed registration helpers (`mount`, `with_stdio`, `with_clocks`) so capability key names stay private.
+   - Each bridge (`waos-bridge-*`) projects `&mut Process` into a local view (`FsView`, `CliView`, `ClocksView`, `RandomView`) and exposes typed registration helpers (`mount`, `with_stdio`, `with_clocks`, `with_random`) so namespace paths stay private.

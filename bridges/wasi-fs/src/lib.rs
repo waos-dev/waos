@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 use waos_cap_files::{DirCap, FileCap, FileError, FsNodeCap};
-use waos_kernel::ProcessEnv;
-use waos_runner_wasm::{Interface, ProcessContext};
+use waos_kernel::{Process, ProcessEnv};
+use waos_runner_wasm::{Interface, ProcessResources};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };
@@ -48,7 +48,7 @@ pub fn mount(
     Ok(env.bind(ns_path, Arc::new(FsNodeCap::Dir(dir))))
 }
 
-pub struct FsView<'a>(pub &'a mut ProcessContext);
+pub struct FsView<'a>(pub &'a mut Process);
 
 pub(crate) mod bindings {
     wasmtime::component::bindgen!({
@@ -80,18 +80,18 @@ use types::{
 pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
-        types::add_to_linker::<ProcessContext, FsHost>(linker, |ctx| FsView(ctx))?;
-        preopens::add_to_linker::<ProcessContext, FsHost>(linker, |ctx| FsView(ctx))
+    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
+        types::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))?;
+        preopens::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))
     }
 }
 
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
         let mut preopened = Vec::new();
-        for (guest_path, node) in self.0.capabilities_under::<FsNodeCap>(FS_PREFIX) {
+        for (guest_path, node) in self.0.namespace().entries_under::<FsNodeCap>(FS_PREFIX) {
             if matches!(node.as_ref(), FsNodeCap::Dir(_)) {
-                preopened.push((self.0.add(node)?, guest_path));
+                preopened.push((self.0.resource_add(node)?, guest_path));
             }
         }
         Ok(preopened)
@@ -102,7 +102,7 @@ impl types::Host for FsView<'_> {}
 
 impl types::HostDescriptor for FsView<'_> {
     fn drop(&mut self, descriptor: Resource<DescriptorObject>) -> wasmtime::Result<()> {
-        self.0.close(descriptor)?;
+        self.0.resource_close(descriptor)?;
         Ok(())
     }
 }
@@ -115,7 +115,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
         offset: Filesize,
     ) -> wasmtime::Result<(StreamReader<u8>, FutureReader<Result<(), ErrorCode>>)> {
-        let node = program.get().0.object(&descriptor)?;
+        let node = program.get().0.resource_get(&descriptor)?;
         let file = readable_file(&node);
         let (ending, ended) = oneshot::channel();
         let stream = match file {
@@ -131,7 +131,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         data: StreamReader<u8>,
         offset: Filesize,
     ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
-        let node = program.get().0.object(&descriptor)?;
+        let node = program.get().0.resource_get(&descriptor)?;
         let file = writable_file(&node);
         write_stream(&mut program, file, data, Placement::At(offset))
     }
@@ -141,7 +141,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
-        let node = program.get().0.object(&descriptor)?;
+        let node = program.get().0.resource_get(&descriptor)?;
         let file = writable_file(&node);
         write_stream(&mut program, file, data, Placement::End)
     }
@@ -153,7 +153,7 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         StreamReader<DirectoryEntry>,
         FutureReader<Result<(), ErrorCode>>,
     )> {
-        let node = program.get().0.object(&descriptor)?;
+        let node = program.get().0.resource_get(&descriptor)?;
         let dir = readable_dir(&node);
         let (ending, ended) = oneshot::channel();
         let stream = match dir {
@@ -278,7 +278,9 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
             Ok(node) => Arc::new(node),
             Err(err) => return Ok(Err(to_error_code(err))),
         };
-        Ok(Ok(program.with(|mut access| access.get().0.add(opened))?))
+        Ok(Ok(
+            program.with(|mut access| access.get().0.resource_add(opened))?
+        ))
     }
 
     async fn remove_directory_at(
@@ -409,7 +411,7 @@ fn node_of<T: Send + 'static>(
     program: &Accessor<T, FsHost>,
     descriptor: &Resource<DescriptorObject>,
 ) -> wasmtime::Result<Arc<FsNodeCap>> {
-    Ok(program.with(|mut access| access.get().0.object(descriptor))?)
+    Ok(program.with(|mut access| access.get().0.resource_get(descriptor))?)
 }
 
 fn readable_file(node: &FsNodeCap) -> Result<FileCap, ErrorCode> {

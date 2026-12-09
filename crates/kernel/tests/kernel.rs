@@ -55,11 +55,12 @@ async fn process_namespace_isolates_paths_and_prefixes() {
     // Exact path lookup
     let handle = proc.namespace().handle("/svc/private_dir").unwrap();
     assert_eq!(*proc.handles().get::<u32>(handle).unwrap(), 3);
-    assert_eq!(*proc.capability::<u32>("/svc/private_dir").unwrap(), 3);
+    assert_eq!(*proc.namespace().get::<u32>("/svc/private_dir").unwrap(), 3);
 
     // Prefix lookup under `/fs` never leaks `/svc/private_dir` even with the same type `u32`
     let fs_entries: Vec<(String, u32)> = proc
-        .capabilities_under::<u32>("/fs")
+        .namespace()
+        .entries_under::<u32>("/fs")
         .into_iter()
         .map(|(p, v)| (p, *v))
         .collect();
@@ -73,5 +74,5 @@ async fn process_namespace_isolates_paths_and_prefixes() {
 
     proc.kill();
     assert_eq!(proc.wait().await, ExitStatus::Killed);
-    assert!(proc.capability::<u32>("/svc/private_dir").is_none());
+    assert!(proc.namespace().get::<u32>("/svc/private_dir").is_none());
 }

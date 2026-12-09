@@ -22,7 +22,7 @@ pub struct Process(Arc<ProcessObject>);
 pub(crate) struct ProcessObject {
     name: String,
     job: Job,
-    handles: HandleTable,
+    handles: Arc<HandleTable>,
     namespace: Namespace,
     args: Vec<String>,
     env_vars: Vec<(String, String)>,
@@ -38,8 +38,8 @@ enum State {
 
 impl Process {
     pub(crate) fn new(job: &Job, name: &str, env: ProcessEnv) -> Result<Process, Killed> {
-        let handles = HandleTable::default();
-        let namespace = Namespace::install(env.entries, &handles);
+        let handles = Arc::new(HandleTable::default());
+        let namespace = Namespace::install(env.entries, handles.clone());
 
         let process = Arc::new(ProcessObject {
             name: name.to_owned(),
@@ -65,19 +65,6 @@ impl Process {
 
     pub fn namespace(&self) -> &Namespace {
         &self.0.namespace
-    }
-
-    /// Resolves the capability bound at exact `path` in this process's namespace.
-    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, path: &str) -> Option<Arc<T>> {
-        self.0.namespace.get(&self.0.handles, path)
-    }
-
-    /// Resolves all capabilities bound under `prefix` (e.g. `"/fs"`).
-    pub fn capabilities_under<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        prefix: &str,
-    ) -> Vec<(String, Arc<T>)> {
-        self.0.namespace.entries_under(&self.0.handles, prefix)
     }
 
     pub fn args(&self) -> &[String] {

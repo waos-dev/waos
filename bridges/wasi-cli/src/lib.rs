@@ -11,8 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
-use waos_kernel::ProcessEnv;
-use waos_runner_wasm::{Interface, ProcessContext};
+use waos_kernel::{Process, ProcessEnv};
+use waos_runner_wasm::Interface;
 use wasmtime::component::{Accessor, HasData, Linker, StreamReader};
 
 use sink_writer::SinkWriter;
@@ -64,7 +64,7 @@ impl HasData for CliHost {
     type Data<'a> = CliView<'a>;
 }
 
-pub struct CliView<'a>(pub &'a mut ProcessContext);
+pub struct CliView<'a>(pub &'a mut Process);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -90,10 +90,10 @@ use bindings::wasi::cli::{environment, stderr, stdout};
 pub struct CliBridge;
 
 impl Interface for CliBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
-        environment::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))?;
-        stdout::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))?;
-        stderr::add_to_linker::<ProcessContext, CliHost>(linker, |ctx| CliView(ctx))
+    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
+        environment::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))
     }
 }
 
@@ -138,7 +138,7 @@ async fn pipe_to_sink<T: Send + 'static>(
     mut data: StreamReader<u8>,
 ) -> wasmtime::Result<Result<(), ErrorCode>> {
     let sink: Option<Arc<dyn OutputSink>> =
-        accessor.with(|mut access| access.get().0.capability::<dyn OutputSink>(cap_name));
+        accessor.with(|mut access| access.get().0.namespace().get::<dyn OutputSink>(cap_name));
     let Some(sink) = sink else {
         accessor.with(|mut access| data.close(&mut access))?;
         return Ok(Err(ErrorCode::Pipe));

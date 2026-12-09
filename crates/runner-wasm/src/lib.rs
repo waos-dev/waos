@@ -1,11 +1,8 @@
 //! Decoupled WebAssembly component runner.
 //!
-//! This crate knows nothing about WASI filesystem, clocks, sockets, or GUI.
-//! Individual WIT bridges live in separate crates and attach via `Interface::add_to_linker`
-//! using Wasmtime's `HasData` projection over `ProcessContext`.
-//!
-//! Every capability a process holds lives in `Process.handles()` (single handle table).
-//! `ProcessContext` is simply a thin newtype around `Process` for Wasmtime's `Store`.
+//! Stores `waos_kernel::Process` directly in Wasmtime's `Store<Process>` and `Linker<Process>`.
+//! Individual WIT bridges live in separate crates and project `&mut Process` into their own
+//! local view struct via Wasmtime's `HasData`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,13 +13,49 @@ use wasmtime::{Config, Engine, Store};
 
 /// A pluggable WIT interface bridge (lives in its own crate, projected via `HasData`).
 pub trait Interface: Send + Sync {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()>;
+    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()>;
+}
+
+/// Extension helpers bridging Wasmtime `Resource` handles to `Process::handles()`.
+pub trait ProcessResources {
+    fn resource_get<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        resource: &Resource<Arc<T>>,
+    ) -> Result<Arc<T>, HandleError>;
+
+    fn resource_add<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        object: Arc<T>,
+    ) -> Result<Resource<Arc<T>>, HandleError>;
+
+    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError>;
+}
+
+impl ProcessResources for Process {
+    fn resource_get<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        resource: &Resource<Arc<T>>,
+    ) -> Result<Arc<T>, HandleError> {
+        self.handles().get(Handle::from_raw(resource.rep()))
+    }
+
+    fn resource_add<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        object: Arc<T>,
+    ) -> Result<Resource<Arc<T>>, HandleError> {
+        let handle = self.handles().add(object)?;
+        Ok(Resource::new_own(handle.raw()))
+    }
+
+    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
+        self.handles().close(Handle::from_raw(resource.rep()))
+    }
 }
 
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
     engine: Engine,
-    linker: Linker<ProcessContext>,
+    linker: Linker<Process>,
 }
 
 #[derive(Default)]
@@ -68,79 +101,20 @@ impl Runner {
         })
     }
 
-    /// Starts `program` inside `process` (which already owns its capabilities and env).
+    /// Starts `program` inside `process` (which already owns its handles, namespace, and env).
     pub fn start(&self, process: &Process, program: &Program) -> Result<(), StartError> {
-        let context = ProcessContext(process.clone());
-        process.start(run(program.clone(), context))
+        process.start(run(program.clone(), process.clone()))
     }
 }
 
 #[derive(Clone)]
 pub struct Program {
-    linked: InstancePre<ProcessContext>,
+    linked: InstancePre<Process>,
     run_interface: Arc<str>,
 }
 
-/// Per-process runtime context stored in Wasmtime's `Store<ProcessContext>`.
-/// External WIT bridge crates project `&mut ProcessContext` into their own local view type via
-/// `wasmtime::component::HasData`.
-pub struct ProcessContext(Process);
-
-impl ProcessContext {
-    pub fn process(&self) -> &Process {
-        &self.0
-    }
-
-    /// Resolves a WIT resource handle to its canonical capability object in `HandleTable`.
-    pub fn object<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        resource: &Resource<Arc<T>>,
-    ) -> Result<Arc<T>, HandleError> {
-        self.0.handles().get(handle_of(resource))
-    }
-
-    /// Registers a runtime capability object in `HandleTable` and returns an owned resource.
-    pub fn add<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        object: Arc<T>,
-    ) -> Result<Resource<Arc<T>>, HandleError> {
-        let handle = self.0.handles().add(object)?;
-        Ok(Resource::new_own(handle.raw()))
-    }
-
-    /// Closes the handle behind a dropped WIT resource.
-    pub fn close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
-        self.0.handles().close(handle_of(&resource))
-    }
-
-    /// Looks up the capability bound at exact `path` in `Process::namespace()`.
-    pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, path: &str) -> Option<Arc<T>> {
-        self.0.capability(path)
-    }
-
-    /// Returns all capabilities bound under `prefix` (e.g. `"/fs"`) in grant order.
-    pub fn capabilities_under<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        prefix: &str,
-    ) -> Vec<(String, Arc<T>)> {
-        self.0.capabilities_under(prefix)
-    }
-
-    pub fn args(&self) -> &[String] {
-        self.0.args()
-    }
-
-    pub fn env_vars(&self) -> &[(String, String)] {
-        self.0.env_vars()
-    }
-}
-
-fn handle_of<T: 'static>(resource: &Resource<T>) -> Handle {
-    Handle::from_raw(resource.rep())
-}
-
-async fn run(program: Program, context: ProcessContext) -> Result<i64, String> {
-    let mut store = Store::new(program.linked.engine(), context);
+async fn run(program: Program, process: Process) -> Result<i64, String> {
+    let mut store = Store::new(program.linked.engine(), process);
     let instance = program
         .linked
         .instantiate_async(&mut store)
@@ -169,7 +143,7 @@ fn run_interface(engine: &Engine, component: &Component) -> Option<String> {
 type RunFunction = TypedFunc<(), (Result<(), ()>,)>;
 
 fn run_function(
-    store: &mut Store<ProcessContext>,
+    store: &mut Store<Process>,
     instance: Instance,
     interface: &str,
 ) -> Result<RunFunction, String> {

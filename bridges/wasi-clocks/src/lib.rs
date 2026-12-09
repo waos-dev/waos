@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use waos_cap_clocks::{MonotonicClock, SystemClock};
-use waos_kernel::ProcessEnv;
-use waos_runner_wasm::{Interface, ProcessContext};
+use waos_kernel::{Process, ProcessEnv};
+use waos_runner_wasm::Interface;
 use wasmtime::component::{Accessor, HasData, Linker};
 
 const MONOTONIC_PATH: &str = "/svc/clocks.monotonic";
@@ -30,7 +30,7 @@ impl HasData for ClocksHost {
     type Data<'a> = ClocksView<'a>;
 }
 
-pub struct ClocksView<'a>(pub &'a mut ProcessContext);
+pub struct ClocksView<'a>(pub &'a mut Process);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -58,11 +58,9 @@ use bindings::wasi::clocks::{
 pub struct ClocksBridge;
 
 impl Interface for ClocksBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessContext>) -> wasmtime::Result<()> {
-        monotonic_clock::add_to_linker::<ProcessContext, ClocksHost>(linker, |ctx| {
-            ClocksView(ctx)
-        })?;
-        system_clock::add_to_linker::<ProcessContext, ClocksHost>(linker, |ctx| ClocksView(ctx))
+    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
+        monotonic_clock::add_to_linker::<Process, ClocksHost>(linker, |proc| ClocksView(proc))?;
+        system_clock::add_to_linker::<Process, ClocksHost>(linker, |proc| ClocksView(proc))
     }
 }
 
@@ -104,13 +102,17 @@ impl system_clock::Host for ClocksView<'_> {
     }
 }
 
-fn require_monotonic(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn MonotonicClock>> {
-    ctx.capability::<dyn MonotonicClock>(MONOTONIC_PATH)
+fn require_monotonic(process: &Process) -> wasmtime::Result<Arc<dyn MonotonicClock>> {
+    process
+        .namespace()
+        .get::<dyn MonotonicClock>(MONOTONIC_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a monotonic clock"))
 }
 
-fn require_system(ctx: &ProcessContext) -> wasmtime::Result<Arc<dyn SystemClock>> {
-    ctx.capability::<dyn SystemClock>(SYSTEM_PATH)
+fn require_system(process: &Process) -> wasmtime::Result<Arc<dyn SystemClock>> {
+    process
+        .namespace()
+        .get::<dyn SystemClock>(SYSTEM_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a system clock"))
 }
 

@@ -39,19 +39,20 @@ impl ProcessEnv {
 }
 
 /// A process's path-to-`Handle` namespace (analogous to Fuchsia's process namespace).
-/// Holds only `(path, Handle)` pairs; the underlying objects live exclusively in `HandleTable`.
+/// Holds `(path, Handle)` entries backed by the process's single `HandleTable`.
 pub struct Namespace {
     entries: Vec<(String, Handle)>,
+    handles: Arc<HandleTable>,
 }
 
 impl Namespace {
-    pub(crate) fn install(raw_entries: Vec<(String, Object)>, handles: &HandleTable) -> Self {
+    pub(crate) fn install(raw_entries: Vec<(String, Object)>, handles: Arc<HandleTable>) -> Self {
         let mut entries = Vec::with_capacity(raw_entries.len());
         for (path, object) in raw_entries {
             let handle = handles.add(object).expect("fresh handle table is open");
             entries.push((path, handle));
         }
-        Self { entries }
+        Self { entries, handles }
     }
 
     /// Returns the `Handle` bound at exact `path`.
@@ -63,21 +64,16 @@ impl Namespace {
             .map(|(_, h)| *h)
     }
 
-    /// Resolves the capability at exact `path` from `handles`, verifying type `T`.
-    pub fn get<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        handles: &HandleTable,
-        path: &str,
-    ) -> Option<Arc<T>> {
+    /// Resolves the capability at exact `path` from the process's `HandleTable`, verifying `T`.
+    pub fn get<T: ?Sized + Send + Sync + 'static>(&self, path: &str) -> Option<Arc<T>> {
         let handle = self.handle(path)?;
-        handles.get::<T>(handle).ok()
+        self.handles.get::<T>(handle).ok()
     }
 
     /// Returns all entries strictly under `prefix` (e.g. `"/fs"` yields `("/home", cap)` for
     /// `"/fs/home"`), in binding order. Never scans outside `prefix`.
     pub fn entries_under<T: ?Sized + Send + Sync + 'static>(
         &self,
-        handles: &HandleTable,
         prefix: &str,
     ) -> Vec<(String, Arc<T>)> {
         let prefix = prefix.trim_end_matches('/');
@@ -85,7 +81,7 @@ impl Namespace {
             .iter()
             .filter_map(|(path, handle)| {
                 let relative = strip_path_prefix(path, prefix)?;
-                let typed = handles.get::<T>(*handle).ok()?;
+                let typed = self.handles.get::<T>(*handle).ok()?;
                 Some((relative.to_owned(), typed))
             })
             .collect()
