@@ -16,7 +16,9 @@ wasmtime = { version = "51.0.0", features = ["component-model-async"] }
 waos-kernel = { path = "crates/kernel" }
 waos-files = { path = "crates/files" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
+waos-bridge-wasi-cli = { path = "crates/bridge-wasi-cli" }
 waos-bridge-wasi-fs = { path = "crates/bridge-wasi-fs" }
+waos-runtime = { path = "crates/runtime" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

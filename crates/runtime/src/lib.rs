@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
 use waos_files::{DirCap, DirRights, Directory, FsNodeCap};
 use waos_kernel::{ExitStatus, Job, Kernel, Killed, Object, Process, RevokeGate, StartError};
@@ -124,9 +125,12 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Creates a runtime with the default built-in bridges (`FilesystemBridge`).
+    /// Creates a runtime with the default built-in bridges (`FilesystemBridge` + `CliBridge`).
     pub fn new(handle: tokio::runtime::Handle) -> wasmtime::Result<Self> {
-        let runner = Runner::builder().interface(FilesystemBridge).build()?;
+        let runner = Runner::builder()
+            .interface(FilesystemBridge)
+            .interface(CliBridge)
+            .build()?;
         Ok(Self {
             kernel: Kernel::new(handle),
             runner,

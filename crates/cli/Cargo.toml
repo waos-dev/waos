@@ -1,0 +1,21 @@
+[package]
+name = "waos-cli"
+description = "CLI runner for WaOS 4 WASI 0.3 components with explicit capability mounts and live revocation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "waos"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+waos-bridge-wasi-cli.workspace = true
+waos-files.workspace = true
+waos-kernel.workspace = true
+waos-runtime.workspace = true
+
+[lints]
+workspace = true

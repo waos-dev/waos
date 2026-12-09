@@ -77,6 +77,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bytes"
+version = "1.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+
+[[package]]
 name = "cap-fs-ext"
 version = "4.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1189,6 +1195,7 @@ version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
+ "bytes",
  "pin-project-lite",
  "tokio-macros",
 ]
@@ -1278,6 +1285,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "waos-bridge-wasi-cli"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
 name = "waos-bridge-wasi-fs"
 version = "0.1.0"
 dependencies = [
@@ -1285,6 +1302,17 @@ dependencies = [
  "waos-files",
  "waos-runner-wasm",
  "wasmtime",
+]
+
+[[package]]
+name = "waos-cli"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "waos-bridge-wasi-cli",
+ "waos-files",
+ "waos-kernel",
+ "waos-runtime",
 ]
 
 [[package]]
@@ -1322,6 +1350,7 @@ version = "0.1.0"
 dependencies = [
  "tempfile",
  "tokio",
+ "waos-bridge-wasi-cli",
  "waos-bridge-wasi-fs",
  "waos-files",
  "waos-kernel",
