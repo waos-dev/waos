@@ -1317,6 +1317,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-bridge-wasi-random"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-random",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
 name = "waos-cap-clocks"
 version = "0.1.0"
 dependencies = [
@@ -1338,6 +1348,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-random"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+]
+
+[[package]]
 name = "waos-cli"
 version = "0.1.0"
 dependencies = [
@@ -1345,8 +1362,10 @@ dependencies = [
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
+ "waos-bridge-wasi-random",
  "waos-cap-clocks",
  "waos-cap-files",
+ "waos-cap-random",
  "waos-kernel",
  "waos-runner-wasm",
 ]

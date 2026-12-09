@@ -7,7 +7,7 @@ async fn job_kill_cascades_and_closes_handles() {
     let kernel = Kernel::new(tokio::runtime::Handle::current());
     let parent = kernel.root_job().create_child().unwrap();
     let child = parent.create_child().unwrap();
-    let proc = child.create_process("worker").unwrap();
+    let proc = child.create_process("worker", ProcessEnv::new()).unwrap();
 
     let h = proc.handles().add(Arc::new(42u32)).unwrap();
     assert_eq!(*proc.handles().get::<u32>(h).unwrap(), 42);
@@ -42,20 +42,21 @@ async fn hierarchical_revoke_gate_cascades() {
 }
 
 #[tokio::test]
-async fn process_env_installs_capabilities_into_handle_table() {
+async fn process_owns_startup_capabilities_in_handle_table() {
     let kernel = Kernel::new(tokio::runtime::Handle::current());
-    let proc = kernel.root_job().create_process("demo").unwrap();
-
     let env = ProcessEnv::new()
         .capability("answer", Arc::new(42u32))
-        .arg("demo");
-    let startup = env.install(&proc).unwrap();
+        .arg("demo")
+        .env_var("K", "V");
+    let proc = kernel.root_job().create_process("demo", env).unwrap();
 
-    let handle = startup.handle("answer").unwrap();
+    let handle = proc.capability_handle("answer").unwrap();
     assert_eq!(*proc.handles().get::<u32>(handle).unwrap(), 42);
-    assert_eq!(*startup.get::<u32>(&proc, "answer").unwrap(), 42);
+    assert_eq!(*proc.capability::<u32>("answer").unwrap(), 42);
+    assert_eq!(proc.args(), &["demo"]);
+    assert_eq!(proc.env_vars(), &[("K".to_owned(), "V".to_owned())]);
 
     proc.kill();
     assert_eq!(proc.wait().await, ExitStatus::Killed);
-    assert!(startup.get::<u32>(&proc, "answer").is_none());
+    assert!(proc.capability::<u32>("answer").is_none());
 }

@@ -7,23 +7,25 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 ```text
 waos4/
 ├── crates/                  # Core kernel, runners, and CLI entrypoint
-│   ├── kernel/              # waos-kernel: Job, Process, ProcessEnv, StartupTable, HandleTable, RevokeGate
+│   ├── kernel/              # waos-kernel: Job, Process, ProcessEnv, HandleTable, RevokeGate
 │   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<ProcessContext>, Interface
 │   └── cli/                 # waos-cli: `waos run`
 ├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
 │   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
-│   └── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
+│   ├── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
+│   └── random/              # waos-cap-random: RandomSource + HostRandom/SeededRandom
 └── bridges/                 # Standalone WIT bridges via Wasmtime HasData (`waos-bridge-*`)
     ├── wasi-fs/             # waos-bridge-wasi-fs
     ├── wasi-cli/            # waos-bridge-wasi-cli
-    └── wasi-clocks/         # waos-bridge-wasi-clocks
+    ├── wasi-clocks/         # waos-bridge-wasi-clocks
+    └── wasi-random/         # waos-bridge-wasi-random
 ```
 
 ## Key Decisions
 
-1. **Single handle table per process (`Process::handles()`).**
-   - `ProcessEnv::install` places every initial capability (directories, stdio, clocks, etc.) into `Process::handles()` and returns a `StartupTable` (`name -> Handle`).
-   - Every capability a process holds—initial or dynamically opened—has a `Handle(u32)` in the same table, making future `spawn` delegation uniform and ensuring `Process` exit drops everything via `close_all()`.
+1. **Single owner (`Process`) and single handle table (`Process::handles()`).**
+   - `job.create_process(name, env)` installs every initial capability into `Process::handles()` and records its `name -> Handle` index directly on `Process`.
+   - `ProcessContext(Process)` is a 1-field newtype for Wasmtime's `Store`; native Rust processes and Wasm bridges read the exact same `Process`.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
    - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken`.

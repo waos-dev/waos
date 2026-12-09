@@ -15,8 +15,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 waos-bridge-wasi-cli.workspace = true
 waos-bridge-wasi-clocks.workspace = true
 waos-bridge-wasi-fs.workspace = true
+waos-bridge-wasi-random.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
+waos-cap-random.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
 

@@ -5,12 +5,12 @@
 //! using Wasmtime's `HasData` projection over `ProcessContext`.
 //!
 //! Every capability a process holds lives in `Process.handles()` (single handle table).
-//! `ProcessContext` holds only `Process` and a `StartupTable` mapping initial names to `Handle`s.
+//! `ProcessContext` is simply a thin newtype around `Process` for Wasmtime's `Store`.
 
 use std::fmt;
 use std::sync::Arc;
 
-use waos_kernel::{Handle, HandleError, Process, ProcessEnv, StartError, StartupTable};
+use waos_kernel::{Handle, HandleError, Process, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
@@ -68,26 +68,10 @@ impl Runner {
         })
     }
 
-    /// Installs `env`'s capabilities into `process.handles()` and starts `program`.
-    pub fn start(
-        &self,
-        process: &Process,
-        program: &Program,
-        env: ProcessEnv,
-    ) -> Result<(), StartError> {
-        let startup = env.install(process).map_err(|_| StartError::Ended)?;
-        let context = ProcessContext {
-            process: process.clone(),
-            startup,
-        };
-        let rollback_handles = context.startup.handle_list();
-        let started = process.start(run(program.clone(), context));
-        if started.is_err() {
-            for handle in rollback_handles {
-                let _ = process.handles().close(handle);
-            }
-        }
-        started
+    /// Starts `program` inside `process` (which already owns its capabilities and env).
+    pub fn start(&self, process: &Process, program: &Program) -> Result<(), StartError> {
+        let context = ProcessContext(process.clone());
+        process.start(run(program.clone(), context))
     }
 }
 
@@ -100,18 +84,11 @@ pub struct Program {
 /// Per-process runtime context stored in Wasmtime's `Store<ProcessContext>`.
 /// External WIT bridge crates project `&mut ProcessContext` into their own local view type via
 /// `wasmtime::component::HasData`.
-pub struct ProcessContext {
-    process: Process,
-    startup: StartupTable,
-}
+pub struct ProcessContext(Process);
 
 impl ProcessContext {
     pub fn process(&self) -> &Process {
-        &self.process
-    }
-
-    pub fn startup(&self) -> &StartupTable {
-        &self.startup
+        &self.0
     }
 
     /// Resolves a WIT resource handle to its canonical capability object in `HandleTable`.
@@ -119,7 +96,7 @@ impl ProcessContext {
         &self,
         resource: &Resource<Arc<T>>,
     ) -> Result<Arc<T>, HandleError> {
-        self.process.handles().get(handle_of(resource))
+        self.0.handles().get(handle_of(resource))
     }
 
     /// Registers a runtime capability object in `HandleTable` and returns an owned resource.
@@ -127,31 +104,31 @@ impl ProcessContext {
         &self,
         object: Arc<T>,
     ) -> Result<Resource<Arc<T>>, HandleError> {
-        let handle = self.process.handles().add(object)?;
+        let handle = self.0.handles().add(object)?;
         Ok(Resource::new_own(handle.raw()))
     }
 
     /// Closes the handle behind a dropped WIT resource.
     pub fn close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
-        self.process.handles().close(handle_of(&resource))
+        self.0.handles().close(handle_of(&resource))
     }
 
-    /// Looks up a named initial capability from `Process::handles()` matching type `T`.
+    /// Looks up a named startup capability from `Process` matching type `T`.
     pub fn capability<T: ?Sized + Send + Sync + 'static>(&self, name: &str) -> Option<Arc<T>> {
-        self.startup.get(&self.process, name)
+        self.0.capability(name)
     }
 
-    /// Returns all initial capabilities from `Process::handles()` matching type `T` in grant order.
+    /// Returns all startup capabilities from `Process` matching type `T` in grant order.
     pub fn capabilities_of<T: ?Sized + Send + Sync + 'static>(&self) -> Vec<(String, Arc<T>)> {
-        self.startup.all_of(&self.process)
+        self.0.capabilities_of()
     }
 
     pub fn args(&self) -> &[String] {
-        self.startup.args()
+        self.0.args()
     }
 
     pub fn env_vars(&self) -> &[(String, String)] {
-        self.startup.env_vars()
+        self.0.env_vars()
     }
 }
 

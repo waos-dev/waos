@@ -1,0 +1,13 @@
+[package]
+name = "waos-cap-random"
+description = "Randomness capability (RandomSource) with OS-backed HostRandom and deterministic SeededRandom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.4"
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use tokio::runtime::Handle;
 
+use crate::env::ProcessEnv;
 use crate::process::{Process, ProcessObject};
 
 #[derive(Clone)]
@@ -48,8 +49,8 @@ impl Job {
         Ok(job)
     }
 
-    pub fn create_process(&self, name: &str) -> Result<Process, Killed> {
-        Process::new(self, name)
+    pub fn create_process(&self, name: &str, env: ProcessEnv) -> Result<Process, Killed> {
+        Process::new(self, name, env)
     }
 
     pub fn kill(&self) {

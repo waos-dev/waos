@@ -8,8 +8,10 @@ use std::time::Duration;
 use waos_bridge_wasi_cli::{CliBridge, HostStderr, HostStdout, OutputSink, with_stdio};
 use waos_bridge_wasi_clocks::{ClocksBridge, with_clocks};
 use waos_bridge_wasi_fs::{FilesystemBridge, mount as mount_dir};
+use waos_bridge_wasi_random::{RandomBridge, with_random};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirCap, HostDirectory};
+use waos_cap_random::HostRandom;
 use waos_kernel::{ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::{Program, Runner};
 
@@ -59,10 +61,10 @@ async fn run_component(config: RunConfig) -> Result<ExitCode, String> {
         .create_child()
         .map_err(|e| format!("failed to create job: {e}"))?;
     let process = job
-        .create_process(&name)
+        .create_process(&name, env)
         .map_err(|e| format!("failed to create process: {e}"))?;
     runner
-        .start(&process, &program, env)
+        .start(&process, &program)
         .map_err(|e| format!("failed to start `{name}`: {e}"))?;
 
     if let Some(ms) = config.revoke_after_ms {
@@ -78,6 +80,7 @@ fn build_runner() -> Result<Runner, String> {
         .interface(FilesystemBridge)
         .interface(CliBridge)
         .interface(ClocksBridge)
+        .interface(RandomBridge)
         .build()
         .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))
 }
@@ -98,9 +101,11 @@ fn build_process_env(
     let stdout: Arc<dyn OutputSink> = Arc::new(HostStdout);
     let stderr: Arc<dyn OutputSink> = Arc::new(HostStderr);
     let clock = Arc::new(HostClock::new());
+    let random = Arc::new(HostRandom);
 
     let env = with_stdio(ProcessEnv::new(), stdout, stderr);
-    let mut env = with_clocks(env, clock.clone(), clock).arg(name);
+    let env = with_clocks(env, clock.clone(), clock);
+    let mut env = with_random(env, random).arg(name);
 
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
