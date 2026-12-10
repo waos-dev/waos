@@ -21,6 +21,7 @@ waos-bridge-wasi-fs.workspace = true
 waos-bridge-wasi-random.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
+waos-cap-packages.workspace = true
 waos-cap-random.workspace = true
 waos-cap-spawn.workspace = true
 waos-kernel.workspace = true

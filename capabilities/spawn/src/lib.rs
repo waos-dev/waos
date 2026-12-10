@@ -17,10 +17,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use waos_kernel::{ExitStatus, Job, Killed, Process, ProcessEnv, StartError};
 
-pub use resolver::{MapResolver, ProgramResolver, SchemeResolver};
+pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
 
 /// An executable program that can be started inside a `waos_kernel::Process`.
 pub trait Executable: Send + Sync + 'static {
+    /// Optional hook to enrich the child's `ProcessEnv` before creation (e.g. mounting `/fs/pkg`).
+    fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
+        env
+    }
+
     fn start(&self, process: &Process) -> Result<(), StartError>;
 }
 
@@ -106,6 +111,7 @@ impl Spawner for LocalSpawner {
         env: ProcessEnv,
     ) -> Result<SpawnedProcess, SpawnError> {
         let executable = self.resolver.resolve(url).await?;
+        let env = executable.prepare_env(env);
         let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
         let process = child_job
             .create_process(name, env)

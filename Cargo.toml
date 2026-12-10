@@ -22,6 +22,7 @@ waos-cap-files = { path = "capabilities/files" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
 waos-cap-spawn = { path = "capabilities/spawn" }
+waos-cap-packages = { path = "capabilities/packages" }
 
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }

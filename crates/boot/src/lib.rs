@@ -1,13 +1,21 @@
-//! System boot assembly: single owner of the built-in WIT bridge set linked into WaOS's Wasm
-//! runner. Every host entrypoint (`waos-cli`, tests, future GUI apps) calls `wasm_runner()` so
-//! no caller drifts out of sync when a new built-in bridge is added.
+//! System boot assembly:
+//! - `wasm_runner()`: single owner of the built-in WIT bridge set linked into WaOS's Wasm runner.
+//! - `WasmPackageRunner` & `package_resolver()`: connects `waos-cap-packages` to `waos-runner-wasm`
+//!   so `capabilities/packages` stays completely free of Wasmtime dependencies.
 
-use waos_bridge_waos_kernel::KernelBridge;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
 use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
 use waos_bridge_wasi_random::RandomBridge;
-use waos_runner_wasm::Runner;
+use waos_cap_files::{Node, OpenOptions};
+use waos_cap_packages::{ComponentSpec, Package, PackageResolver, PackageRunner, PackageStore};
+use waos_cap_spawn::{Executable, SpawnError};
+use waos_runner_wasm::{Program, Runner};
 
 /// Builds the standard WaOS Wasm `Runner` with all built-in bridges registered.
 pub fn wasm_runner() -> wasmtime::Result<Runner> {
@@ -18,4 +26,87 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(ClocksBridge)
         .interface(RandomBridge)
         .build()
+}
+
+/// Builds a `PackageResolver` wired with the standard `"wasm"` `PackageRunner`.
+pub fn package_resolver(store: Arc<dyn PackageStore>, runner: Arc<Runner>) -> PackageResolver {
+    PackageResolver::new(store).with_runner("wasm", Arc::new(WasmPackageRunner::new(runner)))
+}
+
+/// `PackageRunner` that loads `.wasm` component entries from a package's root directory and
+/// caches compiled `Program`s by `(package_id, entry)`.
+pub struct WasmPackageRunner {
+    runner: Arc<Runner>,
+    cache: Mutex<HashMap<(String, String), Program>>,
+}
+
+impl WasmPackageRunner {
+    pub fn new(runner: Arc<Runner>) -> Self {
+        Self {
+            runner,
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl PackageRunner for WasmPackageRunner {
+    async fn load(
+        &self,
+        package: &Package,
+        component: &ComponentSpec,
+    ) -> Result<Arc<dyn Executable>, SpawnError> {
+        let key = (package.manifest.id.clone(), component.entry.clone());
+        if let Some(cached) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Ok(Arc::new(WasmExecutable::new(self.runner.clone(), cached)));
+        }
+
+        let bytes = read_entry_bytes(package, &component.entry).await?;
+        let program = self.runner.compile(&bytes).map_err(|e| {
+            SpawnError::Other(format!("failed to compile `{}`: {e}", component.entry))
+        })?;
+
+        self.cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key, program.clone());
+
+        Ok(Arc::new(WasmExecutable::new(self.runner.clone(), program)))
+    }
+}
+
+async fn read_entry_bytes(package: &Package, entry: &str) -> Result<Vec<u8>, SpawnError> {
+    let opts = OpenOptions {
+        read: true,
+        ..Default::default()
+    };
+    let Node::File(file) = package
+        .root
+        .open(entry, opts)
+        .await
+        .map_err(|e| SpawnError::Other(format!("failed to open entry `{entry}`: {e}")))?
+    else {
+        return Err(SpawnError::Other(format!("entry `{entry}` is not a file")));
+    };
+
+    let mut all = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let chunk = file
+            .read(offset, 256 * 1024)
+            .await
+            .map_err(|e| SpawnError::Other(format!("failed to read `{entry}`: {e}")))?;
+        if chunk.is_empty() {
+            break;
+        }
+        offset += chunk.len() as u64;
+        all.extend_from_slice(&chunk);
+    }
+    Ok(all)
 }

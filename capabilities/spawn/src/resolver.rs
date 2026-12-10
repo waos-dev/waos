@@ -1,4 +1,4 @@
-//! URL scheme-based program resolvers (`ProgramResolver`, `SchemeResolver`, `MapResolver`).
+//! URL scheme-based program resolvers (`ProgramResolver`, `SchemeResolver`, `InMemoryResolver`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,11 +50,11 @@ impl ProgramResolver for SchemeResolver {
 
 /// In-memory allowlist mapping exact names to `Executable` implementations.
 #[derive(Default)]
-pub struct MapResolver {
+pub struct InMemoryResolver {
     entries: HashMap<String, Arc<dyn Executable>>,
 }
 
-impl MapResolver {
+impl InMemoryResolver {
     pub fn new() -> Self {
         Self::default()
     }
@@ -66,7 +66,7 @@ impl MapResolver {
 }
 
 #[async_trait]
-impl ProgramResolver for MapResolver {
+impl ProgramResolver for InMemoryResolver {
     async fn resolve(&self, name: &str) -> Result<Arc<dyn Executable>, SpawnError> {
         self.entries
             .get(name)

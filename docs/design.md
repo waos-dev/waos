@@ -16,7 +16,8 @@ waos4/
 │   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
 │   ├── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
 │   ├── random/              # waos-cap-random: RandomSource + HostRandom/SeededRandom
-│   └── spawn/               # waos-cap-spawn: Executable trait, SchemeResolver/MapResolver, LocalSpawner
+│   ├── spawn/               # waos-cap-spawn: Executable trait, SchemeResolver/InMemoryResolver, LocalSpawner
+│   └── packages/            # waos-cap-packages: multi-component Package, Dir/ScopedPackageStore, PackageRunner, PackageResolver
 └── bridges/                 # Standalone WIT bridges via Wasmtime HasData (`waos-bridge-*`)
     ├── waos-kernel/         # waos-bridge-waos-kernel: waos:kernel/{handles,namespace,process}
     ├── wasi-fs/             # waos-bridge-wasi-fs

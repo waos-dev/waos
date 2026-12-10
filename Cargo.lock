@@ -1288,11 +1288,15 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "waos-boot"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "waos-bridge-waos-kernel",
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
  "waos-bridge-wasi-random",
+ "waos-cap-files",
+ "waos-cap-packages",
+ "waos-cap-spawn",
  "waos-runner-wasm",
  "wasmtime",
 ]
@@ -1372,6 +1376,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-packages"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml",
+ "waos-cap-files",
+ "waos-cap-spawn",
+ "waos-kernel",
+]
+
+[[package]]
 name = "waos-cap-random"
 version = "0.1.0"
 dependencies = [
@@ -1436,6 +1454,7 @@ dependencies = [
  "waos-bridge-wasi-random",
  "waos-cap-clocks",
  "waos-cap-files",
+ "waos-cap-packages",
  "waos-cap-random",
  "waos-cap-spawn",
  "waos-kernel",

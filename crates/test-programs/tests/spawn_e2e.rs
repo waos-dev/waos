@@ -17,7 +17,7 @@ use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
 use waos_cap_files::{DirCap, DirRights, FsNodeCap, HostDirectory, OpenOptions};
 use waos_cap_random::{RandomSource, SeededRandom};
-use waos_cap_spawn::{LocalSpawner, MapResolver, NativeExecutable, SchemeResolver};
+use waos_cap_spawn::{InMemoryResolver, LocalSpawner, NativeExecutable, SchemeResolver};
 use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::Runner;
 
@@ -61,7 +61,7 @@ async fn wasm_parent_spawns_wasm_child_with_explicit_namespace() {
         .compile(&std::fs::read(waos_test_programs::DEMO_GUEST).unwrap())
         .unwrap();
 
-    let wasm_map = MapResolver::new().with(
+    let wasm_map = InMemoryResolver::new().with(
         "demo",
         Arc::new(WasmExecutable::new(runner.clone(), demo_prog)),
     );
@@ -151,7 +151,7 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
         Ok(0)
     });
 
-    let builtin_map = MapResolver::new().with("worker", Arc::new(native_worker));
+    let builtin_map = InMemoryResolver::new().with("worker", Arc::new(native_worker));
     let resolver = Arc::new(SchemeResolver::new().with_scheme("builtin", Arc::new(builtin_map)));
     let spawner = Arc::new(LocalSpawner::new(resolver));
 
@@ -210,7 +210,7 @@ async fn killing_parent_job_cascades_to_spawned_child() {
         }
     });
 
-    let builtin_map = MapResolver::new().with("hang", Arc::new(sleeper));
+    let builtin_map = InMemoryResolver::new().with("hang", Arc::new(sleeper));
     let resolver = Arc::new(SchemeResolver::new().with_scheme("builtin", Arc::new(builtin_map)));
     let spawner = Arc::new(LocalSpawner::new(resolver));
 
