@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use waos_cap_files::{Dir, DirRights, FileError, FsNode, HostDirectory, OpenOptions};
+use waos_cap_files::{DirHandle, DirRights, FileError, FsHandle, HostDirectory, OpenOptions};
 use waos_kernel::{RevokeGate, RevokeToken};
 
 #[tokio::test]
@@ -9,7 +9,7 @@ async fn live_revocation_cascades_to_opened_files() {
     let app_gate = RevokeGate::new();
     let mount_gate = app_gate.child();
 
-    let root = Dir::new(
+    let root = DirHandle::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         mount_gate.token(),
@@ -21,7 +21,7 @@ async fn live_revocation_cascades_to_opened_files() {
         create: true,
         ..Default::default()
     };
-    let FsNode::File(file) = root
+    let FsHandle::File(file) = root
         .open("a.txt", create, DirRights::READ_WRITE)
         .await
         .unwrap()
@@ -40,7 +40,7 @@ async fn live_revocation_cascades_to_opened_files() {
 #[tokio::test]
 async fn read_only_mount_refuses_mutations() {
     let tmp = tempfile::tempdir().unwrap();
-    let rw = Dir::new(
+    let rw = DirHandle::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         RevokeToken::never(),
@@ -64,7 +64,7 @@ async fn read_only_mount_refuses_mutations() {
 #[tokio::test]
 async fn cross_subdirectory_rename_succeeds() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = Dir::new(
+    let root = DirHandle::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         RevokeToken::never(),
@@ -72,7 +72,7 @@ async fn cross_subdirectory_rename_succeeds() {
     root.create_directory("a").await.unwrap();
     root.create_directory("b").await.unwrap();
 
-    let FsNode::Dir(dir_a) = root
+    let FsHandle::Dir(dir_a) = root
         .open(
             "a",
             OpenOptions {
@@ -86,7 +86,7 @@ async fn cross_subdirectory_rename_succeeds() {
     else {
         panic!("expected dir a");
     };
-    let FsNode::Dir(dir_b) = root
+    let FsHandle::Dir(dir_b) = root
         .open(
             "b",
             OpenOptions {
@@ -107,7 +107,7 @@ async fn cross_subdirectory_rename_succeeds() {
         create: true,
         ..Default::default()
     };
-    let FsNode::File(f) = dir_a
+    let FsHandle::File(f) = dir_a
         .open("doc.txt", create, DirRights::READ_WRITE)
         .await
         .unwrap()
@@ -120,7 +120,7 @@ async fn cross_subdirectory_rename_succeeds() {
         .rename_to("doc.txt", &dir_b, "doc2.txt")
         .await
         .unwrap();
-    let FsNode::File(f2) = dir_b
+    let FsHandle::File(f2) = dir_b
         .open(
             "doc2.txt",
             OpenOptions {

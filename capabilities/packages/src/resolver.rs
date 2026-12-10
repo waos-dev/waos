@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use waos_cap_files::{Dir, DirBackend, DirRights, FsNode};
+use waos_cap_files::{DirHandle, DirRights, Directory, FsHandle};
 use waos_cap_spawn::{Executable, ProgramResolver, SpawnError};
-use waos_kernel::{Process, ProcessEnv, RevokeToken, StartError};
+use waos_kernel::{ProcessEnv, ProcessHandle, RevokeToken, StartError};
 
 use crate::{ComponentSpec, Package, PackageStore};
 
@@ -73,22 +73,22 @@ impl ProgramResolver for PackageResolver {
 }
 
 struct PackageExecutable {
-    pkg_root: Arc<dyn DirBackend>,
+    pkg_root: Arc<dyn Directory>,
     inner: Arc<dyn Executable>,
 }
 
 impl Executable for PackageExecutable {
     fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
-        let pkg_cap = Dir::new(
+        let pkg_cap = DirHandle::new(
             self.pkg_root.clone(),
             DirRights::READ_ONLY,
             RevokeToken::never(),
         );
-        let env = env.bind(PKG_MOUNT_PATH, Arc::new(FsNode::Dir(pkg_cap)));
+        let env = env.bind(PKG_MOUNT_PATH, Arc::new(FsHandle::Dir(pkg_cap)));
         self.inner.prepare_env(env)
     }
 
-    fn start(&self, process: &Process) -> Result<(), StartError> {
+    fn start(&self, process: &ProcessHandle) -> Result<(), StartError> {
         self.inner.start(process)
     }
 }

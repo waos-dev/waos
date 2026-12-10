@@ -1,22 +1,22 @@
 //! Decoupled WebAssembly component runner.
 //!
-//! Stores `waos_kernel::Process` directly in Wasmtime's `Store<Process>` and `Linker<Process>`.
-//! Individual WIT bridges live in separate crates and project `&mut Process` into their own
-//! local view struct via Wasmtime's `HasData`.
+//! Stores `waos_kernel::ProcessHandle` directly in Wasmtime's `Store<ProcessHandle>` and
+//! `Linker<ProcessHandle>`. Individual WIT bridges live in separate crates and project
+//! `&mut ProcessHandle` into their own local view struct via Wasmtime's `HasData`.
 
 use std::fmt;
 use std::sync::Arc;
 
-use waos_kernel::{Handle, HandleError, Process, StartError};
+use waos_kernel::{HandleError, HandleId, ProcessHandle, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
 /// A pluggable WIT interface bridge (lives in its own crate, projected via `HasData`).
 pub trait Interface: Send + Sync {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()>;
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()>;
 }
 
-/// Extension helpers bridging Wasmtime `Resource` handles to `Process::handles()`.
+/// Extension helpers bridging Wasmtime `Resource` handles to `ProcessHandle::handles()`.
 pub trait ProcessResources {
     fn resource_get<T: ?Sized + Send + Sync + 'static>(
         &self,
@@ -31,12 +31,12 @@ pub trait ProcessResources {
     fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError>;
 }
 
-impl ProcessResources for Process {
+impl ProcessResources for ProcessHandle {
     fn resource_get<T: ?Sized + Send + Sync + 'static>(
         &self,
         resource: &Resource<Arc<T>>,
     ) -> Result<Arc<T>, HandleError> {
-        self.handles().get(Handle::from_raw(resource.rep()))
+        self.handles().get(HandleId::from_raw(resource.rep()))
     }
 
     fn resource_add<T: ?Sized + Send + Sync + 'static>(
@@ -48,14 +48,14 @@ impl ProcessResources for Process {
     }
 
     fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
-        self.handles().close(Handle::from_raw(resource.rep()))
+        self.handles().close(HandleId::from_raw(resource.rep()))
     }
 }
 
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
     engine: Engine,
-    linker: Linker<Process>,
+    linker: Linker<ProcessHandle>,
 }
 
 #[derive(Default)]
@@ -102,14 +102,14 @@ impl Runner {
     }
 
     /// Starts `program` inside `process` (which already owns its handles, namespace, and env).
-    pub fn start(&self, process: &Process, program: &Program) -> Result<(), StartError> {
+    pub fn start(&self, process: &ProcessHandle, program: &Program) -> Result<(), StartError> {
         process.start(run(program.clone(), process.clone()))
     }
 }
 
 #[derive(Clone)]
 pub struct Program {
-    linked: InstancePre<Process>,
+    linked: InstancePre<ProcessHandle>,
     run_interface: Arc<str>,
 }
 
@@ -125,7 +125,7 @@ impl fmt::Display for ProcessExit {
 
 impl std::error::Error for ProcessExit {}
 
-async fn run(program: Program, process: Process) -> Result<i64, String> {
+async fn run(program: Program, process: ProcessHandle) -> Result<i64, String> {
     let mut store = Store::new(program.linked.engine(), process);
     let instance = program
         .linked
@@ -161,7 +161,7 @@ fn run_interface(engine: &Engine, component: &Component) -> Option<String> {
 type RunFunction = TypedFunc<(), (Result<(), ()>,)>;
 
 fn run_function(
-    store: &mut Store<Process>,
+    store: &mut Store<ProcessHandle>,
     instance: Instance,
     interface: &str,
 ) -> Result<RunFunction, String> {

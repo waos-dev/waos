@@ -2,7 +2,7 @@
 //! package listing (`waos:packages/store@0.1.0`), and `waos_boot::System`:
 //! - Guest starts with zero package/spawn capabilities.
 //! - When `Prompter` denies, `/svc/packages.read` stays absent and `list_packages` fails.
-//! - When `Prompter` approves, capabilities are dynamically bound into `Process::namespace()`,
+//! - When `Prompter` approves, capabilities are dynamically bound into `ProcessHandle::namespace()`,
 //!   `list_packages` succeeds, and `spawn("pkg://demo")` runs cleanly.
 
 use std::io;
@@ -12,7 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use waos_boot::{LaunchSpec, Stdio, System};
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{Dir, DirRights, HostDirectory};
+use waos_cap_files::{DirHandle, DirRights, HostDirectory};
 use waos_cap_packages::DirPackageStore;
 use waos_cap_permissions::{AlwaysAllow, AlwaysDeny, Prompter};
 use waos_cap_random::SeededRandom;
@@ -83,7 +83,7 @@ async fn run_permissions_guest(prompter: Arc<dyn Prompter>) -> (ExitStatus, Stri
     let work_dir = tempfile::tempdir().unwrap();
     let stdout = BufferSink::new();
     let home_gate = RevokeGate::new();
-    let home = Dir::new(
+    let home = DirHandle::new(
         Arc::new(HostDirectory::open(work_dir.path()).unwrap()),
         DirRights::READ_WRITE,
         home_gate.token(),

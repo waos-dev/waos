@@ -15,7 +15,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{Dir, DirRights, FsNode, HostDirectory, OpenOptions};
+use waos_cap_files::{DirHandle, DirRights, FsHandle, HostDirectory, OpenOptions};
 use waos_cap_random::{RandomSource, SeededRandom};
 use waos_cap_spawn::{InMemoryResolver, LocalSpawner, NativeExecutable, SchemeResolver};
 use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
@@ -76,7 +76,7 @@ async fn wasm_parent_spawns_wasm_child_with_explicit_namespace() {
     let expected_token = SeededRandom::new(99).next_u64();
     let gate = RevokeGate::new();
 
-    let dir = Dir::new(
+    let dir = DirHandle::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),
@@ -116,19 +116,19 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
         .compile(&std::fs::read(waos_test_programs::SPAWNER_GUEST).unwrap())
         .unwrap();
 
-    // Native Rust child: uses the exact same Process + Namespace as a Wasm child!
+    // Native Rust child: uses the exact same ProcessHandle + Namespace as a Wasm child!
     let native_worker = NativeExecutable::new(|proc| async move {
         // Least privilege check: parent did NOT forward `/svc/kernel.spawner`.
         assert!(proc.namespace().handle("/svc/kernel.spawner").is_none());
 
-        let node = proc.namespace().get::<FsNode>("/home").unwrap();
+        let node = proc.namespace().get::<FsHandle>("/home").unwrap();
         let create = OpenOptions {
             read: true,
             write: true,
             create: true,
             ..Default::default()
         };
-        let FsNode::File(f) = node
+        let FsHandle::File(f) = node
             .as_dir()
             .unwrap()
             .open("from-native.txt", create, DirRights::READ_WRITE)
@@ -158,7 +158,7 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
     let tmp = tempfile::tempdir().unwrap();
     let stdout = BufferSink::new();
     let gate = RevokeGate::new();
-    let dir = Dir::new(
+    let dir = DirHandle::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),

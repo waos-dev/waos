@@ -1,14 +1,14 @@
 //! Native WaOS kernel WIT bridge (`waos:kernel/{handles,namespace,pipe,process}`).
 //!
-//! Exposes a process's own `Namespace`, kernel `pipe()`, and explicit `Handle`-based child
+//! Exposes a process's own `Namespace`, kernel `pipe()`, and explicit `HandleId`-based child
 //! `spawn` without depending on any `wasi:*` interface.
 
 use std::sync::Arc;
 
 use waos_cap_spawn::{CAP_PROCESS_SPAWN, Executable, Spawner};
 use waos_kernel::{
-    ByteReader, ByteWriter, ExitStatus as KernelExitStatus, Handle, Namespace, Process, ProcessEnv,
-    StartError, pipe as kernel_pipe,
+    ByteReader, ByteWriter, ExitStatus as KernelExitStatus, HandleId, Namespace, ProcessEnv,
+    ProcessHandle, StartError, pipe as kernel_pipe,
 };
 use waos_runner_wasm::{Interface, ProcessResources, Program, Runner};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
@@ -34,15 +34,15 @@ impl WasmExecutable {
 }
 
 impl Executable for WasmExecutable {
-    fn start(&self, process: &Process) -> Result<(), StartError> {
+    fn start(&self, process: &ProcessHandle) -> Result<(), StartError> {
         self.runner.start(process, &self.program)
     }
 }
 
-/// Marker type for opaque `waos:kernel/handles.handle` resources (whose `rep()` IS `Handle(u32)`).
+/// Marker type for opaque `waos:kernel/handles.handle` resources (whose `rep()` IS `HandleId(u32)`).
 pub struct HandleRep;
 
-pub type ChildObject = Arc<Process>;
+pub type ChildObject = Arc<ProcessHandle>;
 pub type ReaderObject = Arc<dyn ByteReader>;
 pub type WriterObject = Arc<dyn ByteWriter>;
 
@@ -52,7 +52,7 @@ impl HasData for KernelHost {
     type Data<'a> = KernelView<'a>;
 }
 
-pub struct KernelView<'a>(pub &'a mut Process);
+pub struct KernelView<'a>(pub &'a mut ProcessHandle);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -84,11 +84,11 @@ use process::{ExitStatus, SpawnConfig};
 pub struct KernelBridge;
 
 impl Interface for KernelBridge {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
-        handles::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
-        namespace::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
-        pipe::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))?;
-        process::add_to_linker::<Process, KernelHost>(linker, |proc| KernelView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
+        handles::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
+        namespace::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
+        pipe::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
+        process::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))
     }
 }
 
@@ -96,7 +96,7 @@ impl handles::Host for KernelView<'_> {}
 
 impl handles::HostHandle for KernelView<'_> {
     fn drop(&mut self, handle: Resource<HandleRep>) -> wasmtime::Result<()> {
-        self.0.handles().close(Handle::from_raw(handle.rep()))?;
+        self.0.handles().close(HandleId::from_raw(handle.rep()))?;
         Ok(())
     }
 }
@@ -134,7 +134,7 @@ impl pipe::HostReader for KernelView<'_> {
         &mut self,
         reader: Resource<ReaderObject>,
     ) -> wasmtime::Result<Resource<HandleRep>> {
-        duplicate_as_cap_handle(self.0, Handle::from_raw(reader.rep()))
+        duplicate_as_cap_handle(self.0, HandleId::from_raw(reader.rep()))
     }
 
     fn drop(&mut self, reader: Resource<ReaderObject>) -> wasmtime::Result<()> {
@@ -162,7 +162,7 @@ impl pipe::HostWriter for KernelView<'_> {
         &mut self,
         writer: Resource<WriterObject>,
     ) -> wasmtime::Result<Resource<HandleRep>> {
-        duplicate_as_cap_handle(self.0, Handle::from_raw(writer.rep()))
+        duplicate_as_cap_handle(self.0, HandleId::from_raw(writer.rep()))
     }
 
     fn drop(&mut self, writer: Resource<WriterObject>) -> wasmtime::Result<()> {
@@ -230,8 +230,8 @@ impl<T: Send + 'static> process::HostChildWithStore<T> for KernelHost {
 }
 
 fn duplicate_as_cap_handle(
-    process: &Process,
-    orig: Handle,
+    process: &ProcessHandle,
+    orig: HandleId,
 ) -> wasmtime::Result<Resource<HandleRep>> {
     let object = process.handles().clone_object(orig)?;
     let dup = process.handles().add(object)?;
@@ -239,9 +239,9 @@ fn duplicate_as_cap_handle(
 }
 
 fn prepare_spawn(
-    parent: &Process,
+    parent: &ProcessHandle,
     config: SpawnConfig,
-) -> Result<(Arc<dyn Spawner>, waos_kernel::Job, String, ProcessEnv), String> {
+) -> Result<(Arc<dyn Spawner>, waos_kernel::JobHandle, String, ProcessEnv), String> {
     let spawner = parent
         .namespace()
         .get::<dyn Spawner>(&Namespace::service_path(CAP_PROCESS_SPAWN))
@@ -251,7 +251,7 @@ fn prepare_spawn(
     for (target_path, handle) in config.namespace {
         let object = parent
             .handles()
-            .clone_object(Handle::from_raw(handle.rep()))
+            .clone_object(HandleId::from_raw(handle.rep()))
             .map_err(|e| format!("invalid handle for `{target_path}`: {e}"))?;
         env = env.bind(target_path, object);
     }

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use waos_cap_permissions::{CAP_PERMISSIONS_BROKER, PermissionBroker, PermissionRequest};
-use waos_kernel::{Namespace, Process, ProcessEnv};
+use waos_kernel::{Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, ProcessResources};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
@@ -20,7 +20,7 @@ impl HasData for PermissionsHost {
     type Data<'a> = PermissionsView<'a>;
 }
 
-pub struct PermissionsView<'a>(pub &'a mut Process);
+pub struct PermissionsView<'a>(pub &'a mut ProcessHandle);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -45,8 +45,10 @@ use bindings::waos::permissions::broker;
 pub struct PermissionsBridge;
 
 impl Interface for PermissionsBridge {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
-        broker::add_to_linker::<Process, PermissionsHost>(linker, |proc| PermissionsView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
+        broker::add_to_linker::<ProcessHandle, PermissionsHost>(linker, |proc| {
+            PermissionsView(proc)
+        })
     }
 }
 

@@ -14,14 +14,14 @@ use tokio::task::AbortHandle;
 
 use crate::env::{Namespace, ProcessEnv};
 use crate::handles::HandleTable;
-use crate::job::{Job, Killed};
+use crate::job::{JobHandle, Killed};
 
 #[derive(Clone)]
-pub struct Process(Arc<ProcessObject>);
+pub struct ProcessHandle(Arc<Process>);
 
-pub(crate) struct ProcessObject {
+pub(crate) struct Process {
     name: String,
-    job: Job,
+    job: JobHandle,
     handles: Arc<HandleTable>,
     namespace: Namespace,
     args: Vec<String>,
@@ -36,12 +36,16 @@ enum State {
     Dead,
 }
 
-impl Process {
-    pub(crate) fn new(job: &Job, name: &str, env: ProcessEnv) -> Result<Process, Killed> {
+impl ProcessHandle {
+    pub(crate) fn new(
+        job: &JobHandle,
+        name: &str,
+        env: ProcessEnv,
+    ) -> Result<ProcessHandle, Killed> {
         let handles = Arc::new(HandleTable::default());
         let namespace = Namespace::install(env.entries, handles.clone());
 
-        let process = Arc::new(ProcessObject {
+        let process = Arc::new(Process {
             name: name.to_owned(),
             job: job.clone(),
             handles,
@@ -52,14 +56,14 @@ impl Process {
             ended: watch::Sender::new(None),
         });
         job.add_process(&process)?;
-        Ok(Process(process))
+        Ok(ProcessHandle(process))
     }
 
     pub fn name(&self) -> &str {
         &self.0.name
     }
 
-    pub fn job(&self) -> &Job {
+    pub fn job(&self) -> &JobHandle {
         &self.0.job
     }
 
@@ -117,7 +121,7 @@ impl Process {
     }
 }
 
-impl ProcessObject {
+impl Process {
     pub(crate) fn kill(&self) {
         let task = {
             let mut state = self.state_lock();
@@ -155,7 +159,7 @@ impl ProcessObject {
 
 struct ProcessTask {
     main: Option<Pin<Box<dyn Future<Output = ExitStatus> + Send>>>,
-    process: Arc<ProcessObject>,
+    process: Arc<Process>,
     status: ExitStatus,
 }
 

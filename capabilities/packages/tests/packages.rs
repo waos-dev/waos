@@ -73,7 +73,7 @@ presentation = "window"
 
 #[tokio::test]
 async fn package_bin_dir_projects_all_components_and_enforces_readonly_and_revocation() {
-    use waos_cap_files::{BackendNode, DirBackend, FileError, OpenOptions};
+    use waos_cap_files::{Directory, FileError, Node, OpenOptions};
     use waos_cap_packages::PackageBinDir;
 
     let root = tempfile::tempdir().unwrap();
@@ -118,7 +118,7 @@ presentation = "window"
     assert_eq!(names, vec!["cat", "editor", "ls"]);
 
     // Opening `/bin/ls` returns a read-only virtual file pointing to `pkg://suite#ls`.
-    let BackendNode::File(file) = bin_dir
+    let Node::File(file) = bin_dir
         .open(
             "ls",
             OpenOptions {

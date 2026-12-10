@@ -1,7 +1,7 @@
-//! Live virtual `"/"` root directory backed by `Process::namespace()`.
+//! Live virtual `"/"` root directory backed by `ProcessHandle::namespace()`.
 //!
 //! Exposing a single `"/"` preopen lets `wasi-libc` / Rust `std` programs see directories
-//! dynamically bound into `Process::namespace()` after `_start` (such as `/bin` granted via
+//! dynamically bound into `ProcessHandle::namespace()` after `_start` (such as `/bin` granted via
 //! `"packages.read"` or user-selected directories) without private libc hooks.
 
 use std::any::Any;
@@ -10,40 +10,40 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_files::{
-    BackendNode, Dir, DirBackend, DirRights, Entry, File, FileBackend, FileError, FsNode, Kind,
-    Metadata, OpenOptions,
+    DirHandle, DirRights, Directory, Entry, File, FileError, FileHandle, FsHandle, Kind, Metadata,
+    Node, OpenOptions,
 };
-use waos_kernel::{Process, RevokeGate};
+use waos_kernel::{ProcessHandle, RevokeGate};
 
 const ROOT_DEV_ID: u64 = 0x7761_6f73_726f_6f74; // "waosroot"
 
-/// Builds the single live `"/"` root `FsNode` for `process`.
-pub(crate) fn namespace_root_cap(process: Process) -> Arc<FsNode> {
+/// Builds the single live `"/"` root `FsHandle` for `process`.
+pub(crate) fn namespace_root_cap(process: ProcessHandle) -> Arc<FsHandle> {
     let gate = RevokeGate::new();
-    let dir = Dir::new(
+    let dir = DirHandle::new(
         Arc::new(NamespaceRootDir { process }),
         DirRights::READ_WRITE,
         gate.token(),
     );
-    Arc::new(FsNode::Dir(dir))
+    Arc::new(FsHandle::Dir(dir))
 }
 
 #[derive(Clone)]
 struct NamespaceRootDir {
-    process: Process,
+    process: ProcessHandle,
 }
 
 impl NamespaceRootDir {
-    fn resolve_mount(&self, rel: &str) -> Result<(String, Dir, String), FileError> {
+    fn resolve_mount(&self, rel: &str) -> Result<(String, DirHandle, String), FileError> {
         let normalized = normalize_root_path(rel);
         let abs = format!("/{normalized}");
-        let mut best: Option<(String, Dir, String)> = None;
+        let mut best: Option<(String, DirHandle, String)> = None;
 
-        for (mount_path, node) in self.process.namespace().entries_under::<FsNode>("/") {
+        for (mount_path, node) in self.process.namespace().entries_under::<FsHandle>("/") {
             if mount_path == "/svc" || mount_path.starts_with("/svc/") {
                 continue;
             }
-            let FsNode::Dir(dir) = node.as_ref() else {
+            let FsHandle::Dir(dir) = node.as_ref() else {
                 continue;
             };
             let mount_norm = mount_path.trim_end_matches('/');
@@ -70,11 +70,11 @@ impl NamespaceRootDir {
 
     fn top_level_entries(&self) -> Vec<Entry> {
         let mut names = BTreeSet::new();
-        for (mount_path, node) in self.process.namespace().entries_under::<FsNode>("/") {
+        for (mount_path, node) in self.process.namespace().entries_under::<FsHandle>("/") {
             if mount_path == "/svc" || mount_path.starts_with("/svc/") {
                 continue;
             }
-            if !matches!(node.as_ref(), FsNode::Dir(_)) {
+            if !matches!(node.as_ref(), FsHandle::Dir(_)) {
                 continue;
             }
             if let Some(first) = mount_path.trim_start_matches('/').split('/').next()
@@ -94,20 +94,20 @@ impl NamespaceRootDir {
 }
 
 #[async_trait]
-impl DirBackend for NamespaceRootDir {
+impl Directory for NamespaceRootDir {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
         let clean = normalize_root_path(path);
         if clean.is_empty() {
-            return Ok(BackendNode::Directory(Arc::new(self.clone())));
+            return Ok(Node::Directory(Arc::new(self.clone())));
         }
         let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             dir.check_read()?;
-            return Ok(BackendNode::Directory(Arc::new(CapDir(dir))));
+            return Ok(Node::Directory(Arc::new(CapDir(dir))));
         }
         let requested = dir.rights();
         let node = dir.open(&rest, options, requested).await?;
@@ -158,7 +158,7 @@ impl DirBackend for NamespaceRootDir {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn DirBackend,
+        to_dir: &dyn Directory,
         to: &str,
     ) -> Result<(), FileError> {
         let (from_mount, from_dir, from_rest) = self.resolve_mount(from)?;
@@ -182,17 +182,17 @@ impl DirBackend for NamespaceRootDir {
     }
 }
 
-/// Adapts a `Dir` back into `Directory` so opening through `"/"` preserves the mount's
+/// Adapts a `DirHandle` back into `Directory` so opening through `"/"` preserves the mount's
 /// exact `DirRights` and live `RevokeToken`.
-struct CapDir(Dir);
+struct CapDir(DirHandle);
 
 #[async_trait]
-impl DirBackend for CapDir {
+impl Directory for CapDir {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
         let requested = self.0.rights();
         Ok(cap_node_to_node(
             self.0.open(path, options, requested).await?,
@@ -222,7 +222,7 @@ impl DirBackend for CapDir {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn DirBackend,
+        to_dir: &dyn Directory,
         to: &str,
     ) -> Result<(), FileError> {
         if let Some(other) = to_dir.as_any().downcast_ref::<CapDir>() {
@@ -232,12 +232,12 @@ impl DirBackend for CapDir {
     }
 }
 
-/// Adapts a `File` back into `File` so reads/writes preserve the mount's `FileRights` and
-/// live `RevokeToken`.
-struct CapFile(File);
+/// Adapts a `FileHandle` back into `File` so reads/writes preserve the mount's `FileRights`
+/// and live `RevokeToken`.
+struct CapFile(FileHandle);
 
 #[async_trait]
-impl FileBackend for CapFile {
+impl File for CapFile {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
         self.0.read(offset, length).await
     }
@@ -263,10 +263,10 @@ impl FileBackend for CapFile {
     }
 }
 
-fn cap_node_to_node(node: FsNode) -> BackendNode {
+fn cap_node_to_node(node: FsHandle) -> Node {
     match node {
-        FsNode::Dir(d) => BackendNode::Directory(Arc::new(CapDir(d))),
-        FsNode::File(f) => BackendNode::File(Arc::new(CapFile(f))),
+        FsHandle::Dir(d) => Node::Directory(Arc::new(CapDir(d))),
+        FsHandle::File(f) => Node::File(Arc::new(CapFile(f))),
     }
 }
 

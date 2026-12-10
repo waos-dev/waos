@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use waos_cap_files::{BackendNode, DirBackend, FileError, Kind, OpenOptions};
+use waos_cap_files::{Directory, FileError, Kind, Node, OpenOptions};
 use waos_kernel::RevokeToken;
 
 use crate::manifest::MANIFEST_FILE;
@@ -16,7 +16,7 @@ const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 #[derive(Clone)]
 pub struct Package {
     pub manifest: PackageManifest,
-    pub root: Arc<dyn DirBackend>,
+    pub root: Arc<dyn Directory>,
 }
 
 /// Abstract read-only package store (directory-backed today, content-addressed or remote later).
@@ -26,13 +26,13 @@ pub trait PackageStore: Send + Sync + 'static {
     async fn get(&self, id: &str) -> Result<Package, PackageError>;
 }
 
-/// DirBackend-backed package store where each direct subdirectory `<id>/` contains `manifest.toml`.
+/// Directory-backed package store where each direct subdirectory `<id>/` contains `manifest.toml`.
 pub struct DirPackageStore {
-    root: Arc<dyn DirBackend>,
+    root: Arc<dyn Directory>,
 }
 
 impl DirPackageStore {
-    pub fn new(root: Arc<dyn DirBackend>) -> Self {
+    pub fn new(root: Arc<dyn Directory>) -> Self {
         Self { root }
     }
 }
@@ -144,29 +144,29 @@ fn validate_package_id(id: &str) -> Result<(), PackageError> {
 }
 
 async fn open_package_dir(
-    root: &Arc<dyn DirBackend>,
+    root: &Arc<dyn Directory>,
     id: &str,
-) -> Result<Arc<dyn DirBackend>, PackageError> {
+) -> Result<Arc<dyn Directory>, PackageError> {
     let opts = OpenOptions {
         read: true,
         directory: true,
         ..Default::default()
     };
     match root.open(id, opts).await {
-        Ok(BackendNode::Directory(dir)) => Ok(dir),
-        Ok(BackendNode::File(_)) | Err(FileError::NotFound) | Err(FileError::NotDirectory) => {
+        Ok(Node::Directory(dir)) => Ok(dir),
+        Ok(Node::File(_)) | Err(FileError::NotFound) | Err(FileError::NotDirectory) => {
             Err(PackageError::NotFound(id.to_owned()))
         }
         Err(err) => Err(PackageError::Io(err.to_string())),
     }
 }
 
-async fn read_manifest(dir: &Arc<dyn DirBackend>) -> Result<PackageManifest, PackageError> {
+async fn read_manifest(dir: &Arc<dyn Directory>) -> Result<PackageManifest, PackageError> {
     let opts = OpenOptions {
         read: true,
         ..Default::default()
     };
-    let BackendNode::File(file) = dir.open(MANIFEST_FILE, opts).await.map_err(|e| {
+    let Node::File(file) = dir.open(MANIFEST_FILE, opts).await.map_err(|e| {
         PackageError::InvalidManifest(format!("failed to open {MANIFEST_FILE}: {e}"))
     })?
     else {

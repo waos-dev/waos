@@ -6,7 +6,7 @@ This document defines the architectural invariants and coding rules for this rep
 
 - `crates/` — core runtime and binaries (`waos-kernel`, `waos-runner-wasm`, `waos-boot`, `waos-cli`, `waos-test-programs`).
 - `capabilities/` — runner-agnostic capability crates (`waos-cap-*`). **Must have zero Wasmtime or WIT dependencies.**
-- `bridges/` — independent WIT bridges (`waos-bridge-*`) projecting capabilities onto `wasmtime::Store<Process>`.
+- `bridges/` — independent WIT bridges (`waos-bridge-*`) projecting capabilities onto `wasmtime::Store<ProcessHandle>`.
 - `examples/` — standalone `wasm32-unknown-unknown` guest components built automatically by `crates/test-programs/build.rs`.
 
 ## Core Principles
@@ -15,10 +15,14 @@ This document defines the architectural invariants and coding rules for this rep
 2. **Single owner per invariant.**
    - Built-in bridge registration lives only in `waos-boot`.
    - Permission checks and live revocation (`RevokeGate` / `RevokeToken`) live in `capabilities/*`, never inside WIT bridges.
-   - `Process::namespace()` is the single source of truth for what a process can access. Lookups always resolve by path or path prefix first—never scan `HandleTable` by type.
+   - `ProcessHandle::namespace()` is the single source of truth for what a process can access. Lookups always resolve by path or path prefix first—never scan `HandleTable` by type.
    - Service capabilities follow the 1:1 convention `<capability>` ↔ `/svc/<capability>` (e.g. `"packages.read"` → `"/svc/packages.read"`, `"process.spawn"` → `"/svc/process.spawn"`), owned by each `capabilities/*` crate. Separate read/write permissions map to separate `/svc/*` endpoints rather than runtime flag checks.
    - Do not add mirrored query APIs when state is already expressed by `Namespace` or kernel objects.
-3. **Plain, self-explanatory naming.** Prefer direct domain names (`InMemoryResolver`, `DirPackageStore`, `PermissionBroker`) over vague abstractions.
+3. **Consistent capability naming.**
+   - **`*Handle`** (`JobHandle`, `ProcessHandle`, `DirHandle`, `FileHandle`, `FsHandle`) — typed, rights-checked, revocable capability handles passed across `Namespace` and `HandleTable`.
+   - **`HandleId`** — the process-local `u32` slot index inside `HandleTable`.
+   - **Plain domain names** (`Job`, `Process`, `Directory`, `File`, `Node`, `Terminal`, `PackageStore`, ...) — underlying kernel objects or capability traits without a redundant `Backend`/`Object` suffix.
+   - **`Host*` / `Simulated*`** (`HostDirectory`, `HostClock`, `HostTerminal`, `SimulatedClock`, `SimulatedTerminal`) — concrete host OS vs deterministic test implementations.
 4. **No `unsafe`.** `unsafe_code = "forbid"` is enforced workspace-wide.
 
 ## WIT Forward-Compatibility Rules

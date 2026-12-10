@@ -5,14 +5,14 @@
 //! - `Prompter`: pluggable approval UI or policy (CLI terminal, GUI dialog, allowlist, test stub).
 //! - `CapabilityProvider`: produces a `(path, Object, Option<RevokeGate>)` `Grant` when approved.
 //! - `PermissionBroker` / `DefaultPermissionBroker`: prompts, mints the capability, and binds it
-//!   directly into the requesting `Process`'s `Namespace`.
+//!   directly into the requesting `ProcessHandle`'s `Namespace`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use waos_kernel::{HandleError, Object, Process, RevokeGate};
+use waos_kernel::{HandleError, Object, ProcessHandle, RevokeGate};
 
 /// Capability identifier for the permission broker service itself.
 pub const CAP_PERMISSIONS_BROKER: &str = "permissions.broker";
@@ -156,7 +156,7 @@ pub trait PermissionBroker: Send + Sync + 'static {
     /// entry of the `Grant` into `process.namespace()` and returns all bound paths.
     async fn request(
         &self,
-        process: &Process,
+        process: &ProcessHandle,
         request: &PermissionRequest,
     ) -> Result<Vec<String>, PermissionError> {
         let grant = self.authorize(process.name(), request).await?;

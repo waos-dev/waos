@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use waos_cap_terminal::{CAP_TERMINAL, Terminal};
-use waos_kernel::{ByteReader, ByteWriter, Namespace, Process, ProcessEnv};
+use waos_kernel::{ByteReader, ByteWriter, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, ProcessExit};
 use wasmtime::component::{Access, FutureReader, HasData, Linker, Resource, StreamReader};
 
@@ -88,7 +88,7 @@ impl HasData for CliHost {
     type Data<'a> = CliView<'a>;
 }
 
-pub struct CliView<'a>(pub &'a mut Process);
+pub struct CliView<'a>(pub &'a mut ProcessHandle);
 
 pub struct TerminalInputRep;
 pub struct TerminalOutputRep;
@@ -134,17 +134,17 @@ use bindings::wasi::cli::{
 pub struct CliBridge;
 
 impl Interface for CliBridge {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
-        environment::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        exit::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        stdin::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_input::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_output::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stdin::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
+        environment::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        exit::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        stdin::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        stdout::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        stderr::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_input::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_output::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stdin::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stdout::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stderr::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))
     }
 }
 
@@ -203,7 +203,7 @@ impl terminal_stderr::Host for CliView<'_> {
     }
 }
 
-fn has_terminal(process: &Process) -> bool {
+fn has_terminal(process: &ProcessHandle) -> bool {
     process
         .namespace()
         .get::<dyn Terminal>(&Namespace::service_path(CAP_TERMINAL))

@@ -14,7 +14,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{Dir, DirRights, HostDirectory};
+use waos_cap_files::{DirHandle, DirRights, HostDirectory};
 use waos_cap_packages::{DirPackageStore, ScopedPackageStore};
 use waos_cap_random::SeededRandom;
 use waos_cap_spawn::{LocalSpawner, SchemeResolver, Spawner};
@@ -96,7 +96,7 @@ presentation = "terminal"
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
     let home_gate = RevokeGate::new();
-    let home = Dir::new(
+    let home = DirHandle::new(
         Arc::new(HostDirectory::open(work_dir.path()).unwrap()),
         DirRights::READ_WRITE,
         home_gate.token(),

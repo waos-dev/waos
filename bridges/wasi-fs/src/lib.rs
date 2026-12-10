@@ -2,7 +2,7 @@
 //!
 //! Uses Wasmtime's `HasData` projection (`FsHost` -> `FsView<'_>`) so this crate lives
 //! independently of `waos-runner-wasm`. Every WASI `descriptor` maps directly to
-//! `Arc<FsNode>` in the process's `HandleTable`.
+//! `Arc<FsHandle>` in the process's `HandleTable`.
 
 mod convert;
 mod root;
@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 use waos_bridge_waos_kernel::HandleRep;
-use waos_cap_files::{Dir, File, FileError, FsNode};
-use waos_kernel::{ByteReader, ByteWriter, Handle, Process, ProcessEnv};
+use waos_cap_files::{DirHandle, FileError, FileHandle, FsHandle};
+use waos_kernel::{ByteReader, ByteWriter, HandleId, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, ProcessResources};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
@@ -26,7 +26,7 @@ use wasmtime::component::{
 use convert::{to_descriptor_flags, to_descriptor_stat, to_error_code, to_open_request};
 use streams::{EntriesReader, FileReader, FileWriter, Placement};
 
-pub type DescriptorObject = Arc<FsNode>;
+pub type DescriptorObject = Arc<FsHandle>;
 
 pub struct FsHost;
 
@@ -39,7 +39,7 @@ impl HasData for FsHost {
 pub fn mount(
     env: ProcessEnv,
     guest_path: impl Into<String>,
-    dir: Dir,
+    dir: DirHandle,
 ) -> Result<ProcessEnv, String> {
     let guest_path = guest_path.into();
     if !guest_path.starts_with('/') {
@@ -52,10 +52,10 @@ pub fn mount(
             "mount path `{guest_path}` cannot reside under `/svc`"
         ));
     }
-    Ok(env.bind(guest_path, Arc::new(FsNode::Dir(dir))))
+    Ok(env.bind(guest_path, Arc::new(FsHandle::Dir(dir))))
 }
 
-pub struct FsView<'a>(pub &'a mut Process);
+pub struct FsView<'a>(pub &'a mut ProcessHandle);
 
 pub(crate) mod bindings {
     wasmtime::component::bindgen!({
@@ -97,10 +97,10 @@ use types::{
 pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
-        types::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))?;
-        preopens::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))?;
-        fs_handles::add_to_linker::<Process, FsHost>(linker, |proc| FsView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
+        types::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))?;
+        preopens::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))?;
+        fs_handles::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))
     }
 }
 
@@ -112,7 +112,7 @@ impl fs_handles::Host for FsView<'_> {
         let obj = self
             .0
             .handles()
-            .clone_object(Handle::from_raw(descriptor.rep()))?;
+            .clone_object(HandleId::from_raw(descriptor.rep()))?;
         let dup = self.0.handles().add(obj)?;
         Ok(Resource::new_own(dup.raw()))
     }
@@ -153,7 +153,7 @@ impl fs_handles::Host for FsView<'_> {
 }
 
 struct FileByteReader {
-    file: File,
+    file: FileHandle,
     offset: AtomicU64,
 }
 
@@ -172,7 +172,7 @@ impl ByteReader for FileByteReader {
 }
 
 struct FileByteWriter {
-    file: File,
+    file: FileHandle,
     offset: AtomicU64,
     append: bool,
 }
@@ -305,8 +305,8 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
     ) -> FsResult<DescriptorType> {
         let ty = match node_of(program, &descriptor)?.as_ref() {
-            FsNode::Dir(_) => DescriptorType::Directory,
-            FsNode::File(_) => DescriptorType::RegularFile,
+            FsHandle::Dir(_) => DescriptorType::Directory,
+            FsHandle::File(_) => DescriptorType::RegularFile,
         };
         Ok(Ok(ty))
     }
@@ -525,33 +525,33 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
     }
 }
 
-async fn sync_node(node: Arc<FsNode>) -> FsResult<()> {
+async fn sync_node(node: Arc<FsHandle>) -> FsResult<()> {
     Ok(match node.as_ref() {
-        FsNode::File(f) => f.sync().await.map_err(to_error_code),
-        FsNode::Dir(_) => Ok(()),
+        FsHandle::File(f) => f.sync().await.map_err(to_error_code),
+        FsHandle::Dir(_) => Ok(()),
     })
 }
 
 fn node_of<T: Send + 'static>(
     program: &Accessor<T, FsHost>,
     descriptor: &Resource<DescriptorObject>,
-) -> wasmtime::Result<Arc<FsNode>> {
+) -> wasmtime::Result<Arc<FsHandle>> {
     Ok(program.with(|mut access| access.get().0.resource_get(descriptor))?)
 }
 
-fn readable_file(node: &FsNode) -> Result<File, ErrorCode> {
+fn readable_file(node: &FsHandle) -> Result<FileHandle, ErrorCode> {
     let file = node.as_file().map_err(to_error_code)?;
     file.check_read().map_err(stream_check_error)?;
     Ok(file.clone())
 }
 
-fn writable_file(node: &FsNode) -> Result<File, ErrorCode> {
+fn writable_file(node: &FsHandle) -> Result<FileHandle, ErrorCode> {
     let file = node.as_file().map_err(to_error_code)?;
     file.check_write().map_err(stream_check_error)?;
     Ok(file.clone())
 }
 
-fn readable_dir(node: &FsNode) -> Result<Dir, ErrorCode> {
+fn readable_dir(node: &FsHandle) -> Result<DirHandle, ErrorCode> {
     let dir = node.as_dir().map_err(to_error_code)?;
     dir.check_read().map_err(stream_check_error)?;
     Ok(dir.clone())
@@ -566,7 +566,7 @@ fn stream_check_error(err: FileError) -> ErrorCode {
 
 fn write_stream<T: Send + 'static>(
     program: &mut Access<'_, T, FsHost>,
-    file: Result<File, ErrorCode>,
+    file: Result<FileHandle, ErrorCode>,
     mut data: StreamReader<u8>,
     placement: Placement,
 ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {

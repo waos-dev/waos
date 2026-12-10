@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::{Handle, HandleError, HandleTable, Object};
+use crate::{HandleError, HandleId, HandleTable, Object};
 
 /// Initial namespace entries, arguments, and environment variables for a new `Process`.
 #[derive(Default)]
@@ -42,7 +42,7 @@ impl ProcessEnv {
 /// Holds `(path, Handle)` entries backed by the process's single `HandleTable`.
 /// Supports dynamic `bind` / `unbind` so capabilities can be granted or revoked at runtime.
 pub struct Namespace {
-    entries: RwLock<Vec<(String, Handle)>>,
+    entries: RwLock<Vec<(String, HandleId)>>,
     handles: Arc<HandleTable>,
 }
 
@@ -54,7 +54,7 @@ impl Namespace {
     }
 
     pub(crate) fn install(raw_entries: Vec<(String, Object)>, handles: Arc<HandleTable>) -> Self {
-        let mut entries: Vec<(String, Handle)> = Vec::with_capacity(raw_entries.len());
+        let mut entries: Vec<(String, HandleId)> = Vec::with_capacity(raw_entries.len());
         for (path, object) in raw_entries {
             let handle = handles.add(object).expect("fresh handle table is open");
             if let Some((_, existing)) = entries.iter_mut().find(|(p, _)| *p == path) {
@@ -76,7 +76,7 @@ impl Namespace {
         &self,
         path: impl Into<String>,
         object: impl Into<Object>,
-    ) -> Result<Handle, HandleError> {
+    ) -> Result<HandleId, HandleError> {
         let path = path.into();
         let handle = self.handles.add(object)?;
         let old = {
@@ -117,7 +117,7 @@ impl Namespace {
     }
 
     /// Returns the `Handle` bound at exact `path`.
-    pub fn handle(&self, path: &str) -> Option<Handle> {
+    pub fn handle(&self, path: &str) -> Option<HandleId> {
         self.read()
             .iter()
             .rev()
@@ -148,13 +148,13 @@ impl Namespace {
             .collect()
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, Vec<(String, Handle)>> {
+    fn read(&self) -> RwLockReadGuard<'_, Vec<(String, HandleId)>> {
         self.entries
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, Vec<(String, Handle)>> {
+    fn write(&self) -> RwLockWriteGuard<'_, Vec<(String, HandleId)>> {
         self.entries
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

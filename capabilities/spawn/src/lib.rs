@@ -1,11 +1,11 @@
 //! Runner-agnostic process spawning capability.
 //!
 //! Zero dependency on WebAssembly or any specific runner:
-//! - `Executable`: anything that can start a `waos_kernel::Process` (Wasm, native Rust, remote).
+//! - `Executable`: anything that can start a `waos_kernel::ProcessHandle` (Wasm, native Rust, remote).
 //! - `ProgramResolver`: resolves a program URL (`scheme://path`) into an `Arc<dyn Executable>`.
 //! - `SchemeResolver` / `MapResolver`: composable resolvers aligned with Fuchsia's URL scheme model.
-//! - `Spawner` / `LocalSpawner`: creates a child `Job` under the parent's `Job`, creates a
-//!   `Process` with the explicitly provided `ProcessEnv`, and starts the resolved `Executable`.
+//! - `Spawner` / `LocalSpawner`: creates a child `JobHandle` under the parent's `JobHandle`, creates a
+//!   `ProcessHandle` with the explicitly provided `ProcessEnv`, and starts the resolved `Executable`.
 
 mod resolver;
 
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{Job, Killed, Namespace, Process, ProcessEnv, StartError};
+use waos_kernel::{JobHandle, Killed, Namespace, ProcessEnv, ProcessHandle, StartError};
 
 pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
 
@@ -48,18 +48,19 @@ impl CapabilityProvider for SpawnerProvider {
     }
 }
 
-/// An executable program that can be started inside a `waos_kernel::Process`.
+/// An executable program that can be started inside a `waos_kernel::ProcessHandle`.
 pub trait Executable: Send + Sync + 'static {
-    /// Optional hook to enrich the child's `ProcessEnv` before creation (e.g. mounting `/fs/pkg`).
+    /// Optional hook to enrich the child's `ProcessEnv` before creation (e.g. mounting `/pkg`).
     fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
         env
     }
 
-    fn start(&self, process: &Process) -> Result<(), StartError>;
+    fn start(&self, process: &ProcessHandle) -> Result<(), StartError>;
 }
 
-type NativeEntry =
-    dyn Fn(Process) -> Pin<Box<dyn Future<Output = Result<i64, String>> + Send>> + Send + Sync;
+type NativeEntry = dyn Fn(ProcessHandle) -> Pin<Box<dyn Future<Output = Result<i64, String>> + Send>>
+    + Send
+    + Sync;
 
 /// An `Executable` backed by a native Rust async function.
 pub struct NativeExecutable(Arc<NativeEntry>);
@@ -67,7 +68,7 @@ pub struct NativeExecutable(Arc<NativeEntry>);
 impl NativeExecutable {
     pub fn new<F, Fut>(entry: F) -> Self
     where
-        F: Fn(Process) -> Fut + Send + Sync + 'static,
+        F: Fn(ProcessHandle) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<i64, String>> + Send + 'static,
     {
         Self(Arc::new(move |proc| Box::pin(entry(proc))))
@@ -75,22 +76,22 @@ impl NativeExecutable {
 }
 
 impl Executable for NativeExecutable {
-    fn start(&self, process: &Process) -> Result<(), StartError> {
+    fn start(&self, process: &ProcessHandle) -> Result<(), StartError> {
         let fut = (self.0)(process.clone());
         process.start(fut)
     }
 }
 
-/// Capability trait for spawning child processes in a dedicated child `Job`.
+/// Capability trait for spawning child processes in a dedicated child `JobHandle`.
 #[async_trait]
 pub trait Spawner: Send + Sync + 'static {
     async fn spawn(
         &self,
-        parent_job: &Job,
+        parent_job: &JobHandle,
         url: &str,
         name: &str,
         env: ProcessEnv,
-    ) -> Result<Process, SpawnError>;
+    ) -> Result<ProcessHandle, SpawnError>;
 }
 
 /// Default `Spawner` backed by a `ProgramResolver`.
@@ -104,14 +105,14 @@ impl LocalSpawner {
     }
 }
 
-/// Spawns an already-resolved `Executable` in a dedicated child `Job` under `parent_job`.
+/// Spawns an already-resolved `Executable` in a dedicated child `JobHandle` under `parent_job`.
 /// Callers can terminate the entire child tree via `process.job().kill()`.
 pub fn spawn_executable(
-    parent_job: &Job,
+    parent_job: &JobHandle,
     executable: &dyn Executable,
     name: &str,
     env: ProcessEnv,
-) -> Result<Process, SpawnError> {
+) -> Result<ProcessHandle, SpawnError> {
     let env = executable.prepare_env(env);
     let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
     let process = child_job
@@ -128,11 +129,11 @@ pub fn spawn_executable(
 impl Spawner for LocalSpawner {
     async fn spawn(
         &self,
-        parent_job: &Job,
+        parent_job: &JobHandle,
         url: &str,
         name: &str,
         env: ProcessEnv,
-    ) -> Result<Process, SpawnError> {
+    ) -> Result<ProcessHandle, SpawnError> {
         let executable = self.resolver.resolve(url).await?;
         spawn_executable(parent_job, executable.as_ref(), name, env)
     }

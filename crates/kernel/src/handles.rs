@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A process-local handle number (0 is never valid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Handle(u32);
+pub struct HandleId(u32);
 
-impl Handle {
+impl HandleId {
     pub fn raw(self) -> u32 {
         self.0
     }
 
-    pub fn from_raw(raw: u32) -> Handle {
-        Handle(raw)
+    pub fn from_raw(raw: u32) -> HandleId {
+        HandleId(raw)
     }
 }
 
@@ -42,13 +42,13 @@ pub struct HandleTable {
 
 #[derive(Default)]
 struct Entries {
-    objects: HashMap<Handle, Object>,
+    objects: HashMap<HandleId, Object>,
     last_handle: u32,
     closed: bool,
 }
 
 impl HandleTable {
-    pub fn add(&self, object: impl Into<Object>) -> Result<Handle, HandleError> {
+    pub fn add(&self, object: impl Into<Object>) -> Result<HandleId, HandleError> {
         let object = object.into();
         let mut entries = self.lock();
         if entries.closed {
@@ -61,7 +61,7 @@ impl HandleTable {
 
     pub fn get<T: ?Sized + Send + Sync + 'static>(
         &self,
-        handle: Handle,
+        handle: HandleId,
     ) -> Result<Arc<T>, HandleError> {
         let entries = self.lock();
         let object = entries.objects.get(&handle).ok_or(HandleError::NotFound)?;
@@ -69,7 +69,7 @@ impl HandleTable {
     }
 
     /// Clones the underlying `Object` without removing `handle` (e.g. for explicit delegation).
-    pub fn clone_object(&self, handle: Handle) -> Result<Object, HandleError> {
+    pub fn clone_object(&self, handle: HandleId) -> Result<Object, HandleError> {
         self.lock()
             .objects
             .get(&handle)
@@ -77,14 +77,14 @@ impl HandleTable {
             .ok_or(HandleError::NotFound)
     }
 
-    pub fn take(&self, handle: Handle) -> Result<Object, HandleError> {
+    pub fn take(&self, handle: HandleId) -> Result<Object, HandleError> {
         self.lock()
             .objects
             .remove(&handle)
             .ok_or(HandleError::NotFound)
     }
 
-    pub fn close(&self, handle: Handle) -> Result<(), HandleError> {
+    pub fn close(&self, handle: HandleId) -> Result<(), HandleError> {
         let object = self.take(handle)?;
         drop(object);
         Ok(())
@@ -107,10 +107,10 @@ impl HandleTable {
 }
 
 impl Entries {
-    fn unused_handle(&mut self) -> Handle {
+    fn unused_handle(&mut self) -> HandleId {
         loop {
             self.last_handle = self.last_handle.wrapping_add(1);
-            let handle = Handle(self.last_handle);
+            let handle = HandleId(self.last_handle);
             if self.last_handle != 0 && !self.objects.contains_key(&handle) {
                 return handle;
             }

@@ -19,7 +19,7 @@ use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
 use waos_bridge_wasi_random::RandomBridge;
-use waos_cap_files::{BackendNode, OpenOptions};
+use waos_cap_files::{Node, OpenOptions};
 use waos_cap_packages::{ComponentSpec, Package, PackageResolver, PackageRunner, PackageStore};
 use waos_cap_spawn::{Executable, SpawnError};
 use waos_runner_wasm::{Program, Runner};
@@ -98,7 +98,7 @@ async fn read_entry_bytes(package: &Package, entry: &str) -> Result<Vec<u8>, Spa
         read: true,
         ..Default::default()
     };
-    let BackendNode::File(file) = package
+    let Node::File(file) = package
         .root
         .open(entry, opts)
         .await

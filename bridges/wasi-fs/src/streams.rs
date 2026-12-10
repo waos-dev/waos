@@ -1,11 +1,11 @@
-//! WASI 0.3 stream adapters backed by rights-checked & revocable `File` / `Dir`.
+//! WASI 0.3 stream adapters backed by rights-checked & revocable `FileHandle` / `DirHandle`.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tokio::sync::oneshot;
-use waos_cap_files::{Dir, Entry, File, FileError};
+use waos_cap_files::{DirHandle, Entry, FileError, FileHandle};
 use wasmtime::component::{
     Destination, Source, StreamConsumer, StreamProducer, StreamResult, VecBuffer,
 };
@@ -34,7 +34,7 @@ impl Drop for Ending {
 }
 
 pub(super) struct FileReader {
-    file: File,
+    file: FileHandle,
     offset: u64,
     reading: Option<Pending<Vec<u8>>>,
     ending: Ending,
@@ -42,7 +42,7 @@ pub(super) struct FileReader {
 
 impl FileReader {
     pub(super) fn new(
-        file: File,
+        file: FileHandle,
         offset: u64,
         ending: oneshot::Sender<Result<(), ErrorCode>>,
     ) -> Self {
@@ -106,7 +106,7 @@ pub(super) enum Placement {
 }
 
 pub(super) struct FileWriter {
-    file: File,
+    file: FileHandle,
     placement: Placement,
     writing: Option<(Pending<()>, usize)>,
     ending: Ending,
@@ -114,7 +114,7 @@ pub(super) struct FileWriter {
 
 impl FileWriter {
     pub(super) fn new(
-        file: File,
+        file: FileHandle,
         placement: Placement,
         ending: oneshot::Sender<Result<(), ErrorCode>>,
     ) -> Self {
@@ -180,14 +180,14 @@ impl<D> StreamConsumer<D> for FileWriter {
 }
 
 pub(super) struct EntriesReader {
-    dir: Dir,
+    dir: DirHandle,
     listing: Option<Pending<Vec<Entry>>>,
     entries: Option<Vec<Entry>>,
     ending: Ending,
 }
 
 impl EntriesReader {
-    pub(super) fn new(dir: Dir, ending: oneshot::Sender<Result<(), ErrorCode>>) -> Self {
+    pub(super) fn new(dir: DirHandle, ending: oneshot::Sender<Result<(), ErrorCode>>) -> Self {
         Self {
             dir,
             listing: None,

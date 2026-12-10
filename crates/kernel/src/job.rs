@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::runtime::Handle;
 
 use crate::env::ProcessEnv;
-use crate::process::{Process, ProcessObject};
+use crate::process::{Process, ProcessHandle};
 
 #[derive(Clone)]
-pub struct Job(Arc<JobObject>);
+pub struct JobHandle(Arc<Job>);
 
-pub(crate) struct JobObject {
-    _parent: Option<Job>,
+pub(crate) struct Job {
+    _parent: Option<JobHandle>,
     runtime: Handle,
     children: Mutex<Children>,
 }
@@ -20,13 +20,13 @@ pub(crate) struct JobObject {
 #[derive(Default)]
 struct Children {
     killed: bool,
-    jobs: Vec<Weak<JobObject>>,
-    processes: Vec<Weak<ProcessObject>>,
+    jobs: Vec<Weak<Job>>,
+    processes: Vec<Weak<Process>>,
 }
 
-impl Job {
-    pub(crate) fn root(runtime: Handle) -> Job {
-        Job(Arc::new(JobObject {
+impl JobHandle {
+    pub(crate) fn root(runtime: Handle) -> JobHandle {
+        JobHandle(Arc::new(Job {
             _parent: None,
             runtime,
             children: Mutex::default(),
@@ -37,9 +37,9 @@ impl Job {
         &self.0.runtime
     }
 
-    pub fn create_child(&self) -> Result<Job, Killed> {
+    pub fn create_child(&self) -> Result<JobHandle, Killed> {
         let mut children = self.0.lock()?;
-        let job = Job(Arc::new(JobObject {
+        let job = JobHandle(Arc::new(Job {
             _parent: Some(self.clone()),
             runtime: self.0.runtime.clone(),
             children: Mutex::default(),
@@ -49,8 +49,8 @@ impl Job {
         Ok(job)
     }
 
-    pub fn create_process(&self, name: &str, env: ProcessEnv) -> Result<Process, Killed> {
-        Process::new(self, name, env)
+    pub fn create_process(&self, name: &str, env: ProcessEnv) -> Result<ProcessHandle, Killed> {
+        ProcessHandle::new(self, name, env)
     }
 
     pub fn kill(&self) {
@@ -63,14 +63,14 @@ impl Job {
             )
         };
         for job in jobs.iter().filter_map(Weak::upgrade) {
-            Job(job).kill();
+            JobHandle(job).kill();
         }
         for process in processes.iter().filter_map(Weak::upgrade) {
             process.kill();
         }
     }
 
-    pub(crate) fn add_process(&self, process: &Arc<ProcessObject>) -> Result<(), Killed> {
+    pub(crate) fn add_process(&self, process: &Arc<Process>) -> Result<(), Killed> {
         let mut children = self.0.lock()?;
         children.processes.retain(|p| p.strong_count() > 0);
         children.processes.push(Arc::downgrade(process));
@@ -78,7 +78,7 @@ impl Job {
     }
 }
 
-impl JobObject {
+impl Job {
     fn lock(&self) -> Result<MutexGuard<'_, Children>, Killed> {
         let children = self.children_lock();
         if children.killed {

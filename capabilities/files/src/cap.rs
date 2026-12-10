@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use waos_kernel::RevokeToken;
 
-use crate::{BackendNode, DirBackend, Entry, FileBackend, FileError, Metadata, OpenOptions};
+use crate::{Directory, Entry, File, FileError, Metadata, Node, OpenOptions};
 
 /// Rights held on a directory capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,16 +65,16 @@ impl FileRights {
     }
 }
 
-/// A directory capability with explicit rights and live revocation.
+/// A directory capability handle with explicit rights and live revocation.
 #[derive(Clone)]
-pub struct Dir {
-    inner: Arc<dyn DirBackend>,
+pub struct DirHandle {
+    inner: Arc<dyn Directory>,
     rights: DirRights,
     revoke: RevokeToken,
 }
 
-impl Dir {
-    pub fn new(inner: Arc<dyn DirBackend>, rights: DirRights, revoke: RevokeToken) -> Self {
+impl DirHandle {
+    pub fn new(inner: Arc<dyn Directory>, rights: DirRights, revoke: RevokeToken) -> Self {
         Self {
             inner,
             rights,
@@ -128,7 +128,7 @@ impl Dir {
         path: &str,
         options: OpenOptions,
         requested: DirRights,
-    ) -> Result<FsNode, FileError> {
+    ) -> Result<FsHandle, FileError> {
         self.check_alive()?;
         if requested.read && !self.rights.read {
             return Err(FileError::AccessDenied);
@@ -140,12 +140,12 @@ impl Dir {
         }
         let node = self.inner.open(path, options).await?;
         Ok(match node {
-            BackendNode::Directory(dir) => FsNode::Dir(Dir {
+            Node::Directory(dir) => FsHandle::Dir(DirHandle {
                 inner: dir,
                 rights: self.rights.intersect(requested),
                 revoke: self.revoke.clone(),
             }),
-            BackendNode::File(file) => FsNode::File(File {
+            Node::File(file) => FsHandle::File(FileHandle {
                 inner: file,
                 rights: FileRights {
                     read: requested.read && self.rights.read,
@@ -181,23 +181,28 @@ impl Dir {
         self.inner.remove_file(path).await
     }
 
-    pub async fn rename_to(&self, from: &str, to_dir: &Dir, to: &str) -> Result<(), FileError> {
+    pub async fn rename_to(
+        &self,
+        from: &str,
+        to_dir: &DirHandle,
+        to: &str,
+    ) -> Result<(), FileError> {
         self.check_mutate()?;
         to_dir.check_mutate()?;
         self.inner.rename_to(from, to_dir.inner.as_ref(), to).await
     }
 }
 
-/// A file capability with explicit rights and live revocation.
+/// A file capability handle with explicit rights and live revocation.
 #[derive(Clone)]
-pub struct File {
-    inner: Arc<dyn FileBackend>,
+pub struct FileHandle {
+    inner: Arc<dyn File>,
     rights: FileRights,
     revoke: RevokeToken,
 }
 
-impl File {
-    pub fn new(inner: Arc<dyn FileBackend>, rights: FileRights, revoke: RevokeToken) -> Self {
+impl FileHandle {
+    pub fn new(inner: Arc<dyn File>, rights: FileRights, revoke: RevokeToken) -> Self {
         Self {
             inner,
             rights,
@@ -264,32 +269,32 @@ impl File {
     }
 }
 
-/// Unified filesystem capability stored in `HandleTable` (identical for native & Wasm).
+/// Unified filesystem capability handle stored in `HandleTable` (identical for native & Wasm).
 #[derive(Clone)]
-pub enum FsNode {
-    Dir(Dir),
-    File(File),
+pub enum FsHandle {
+    Dir(DirHandle),
+    File(FileHandle),
 }
 
-impl FsNode {
-    pub fn as_dir(&self) -> Result<&Dir, FileError> {
+impl FsHandle {
+    pub fn as_dir(&self) -> Result<&DirHandle, FileError> {
         match self {
-            FsNode::Dir(dir) => Ok(dir),
-            FsNode::File(_) => Err(FileError::NotDirectory),
+            FsHandle::Dir(dir) => Ok(dir),
+            FsHandle::File(_) => Err(FileError::NotDirectory),
         }
     }
 
-    pub fn as_file(&self) -> Result<&File, FileError> {
+    pub fn as_file(&self) -> Result<&FileHandle, FileError> {
         match self {
-            FsNode::File(file) => Ok(file),
-            FsNode::Dir(_) => Err(FileError::IsDirectory),
+            FsHandle::File(file) => Ok(file),
+            FsHandle::Dir(_) => Err(FileError::IsDirectory),
         }
     }
 
     pub async fn stat(&self) -> Result<Metadata, FileError> {
         match self {
-            FsNode::Dir(dir) => dir.stat(".", true).await,
-            FsNode::File(file) => file.stat().await,
+            FsHandle::Dir(dir) => dir.stat(".", true).await,
+            FsHandle::File(file) => file.stat().await,
         }
     }
 }

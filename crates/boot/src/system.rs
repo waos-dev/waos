@@ -15,7 +15,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::{MonotonicClock, SystemClock};
-use waos_cap_files::Dir;
+use waos_cap_files::DirHandle;
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
     AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, PermissionRequest,
@@ -27,7 +27,7 @@ use waos_cap_spawn::{
     spawn_executable,
 };
 use waos_cap_terminal::Terminal;
-use waos_kernel::{ByteReader, ByteWriter, Kernel, Process, ProcessEnv};
+use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::Runner;
 
 use crate::package_resolver;
@@ -73,7 +73,7 @@ pub struct LaunchSpec {
     pub name: String,
     pub stdio: Stdio,
     pub terminal: Option<Arc<dyn Terminal>>,
-    pub mounts: Vec<(String, Dir)>,
+    pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
     pub pre_grants: Vec<String>,
@@ -102,7 +102,7 @@ impl LaunchSpec {
         self
     }
 
-    pub fn with_mount(mut self, guest_path: impl Into<String>, cap: Dir) -> Self {
+    pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirHandle) -> Self {
         self.mounts.push((guest_path.into(), cap));
         self
     }
@@ -245,7 +245,7 @@ impl System {
     }
 
     /// Launches either a `pkg://id[#component]` / `bin://<cmd>` URL or a local `.wasm` file.
-    pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<Process, String> {
+    pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<ProcessHandle, String> {
         let name = spec.name.clone();
         let env = self.assemble_env(spec).await?;
         let executable = self.resolve_executable(target).await?;

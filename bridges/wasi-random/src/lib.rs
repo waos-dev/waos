@@ -1,12 +1,12 @@
 //! Standalone WASI 0.3 random bridge (`random`, `insecure`, `insecure-seed`).
 //!
-//! Projects `&mut ProcessContext` into `RandomView<'_>` via Wasmtime's `HasData`.
+//! Projects `&mut ProcessHandle` into `RandomView<'_>` via Wasmtime's `HasData`.
 //! Owns the private capability key via `with_random`.
 
 use std::sync::Arc;
 
 use waos_cap_random::RandomSource;
-use waos_kernel::{Process, ProcessEnv};
+use waos_kernel::{ProcessEnv, ProcessHandle};
 use waos_runner_wasm::Interface;
 use wasmtime::component::{HasData, Linker};
 
@@ -24,7 +24,7 @@ impl HasData for RandomHost {
     type Data<'a> = RandomView<'a>;
 }
 
-pub struct RandomView<'a>(pub &'a mut Process);
+pub struct RandomView<'a>(pub &'a mut ProcessHandle);
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -48,10 +48,10 @@ use bindings::wasi::random::{insecure, insecure_seed, random};
 pub struct RandomBridge;
 
 impl Interface for RandomBridge {
-    fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
-        random::add_to_linker::<Process, RandomHost>(linker, |proc| RandomView(proc))?;
-        insecure::add_to_linker::<Process, RandomHost>(linker, |proc| RandomView(proc))?;
-        insecure_seed::add_to_linker::<Process, RandomHost>(linker, |proc| RandomView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
+        random::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))?;
+        insecure::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))?;
+        insecure_seed::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))
     }
 }
 
@@ -82,14 +82,14 @@ impl insecure_seed::Host for RandomView<'_> {
     }
 }
 
-fn require_random(process: &Process) -> wasmtime::Result<Arc<dyn RandomSource>> {
+fn require_random(process: &ProcessHandle) -> wasmtime::Result<Arc<dyn RandomSource>> {
     process
         .namespace()
         .get::<dyn RandomSource>(RANDOM_PATH)
         .ok_or_else(|| wasmtime::format_err!("process was not granted a random source"))
 }
 
-fn read_random_bytes(process: &Process, len: u64) -> wasmtime::Result<Vec<u8>> {
+fn read_random_bytes(process: &ProcessHandle, len: u64) -> wasmtime::Result<Vec<u8>> {
     let len = usize::try_from(len)
         .ok()
         .filter(|&n| n <= MAX_RANDOM_LEN)
