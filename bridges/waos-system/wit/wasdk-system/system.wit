@@ -1,0 +1,35 @@
+package wasdk:system@0.1.0;
+
+/// Host operating system and user preferences (appearance, locales, time zone).
+interface system {
+  enum operating-system {
+    android,
+    fuchsia,
+    ios,
+    linux,
+    macos,
+    windows,
+    other,
+  }
+
+  enum brightness {
+    light,
+    dark,
+  }
+
+  /// BCP 47 locale subtags (e.g. `en`, `zh-Hant-TW`).
+  record locale {
+    language: string,
+    script: option<string>,
+    region: option<string>,
+  }
+
+  os: func() -> operating-system;
+  platform-brightness: func() -> brightness;
+  locales: func() -> list<locale>;
+  time-zone: func() -> option<string>;
+
+  /// Coalescing change notifications whenever brightness, locales, or time zone changes.
+  /// Call the getters above to read the latest snapshot. Ends on revocation or shutdown.
+  watch-system: func() -> stream;
+}

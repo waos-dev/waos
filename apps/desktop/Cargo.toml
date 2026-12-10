@@ -21,6 +21,7 @@ waos-cap-clocks.workspace = true
 waos-cap-fonts.workspace = true
 waos-cap-gpu.workspace = true
 waos-cap-random.workspace = true
+waos-cap-system.workspace = true
 waos-cap-views.workspace = true
 waos-kernel.workspace = true
 wasmtime.workspace = true

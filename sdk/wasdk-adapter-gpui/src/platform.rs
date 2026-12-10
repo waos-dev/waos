@@ -17,6 +17,7 @@ use gpui::{
 };
 use gpui_wgpu::WgpuContext;
 use wasdk::screens;
+use wasdk::system::{self, Brightness, OperatingSystem as WasdkOs};
 use wasdk::views;
 use wasdk::windows::{Size as ViewSize, WindowConfig};
 
@@ -61,7 +62,7 @@ impl WasdkPlatform {
             text_system: Arc::new(WasdkTextSystem::new()),
             context,
             notices,
-            appearance: Rc::new(Cell::new(WindowAppearance::Dark)),
+            appearance: Rc::new(Cell::new(appearance_of(system::platform_brightness()))),
             pending_windows: RefCell::new(HashMap::new()),
             windows: RefCell::new(HashMap::new()),
             active_window: Cell::new(None),
@@ -78,6 +79,16 @@ impl WasdkPlatform {
 
     pub(crate) fn displays_changed(&self) {
         let _ = self.callbacks.displays_changed.call(|cb| cb());
+    }
+
+    pub(crate) fn system_changed(&self) {
+        let next = appearance_of(system::platform_brightness());
+        if self.appearance.replace(next) != next {
+            let windows: Vec<_> = self.windows.borrow().values().cloned().collect();
+            for window in windows {
+                window.appearance_changed();
+            }
+        }
     }
 
     pub(crate) fn set_active_window(&self, handle: Option<AnyWindowHandle>) {
@@ -100,8 +111,14 @@ impl WasdkPlatform {
 
 impl Platform for WasdkPlatform {
     fn platform_info(&self) -> PlatformInfo {
+        let os = match system::os() {
+            WasdkOs::Macos => OperatingSystem::Mac,
+            WasdkOs::Windows => OperatingSystem::Windows,
+            WasdkOs::Linux | WasdkOs::Android => OperatingSystem::Linux,
+            WasdkOs::Ios | WasdkOs::Fuchsia | WasdkOs::Other => OperatingSystem::Mac,
+        };
         PlatformInfo {
-            os: OperatingSystem::Mac,
+            os,
             target: PlatformTarget::Native,
         }
     }
@@ -326,6 +343,13 @@ impl Platform for WasdkPlatform {
     }
 
     fn on_keyboard_layout_change(&self, _callback: Box<dyn FnMut()>) {}
+}
+
+fn appearance_of(brightness: Brightness) -> WindowAppearance {
+    match brightness {
+        Brightness::Light => WindowAppearance::Light,
+        Brightness::Dark => WindowAppearance::Dark,
+    }
 }
 
 fn build_window_config(params: &WindowParams) -> WindowConfig {

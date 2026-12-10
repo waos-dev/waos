@@ -261,6 +261,10 @@ impl WindowShared {
         let _ = self.callbacks.close.take_and_call(|cb| cb());
     }
 
+    pub(crate) fn appearance_changed(&self) {
+        let _ = self.callbacks.appearance_changed.call(|cb| cb());
+    }
+
     pub(crate) fn set_cursor(&self, cursor: &str) {
         if let Some(attached) = self.view.borrow().as_ref() {
             attached.view.set_cursor(cursor);

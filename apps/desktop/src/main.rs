@@ -8,6 +8,7 @@ mod convert;
 mod display;
 mod fonts;
 mod surface;
+mod system;
 mod view;
 
 use std::path::PathBuf;
@@ -19,11 +20,13 @@ use waos_cap_clocks::HostClock;
 use waos_cap_fonts::FontsHandle;
 use waos_cap_gpu::{Gpu, GpuHandle};
 use waos_cap_random::HostRandom;
+use waos_cap_system::SystemHandle;
 use waos_cap_views::DisplayHandle;
 use waos_kernel::{ExitStatus, RevokeGate};
 
 use crate::display::{DesktopClient, WaftDisplay};
 use crate::fonts::HostFontStore;
+use crate::system::WaftSystem;
 
 fn main() {
     let target = parse_target_arg();
@@ -37,9 +40,9 @@ fn main() {
     let rt_handle = runtime.handle().clone();
 
     DefaultEmbedder::default().run(move |platform| {
-        let (client, display) = DesktopClient::new(platform, gpu_instance);
+        let (client, display, system_info) = DesktopClient::new(platform, gpu_instance);
         let task_rt = rt_handle.clone();
-        rt_handle.spawn(run_guest(target, task_rt, display, gpu));
+        rt_handle.spawn(run_guest(target, task_rt, display, system_info, gpu));
         client
     });
 }
@@ -56,6 +59,7 @@ async fn run_guest(
     target: String,
     runtime: tokio::runtime::Handle,
     display: Arc<WaftDisplay>,
+    system_info: Arc<WaftSystem>,
     gpu: Arc<Gpu>,
 ) {
     let name = PathBuf::from(&target)
@@ -72,6 +76,7 @@ async fn run_guest(
         .with_display(display.clone())
         .with_fonts(fonts.clone())
         .with_gpu(gpu.clone())
+        .with_system(system_info.clone())
         .build()
     {
         Ok(s) => s,
@@ -85,13 +90,18 @@ async fn run_guest(
     let display_gate = RevokeGate::new();
     let fonts_gate = RevokeGate::new();
     let gpu_gate = RevokeGate::new();
+    let system_gate = RevokeGate::new();
     let spec = LaunchSpec::new(&name)
         .with_display(Arc::new(DisplayHandle::new(
             display.clone(),
             display_gate.token(),
         )))
         .with_fonts(Arc::new(FontsHandle::new(fonts, fonts_gate.token())))
-        .with_gpu(Arc::new(GpuHandle::new(gpu, gpu_gate.token())));
+        .with_gpu(Arc::new(GpuHandle::new(gpu, gpu_gate.token())))
+        .with_system(Arc::new(SystemHandle::new(
+            system_info,
+            system_gate.token(),
+        )));
 
     let code = match system.launch(&target, spec).await {
         Ok(proc) => match proc.wait().await {
@@ -111,5 +121,6 @@ async fn run_guest(
     drop(display_gate);
     drop(fonts_gate);
     drop(gpu_gate);
+    drop(system_gate);
     display.quit(code);
 }

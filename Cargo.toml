@@ -35,6 +35,7 @@ waos-cap-random = { path = "capabilities/random" }
 waos-cap-spawn = { path = "capabilities/spawn" }
 waos-cap-packages = { path = "capabilities/packages" }
 waos-cap-permissions = { path = "capabilities/permissions" }
+waos-cap-system = { path = "capabilities/system" }
 waos-cap-terminal = { path = "capabilities/terminal" }
 waos-cap-views = { path = "capabilities/views" }
 
@@ -43,6 +44,7 @@ waos-bridge-waos-fonts = { path = "bridges/waos-fonts" }
 waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }
 waos-bridge-waos-packages = { path = "bridges/waos-packages" }
 waos-bridge-waos-permissions = { path = "bridges/waos-permissions" }
+waos-bridge-waos-system = { path = "bridges/waos-system" }
 waos-bridge-waos-terminal = { path = "bridges/waos-terminal" }
 waos-bridge-waos-views = { path = "bridges/waos-views" }
 waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }

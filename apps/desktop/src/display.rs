@@ -22,6 +22,7 @@ use crate::convert::{
     to_waft_rect, to_waft_size, to_waft_window_config,
 };
 use crate::surface::WaftSurfaceTarget;
+use crate::system::WaftSystem;
 use crate::view::{WaftView, WaftWindow, WindowCaches};
 
 struct ScreensState {
@@ -172,6 +173,7 @@ pub struct DesktopClient {
     bridge: MainBridge,
     cmd_rx: mpsc::UnboundedReceiver<MainCmd>,
     screens: Arc<ScreensState>,
+    system: Arc<WaftSystem>,
     shared: Arc<SharedViewsState>,
     pending: HashMap<WaftRequestId, PendingView>,
     views: HashMap<WaftViewId, TrackedView>,
@@ -179,10 +181,14 @@ pub struct DesktopClient {
 }
 
 impl DesktopClient {
-    pub fn new(platform: PlatformRef, gpu_instance: Arc<Global>) -> (Self, Arc<WaftDisplay>) {
+    pub fn new(
+        platform: PlatformRef,
+        gpu_instance: Arc<Global>,
+    ) -> (Self, Arc<WaftDisplay>, Arc<WaftSystem>) {
         let (tx, cmd_rx) = mpsc::unbounded_channel();
         let bridge = MainBridge::new(tx, platform.dispatcher());
         let screens = Arc::new(ScreensState::new(snapshot_screens(&platform)));
+        let system = Arc::new(WaftSystem::from_platform(&platform));
         let shared = Arc::new(SharedViewsState::new());
         let display = Arc::new(WaftDisplay {
             bridge: bridge.clone(),
@@ -195,12 +201,13 @@ impl DesktopClient {
             bridge,
             cmd_rx,
             screens,
+            system: system.clone(),
             shared,
             pending: HashMap::new(),
             views: HashMap::new(),
             focused_view: None,
         };
-        (client, display)
+        (client, display, system)
     }
 
     fn drain_commands(&mut self) {
@@ -404,9 +411,14 @@ impl EmbedderClient for DesktopClient {
         self.screens.update(snapshot_screens(&self.platform));
     }
 
-    fn platform_brightness_changed(&mut self) {}
+    fn platform_brightness_changed(&mut self) {
+        self.system
+            .update_brightness(self.platform.platform_brightness());
+    }
 
-    fn locales_changed(&mut self) {}
+    fn locales_changed(&mut self) {
+        self.system.update_locales(self.platform.locales());
+    }
 
     fn view_focus_changed(&mut self, event: ViewFocusEvent) {
         let focused = event.state == ViewFocusState::Focused;

@@ -16,6 +16,7 @@ use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
 use waos_bridge_waos_packages::PackagesBridge;
 use waos_bridge_waos_permissions::PermissionsBridge;
+use waos_bridge_waos_system::SystemBridge;
 use waos_bridge_waos_terminal::TerminalBridge;
 use waos_bridge_waos_views::ViewsBridge;
 use waos_bridge_wasi_cli::CliBridge;
@@ -37,6 +38,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(GpuBridge)
         .interface(PackagesBridge)
         .interface(PermissionsBridge)
+        .interface(SystemBridge)
         .interface(TerminalBridge)
         .interface(ViewsBridge)
         .interface(FilesystemBridge)

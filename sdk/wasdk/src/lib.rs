@@ -25,6 +25,7 @@ wit_bindgen::generate!({
             import wasdk:views/views@0.1.0;
             import waos:views/handles@0.1.0;
             import wasdk:fonts/fonts@0.1.0;
+            import wasdk:system/system@0.1.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;
             import waos:gpu/surface-handles@0.1.0;
@@ -35,6 +36,7 @@ wit_bindgen::generate!({
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
         "../../bridges/waos-fonts/wit/wasdk-fonts",
+        "../../bridges/waos-system/wit/wasdk-system",
         "../../bridges/waos-gpu/wit/wasdk-gpu",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
     ],
@@ -51,6 +53,7 @@ pub use waos::views::handles as view_handles;
 pub use wasdk::fonts::fonts;
 pub use wasdk::gpu::gpu;
 pub use wasdk::gpu::types as gpu_types;
+pub use wasdk::system::system;
 pub use wasdk::views::screens;
 pub use wasdk::views::windows;
 pub use wit_bindgen::rt::async_support::{

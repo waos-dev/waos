@@ -1,0 +1,16 @@
+[package]
+name = "waos-bridge-waos-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for wasdk:system/system@0.1.0, gated by /svc/system"
+
+[dependencies]
+waos-cap-system.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

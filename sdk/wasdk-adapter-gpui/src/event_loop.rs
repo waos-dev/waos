@@ -34,6 +34,7 @@ pub(crate) struct EventLoop {
     notices: mpsc::UnboundedReceiver<Notice>,
     view_changes: Pin<Box<dyn FusedStream<Item = ViewChange>>>,
     screen_changes: Pin<Box<dyn FusedStream<Item = ()>>>,
+    system_changes: Pin<Box<dyn FusedStream<Item = ()>>>,
     view_events: SelectAll<ViewEventsStream>,
     quitting: bool,
 }
@@ -44,12 +45,14 @@ impl EventLoop {
         notices: mpsc::UnboundedReceiver<Notice>,
         view_changes: StreamReader<ViewChange>,
         screen_changes: StreamReader<()>,
+        system_changes: StreamReader<()>,
     ) -> Self {
         Self {
             platform,
             notices,
             view_changes: Box::pin(into_stream(view_changes).fuse()),
             screen_changes: Box::pin(into_stream(screen_changes).fuse()),
+            system_changes: Box::pin(into_stream(system_changes).fuse()),
             view_events: SelectAll::new(),
             quitting: false,
         }
@@ -80,6 +83,11 @@ impl EventLoop {
                 changed = self.screen_changes.next() => {
                     if changed.is_some() {
                         self.platform.displays_changed();
+                    }
+                },
+                changed = self.system_changes.next() => {
+                    if changed.is_some() {
+                        self.platform.system_changed();
                     }
                 },
                 item = self.view_events.select_next_some() => {

@@ -11,6 +11,7 @@ use waos_bridge_waos_fonts::with_fonts;
 use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
 use waos_bridge_waos_permissions::with_permission_broker;
+use waos_bridge_waos_system::with_system;
 use waos_bridge_waos_terminal::with_terminal;
 use waos_bridge_waos_views::with_display;
 use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
@@ -31,6 +32,7 @@ use waos_cap_spawn::{
     Executable, LocalSpawner, ProgramResolver, SchemeResolver, Spawner, SpawnerProvider,
     spawn_executable,
 };
+use waos_cap_system::{SystemHandle, SystemInfo, SystemProvider};
 use waos_cap_terminal::Terminal;
 use waos_cap_views::{Display, DisplayHandle, DisplayProvider};
 use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv, ProcessHandle};
@@ -82,6 +84,7 @@ pub struct LaunchSpec {
     pub display: Option<Arc<DisplayHandle>>,
     pub fonts: Option<Arc<FontsHandle>>,
     pub gpu: Option<Arc<GpuHandle>>,
+    pub system: Option<Arc<SystemHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -97,6 +100,7 @@ impl LaunchSpec {
             display: None,
             fonts: None,
             gpu: None,
+            system: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -126,6 +130,11 @@ impl LaunchSpec {
 
     pub fn with_gpu(mut self, gpu: Arc<GpuHandle>) -> Self {
         self.gpu = Some(gpu);
+        self
+    }
+
+    pub fn with_system(mut self, system: Arc<SystemHandle>) -> Self {
+        self.system = Some(system);
         self
     }
 
@@ -161,6 +170,7 @@ pub struct SystemBuilder {
     display: Option<Arc<dyn Display>>,
     fonts: Option<Arc<dyn FontStore>>,
     gpu: Option<Arc<Gpu>>,
+    system: Option<Arc<dyn SystemInfo>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -175,6 +185,7 @@ impl SystemBuilder {
             display: None,
             fonts: None,
             gpu: None,
+            system: None,
             prompter: None,
             extra_providers: Vec::new(),
         }
@@ -211,6 +222,11 @@ impl SystemBuilder {
 
     pub fn with_gpu(mut self, gpu: Arc<Gpu>) -> Self {
         self.gpu = Some(gpu);
+        self
+    }
+
+    pub fn with_system(mut self, system: Arc<dyn SystemInfo>) -> Self {
+        self.system = Some(system);
         self
     }
 
@@ -261,6 +277,10 @@ impl SystemBuilder {
         }
         if let Some(gpu) = self.gpu {
             broker.register(Arc::new(GpuProvider::new(gpu)));
+            has_providers = true;
+        }
+        if let Some(system) = self.system {
+            broker.register(Arc::new(SystemProvider::new(system)));
             has_providers = true;
         }
 
@@ -354,6 +374,9 @@ impl System {
         }
         if let Some(gpu) = spec.gpu {
             env = with_gpu(env, gpu);
+        }
+        if let Some(system) = spec.system {
+            env = with_system(env, system);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());
