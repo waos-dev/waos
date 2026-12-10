@@ -5,6 +5,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist/packages"
 TARGET_DIR="$ROOT/target/guest-packages"
 
+UUTILS_MODE=0
+UUTILS_WASM=""
+if [[ "${1:-}" == "--uutils" ]]; then
+  UUTILS_MODE=1
+  UUTILS_WASM="${2:-}"
+fi
+
 build_component() {
   local crate="$1"
   local wasm_stem="$2"
@@ -31,8 +38,38 @@ entry = "bin/sh.wasm"
 presentation = "terminal"
 EOF
 
-build_component guest-coreutils guest_coreutils "$DIST/coreutils/bin/coreutils.wasm"
-cat > "$DIST/coreutils/manifest.toml" <<'EOF'
+rm -rf "$DIST/coreutils"
+mkdir -p "$DIST/coreutils/bin"
+
+if [[ "$UUTILS_MODE" -eq 1 ]]; then
+  if [[ -z "$UUTILS_WASM" ]]; then
+    UUTILS_ROOT="$ROOT/target/uutils-coreutils"
+    cargo install coreutils --bin coreutils --locked \
+      --git https://github.com/waos-dev/coreutils \
+      --rev 413babe57d662953edfbe6d472a0780f7cedbe0d \
+      --target wasm32-wasip3 --no-default-features \
+      --features "base64,basename,cat,cksum,cp,cut,date,dirname,echo,env,false,head,ls,md5sum,mkdir,mv,nl,printf,pwd,rev,rm,seq,sha256sum,sort,tac,tail,tee,touch,tr,true,uniq,wc" \
+      --root "$UUTILS_ROOT"
+    UUTILS_WASM="$UUTILS_ROOT/bin/coreutils.wasm"
+  fi
+  cp "$UUTILS_WASM" "$DIST/coreutils/bin/coreutils.wasm"
+  {
+    cat <<'EOF'
+id = "coreutils"
+name = "uutils coreutils"
+EOF
+    for tool in base64 basename cat cksum cp cut date dirname echo env false head ls md5sum mkdir mv nl printf pwd rev rm seq sha256sum sort tac tail tee touch tr true uniq wc; do
+      cat <<EOF
+
+[components.$tool]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+EOF
+    done
+  } > "$DIST/coreutils/manifest.toml"
+else
+  build_component guest-coreutils guest_coreutils "$DIST/coreutils/bin/coreutils.wasm"
+  cat > "$DIST/coreutils/manifest.toml" <<'EOF'
 id = "coreutils"
 name = "WaOS Coreutils"
 
@@ -48,6 +85,7 @@ presentation = "terminal"
 entry = "bin/coreutils.wasm"
 presentation = "terminal"
 EOF
+fi
 
 echo "Built packages into $DIST"
 echo "Try running:"
