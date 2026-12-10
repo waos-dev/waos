@@ -1,0 +1,20 @@
+[package]
+name = "waos-cap-terminal"
+description = "Runner-agnostic terminal control capability (HostTerminal + SimulatedTerminal) for WaOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["signal", "sync"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["stdio", "termios"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

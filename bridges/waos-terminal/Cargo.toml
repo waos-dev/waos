@@ -1,0 +1,16 @@
+[package]
+name = "waos-bridge-waos-terminal"
+description = "WIT bridge for waos:terminal/control@0.1.0"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+waos-cap-terminal.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

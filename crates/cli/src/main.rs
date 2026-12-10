@@ -1,6 +1,7 @@
 mod args;
 mod prompter;
 
+use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use waos_cap_files::{DirCap, HostDirectory};
 use waos_cap_packages::DirPackageStore;
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
+use waos_cap_terminal::HostTerminal;
 use waos_kernel::{ExitStatus, RevokeGate};
 
 use args::{Command, RunConfig};
@@ -86,6 +88,9 @@ fn build_launch_spec(
     gate: &RevokeGate,
 ) -> Result<LaunchSpec, String> {
     let mut spec = LaunchSpec::new(name);
+    if io::stdin().is_terminal() && io::stdout().is_terminal() {
+        spec = spec.with_terminal(Arc::new(HostTerminal::new()));
+    }
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
             .map_err(|e| format!("failed to open mount {}: {e}", mount.host_path.display()))?;

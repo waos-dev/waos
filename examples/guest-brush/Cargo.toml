@@ -9,8 +9,9 @@ publish = false
 [dependencies]
 brush-builtins = { git = "https://github.com/waos-dev/brush", rev = "7a3b54b56d0dd573e56d563d9517efc29f03885b" }
 brush-core = { git = "https://github.com/waos-dev/brush", rev = "7a3b54b56d0dd573e56d563d9517efc29f03885b" }
+brush-interactive = { git = "https://github.com/waos-dev/brush", rev = "7a3b54b56d0dd573e56d563d9517efc29f03885b", default-features = false, features = ["vt"] }
 send_wrapper = { version = "0.6", features = ["futures"] }
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 wit-bindgen = { version = "=0.63.0", features = ["async"] }
 
 [profile.release]

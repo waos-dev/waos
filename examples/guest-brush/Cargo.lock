@@ -248,6 +248,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "brush-interactive"
+version = "0.5.0"
+source = "git+https://github.com/waos-dev/brush?rev=7a3b54b56d0dd573e56d563d9517efc29f03885b#7a3b54b56d0dd573e56d563d9517efc29f03885b"
+dependencies = [
+ "bon",
+ "brush-core",
+ "brush-parser",
+ "indexmap",
+ "nu-ansi-term",
+ "radix_trie",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "unicode-width",
+]
+
+[[package]]
 name = "brush-parser"
 version = "0.5.0"
 source = "git+https://github.com/waos-dev/brush?rev=7a3b54b56d0dd573e56d563d9517efc29f03885b#7a3b54b56d0dd573e56d563d9517efc29f03885b"
@@ -510,6 +527,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "endian-type"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "869b0adbda23651a9c5c0c3d270aac9fcb52e8622a8f2b17e57802d7791962f2"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -707,6 +730,7 @@ version = "0.1.0"
 dependencies = [
  "brush-builtins",
  "brush-core",
+ "brush-interactive",
  "send_wrapper",
  "tokio",
  "wit-bindgen 0.63.0",
@@ -1076,6 +1100,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nibble_vec"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77a5d83df9f36fe23f0c3648c6bbb8b0298bb5f1939c8f2704431371f4b84d43"
+dependencies = [
+ "smallvec",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1114,6 +1147,15 @@ name = "normalize-path"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e857aae9abb198222e6111f38464b2c4e2466b5d55f80f5334ced249148d5e1"
+
+[[package]]
+name = "nu-ansi-term"
+version = "0.50.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "num-bigint"
@@ -1356,6 +1398,16 @@ name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
+
+[[package]]
+name = "radix_trie"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "939e849e30184f1d64b4a650b907c04fe25af8ca0f7aaf6b37952d8f7c21aa70"
+dependencies = [
+ "endian-type",
+ "nibble_vec",
+]
 
 [[package]]
 name = "rand"

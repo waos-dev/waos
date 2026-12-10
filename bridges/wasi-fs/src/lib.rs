@@ -8,13 +8,16 @@ mod convert;
 mod root;
 mod streams;
 
+use std::io;
 use std::iter;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use async_trait::async_trait;
 use tokio::sync::oneshot;
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_files::{DirCap, FileCap, FileError, FsNodeCap};
-use waos_kernel::{Handle, Process, ProcessEnv};
+use waos_kernel::{ByteReader, ByteWriter, Handle, Process, ProcessEnv};
 use waos_runner_wasm::{Interface, ProcessResources};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
@@ -112,6 +115,84 @@ impl fs_handles::Host for FsView<'_> {
             .clone_object(Handle::from_raw(descriptor.rep()))?;
         let dup = self.0.handles().add(obj)?;
         Ok(Resource::new_own(dup.raw()))
+    }
+
+    fn export_file_reader(
+        &mut self,
+        descriptor: Resource<DescriptorObject>,
+    ) -> wasmtime::Result<Result<Resource<HandleRep>, String>> {
+        let node = self.0.resource_get(&descriptor)?;
+        let Ok(file) = node.as_file() else {
+            return Ok(Err("descriptor is not a file".to_owned()));
+        };
+        let reader: Arc<dyn ByteReader> = Arc::new(FileByteReader {
+            file: file.clone(),
+            offset: AtomicU64::new(0),
+        });
+        let handle = self.0.handles().add(reader)?;
+        Ok(Ok(Resource::new_own(handle.raw())))
+    }
+
+    fn export_file_writer(
+        &mut self,
+        descriptor: Resource<DescriptorObject>,
+        append: bool,
+    ) -> wasmtime::Result<Result<Resource<HandleRep>, String>> {
+        let node = self.0.resource_get(&descriptor)?;
+        let Ok(file) = node.as_file() else {
+            return Ok(Err("descriptor is not a file".to_owned()));
+        };
+        let writer: Arc<dyn ByteWriter> = Arc::new(FileByteWriter {
+            file: file.clone(),
+            offset: AtomicU64::new(0),
+            append,
+        });
+        let handle = self.0.handles().add(writer)?;
+        Ok(Ok(Resource::new_own(handle.raw())))
+    }
+}
+
+struct FileByteReader {
+    file: FileCap,
+    offset: AtomicU64,
+}
+
+#[async_trait]
+impl ByteReader for FileByteReader {
+    async fn read_chunk(&self, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let pos = self.offset.load(Ordering::Relaxed);
+        let bytes = self
+            .file
+            .read(pos, max_bytes)
+            .await
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        self.offset.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        Ok(bytes)
+    }
+}
+
+struct FileByteWriter {
+    file: FileCap,
+    offset: AtomicU64,
+    append: bool,
+}
+
+#[async_trait]
+impl ByteWriter for FileByteWriter {
+    async fn write_chunk(&self, bytes: Vec<u8>) -> io::Result<()> {
+        if self.append {
+            self.file
+                .append(bytes)
+                .await
+                .map_err(|e| io::Error::other(e.to_string()))
+        } else {
+            let len = bytes.len() as u64;
+            let pos = self.offset.fetch_add(len, Ordering::Relaxed);
+            self.file
+                .write(pos, bytes)
+                .await
+                .map_err(|e| io::Error::other(e.to_string()))
+        }
     }
 }
 

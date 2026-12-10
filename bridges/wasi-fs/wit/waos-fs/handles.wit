@@ -7,4 +7,12 @@ interface handles {
   /// Exports an open WASI directory or file descriptor (preserving its attenuated rights and
   /// revocation token) as a `waos:kernel/handles.handle` for passing to a child process.
   export-descriptor: func(d: borrow<descriptor>) -> handle;
+
+  /// Exports an open WASI file descriptor as a sequential `ByteReader` handle suitable for
+  /// binding to a child's `/svc/cli.stdin` (e.g. shell `< file` redirection).
+  export-file-reader: func(d: borrow<descriptor>) -> result<handle, string>;
+
+  /// Exports an open WASI file descriptor as a sequential `ByteWriter` handle suitable for
+  /// binding to a child's `/svc/cli.stdout` or `/svc/cli.stderr` (`>` / `>>` redirection).
+  export-file-writer: func(d: borrow<descriptor>, append: bool) -> result<handle, string>;
 }

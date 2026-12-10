@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use waos_bridge_waos_kernel::WasmExecutable;
 use waos_bridge_waos_permissions::with_permission_broker;
+use waos_bridge_waos_terminal::with_terminal;
 use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
@@ -25,6 +26,7 @@ use waos_cap_spawn::{
     Executable, LocalSpawner, ProgramResolver, SchemeResolver, Spawner, SpawnerProvider,
     spawn_executable,
 };
+use waos_cap_terminal::Terminal;
 use waos_kernel::{ByteReader, ByteWriter, Kernel, Process, ProcessEnv};
 use waos_runner_wasm::Runner;
 
@@ -70,6 +72,7 @@ impl Stdio {
 pub struct LaunchSpec {
     pub name: String,
     pub stdio: Stdio,
+    pub terminal: Option<Arc<dyn Terminal>>,
     pub mounts: Vec<(String, DirCap)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -81,6 +84,7 @@ impl LaunchSpec {
         Self {
             name: name.into(),
             stdio: Stdio::host(),
+            terminal: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -90,6 +94,11 @@ impl LaunchSpec {
 
     pub fn with_stdio(mut self, stdio: Stdio) -> Self {
         self.stdio = stdio;
+        self
+    }
+
+    pub fn with_terminal(mut self, terminal: Arc<dyn Terminal>) -> Self {
+        self.terminal = Some(terminal);
         self
     }
 
@@ -273,6 +282,9 @@ impl System {
             spec.stdio.stdout,
             spec.stdio.stderr,
         );
+        if let Some(terminal) = spec.terminal {
+            env = with_terminal(env, terminal);
+        }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());
         }

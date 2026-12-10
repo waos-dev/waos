@@ -1,0 +1,12 @@
+package waos:terminal@0.1.0;
+
+interface control {
+    /// Returns `(cols, rows)` if this process has `/svc/terminal.control`, or `none`.
+    get-size: func() -> option<tuple<u16, u16>>;
+
+    /// Switches raw mode on or off for this process's terminal.
+    set-raw-mode: func(enabled: bool) -> result<_, string>;
+
+    /// Waits for the next interrupt signal (e.g. Ctrl-C). Returns `false` if no terminal is bound.
+    wait-interrupt: async func() -> bool;
+}

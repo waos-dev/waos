@@ -12,11 +12,14 @@ use brush_core::processes::{ChildProcess, LaunchRequest};
 use brush_core::sys::fs::NullStream;
 use send_wrapper::SendWrapper;
 
+use crate::files::RedirectedFile;
 use crate::pipes::{self, PipeReaderEnd, PipeWriterEnd};
 use crate::waos::kernel::handles::Handle;
 use crate::waos::kernel::namespace;
 use crate::waos::kernel::process::{self, ExitStatus, SpawnConfig};
+use crate::waos::terminal::control;
 
+const INTERRUPTED: u8 = 130;
 const KILLED: u8 = 137;
 
 const STANDARD_STREAMS: [(ShellFd, &str); 3] = [
@@ -39,6 +42,18 @@ impl ProcessLauncher for Launcher {
             {
                 owned.push((path, h));
             }
+        }
+
+        // Forward `/svc/terminal.control` only when child inherits both stdin and stdout from terminal.
+        let inherits_terminal = matches!(
+            request.open_files.try_fd(OpenFiles::STDIN_FD),
+            Some(OpenFile::Stdin(_))
+        ) && matches!(
+            request.open_files.try_fd(OpenFiles::STDOUT_FD),
+            Some(OpenFile::Stdout(_))
+        );
+        if inherits_terminal && let Some(h) = namespace::get_handle("/svc/terminal.control") {
+            owned.push(("/svc/terminal.control".to_owned(), h));
         }
 
         for (fd, svc_path) in STANDARD_STREAMS {
@@ -73,10 +88,17 @@ impl ProcessLauncher for Launcher {
 
         let child = process::spawn(&url, &config).map_err(spawn_error)?;
         let ended = async move {
-            match child.wait().await {
-                ExitStatus::Exited(code) => Ok(ExecutionResult::new(code as u8)),
-                ExitStatus::Killed => Ok(ExecutionResult::new(KILLED)),
-                ExitStatus::Crashed(reason) => Err(io::Error::other(reason)),
+            tokio::select! {
+                status = child.wait() => match status {
+                    ExitStatus::Exited(code) => Ok(ExecutionResult::new(code as u8)),
+                    ExitStatus::Killed => Ok(ExecutionResult::new(KILLED)),
+                    ExitStatus::Crashed(reason) => Err(io::Error::other(reason)),
+                },
+                true = control::wait_interrupt() => {
+                    child.kill();
+                    let _ = child.wait().await;
+                    Ok(ExecutionResult::new(INTERRUPTED))
+                }
             }
         };
         Ok(ChildProcess::from_future(SendWrapper::new(ended)))
@@ -88,10 +110,10 @@ impl ProcessLauncher for Launcher {
 
     fn open_file(
         &self,
-        _path: &Path,
-        _options: OpenOptions,
+        path: &Path,
+        options: OpenOptions,
     ) -> io::Result<Option<Box<dyn Stream>>> {
-        Ok(None)
+        Ok(Some(Box::new(RedirectedFile::open(path, options)?)))
     }
 }
 
@@ -122,21 +144,28 @@ fn stream_handle(open_files: &OpenFiles, fd: ShellFd) -> io::Result<Option<Handl
         Some(OpenFile::Stdin(_)) => Ok(namespace::get_handle("/svc/cli.stdin")),
         Some(OpenFile::Stdout(_)) => Ok(namespace::get_handle("/svc/cli.stdout")),
         Some(OpenFile::Stderr(_)) => Ok(namespace::get_handle("/svc/cli.stderr")),
-        Some(OpenFile::Stream(stream)) => stream_to_handle(stream.as_any()),
+        Some(OpenFile::Stream(stream)) => stream_to_handle(stream.as_any(), fd),
         Some(_) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "redirection of regular files to child stdio is not yet supported",
+            "unsupported file descriptor for child stdio",
         )),
     }
 }
 
-fn stream_to_handle(stream: &dyn Any) -> io::Result<Option<Handle>> {
+fn stream_to_handle(stream: &dyn Any, fd: ShellFd) -> io::Result<Option<Handle>> {
     if stream.is::<NullStream>() {
         Ok(None)
     } else if let Some(reader) = stream.downcast_ref::<PipeReaderEnd>() {
         Ok(Some(reader.to_handle()))
     } else if let Some(writer) = stream.downcast_ref::<PipeWriterEnd>() {
         Ok(Some(writer.to_handle()))
+    } else if let Some(file) = stream.downcast_ref::<RedirectedFile>() {
+        let handle = if fd == OpenFiles::STDIN_FD {
+            file.to_reader_handle()?
+        } else {
+            file.to_writer_handle()?
+        };
+        Ok(Some(handle))
     } else {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,

@@ -822,6 +822,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mio"
+version = "1.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
+dependencies = [
+ "libc",
+ "wasi",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1104,6 +1115,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1196,8 +1217,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "bytes",
+ "libc",
+ "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "tokio-macros",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1293,6 +1318,7 @@ dependencies = [
  "waos-bridge-waos-kernel",
  "waos-bridge-waos-packages",
  "waos-bridge-waos-permissions",
+ "waos-bridge-waos-terminal",
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
@@ -1303,6 +1329,7 @@ dependencies = [
  "waos-cap-permissions",
  "waos-cap-random",
  "waos-cap-spawn",
+ "waos-cap-terminal",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -1339,11 +1366,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-bridge-waos-terminal"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-terminal",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
 name = "waos-bridge-wasi-cli"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-cap-terminal",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -1445,6 +1483,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-terminal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "waos-cli"
 version = "0.1.0"
 dependencies = [
@@ -1456,6 +1503,7 @@ dependencies = [
  "waos-cap-packages",
  "waos-cap-permissions",
  "waos-cap-random",
+ "waos-cap-terminal",
  "waos-kernel",
 ]
 
@@ -1501,6 +1549,12 @@ dependencies = [
  "waos-runner-wasm",
  "wit-component",
 ]
+
+[[package]]
+name = "wasi"
+version = "0.11.1+wasi-snapshot-preview1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"

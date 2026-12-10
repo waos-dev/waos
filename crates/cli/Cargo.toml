@@ -19,6 +19,7 @@ waos-cap-files.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
+waos-cap-terminal.workspace = true
 waos-kernel.workspace = true
 
 [lints]

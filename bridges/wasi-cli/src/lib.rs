@@ -12,7 +12,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
-use waos_kernel::{ByteReader, ByteWriter, Process, ProcessEnv};
+use waos_cap_terminal::{CAP_TERMINAL, Terminal};
+use waos_kernel::{ByteReader, ByteWriter, Namespace, Process, ProcessEnv};
 use waos_runner_wasm::{Interface, ProcessExit};
 use wasmtime::component::{Access, FutureReader, HasData, Linker, Resource, StreamReader};
 
@@ -174,20 +175,39 @@ impl terminal_output::HostTerminalOutput for CliView<'_> {
 
 impl terminal_stdin::Host for CliView<'_> {
     fn get_terminal_stdin(&mut self) -> wasmtime::Result<Option<Resource<TerminalInputRep>>> {
-        Ok(None)
+        if has_terminal(self.0) {
+            Ok(Some(Resource::new_own(0)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
 impl terminal_stdout::Host for CliView<'_> {
     fn get_terminal_stdout(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
-        Ok(None)
+        if has_terminal(self.0) {
+            Ok(Some(Resource::new_own(1)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
 impl terminal_stderr::Host for CliView<'_> {
     fn get_terminal_stderr(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
-        Ok(None)
+        if has_terminal(self.0) {
+            Ok(Some(Resource::new_own(2)))
+        } else {
+            Ok(None)
+        }
     }
+}
+
+fn has_terminal(process: &Process) -> bool {
+    process
+        .namespace()
+        .get::<dyn Terminal>(&Namespace::service_path(CAP_TERMINAL))
+        .is_some()
 }
 
 impl environment::Host for CliView<'_> {
