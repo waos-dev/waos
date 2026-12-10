@@ -11,7 +11,7 @@ publish = false
 [workspace.dependencies]
 async-trait = "0.1"
 futures = "0.3"
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 wasmtime = { version = "51.0.0", features = ["component-model-async"] }
 
 waos-kernel = { path = "crates/kernel" }
@@ -25,11 +25,13 @@ waos-cap-spawn = { path = "capabilities/spawn" }
 waos-cap-packages = { path = "capabilities/packages" }
 waos-cap-permissions = { path = "capabilities/permissions" }
 waos-cap-terminal = { path = "capabilities/terminal" }
+waos-cap-views = { path = "capabilities/views" }
 
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-waos-packages = { path = "bridges/waos-packages" }
 waos-bridge-waos-permissions = { path = "bridges/waos-permissions" }
 waos-bridge-waos-terminal = { path = "bridges/waos-terminal" }
+waos-bridge-waos-views = { path = "bridges/waos-views" }
 waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }
 waos-bridge-wasi-clocks = { path = "bridges/wasi-clocks" }
 waos-bridge-wasi-fs = { path = "bridges/wasi-fs" }

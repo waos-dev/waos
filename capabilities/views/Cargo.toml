@@ -1,0 +1,16 @@
+[package]
+name = "waos-cap-views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic GUI view, window, screen, and input capability (zero Wasmtime/waft deps)"
+
+[dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+
+[lints]
+workspace = true

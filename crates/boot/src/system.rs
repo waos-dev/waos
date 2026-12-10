@@ -10,6 +10,7 @@ use std::sync::Arc;
 use waos_bridge_waos_kernel::WasmExecutable;
 use waos_bridge_waos_permissions::with_permission_broker;
 use waos_bridge_waos_terminal::with_terminal;
+use waos_bridge_waos_views::with_display;
 use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
@@ -27,6 +28,7 @@ use waos_cap_spawn::{
     spawn_executable,
 };
 use waos_cap_terminal::Terminal;
+use waos_cap_views::{Display, DisplayHandle, DisplayProvider};
 use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::Runner;
 
@@ -73,6 +75,7 @@ pub struct LaunchSpec {
     pub name: String,
     pub stdio: Stdio,
     pub terminal: Option<Arc<dyn Terminal>>,
+    pub display: Option<Arc<DisplayHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -85,6 +88,7 @@ impl LaunchSpec {
             name: name.into(),
             stdio: Stdio::host(),
             terminal: None,
+            display: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -99,6 +103,11 @@ impl LaunchSpec {
 
     pub fn with_terminal(mut self, terminal: Arc<dyn Terminal>) -> Self {
         self.terminal = Some(terminal);
+        self
+    }
+
+    pub fn with_display(mut self, display: Arc<DisplayHandle>) -> Self {
+        self.display = Some(display);
         self
     }
 
@@ -131,6 +140,7 @@ pub struct SystemBuilder {
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
+    display: Option<Arc<dyn Display>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -142,6 +152,7 @@ impl SystemBuilder {
             clocks: None,
             random: None,
             packages: None,
+            display: None,
             prompter: None,
             extra_providers: Vec::new(),
         }
@@ -163,6 +174,11 @@ impl SystemBuilder {
 
     pub fn with_packages(mut self, store: Arc<dyn PackageStore>) -> Self {
         self.packages = Some(store);
+        self
+    }
+
+    pub fn with_display(mut self, display: Arc<dyn Display>) -> Self {
+        self.display = Some(display);
         self
     }
 
@@ -202,6 +218,11 @@ impl SystemBuilder {
         } else {
             None
         };
+
+        if let Some(display) = self.display {
+            broker.register(Arc::new(DisplayProvider::new(display)));
+            has_providers = true;
+        }
 
         for provider in self.extra_providers {
             broker.register(provider);
@@ -284,6 +305,9 @@ impl System {
         );
         if let Some(terminal) = spec.terminal {
             env = with_terminal(env, terminal);
+        }
+        if let Some(display) = spec.display {
+            env = with_display(env, display);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());

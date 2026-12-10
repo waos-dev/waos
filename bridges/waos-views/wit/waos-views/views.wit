@@ -1,0 +1,137 @@
+package waos:views@0.1.0;
+
+interface display {
+  use waos:kernel/handles@0.1.0.{handle};
+
+  record point {
+    x: f64,
+    y: f64,
+  }
+
+  record size {
+    width: f64,
+    height: f64,
+  }
+
+  record rect {
+    origin: point,
+    size: size,
+  }
+
+  record view-metrics {
+    width: u32,
+    height: u32,
+    scale: f64,
+  }
+
+  record screen-info {
+    id: u64,
+    name: string,
+    physical-width: u32,
+    physical-height: u32,
+    scale: f64,
+    refresh-rate-mhz: u32,
+    frame: rect,
+    visible-frame: rect,
+  }
+
+  record pointer-event {
+    /// Namespaced phase: "down", "move", "up", "cancel", "enter", "leave", "scroll".
+    phase: string,
+    pointer-id: u32,
+    x: f64,
+    y: f64,
+    buttons: u32,
+    scroll-dx: f64,
+    scroll-dy: f64,
+    timestamp-ns: u64,
+  }
+
+  record key-event {
+    pressed: bool,
+    repeat: bool,
+    code: string,
+    key: string,
+    text: option<string>,
+    modifiers: u32,
+    timestamp-ns: u64,
+  }
+
+  variant view-event {
+    frame(u64),
+    metrics(view-metrics),
+    pointer(pointer-event),
+    key(key-event),
+    text-input(string),
+    focus(bool),
+    close-requested,
+  }
+
+  /// Desktop window creation options (additive setters for forward compatibility).
+  resource window-config {
+    constructor();
+    set-title: func(title: string);
+    set-size: func(size: size);
+    set-position: func(position: point);
+    set-decorations: func(decorations: bool);
+    set-resizable: func(resizable: bool);
+    set-visible: func(visible: bool);
+  }
+
+  /// View creation options (additive setters for forward compatibility).
+  resource view-config {
+    constructor();
+    set-window: func(window: window-config);
+    set-initial-data: func(data: string);
+  }
+
+  /// Desktop window chrome around a view.
+  resource window {
+    frame: func() -> result<rect, string>;
+    set-frame: func(frame: rect) -> result<_, string>;
+    set-title: func(title: string) -> result<_, string>;
+    set-min-size: func(size: option<size>) -> result<_, string>;
+    set-max-size: func(size: option<size>) -> result<_, string>;
+    show: func() -> result<_, string>;
+    hide: func() -> result<_, string>;
+    close: func() -> result<_, string>;
+    drag: func() -> result<_, string>;
+    is-maximized: func() -> result<bool, string>;
+    set-maximized: func(maximized: bool) -> result<_, string>;
+    set-minimized: func(minimized: bool) -> result<_, string>;
+    is-fullscreen: func() -> result<bool, string>;
+    set-fullscreen: func(fullscreen: bool, screen: option<u64>) -> result<_, string>;
+    activate: func() -> result<_, string>;
+  }
+
+  /// Pixel surface + input/metrics/frame-pacing capability handle.
+  resource view {
+    id: func() -> u64;
+    metrics: func() -> result<view-metrics, string>;
+    window: func() -> result<option<window>, string>;
+    request-frame: func() -> result<_, string>;
+    present: func() -> result<_, string>;
+    set-cursor: func(cursor: string) -> result<_, string>;
+    next-event: async func() -> result<option<view-event>, string>;
+    to-handle: func() -> handle;
+  }
+
+  /// Requests a new view from the process's `/svc/views.display` capability.
+  request-view: async func(config: view-config) -> result<view, string>;
+
+  /// Lists connected screens from `/svc/views.display`.
+  screens: func() -> result<list<screen-info>, string>;
+
+  /// Monotonic change counter for `screens()`.
+  screens-revision: func() -> result<u64, string>;
+
+  /// Waits until `screens-revision()` differs from `seen`.
+  wait-screens-change: async func(seen: u64) -> result<u64, string>;
+
+  /// Opens a delegated `view` handle obtained from the process's namespace.
+  from-handle: func(h: handle) -> result<view, string>;
+}
+
+world imports {
+  import display;
+}

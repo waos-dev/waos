@@ -15,6 +15,7 @@ use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
 use waos_bridge_waos_packages::PackagesBridge;
 use waos_bridge_waos_permissions::PermissionsBridge;
 use waos_bridge_waos_terminal::TerminalBridge;
+use waos_bridge_waos_views::ViewsBridge;
 use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
@@ -33,6 +34,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(PackagesBridge)
         .interface(PermissionsBridge)
         .interface(TerminalBridge)
+        .interface(ViewsBridge)
         .interface(FilesystemBridge)
         .interface(CliBridge)
         .interface(ClocksBridge)

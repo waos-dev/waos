@@ -27,6 +27,7 @@ waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
 waos-cap-spawn.workspace = true
+waos-cap-views.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
 

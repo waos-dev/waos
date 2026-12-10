@@ -1319,6 +1319,7 @@ dependencies = [
  "waos-bridge-waos-packages",
  "waos-bridge-waos-permissions",
  "waos-bridge-waos-terminal",
+ "waos-bridge-waos-views",
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
@@ -1330,6 +1331,7 @@ dependencies = [
  "waos-cap-random",
  "waos-cap-spawn",
  "waos-cap-terminal",
+ "waos-cap-views",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -1370,6 +1372,17 @@ name = "waos-bridge-waos-terminal"
 version = "0.1.0"
 dependencies = [
  "waos-cap-terminal",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-views"
+version = "0.1.0"
+dependencies = [
+ "waos-bridge-waos-kernel",
+ "waos-cap-views",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -1492,6 +1505,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-views"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "waos-cap-permissions",
+ "waos-kernel",
+]
+
+[[package]]
 name = "waos-cli"
 version = "0.1.0"
 dependencies = [
@@ -1545,6 +1568,7 @@ dependencies = [
  "waos-cap-permissions",
  "waos-cap-random",
  "waos-cap-spawn",
+ "waos-cap-views",
  "waos-kernel",
  "waos-runner-wasm",
  "wit-component",
