@@ -1,0 +1,19 @@
+package waos:packages@0.1.0;
+
+interface store {
+    record component-info {
+        name: string,
+        runner: string,
+        presentation: string,
+    }
+
+    record package-info {
+        id: string,
+        name: string,
+        default-component: option<string>,
+        components: list<component-info>,
+    }
+
+    /// Lists packages visible through this process's `/svc/packages.read` capability.
+    list-packages: async func() -> result<list<package-info>, string>;
+}

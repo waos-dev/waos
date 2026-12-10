@@ -1,0 +1,41 @@
+# WaOS Engineering Guidelines
+
+This document defines the architectural invariants and coding rules for this repository.
+
+## Workspace Layout
+
+- `crates/` — core runtime and binaries (`waos-kernel`, `waos-runner-wasm`, `waos-boot`, `waos-cli`, `waos-test-programs`).
+- `capabilities/` — runner-agnostic capability crates (`waos-cap-*`). **Must have zero Wasmtime or WIT dependencies.**
+- `bridges/` — independent WIT bridges (`waos-bridge-*`) projecting capabilities onto `wasmtime::Store<Process>`.
+- `examples/` — standalone `wasm32-unknown-unknown` guest components built automatically by `crates/test-programs/build.rs`.
+
+## Core Principles
+
+1. **Essential complexity only.** Eliminate accidental complexity. Express every essential rule once in code with a single clear owner rather than spreading checks across layers.
+2. **Single owner per invariant.**
+   - Built-in bridge registration lives only in `waos-boot`.
+   - Permission checks and live revocation (`RevokeGate` / `RevokeToken`) live in `capabilities/*`, never inside WIT bridges.
+   - `Process::namespace()` is the single source of truth for what a process can access. Lookups always resolve by path or path prefix first—never scan `HandleTable` by type.
+   - Service capabilities follow the 1:1 convention `<capability>` ↔ `/svc/<capability>` (e.g. `"packages.read"` → `"/svc/packages.read"`, `"process.spawn"` → `"/svc/process.spawn"`), owned by each `capabilities/*` crate. Separate read/write permissions map to separate `/svc/*` endpoints rather than runtime flag checks.
+   - Do not add mirrored query APIs when state is already expressed by `Namespace` or kernel objects.
+3. **Plain, self-explanatory naming.** Prefer direct domain names (`InMemoryResolver`, `DirPackageStore`, `PermissionBroker`) over vague abstractions.
+4. **No `unsafe`.** `unsafe_code = "forbid"` is enforced workspace-wide.
+
+## WIT Forward-Compatibility Rules
+
+WaOS WIT interfaces are designed to evolve without breaking existing guest components:
+
+1. **No closed `enum` or `variant` for extensible domains.** Capability names, error categories, event kinds, and option keys must use namespaced strings (e.g. `"packages.read"`, `"packages.spawn"`, `"fs.directory"`), not closed `enum`/`variant` types that break compatibility whenever a new case is added.
+2. **Use `resource` + additive methods for extensible options.** Do not pack growing optional parameters into a `record`. Model configuration/request payloads as a `resource` (e.g. `resource request` with `set-reason`, `set-option`, and future typed setters). Adding a new method is backwards-compatible for existing callers.
+3. **Additive-only within an interface version.** Never remove or alter existing function signatures, parameter orders, or `record` fields within a released version. Breaking changes require a new interface version.
+4. **Minimal return shapes.** Prefer simple results (`result<T, string>`, handles, or bound namespace paths) over complex structs that leak host internals.
+
+## Testing & Verification
+
+- Keep tests deterministic and fast (no real `sleep`; use `SimulatedClock`, `SeededRandom`, and `tokio::sync::Notify`).
+- Before finishing any change, run:
+  ```sh
+  cargo fmt --all
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test
+  ```

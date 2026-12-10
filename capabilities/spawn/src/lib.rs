@@ -15,9 +15,35 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{ExitStatus, Job, Killed, Process, ProcessEnv, StartError};
 
 pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
+
+/// Permission capability identifier for spawning child processes (`/svc/process.spawn`).
+pub const CAP_PROCESS_SPAWN: &str = "process.spawn";
+
+/// `CapabilityProvider` that grants a `Spawner` at `/svc/process.spawn`.
+pub struct SpawnerProvider {
+    spawner: Arc<dyn Spawner>,
+}
+
+impl SpawnerProvider {
+    pub fn new(spawner: Arc<dyn Spawner>) -> Self {
+        Self { spawner }
+    }
+}
+
+#[async_trait]
+impl CapabilityProvider for SpawnerProvider {
+    fn capability(&self) -> &str {
+        CAP_PROCESS_SPAWN
+    }
+
+    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+        Ok(Grant::service(CAP_PROCESS_SPAWN, self.spawner.clone()))
+    }
+}
 
 /// An executable program that can be started inside a `waos_kernel::Process`.
 pub trait Executable: Send + Sync + 'static {
@@ -101,6 +127,28 @@ impl LocalSpawner {
     }
 }
 
+/// Spawns an already-resolved `Executable` in a dedicated child `Job` under `parent_job`.
+pub fn spawn_executable(
+    parent_job: &Job,
+    executable: &dyn Executable,
+    name: &str,
+    env: ProcessEnv,
+) -> Result<SpawnedProcess, SpawnError> {
+    let env = executable.prepare_env(env);
+    let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
+    let process = child_job
+        .create_process(name, env)
+        .map_err(SpawnError::JobKilled)?;
+    if let Err(err) = executable.start(&process) {
+        child_job.kill();
+        return Err(SpawnError::Start(err));
+    }
+    Ok(SpawnedProcess {
+        job: child_job,
+        process,
+    })
+}
+
 #[async_trait]
 impl Spawner for LocalSpawner {
     async fn spawn(
@@ -111,19 +159,7 @@ impl Spawner for LocalSpawner {
         env: ProcessEnv,
     ) -> Result<SpawnedProcess, SpawnError> {
         let executable = self.resolver.resolve(url).await?;
-        let env = executable.prepare_env(env);
-        let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
-        let process = child_job
-            .create_process(name, env)
-            .map_err(SpawnError::JobKilled)?;
-        if let Err(err) = executable.start(&process) {
-            child_job.kill();
-            return Err(SpawnError::Start(err));
-        }
-        Ok(SpawnedProcess {
-            job: child_job,
-            process,
-        })
+        spawn_executable(parent_job, executable.as_ref(), name, env)
     }
 }
 

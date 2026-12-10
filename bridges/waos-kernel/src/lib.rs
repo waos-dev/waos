@@ -5,21 +5,20 @@
 
 use std::sync::Arc;
 
-use waos_cap_spawn::{Executable, SpawnedProcess, Spawner};
+use waos_cap_spawn::{CAP_PROCESS_SPAWN, Executable, SpawnedProcess, Spawner};
 use waos_kernel::{
-    ByteReader, ByteWriter, ExitStatus as KernelExitStatus, Handle, Process, ProcessEnv,
+    ByteReader, ByteWriter, ExitStatus as KernelExitStatus, Handle, Namespace, Process, ProcessEnv,
     StartError, pipe as kernel_pipe,
 };
 use waos_runner_wasm::{Interface, ProcessResources, Program, Runner};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
-const SPAWNER_PATH: &str = "/svc/kernel.spawner";
 const DEFAULT_PIPE_CAPACITY: usize = 32;
 const MAX_PIPE_READ: usize = 1024 * 1024;
 
-/// Registers a `Spawner` capability at `/svc/kernel.spawner`.
+/// Registers a `Spawner` capability at `/svc/process.spawn`.
 pub fn with_spawner(env: ProcessEnv, spawner: Arc<dyn Spawner>) -> ProcessEnv {
-    env.bind(SPAWNER_PATH, spawner)
+    env.bind(Namespace::service_path(CAP_PROCESS_SPAWN), spawner)
 }
 
 /// Bridges a compiled Wasm `Program` + `Runner` into the runner-agnostic `Executable` trait.
@@ -245,7 +244,7 @@ fn prepare_spawn(
 ) -> Result<(Arc<dyn Spawner>, waos_kernel::Job, String, ProcessEnv), String> {
     let spawner = parent
         .namespace()
-        .get::<dyn Spawner>(SPAWNER_PATH)
+        .get::<dyn Spawner>(&Namespace::service_path(CAP_PROCESS_SPAWN))
         .ok_or_else(|| "process was not granted a spawner capability".to_owned())?;
 
     let mut env = ProcessEnv::new();

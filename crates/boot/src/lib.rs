@@ -1,13 +1,19 @@
 //! System boot assembly:
+//! - `System` / `SystemBuilder` / `LaunchSpec`: single entry point for assembling host
+//!   capabilities and launching `.wasm` or `pkg://` targets.
 //! - `wasm_runner()`: single owner of the built-in WIT bridge set linked into WaOS's Wasm runner.
 //! - `WasmPackageRunner` & `package_resolver()`: connects `waos-cap-packages` to `waos-runner-wasm`
 //!   so `capabilities/packages` stays completely free of Wasmtime dependencies.
+
+mod system;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
+use waos_bridge_waos_packages::PackagesBridge;
+use waos_bridge_waos_permissions::PermissionsBridge;
 use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
@@ -17,10 +23,14 @@ use waos_cap_packages::{ComponentSpec, Package, PackageResolver, PackageRunner, 
 use waos_cap_spawn::{Executable, SpawnError};
 use waos_runner_wasm::{Program, Runner};
 
+pub use system::{LaunchSpec, Stdio, System, SystemBuilder};
+
 /// Builds the standard WaOS Wasm `Runner` with all built-in bridges registered.
 pub fn wasm_runner() -> wasmtime::Result<Runner> {
     Runner::builder()
         .interface(KernelBridge)
+        .interface(PackagesBridge)
+        .interface(PermissionsBridge)
         .interface(FilesystemBridge)
         .interface(CliBridge)
         .interface(ClocksBridge)

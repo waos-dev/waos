@@ -1,21 +1,21 @@
 mod args;
+mod prompter;
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_bridge_wasi_cli::{HostStderr, HostStdin, HostStdout, with_stdio};
-use waos_bridge_wasi_clocks::with_clocks;
-use waos_bridge_wasi_fs::mount as mount_dir;
-use waos_bridge_wasi_random::with_random;
+use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirCap, HostDirectory};
+use waos_cap_packages::DirPackageStore;
+use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
-use waos_kernel::{ByteReader, ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
-use waos_runner_wasm::{Program, Runner};
+use waos_kernel::{ExitStatus, RevokeGate};
 
 use args::{Command, RunConfig};
+use prompter::TerminalPrompter;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -34,7 +34,7 @@ async fn main() -> ExitCode {
 }
 
 async fn execute_or_report(config: RunConfig) -> ExitCode {
-    match run_component(config).await {
+    match run_target(config).await {
         Ok(code) => code,
         Err(msg) => {
             eprintln!("error: {msg}");
@@ -43,79 +43,69 @@ async fn execute_or_report(config: RunConfig) -> ExitCode {
     }
 }
 
-async fn run_component(config: RunConfig) -> Result<ExitCode, String> {
-    let kernel = Kernel::new(tokio::runtime::Handle::current());
-    let runner =
-        waos_boot::wasm_runner().map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?;
-    let program = load_program(&runner, &config.wasm_path)?;
-
-    let name = derive_process_name(&config.wasm_path);
+async fn run_target(config: RunConfig) -> Result<ExitCode, String> {
+    let system = boot_system(&config)?;
+    let name = derive_process_name(&config.target);
     let gate = RevokeGate::new();
-    let env = build_process_env(&name, &config, &gate)?;
+    let spec = build_launch_spec(&name, &config, &gate)?;
 
     if config.verbose {
         print_launch_summary(&name, &config);
     }
-
-    let job = kernel
-        .root_job()
-        .create_child()
-        .map_err(|e| format!("failed to create job: {e}"))?;
-    let process = job
-        .create_process(&name, env)
-        .map_err(|e| format!("failed to create process: {e}"))?;
-    runner
-        .start(&process, &program)
-        .map_err(|e| format!("failed to start `{name}`: {e}"))?;
-
     if let Some(ms) = config.revoke_after_ms {
         schedule_revocation(gate, ms, config.verbose);
     }
 
-    let status = process.wait().await;
+    let spawned = system.launch(&config.target, spec).await?;
+    let status = spawned.wait().await;
     Ok(map_exit_status(&name, status, config.verbose))
 }
 
-fn load_program(runner: &Runner, path: &Path) -> Result<Program, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    runner
-        .compile(&bytes)
-        .map_err(|e| format!("failed to compile component: {e}"))
+fn boot_system(config: &RunConfig) -> Result<System, String> {
+    let clock = Arc::new(HostClock::new());
+    let mut builder = System::builder(tokio::runtime::Handle::current())
+        .with_clocks(clock.clone(), clock)
+        .with_random(Arc::new(HostRandom))
+        .with_prompter(Arc::new(AllowListPrompter::new(
+            config.allow.clone(),
+            Arc::new(TerminalPrompter),
+        )));
+
+    if let Some(dir) = &config.packages_dir {
+        let host_dir = HostDirectory::open(dir)
+            .map_err(|e| format!("failed to open package directory {}: {e}", dir.display()))?;
+        builder = builder.with_packages(Arc::new(DirPackageStore::new(Arc::new(host_dir))));
+    }
+
+    builder.build()
 }
 
-fn build_process_env(
+fn build_launch_spec(
     name: &str,
     config: &RunConfig,
     gate: &RevokeGate,
-) -> Result<ProcessEnv, String> {
-    let stdin: Arc<dyn ByteReader> = Arc::new(HostStdin);
-    let stdout: Arc<dyn ByteWriter> = Arc::new(HostStdout);
-    let stderr: Arc<dyn ByteWriter> = Arc::new(HostStderr);
-    let clock = Arc::new(HostClock::new());
-    let random = Arc::new(HostRandom);
-
-    let env = with_stdio(ProcessEnv::new(), stdin, stdout, stderr);
-    let env = with_clocks(env, clock.clone(), clock);
-    let mut env = with_random(env, random).arg(name);
-
+) -> Result<LaunchSpec, String> {
+    let mut spec = LaunchSpec::new(name);
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
             .map_err(|e| format!("failed to open mount {}: {e}", mount.host_path.display()))?;
         let cap = DirCap::new(Arc::new(dir), mount.rights, gate.child().token());
-        env = mount_dir(env, &mount.guest_path, cap)?;
+        spec = spec.with_mount(&mount.guest_path, cap);
     }
     for (k, v) in &config.env_vars {
-        env = env.env_var(k, v);
+        spec = spec.with_env_var(k, v);
     }
     for arg in &config.guest_args {
-        env = env.arg(arg);
+        spec = spec.with_arg(arg);
     }
-    Ok(env)
+    Ok(spec)
 }
 
-fn derive_process_name(wasm_path: &Path) -> String {
-    wasm_path
+fn derive_process_name(target: &str) -> String {
+    if let Some(pkg) = target.strip_prefix("pkg://") {
+        return pkg.to_owned();
+    }
+    Path::new(target)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("app")
@@ -123,7 +113,13 @@ fn derive_process_name(wasm_path: &Path) -> String {
 }
 
 fn print_launch_summary(name: &str, config: &RunConfig) {
-    eprintln!("[waos] launching `{name}` ({})", config.wasm_path.display());
+    eprintln!("[waos] launching `{name}` ({})", config.target);
+    if let Some(dir) = &config.packages_dir {
+        eprintln!("[waos]   packages: {}", dir.display());
+    }
+    if !config.allow.is_empty() {
+        eprintln!("[waos]   allow: {:?}", config.allow);
+    }
     for mount in &config.mounts {
         let mode = if mount.rights.mutate { "rw" } else { "ro" };
         eprintln!(

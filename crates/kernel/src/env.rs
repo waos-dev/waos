@@ -4,9 +4,9 @@
 //! or `/svc/clocks.monotonic`) to a `Handle` stored in `Process::handles()`.
 //! Lookups always locate by path first; `HandleTable::get::<T>` only verifies the type.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::{Handle, HandleTable, Object};
+use crate::{Handle, HandleError, HandleTable, Object};
 
 /// Initial namespace entries, arguments, and environment variables for a new `Process`.
 #[derive(Default)]
@@ -40,29 +40,85 @@ impl ProcessEnv {
 
 /// A process's path-to-`Handle` namespace (analogous to Fuchsia's process namespace).
 /// Holds `(path, Handle)` entries backed by the process's single `HandleTable`.
+/// Supports dynamic `bind` / `unbind` so capabilities can be granted or revoked at runtime.
 pub struct Namespace {
-    entries: Vec<(String, Handle)>,
+    entries: RwLock<Vec<(String, Handle)>>,
     handles: Arc<HandleTable>,
 }
 
 impl Namespace {
+    /// Returns the canonical namespace path for a service capability (`"/svc/<name>"`).
+    pub fn service_path(name: &str) -> String {
+        let name = name.trim_start_matches('/');
+        format!("/svc/{name}")
+    }
+
     pub(crate) fn install(raw_entries: Vec<(String, Object)>, handles: Arc<HandleTable>) -> Self {
-        let mut entries = Vec::with_capacity(raw_entries.len());
+        let mut entries: Vec<(String, Handle)> = Vec::with_capacity(raw_entries.len());
         for (path, object) in raw_entries {
             let handle = handles.add(object).expect("fresh handle table is open");
-            entries.push((path, handle));
+            if let Some((_, existing)) = entries.iter_mut().find(|(p, _)| *p == path) {
+                let old = std::mem::replace(existing, handle);
+                let _ = handles.close(old);
+            } else {
+                entries.push((path, handle));
+            }
         }
-        Self { entries, handles }
+        Self {
+            entries: RwLock::new(entries),
+            handles,
+        }
+    }
+
+    /// Dynamically binds `object` at `path` in this namespace, replacing any previous binding
+    /// at the same path.
+    pub fn bind(
+        &self,
+        path: impl Into<String>,
+        object: impl Into<Object>,
+    ) -> Result<Handle, HandleError> {
+        let path = path.into();
+        let handle = self.handles.add(object)?;
+        let old = {
+            let mut entries = self.write();
+            if let Some((_, existing)) = entries.iter_mut().find(|(p, _)| *p == path) {
+                Some(std::mem::replace(existing, handle))
+            } else {
+                entries.push((path, handle));
+                None
+            }
+        };
+        if let Some(old_handle) = old {
+            let _ = self.handles.close(old_handle);
+        }
+        Ok(handle)
+    }
+
+    /// Removes the binding at `path` and closes its handle. Returns `true` if an entry existed.
+    pub fn unbind(&self, path: &str) -> bool {
+        let removed = {
+            let mut entries = self.write();
+            entries
+                .iter()
+                .position(|(p, _)| p == path)
+                .map(|idx| entries.remove(idx).1)
+        };
+        if let Some(handle) = removed {
+            let _ = self.handles.close(handle);
+            true
+        } else {
+            false
+        }
     }
 
     /// Lists all paths bound in this namespace in binding order.
     pub fn paths(&self) -> Vec<String> {
-        self.entries.iter().map(|(p, _)| p.clone()).collect()
+        self.read().iter().map(|(p, _)| p.clone()).collect()
     }
 
     /// Returns the `Handle` bound at exact `path`.
     pub fn handle(&self, path: &str) -> Option<Handle> {
-        self.entries
+        self.read()
             .iter()
             .rev()
             .find(|(p, _)| p == path)
@@ -82,7 +138,7 @@ impl Namespace {
         prefix: &str,
     ) -> Vec<(String, Arc<T>)> {
         let prefix = prefix.trim_end_matches('/');
-        self.entries
+        self.read()
             .iter()
             .filter_map(|(path, handle)| {
                 let relative = strip_path_prefix(path, prefix)?;
@@ -90,6 +146,18 @@ impl Namespace {
                 Some((relative.to_owned(), typed))
             })
             .collect()
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Vec<(String, Handle)>> {
+        self.entries
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Vec<(String, Handle)>> {
+        self.entries
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -99,5 +167,32 @@ fn strip_path_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
         Some(rest)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_bind_replace_and_unbind() {
+        let handles = Arc::new(HandleTable::default());
+        let ns = Namespace::install(Vec::new(), handles);
+
+        assert!(ns.get::<u32>("/svc/demo").is_none());
+
+        ns.bind("/svc/demo", Arc::new(1u32)).unwrap();
+        assert_eq!(*ns.get::<u32>("/svc/demo").unwrap(), 1);
+        assert_eq!(ns.paths(), vec!["/svc/demo"]);
+
+        // Re-binding the same path replaces the value without duplicating the path.
+        ns.bind("/svc/demo", Arc::new(2u32)).unwrap();
+        assert_eq!(*ns.get::<u32>("/svc/demo").unwrap(), 2);
+        assert_eq!(ns.paths(), vec!["/svc/demo"]);
+
+        assert!(ns.unbind("/svc/demo"));
+        assert!(!ns.unbind("/svc/demo"));
+        assert!(ns.get::<u32>("/svc/demo").is_none());
+        assert!(ns.paths().is_empty());
     }
 }

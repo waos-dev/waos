@@ -1,0 +1,280 @@
+//! High-level `System` assembly and process launching.
+//!
+//! Host frontends (CLI, GUI shell, tests) plug in capability implementations via
+//! `System::builder(...)` and launch `.wasm` or `pkg://` targets via `System::launch(...)`,
+//! without directly depending on any `waos-bridge-*` crate or manually assembling `ProcessEnv`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use waos_bridge_waos_kernel::WasmExecutable;
+use waos_bridge_waos_permissions::with_permission_broker;
+use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
+use waos_bridge_wasi_clocks::with_clocks;
+use waos_bridge_wasi_fs::mount as mount_dir;
+use waos_bridge_wasi_random::with_random;
+use waos_cap_clocks::{MonotonicClock, SystemClock};
+use waos_cap_files::DirCap;
+use waos_cap_packages::{PackageReadProvider, PackageStore};
+use waos_cap_permissions::{
+    AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, Prompter,
+};
+use waos_cap_random::RandomSource;
+use waos_cap_spawn::{
+    LocalSpawner, SchemeResolver, SpawnedProcess, Spawner, SpawnerProvider, spawn_executable,
+};
+use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv};
+use waos_runner_wasm::Runner;
+
+use crate::package_resolver;
+
+/// Standard I/O streams attached to a launched process.
+pub struct Stdio {
+    pub stdin: Arc<dyn ByteReader>,
+    pub stdout: Arc<dyn ByteWriter>,
+    pub stderr: Arc<dyn ByteWriter>,
+}
+
+impl Stdio {
+    /// Connects process stdio to the host terminal's stdin, stdout, and stderr.
+    pub fn host() -> Self {
+        Self {
+            stdin: Arc::new(HostStdin),
+            stdout: Arc::new(HostStdout),
+            stderr: Arc::new(HostStderr),
+        }
+    }
+
+    /// Connects process stdio to custom `ByteReader` / `ByteWriter` implementations.
+    pub fn custom(
+        stdin: Arc<dyn ByteReader>,
+        stdout: Arc<dyn ByteWriter>,
+        stderr: Arc<dyn ByteWriter>,
+    ) -> Self {
+        Self {
+            stdin,
+            stdout,
+            stderr,
+        }
+    }
+
+    /// Connects stdin to EOF (`EmptyStdin`) and stdout/stderr to custom sinks.
+    pub fn with_sinks(stdout: Arc<dyn ByteWriter>, stderr: Arc<dyn ByteWriter>) -> Self {
+        Self::custom(Arc::new(EmptyStdin), stdout, stderr)
+    }
+}
+
+/// Per-launch configuration for `System::launch`.
+pub struct LaunchSpec {
+    pub name: String,
+    pub stdio: Stdio,
+    pub mounts: Vec<(String, DirCap)>,
+    pub env_vars: Vec<(String, String)>,
+    pub args: Vec<String>,
+}
+
+impl LaunchSpec {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            stdio: Stdio::host(),
+            mounts: Vec::new(),
+            env_vars: Vec::new(),
+            args: Vec::new(),
+        }
+    }
+
+    pub fn with_stdio(mut self, stdio: Stdio) -> Self {
+        self.stdio = stdio;
+        self
+    }
+
+    pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirCap) -> Self {
+        self.mounts.push((guest_path.into(), cap));
+        self
+    }
+
+    pub fn with_env_var(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env_vars.push((key.into(), value.into()));
+        self
+    }
+
+    pub fn with_arg(mut self, arg: impl Into<String>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+}
+
+/// Configures and builds a `System` from host capability implementations.
+pub struct SystemBuilder {
+    runtime: tokio::runtime::Handle,
+    clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
+    random: Option<Arc<dyn RandomSource>>,
+    packages: Option<Arc<dyn PackageStore>>,
+    prompter: Option<Arc<dyn Prompter>>,
+    extra_providers: Vec<Arc<dyn CapabilityProvider>>,
+}
+
+impl SystemBuilder {
+    pub fn new(runtime: tokio::runtime::Handle) -> Self {
+        Self {
+            runtime,
+            clocks: None,
+            random: None,
+            packages: None,
+            prompter: None,
+            extra_providers: Vec::new(),
+        }
+    }
+
+    pub fn with_clocks(
+        mut self,
+        monotonic: Arc<dyn MonotonicClock>,
+        system: Arc<dyn SystemClock>,
+    ) -> Self {
+        self.clocks = Some((monotonic, system));
+        self
+    }
+
+    pub fn with_random(mut self, random: Arc<dyn RandomSource>) -> Self {
+        self.random = Some(random);
+        self
+    }
+
+    pub fn with_packages(mut self, store: Arc<dyn PackageStore>) -> Self {
+        self.packages = Some(store);
+        self
+    }
+
+    pub fn with_prompter(mut self, prompter: Arc<dyn Prompter>) -> Self {
+        self.prompter = Some(prompter);
+        self
+    }
+
+    pub fn with_permission_provider(mut self, provider: Arc<dyn CapabilityProvider>) -> Self {
+        self.extra_providers.push(provider);
+        self
+    }
+
+    pub fn build(self) -> Result<System, String> {
+        let kernel = Kernel::new(self.runtime);
+        let runner = Arc::new(
+            crate::wasm_runner().map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?,
+        );
+
+        let prompter = self.prompter.unwrap_or_else(|| Arc::new(AlwaysDeny));
+        let mut broker = DefaultPermissionBroker::new(prompter);
+        let mut has_providers = false;
+
+        let pkg_spawner = if let Some(store) = self.packages {
+            let resolver = Arc::new(SchemeResolver::new().with_scheme(
+                "pkg",
+                Arc::new(package_resolver(store.clone(), runner.clone())),
+            ));
+            let spawner: Arc<dyn Spawner> = Arc::new(LocalSpawner::new(resolver));
+            broker.register(Arc::new(PackageReadProvider::new(store)));
+            broker.register(Arc::new(SpawnerProvider::new(spawner.clone())));
+            has_providers = true;
+            Some(spawner)
+        } else {
+            None
+        };
+
+        for provider in self.extra_providers {
+            broker.register(provider);
+            has_providers = true;
+        }
+
+        let broker: Option<Arc<dyn PermissionBroker>> = if has_providers {
+            Some(Arc::new(broker))
+        } else {
+            None
+        };
+
+        Ok(System {
+            kernel,
+            runner,
+            clocks: self.clocks,
+            random: self.random,
+            pkg_spawner,
+            broker,
+        })
+    }
+}
+
+/// An assembled WaOS runtime instance ready to launch `.wasm` files and `pkg://` components.
+pub struct System {
+    kernel: Kernel,
+    runner: Arc<Runner>,
+    clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
+    random: Option<Arc<dyn RandomSource>>,
+    pkg_spawner: Option<Arc<dyn Spawner>>,
+    broker: Option<Arc<dyn PermissionBroker>>,
+}
+
+impl System {
+    pub fn builder(runtime: tokio::runtime::Handle) -> SystemBuilder {
+        SystemBuilder::new(runtime)
+    }
+
+    pub fn kernel(&self) -> &Kernel {
+        &self.kernel
+    }
+
+    /// Launches either a `pkg://id[#component]` URL or a local `.wasm` component file.
+    pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<SpawnedProcess, String> {
+        let name = spec.name.clone();
+        let env = self.assemble_env(spec)?;
+
+        if target.starts_with("pkg://") {
+            let spawner = self
+                .pkg_spawner
+                .as_ref()
+                .ok_or("running a `pkg://` target requires a package store")?;
+            return spawner
+                .spawn(&self.kernel.root_job(), target, &name, env)
+                .await
+                .map_err(|e| format!("failed to launch `{target}`: {e}"));
+        }
+
+        let path = Path::new(target);
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let program = self
+            .runner
+            .compile(&bytes)
+            .map_err(|e| format!("failed to compile component: {e}"))?;
+        let executable = WasmExecutable::new(self.runner.clone(), program);
+        spawn_executable(&self.kernel.root_job(), &executable, &name, env)
+            .map_err(|e| format!("failed to start `{name}`: {e}"))
+    }
+
+    fn assemble_env(&self, spec: LaunchSpec) -> Result<ProcessEnv, String> {
+        let mut env = with_stdio(
+            ProcessEnv::new(),
+            spec.stdio.stdin,
+            spec.stdio.stdout,
+            spec.stdio.stderr,
+        );
+        if let Some((monotonic, wall)) = &self.clocks {
+            env = with_clocks(env, monotonic.clone(), wall.clone());
+        }
+        if let Some(random) = &self.random {
+            env = with_random(env, random.clone());
+        }
+        if let Some(broker) = &self.broker {
+            env = with_permission_broker(env, broker.clone());
+        }
+        for (guest_path, cap) in spec.mounts {
+            env = mount_dir(env, &guest_path, cap)?;
+        }
+        for (k, v) in spec.env_vars {
+            env = env.env_var(k, v);
+        }
+        env = env.arg(&spec.name);
+        for arg in spec.args {
+            env = env.arg(arg);
+        }
+        Ok(env)
+    }
+}

@@ -16,7 +16,9 @@ pub struct MountArg {
 }
 
 pub struct RunConfig {
-    pub wasm_path: PathBuf,
+    pub target: String,
+    pub packages_dir: Option<PathBuf>,
+    pub allow: Vec<String>,
     pub mounts: Vec<MountArg>,
     pub env_vars: Vec<(String, String)>,
     pub guest_args: Vec<String>,
@@ -28,9 +30,11 @@ pub fn print_usage() {
     eprintln!(
         "\
 Usage:
-  waos run <component.wasm> [OPTIONS] [-- <guest-args>...]
+  waos run <component.wasm | pkg://id[#component]> [OPTIONS] [-- <guest-args>...]
 
 Options:
+  --packages <dir>                Host directory of installed packages
+  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (repeatable)
   --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
   --rw <guest_path>=<host_path>   Mount host directory read-write (repeatable)
   --env <KEY=VALUE>               Pass environment variable (repeatable)
@@ -69,7 +73,9 @@ fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
 
 #[derive(Default)]
 struct RunConfigBuilder {
-    wasm_path: Option<PathBuf>,
+    target: Option<String>,
+    packages_dir: Option<PathBuf>,
+    allow: Vec<String>,
     mounts: Vec<MountArg>,
     env_vars: Vec<(String, String)>,
     guest_args: Vec<String>,
@@ -85,6 +91,16 @@ impl RunConfigBuilder {
     ) -> Result<(), String> {
         match arg.as_str() {
             "-v" | "--verbose" => self.verbose = true,
+            "--packages" => {
+                let raw = next_value("--packages", rest)?;
+                self.packages_dir = Some(PathBuf::from(raw));
+            }
+            "--allow" => {
+                let raw = next_value("--allow", rest)?;
+                for cap in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    self.allow.push(cap.to_owned());
+                }
+            }
             "--ro" => self.push_mount("--ro", DirRights::READ_ONLY, rest)?,
             "--rw" => self.push_mount("--rw", DirRights::READ_WRITE, rest)?,
             "--env" => {
@@ -121,17 +137,21 @@ impl RunConfigBuilder {
     }
 
     fn push_positional(&mut self, value: &str) {
-        if self.wasm_path.is_none() {
-            self.wasm_path = Some(PathBuf::from(value));
+        if self.target.is_none() {
+            self.target = Some(value.to_owned());
         } else {
             self.guest_args.push(value.to_owned());
         }
     }
 
     fn finish(self) -> Result<RunConfig, String> {
-        let wasm_path = self.wasm_path.ok_or("missing <component.wasm> path")?;
+        let target = self
+            .target
+            .ok_or("missing <component.wasm | pkg://id[#component]> target")?;
         Ok(RunConfig {
-            wasm_path,
+            target,
+            packages_dir: self.packages_dir,
+            allow: self.allow,
             mounts: self.mounts,
             env_vars: self.env_vars,
             guest_args: self.guest_args,

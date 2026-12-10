@@ -1,0 +1,16 @@
+package waos:permissions@0.1.0;
+
+interface broker {
+    /// Extensible permission request builder. New options are added as methods
+    /// so existing callers remain backwards-compatible.
+    resource request {
+        constructor(capability: string);
+        set-reason: func(reason: string);
+        set-option: func(key: string, value: string);
+    }
+
+    /// Requests a capability from the host permission broker.
+    /// On approval, the capability is dynamically bound into this process's
+    /// namespace and its bound path (e.g. "/svc/packages.store") is returned.
+    request-capability: async func(req: request) -> result<string, string>;
+}

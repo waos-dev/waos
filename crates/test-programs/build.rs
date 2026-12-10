@@ -8,13 +8,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TARGET: &str = "wasm32-unknown-unknown";
-const GUESTS: [(&str, &str, &str); 3] = [
+const GUESTS: [(&str, &str, &str); 4] = [
     ("DEMO_GUEST", "demo-guest", "demo_guest.wasm"),
     ("SPAWNER_GUEST", "spawner-guest", "spawner_guest.wasm"),
     (
         "PIPE_PARENT_GUEST",
         "pipe-parent-guest",
         "pipe_parent_guest.wasm",
+    ),
+    (
+        "PERMISSIONS_GUEST",
+        "permissions-guest",
+        "permissions_guest.wasm",
     ),
 ];
 

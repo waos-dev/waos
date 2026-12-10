@@ -11,10 +11,43 @@ mod resolver;
 mod store;
 
 use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
+use waos_kernel::RevokeGate;
 
 pub use manifest::{ComponentSpec, PackageManifest, Presentation};
 pub use resolver::{PackageResolver, PackageRunner};
 pub use store::{DirPackageStore, Package, PackageStore, ScopedPackageStore};
+
+/// Permission capability identifier for reading/listing installed packages (`/svc/packages.read`).
+pub const CAP_PACKAGES_READ: &str = "packages.read";
+
+/// `CapabilityProvider` that grants a revocable `ScopedPackageStore` at `/svc/packages.read`.
+pub struct PackageReadProvider {
+    store: Arc<dyn PackageStore>,
+}
+
+impl PackageReadProvider {
+    pub fn new(store: Arc<dyn PackageStore>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl CapabilityProvider for PackageReadProvider {
+    fn capability(&self) -> &str {
+        CAP_PACKAGES_READ
+    }
+
+    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+        let gate = RevokeGate::new();
+        let scoped: Arc<dyn PackageStore> =
+            Arc::new(ScopedPackageStore::all(self.store.clone(), gate.token()));
+        Ok(Grant::service(CAP_PACKAGES_READ, scoped).with_revoke(gate))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageError {

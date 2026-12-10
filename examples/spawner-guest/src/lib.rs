@@ -33,10 +33,10 @@ impl exports::wasi::cli::run::Guest for SpawnerApp {
         let args = environment::get_arguments();
         let url = args.get(1).ok_or(())?.clone();
 
-        // Collect all own namespace handles except `/svc/kernel.spawner`.
+        // Collect all own namespace handles except `/svc/process.spawn`.
         let mut owned: Vec<(String, Handle)> = Vec::new();
         for path in namespace::list_paths() {
-            if path == "/svc/kernel.spawner" {
+            if path == "/svc/process.spawn" {
                 continue;
             }
             if let Some(handle) = namespace::get_handle(&path) {

@@ -1,6 +1,6 @@
 [package]
 name = "waos-cli"
-description = "CLI runner for WaOS 4 WASI 0.3 components with explicit capability mounts and live revocation"
+description = "CLI frontend for WaOS: parses arguments, plugs host capabilities into waos-boot::System, and launches targets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,17 +11,15 @@ name = "waos"
 path = "src/main.rs"
 
 [dependencies]
+async-trait.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 waos-boot.workspace = true
-waos-bridge-wasi-cli.workspace = true
-waos-bridge-wasi-clocks.workspace = true
-waos-bridge-wasi-fs.workspace = true
-waos-bridge-wasi-random.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
+waos-cap-packages.workspace = true
+waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
 waos-kernel.workspace = true
-waos-runner-wasm.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,292 @@
+//! Runner-agnostic dynamic permission brokerage (`waos-cap-permissions`).
+//!
+//! Zero Wasmtime dependency:
+//! - `PermissionRequest`: string-keyed capability request with extensible key-value options.
+//! - `Prompter`: pluggable approval UI or policy (CLI terminal, GUI dialog, allowlist, test stub).
+//! - `CapabilityProvider`: produces a `(path, Object, Option<RevokeGate>)` `Grant` when approved.
+//! - `PermissionBroker` / `DefaultPermissionBroker`: prompts, mints the capability, and binds it
+//!   directly into the requesting `Process`'s `Namespace`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use waos_kernel::{HandleError, Namespace, Object, Process, RevokeGate};
+
+/// Capability identifier for the permission broker service itself.
+pub const CAP_PERMISSIONS_BROKER: &str = "permissions.broker";
+
+/// A dynamic capability request identified by a namespaced string (e.g. `"packages.read"`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionRequest {
+    pub capability: String,
+    pub reason: Option<String>,
+    pub options: BTreeMap<String, String>,
+}
+
+impl PermissionRequest {
+    pub fn new(capability: impl Into<String>) -> Self {
+        Self {
+            capability: capability.into(),
+            reason: None,
+            options: BTreeMap::new(),
+        }
+    }
+
+    pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    pub fn with_option(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.options.insert(key.into(), value.into());
+        self
+    }
+}
+
+/// User or policy decision for a `PermissionRequest`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    Deny,
+}
+
+/// Pluggable approval interface (CLI terminal prompt, GUI dialog, or static policy).
+#[async_trait]
+pub trait Prompter: Send + Sync + 'static {
+    async fn prompt(&self, requester: &str, request: &PermissionRequest) -> Decision;
+}
+
+/// Approves every request unconditionally.
+pub struct AlwaysAllow;
+
+#[async_trait]
+impl Prompter for AlwaysAllow {
+    async fn prompt(&self, _requester: &str, _request: &PermissionRequest) -> Decision {
+        Decision::Allow
+    }
+}
+
+/// Denies every request unconditionally.
+pub struct AlwaysDeny;
+
+#[async_trait]
+impl Prompter for AlwaysDeny {
+    async fn prompt(&self, _requester: &str, _request: &PermissionRequest) -> Decision {
+        Decision::Deny
+    }
+}
+
+/// Pre-approves a set of capability names and delegates everything else to `fallback`.
+pub struct AllowListPrompter {
+    allowed: HashSet<String>,
+    fallback: Arc<dyn Prompter>,
+}
+
+impl AllowListPrompter {
+    pub fn new(
+        allowed: impl IntoIterator<Item = impl Into<String>>,
+        fallback: Arc<dyn Prompter>,
+    ) -> Self {
+        Self {
+            allowed: allowed.into_iter().map(Into::into).collect(),
+            fallback,
+        }
+    }
+}
+
+#[async_trait]
+impl Prompter for AllowListPrompter {
+    async fn prompt(&self, requester: &str, request: &PermissionRequest) -> Decision {
+        if self.allowed.contains(&request.capability) {
+            return Decision::Allow;
+        }
+        self.fallback.prompt(requester, request).await
+    }
+}
+
+/// A granted capability ready to be bound into a process's `Namespace`.
+pub struct Grant {
+    pub path: String,
+    pub object: Object,
+    pub revoke: Option<RevokeGate>,
+}
+
+impl Grant {
+    pub fn new(path: impl Into<String>, object: impl Into<Object>) -> Self {
+        Self {
+            path: path.into(),
+            object: object.into(),
+            revoke: None,
+        }
+    }
+
+    /// Creates a `Grant` bound at the canonical service path `"/svc/<capability>"`.
+    pub fn service(capability: &str, object: impl Into<Object>) -> Self {
+        Self::new(Namespace::service_path(capability), object)
+    }
+
+    pub fn with_revoke(mut self, gate: RevokeGate) -> Self {
+        self.revoke = Some(gate);
+        self
+    }
+}
+
+/// Mints a `Grant` for a specific capability name after approval.
+#[async_trait]
+pub trait CapabilityProvider: Send + Sync + 'static {
+    /// Namespaced capability identifier handled by this provider (e.g. `"packages.read"`).
+    fn capability(&self) -> &str;
+
+    async fn grant(&self, request: &PermissionRequest) -> Result<Grant, PermissionError>;
+}
+
+/// Capability trait for requesting dynamic permissions on behalf of a `Process`.
+#[async_trait]
+pub trait PermissionBroker: Send + Sync + 'static {
+    /// Requests a capability for `process`. On approval, binds the granted capability into
+    /// `process.namespace()` and returns the bound namespace path.
+    async fn request(
+        &self,
+        process: &Process,
+        request: &PermissionRequest,
+    ) -> Result<String, PermissionError>;
+}
+
+/// Default `PermissionBroker` backed by a `Prompter` and named `CapabilityProvider`s.
+pub struct DefaultPermissionBroker {
+    prompter: Arc<dyn Prompter>,
+    providers: HashMap<String, Arc<dyn CapabilityProvider>>,
+    gates: Mutex<Vec<RevokeGate>>,
+}
+
+impl DefaultPermissionBroker {
+    pub fn new(prompter: Arc<dyn Prompter>) -> Self {
+        Self {
+            prompter,
+            providers: HashMap::new(),
+            gates: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn with_provider(mut self, provider: Arc<dyn CapabilityProvider>) -> Self {
+        self.register(provider);
+        self
+    }
+
+    pub fn register(&mut self, provider: Arc<dyn CapabilityProvider>) {
+        self.providers
+            .insert(provider.capability().to_owned(), provider);
+    }
+
+    /// Live-revokes all revocable capabilities previously granted by this broker.
+    pub fn revoke_all(&self) {
+        let gates = self
+            .gates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for gate in gates.iter() {
+            gate.revoke();
+        }
+    }
+}
+
+#[async_trait]
+impl PermissionBroker for DefaultPermissionBroker {
+    async fn request(
+        &self,
+        process: &Process,
+        request: &PermissionRequest,
+    ) -> Result<String, PermissionError> {
+        let provider = self
+            .providers
+            .get(&request.capability)
+            .ok_or_else(|| PermissionError::Unsupported(request.capability.clone()))?;
+
+        match self.prompter.prompt(process.name(), request).await {
+            Decision::Allow => {}
+            Decision::Deny => return Err(PermissionError::Denied(request.capability.clone())),
+        }
+
+        let grant = provider.grant(request).await?;
+        process
+            .namespace()
+            .bind(&grant.path, grant.object)
+            .map_err(PermissionError::Bind)?;
+
+        if let Some(gate) = grant.revoke {
+            self.gates
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(gate);
+        }
+
+        Ok(grant.path)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionError {
+    Unsupported(String),
+    Denied(String),
+    Bind(HandleError),
+    Other(String),
+}
+
+impl fmt::Display for PermissionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PermissionError::Unsupported(cap) => write!(f, "unsupported capability: `{cap}`"),
+            PermissionError::Denied(cap) => write!(f, "permission denied for `{cap}`"),
+            PermissionError::Bind(err) => write!(f, "failed to bind capability: {err}"),
+            PermissionError::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for PermissionError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use waos_kernel::{Kernel, ProcessEnv};
+
+    struct DummyProvider;
+
+    #[async_trait]
+    impl CapabilityProvider for DummyProvider {
+        fn capability(&self) -> &str {
+            "dummy.read"
+        }
+
+        async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+            Ok(Grant::new("/svc/dummy", Arc::new(42u32)))
+        }
+    }
+
+    #[tokio::test]
+    async fn broker_denies_then_allows_and_binds_namespace() {
+        let kernel = Kernel::new(tokio::runtime::Handle::current());
+        let proc = kernel
+            .root_job()
+            .create_process("tester", ProcessEnv::new())
+            .unwrap();
+
+        let deny_broker = DefaultPermissionBroker::new(Arc::new(AlwaysDeny))
+            .with_provider(Arc::new(DummyProvider));
+        let req = PermissionRequest::new("dummy.read").with_reason("unit test");
+
+        assert_eq!(
+            deny_broker.request(&proc, &req).await,
+            Err(PermissionError::Denied("dummy.read".into()))
+        );
+        assert!(proc.namespace().get::<u32>("/svc/dummy").is_none());
+
+        let allow_broker = DefaultPermissionBroker::new(Arc::new(AlwaysAllow))
+            .with_provider(Arc::new(DummyProvider));
+        let path = allow_broker.request(&proc, &req).await.unwrap();
+        assert_eq!(path, "/svc/dummy");
+        assert_eq!(*proc.namespace().get::<u32>("/svc/dummy").unwrap(), 42);
+    }
+}
