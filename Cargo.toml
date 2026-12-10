@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "capabilities/*", "bridges/*"]
+members = ["apps/*", "crates/*", "capabilities/*", "bridges/*"]
+default-members = [
+    "apps/cli",
+    "crates/*",
+    "capabilities/*",
+    "bridges/*",
+]
 
 [workspace.package]
 version = "0.1.0"

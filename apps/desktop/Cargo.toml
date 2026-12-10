@@ -1,0 +1,40 @@
+[package]
+name = "waos-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Desktop GUI host for WaOS using waft-embedder and wgpu-core"
+
+[dependencies]
+async-trait.workspace = true
+raw-window-handle = "0.6"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tracing.workspace = true
+waft-embedder = { path = "../../../waft/crates/waft-embedder" }
+waft-embedder-default = { path = "../../../waft/crates/waft-embedder-default" }
+waos-boot.workspace = true
+waos-bridge-waos-gpu.workspace = true
+waos-bridge-waos-views.workspace = true
+waos-cap-gpu.workspace = true
+waos-cap-views.workspace = true
+waos-kernel.workspace = true
+wasmtime.workspace = true
+wgpu-core.workspace = true
+wgpu-types.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
+workspace = true
+features = ["wgsl", "spirv", "glsl", "vulkan", "noop"]
+
+[target.'cfg(target_os = "windows")'.dependencies.wgpu-core]
+workspace = true
+features = ["wgsl", "spirv", "glsl", "dx12", "noop"]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.wgpu-core]
+workspace = true
+features = ["wgsl", "spirv", "glsl", "metal", "noop"]
+
+# Sole unsafe block is `wgpu_core::Global::instance_create_surface` from `RawWindowHandle`.
+[lints.rust]
+unsafe_code = "deny"

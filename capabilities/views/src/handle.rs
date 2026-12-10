@@ -1,9 +1,8 @@
 //! Live-revocable capability handles for `Display`, `View`, and `Window`.
 
-use std::any::Any;
 use std::sync::Arc;
 
-use waos_kernel::RevokeToken;
+use waos_kernel::{Object, RevokeToken};
 
 use crate::{
     Display, Rect, ScreenId, ScreenInfo, Size, View, ViewConfig, ViewError, ViewEvent, ViewId,
@@ -102,7 +101,7 @@ impl ViewHandle {
             .map(|w| WindowHandle::new(w, self.revoke.clone())))
     }
 
-    pub fn surface_target(&self) -> Result<Option<Arc<dyn Any + Send + Sync>>, ViewError> {
+    pub fn surface_target(&self) -> Result<Option<Object>, ViewError> {
         self.check_alive()?;
         Ok(self.inner.surface_target())
     }

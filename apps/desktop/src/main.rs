@@ -1,0 +1,102 @@
+//! Desktop GUI host for running WebAssembly components with real native windows and GPU.
+//!
+//! Usage:
+//!   cargo run -p waos-desktop -- <path-to-component.wasm>
+
+mod commands;
+mod convert;
+mod display;
+mod surface;
+mod view;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use waft_embedder_default::DefaultEmbedder;
+use waos_boot::{LaunchSpec, System};
+use waos_cap_gpu::{Gpu, GpuHandle};
+use waos_cap_views::DisplayHandle;
+use waos_kernel::{ExitStatus, RevokeGate};
+
+use crate::display::{DesktopClient, WaftDisplay};
+
+fn main() {
+    let target = parse_target_arg();
+    let gpu = Arc::new(Gpu::host());
+    let gpu_instance = gpu.instance().clone();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build tokio runtime");
+    let rt_handle = runtime.handle().clone();
+
+    DefaultEmbedder::default().run(move |platform| {
+        let (client, display) = DesktopClient::new(platform, gpu_instance);
+        let task_rt = rt_handle.clone();
+        rt_handle.spawn(run_guest(target, task_rt, display, gpu));
+        client
+    });
+}
+
+fn parse_target_arg() -> String {
+    let Some(target) = std::env::args().nth(1) else {
+        eprintln!("usage: waos-desktop <path-to-component.wasm>");
+        std::process::exit(2);
+    };
+    target
+}
+
+async fn run_guest(
+    target: String,
+    runtime: tokio::runtime::Handle,
+    display: Arc<WaftDisplay>,
+    gpu: Arc<Gpu>,
+) {
+    let name = PathBuf::from(&target)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("guest")
+        .to_owned();
+
+    let system = match System::builder(runtime)
+        .with_display(display.clone())
+        .with_gpu(gpu.clone())
+        .build()
+    {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("failed to boot WaOS system: {err}");
+            display.quit(1);
+            return;
+        }
+    };
+
+    let display_gate = RevokeGate::new();
+    let gpu_gate = RevokeGate::new();
+    let spec = LaunchSpec::new(&name)
+        .with_display(Arc::new(DisplayHandle::new(
+            display.clone(),
+            display_gate.token(),
+        )))
+        .with_gpu(Arc::new(GpuHandle::new(gpu, gpu_gate.token())));
+
+    let code = match system.launch(&target, spec).await {
+        Ok(proc) => match proc.wait().await {
+            ExitStatus::Exited(c) => c as i32,
+            ExitStatus::Killed => 1,
+            ExitStatus::Crashed(msg) => {
+                eprintln!("guest crashed: {msg}");
+                1
+            }
+        },
+        Err(err) => {
+            eprintln!("failed to launch guest: {err}");
+            1
+        }
+    };
+
+    drop(display_gate);
+    drop(gpu_gate);
+    display.quit(code);
+}

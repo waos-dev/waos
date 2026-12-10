@@ -9,13 +9,12 @@
 mod handle;
 mod simulated;
 
-use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{Namespace, RevokeGate};
+use waos_kernel::{Namespace, Object, RevokeGate};
 
 pub use handle::{DisplayHandle, ViewHandle, WindowHandle};
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
@@ -217,8 +216,9 @@ pub trait View: Send + Sync + 'static {
     /// Desktop window holding this view, if any (`None` on mobile tabs or embedded surfaces).
     fn window(&self) -> Option<Arc<dyn Window>>;
 
-    /// Optional opaque GPU surface target (e.g. `Arc<dyn SurfaceTarget>` consumed by `waos-cap-gpu`).
-    fn surface_target(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+    /// Optional opaque GPU surface target (e.g. `Object::from(target: Arc<dyn SurfaceTarget>)`
+    /// consumed by `waos-bridge-waos-gpu`).
+    fn surface_target(&self) -> Option<Object> {
         None
     }
 

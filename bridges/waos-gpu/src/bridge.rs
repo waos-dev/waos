@@ -1,12 +1,11 @@
 //! WaOS `Interface` adapter connecting `wasdk:gpu@1.0.0` and `waos:gpu/surface-handles@0.1.0`
 //! to `Store<WasmProcess>` and `/svc/gpu`, with zero dependency on `waos-cap-views`.
 
-use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_gpu::{CAP_GPU, Gpu, GpuHandle};
-use waos_kernel::{HandleId, Namespace, ProcessEnv};
+use waos_kernel::{HandleId, Namespace, Object, ProcessEnv};
 use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 use wgpu_core::global::Global;
@@ -27,10 +26,10 @@ pub fn with_gpu(env: ProcessEnv, gpu: Arc<GpuHandle>) -> ProcessEnv {
     env.bind(Namespace::service_path(CAP_GPU), gpu)
 }
 
-/// Packs a `SurfaceTarget` into a type-erased object suitable for `View::surface_target()`
+/// Packs a `SurfaceTarget` into a kernel [`Object`] suitable for `View::surface_target()`
 /// and `waos:gpu/surface-handles.from-handle`.
-pub fn surface_target_object(target: Arc<dyn SurfaceTarget>) -> Arc<dyn Any + Send + Sync> {
-    Arc::new(target)
+pub fn surface_target_object(target: Arc<dyn SurfaceTarget>) -> Object {
+    Object::from(target)
 }
 
 struct DenyAdapterChooser;
@@ -124,11 +123,11 @@ impl surface_handles::Host for SurfaceHandlesView<'_> {
     ) -> wasmtime::Result<Result<Resource<Surface>, String>> {
         let (proc, session) = self.0.split_mut::<GpuSession>();
         let id = HandleId::from_raw(target.rep());
-        let obj = proc.handles().get::<Arc<dyn SurfaceTarget>>(id);
+        let obj = proc.handles().get::<dyn SurfaceTarget>(id);
         let _ = proc.handles().close(id);
 
         let target = match obj {
-            Ok(t) => (*t).clone(),
+            Ok(t) => t,
             Err(e) => return Ok(Err(format!("handle is not a GPU surface target: {e}"))),
         };
 
