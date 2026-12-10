@@ -18,7 +18,7 @@ use tokio::sync::oneshot;
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_files::{DirHandle, FileError, FileHandle, FsHandle};
 use waos_kernel::{ByteReader, ByteWriter, HandleId, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::{Interface, ProcessResources, WasmProcess};
+use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };
@@ -98,9 +98,12 @@ pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        types::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))?;
-        preopens::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))?;
-        fs_handles::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))
+        fn view(wp: &mut WasmProcess) -> FsView<'_> {
+            FsView(wp.process_mut())
+        }
+        types::add_to_linker::<_, FsHost>(linker, view)?;
+        preopens::add_to_linker::<_, FsHost>(linker, view)?;
+        fs_handles::add_to_linker::<_, FsHost>(linker, view)
     }
 }
 
@@ -121,7 +124,10 @@ impl fs_handles::Host for FsView<'_> {
         &mut self,
         descriptor: Resource<DescriptorObject>,
     ) -> wasmtime::Result<Result<Resource<HandleRep>, String>> {
-        let node = self.0.resource_get(&descriptor)?;
+        let node = self
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let Ok(file) = node.as_file() else {
             return Ok(Err("descriptor is not a file".to_owned()));
         };
@@ -138,7 +144,10 @@ impl fs_handles::Host for FsView<'_> {
         descriptor: Resource<DescriptorObject>,
         append: bool,
     ) -> wasmtime::Result<Result<Resource<HandleRep>, String>> {
-        let node = self.0.resource_get(&descriptor)?;
+        let node = self
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let Ok(file) = node.as_file() else {
             return Ok(Err("descriptor is not a file".to_owned()));
         };
@@ -199,7 +208,8 @@ impl ByteWriter for FileByteWriter {
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
         let root = root::namespace_root_cap(self.0.clone());
-        Ok(vec![(self.0.resource_add(root)?, "/".to_owned())])
+        let id = self.0.handles().add(root)?;
+        Ok(vec![(Resource::new_own(id.raw()), "/".to_owned())])
     }
 }
 
@@ -207,7 +217,9 @@ impl types::Host for FsView<'_> {}
 
 impl types::HostDescriptor for FsView<'_> {
     fn drop(&mut self, descriptor: Resource<DescriptorObject>) -> wasmtime::Result<()> {
-        self.0.resource_close(descriptor)?;
+        self.0
+            .handles()
+            .close(HandleId::from_raw(descriptor.rep()))?;
         Ok(())
     }
 }
@@ -220,7 +232,11 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
         offset: Filesize,
     ) -> wasmtime::Result<(StreamReader<u8>, FutureReader<Result<(), ErrorCode>>)> {
-        let node = program.get().0.resource_get(&descriptor)?;
+        let node = program
+            .get()
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let file = readable_file(&node);
         let (ending, ended) = oneshot::channel();
         let stream = match file {
@@ -236,7 +252,11 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         data: StreamReader<u8>,
         offset: Filesize,
     ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
-        let node = program.get().0.resource_get(&descriptor)?;
+        let node = program
+            .get()
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let file = writable_file(&node);
         write_stream(&mut program, file, data, Placement::At(offset))
     }
@@ -246,7 +266,11 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         descriptor: Resource<DescriptorObject>,
         data: StreamReader<u8>,
     ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
-        let node = program.get().0.resource_get(&descriptor)?;
+        let node = program
+            .get()
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let file = writable_file(&node);
         write_stream(&mut program, file, data, Placement::End)
     }
@@ -258,7 +282,11 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         StreamReader<DirectoryEntry>,
         FutureReader<Result<(), ErrorCode>>,
     )> {
-        let node = program.get().0.resource_get(&descriptor)?;
+        let node = program
+            .get()
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
         let dir = readable_dir(&node);
         let (ending, ended) = oneshot::channel();
         let stream = match dir {
@@ -383,9 +411,8 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
             Ok(node) => Arc::new(node),
             Err(err) => return Ok(Err(to_error_code(err))),
         };
-        Ok(Ok(
-            program.with(|mut access| access.get().0.resource_add(opened))?
-        ))
+        let id = program.with(|mut access| access.get().0.handles().add(opened))?;
+        Ok(Ok(Resource::new_own(id.raw())))
     }
 
     async fn remove_directory_at(
@@ -536,7 +563,8 @@ fn node_of<T: Send + 'static>(
     program: &Accessor<T, FsHost>,
     descriptor: &Resource<DescriptorObject>,
 ) -> wasmtime::Result<Arc<FsHandle>> {
-    Ok(program.with(|mut access| access.get().0.resource_get(descriptor))?)
+    let id = HandleId::from_raw(descriptor.rep());
+    Ok(program.with(|mut access| access.get().0.handles().get(id))?)
 }
 
 fn readable_file(node: &FsHandle) -> Result<FileHandle, ErrorCode> {

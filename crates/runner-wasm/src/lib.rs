@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use waos_kernel::{HandleError, HandleId, ProcessHandle, StartError};
-use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
+use waos_kernel::{ProcessHandle, StartError};
+use wasmtime::component::{Component, Instance, InstancePre, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
 /// Host-side session state for a single running WebAssembly component (`Store<WasmProcess>`).
@@ -66,62 +66,6 @@ impl WasmProcess {
 /// A pluggable WIT interface bridge (lives in its own crate, projected via `HasData`).
 pub trait Interface: Send + Sync {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()>;
-}
-
-/// Extension helpers bridging Wasmtime `Resource` handles to `ProcessHandle::handles()`.
-pub trait ProcessResources {
-    fn resource_get<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        resource: &Resource<Arc<T>>,
-    ) -> Result<Arc<T>, HandleError>;
-
-    fn resource_add<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        object: Arc<T>,
-    ) -> Result<Resource<Arc<T>>, HandleError>;
-
-    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError>;
-}
-
-impl ProcessResources for ProcessHandle {
-    fn resource_get<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        resource: &Resource<Arc<T>>,
-    ) -> Result<Arc<T>, HandleError> {
-        self.handles().get(HandleId::from_raw(resource.rep()))
-    }
-
-    fn resource_add<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        object: Arc<T>,
-    ) -> Result<Resource<Arc<T>>, HandleError> {
-        let handle = self.handles().add(object)?;
-        Ok(Resource::new_own(handle.raw()))
-    }
-
-    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
-        self.handles().close(HandleId::from_raw(resource.rep()))
-    }
-}
-
-impl ProcessResources for WasmProcess {
-    fn resource_get<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        resource: &Resource<Arc<T>>,
-    ) -> Result<Arc<T>, HandleError> {
-        self.process.resource_get(resource)
-    }
-
-    fn resource_add<T: ?Sized + Send + Sync + 'static>(
-        &self,
-        object: Arc<T>,
-    ) -> Result<Resource<Arc<T>>, HandleError> {
-        self.process.resource_add(object)
-    }
-
-    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
-        self.process.resource_close(resource)
-    }
 }
 
 /// Compiles Wasm components and runs them as `waos-kernel` processes.

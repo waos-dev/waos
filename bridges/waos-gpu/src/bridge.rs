@@ -141,10 +141,8 @@ pub struct GpuBridge;
 
 impl Interface for GpuBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        wasdk::gpu::types::add_to_linker::<WasmProcess, HasGpuCtx>(linker, gpu_ctx_for)?;
-        wasdk::gpu::gpu::add_to_linker::<WasmProcess, HasGpuCtx>(linker, gpu_ctx_for)?;
-        surface_handles::add_to_linker::<WasmProcess, SurfaceHandlesHost>(linker, |wp| {
-            SurfaceHandlesView(wp)
-        })
+        wasdk::gpu::types::add_to_linker::<_, HasGpuCtx>(linker, gpu_ctx_for)?;
+        wasdk::gpu::gpu::add_to_linker::<_, HasGpuCtx>(linker, gpu_ctx_for)?;
+        surface_handles::add_to_linker::<_, SurfaceHandlesHost>(linker, |wp| SurfaceHandlesView(wp))
     }
 }

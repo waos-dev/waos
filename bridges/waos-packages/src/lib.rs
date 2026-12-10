@@ -41,9 +41,7 @@ pub struct PackagesBridge;
 
 impl Interface for PackagesBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        store::add_to_linker::<WasmProcess, PackagesHost>(linker, |wp| {
-            PackagesView(wp.process_mut())
-        })
+        store::add_to_linker::<_, PackagesHost>(linker, |wp| PackagesView(wp.process_mut()))
     }
 }
 

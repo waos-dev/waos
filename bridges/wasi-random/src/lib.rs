@@ -49,15 +49,12 @@ pub struct RandomBridge;
 
 impl Interface for RandomBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        random::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
+        fn view(wp: &mut WasmProcess) -> RandomView<'_> {
             RandomView(wp.process_mut())
-        })?;
-        insecure::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
-            RandomView(wp.process_mut())
-        })?;
-        insecure_seed::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
-            RandomView(wp.process_mut())
-        })
+        }
+        random::add_to_linker::<_, RandomHost>(linker, view)?;
+        insecure::add_to_linker::<_, RandomHost>(linker, view)?;
+        insecure_seed::add_to_linker::<_, RandomHost>(linker, view)
     }
 }
 

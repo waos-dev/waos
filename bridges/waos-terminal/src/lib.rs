@@ -41,9 +41,7 @@ pub struct TerminalBridge;
 
 impl Interface for TerminalBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        control::add_to_linker::<WasmProcess, TerminalHost>(linker, |wp| {
-            TerminalView(wp.process_mut())
-        })
+        control::add_to_linker::<_, TerminalHost>(linker, |wp| TerminalView(wp.process_mut()))
     }
 }
 

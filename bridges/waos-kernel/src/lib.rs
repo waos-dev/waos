@@ -10,7 +10,7 @@ use waos_kernel::{
     ByteReader, ByteWriter, ExitStatus as KernelExitStatus, HandleId, Namespace, ProcessEnv,
     ProcessHandle, StartError, pipe as kernel_pipe,
 };
-use waos_runner_wasm::{Interface, ProcessResources, Program, Runner, WasmProcess};
+use waos_runner_wasm::{Interface, Program, Runner, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
 const DEFAULT_PIPE_CAPACITY: usize = 32;
@@ -85,14 +85,13 @@ pub struct KernelBridge;
 
 impl Interface for KernelBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        handles::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| {
+        fn view(wp: &mut WasmProcess) -> KernelView<'_> {
             KernelView(wp.process_mut())
-        })?;
-        namespace::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| {
-            KernelView(wp.process_mut())
-        })?;
-        pipe::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| KernelView(wp.process_mut()))?;
-        process::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| KernelView(wp.process_mut()))
+        }
+        handles::add_to_linker::<_, KernelHost>(linker, view)?;
+        namespace::add_to_linker::<_, KernelHost>(linker, view)?;
+        pipe::add_to_linker::<_, KernelHost>(linker, view)?;
+        process::add_to_linker::<_, KernelHost>(linker, view)
     }
 }
 
@@ -129,7 +128,9 @@ impl pipe::Host for KernelView<'_> {
         let (writer, reader) = kernel_pipe(DEFAULT_PIPE_CAPACITY);
         let writer: Arc<dyn ByteWriter> = writer;
         let reader: Arc<dyn ByteReader> = reader;
-        Ok((self.0.resource_add(writer)?, self.0.resource_add(reader)?))
+        let w = self.0.handles().add(writer)?;
+        let r = self.0.handles().add(reader)?;
+        Ok((Resource::new_own(w.raw()), Resource::new_own(r.raw())))
     }
 }
 
@@ -142,7 +143,7 @@ impl pipe::HostReader for KernelView<'_> {
     }
 
     fn drop(&mut self, reader: Resource<ReaderObject>) -> wasmtime::Result<()> {
-        self.0.resource_close(reader)?;
+        self.0.handles().close(HandleId::from_raw(reader.rep()))?;
         Ok(())
     }
 }
@@ -156,7 +157,9 @@ impl<T: Send + 'static> pipe::HostReaderWithStore<T> for KernelHost {
         let cap = usize::try_from(max_bytes)
             .unwrap_or(MAX_PIPE_READ)
             .min(MAX_PIPE_READ);
-        let reader = accessor.with(|mut access| access.get().0.resource_get(&reader))?;
+        let id = HandleId::from_raw(reader.rep());
+        let reader =
+            accessor.with(|mut access| access.get().0.handles().get::<dyn ByteReader>(id))?;
         Ok(reader.read_chunk(cap).await.map_err(|e| e.to_string()))
     }
 }
@@ -170,7 +173,7 @@ impl pipe::HostWriter for KernelView<'_> {
     }
 
     fn drop(&mut self, writer: Resource<WriterObject>) -> wasmtime::Result<()> {
-        self.0.resource_close(writer)?;
+        self.0.handles().close(HandleId::from_raw(writer.rep()))?;
         Ok(())
     }
 }
@@ -181,7 +184,9 @@ impl<T: Send + 'static> pipe::HostWriterWithStore<T> for KernelHost {
         writer: Resource<WriterObject>,
         data: Vec<u8>,
     ) -> wasmtime::Result<Result<(), String>> {
-        let writer = accessor.with(|mut access| access.get().0.resource_get(&writer))?;
+        let id = HandleId::from_raw(writer.rep());
+        let writer =
+            accessor.with(|mut access| access.get().0.handles().get::<dyn ByteWriter>(id))?;
         Ok(writer.write_chunk(data).await.map_err(|e| e.to_string()))
     }
 }
@@ -190,13 +195,16 @@ impl process::Host for KernelView<'_> {}
 
 impl process::HostChild for KernelView<'_> {
     fn kill(&mut self, child: Resource<ChildObject>) -> wasmtime::Result<()> {
-        let spawned = self.0.resource_get(&child)?;
+        let spawned = self
+            .0
+            .handles()
+            .get::<ProcessHandle>(HandleId::from_raw(child.rep()))?;
         let _ = spawned.job().kill();
         Ok(())
     }
 
     fn drop(&mut self, child: Resource<ChildObject>) -> wasmtime::Result<()> {
-        self.0.resource_close(child)?;
+        self.0.handles().close(HandleId::from_raw(child.rep()))?;
         Ok(())
     }
 }
@@ -218,8 +226,8 @@ impl<T: Send + 'static> process::HostWithStore<T> for KernelHost {
             Err(err) => return Ok(Err(err.to_string())),
         };
 
-        let resource = accessor.with(|mut access| access.get().0.resource_add(spawned))?;
-        Ok(Ok(resource))
+        let id = accessor.with(|mut access| access.get().0.handles().add(spawned))?;
+        Ok(Ok(Resource::new_own(id.raw())))
     }
 }
 
@@ -228,7 +236,9 @@ impl<T: Send + 'static> process::HostChildWithStore<T> for KernelHost {
         accessor: &Accessor<T, Self>,
         child: Resource<ChildObject>,
     ) -> wasmtime::Result<ExitStatus> {
-        let spawned = accessor.with(|mut access| access.get().0.resource_get(&child))?;
+        let id = HandleId::from_raw(child.rep());
+        let spawned =
+            accessor.with(|mut access| access.get().0.handles().get::<ProcessHandle>(id))?;
         Ok(to_exit_status(spawned.wait().await))
     }
 }

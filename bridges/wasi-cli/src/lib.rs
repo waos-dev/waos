@@ -135,26 +135,19 @@ pub struct CliBridge;
 
 impl Interface for CliBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        environment::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
-        exit::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
-        stdin::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
-        stdout::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
-        stderr::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
-        terminal_input::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+        fn view(wp: &mut WasmProcess) -> CliView<'_> {
             CliView(wp.process_mut())
-        })?;
-        terminal_output::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
-            CliView(wp.process_mut())
-        })?;
-        terminal_stdin::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
-            CliView(wp.process_mut())
-        })?;
-        terminal_stdout::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
-            CliView(wp.process_mut())
-        })?;
-        terminal_stderr::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
-            CliView(wp.process_mut())
-        })
+        }
+        environment::add_to_linker::<_, CliHost>(linker, view)?;
+        exit::add_to_linker::<_, CliHost>(linker, view)?;
+        stdin::add_to_linker::<_, CliHost>(linker, view)?;
+        stdout::add_to_linker::<_, CliHost>(linker, view)?;
+        stderr::add_to_linker::<_, CliHost>(linker, view)?;
+        terminal_input::add_to_linker::<_, CliHost>(linker, view)?;
+        terminal_output::add_to_linker::<_, CliHost>(linker, view)?;
+        terminal_stdin::add_to_linker::<_, CliHost>(linker, view)?;
+        terminal_stdout::add_to_linker::<_, CliHost>(linker, view)?;
+        terminal_stderr::add_to_linker::<_, CliHost>(linker, view)
     }
 }
 

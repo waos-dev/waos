@@ -59,12 +59,11 @@ pub struct ClocksBridge;
 
 impl Interface for ClocksBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        monotonic_clock::add_to_linker::<WasmProcess, ClocksHost>(linker, |wp| {
+        fn view(wp: &mut WasmProcess) -> ClocksView<'_> {
             ClocksView(wp.process_mut())
-        })?;
-        system_clock::add_to_linker::<WasmProcess, ClocksHost>(linker, |wp| {
-            ClocksView(wp.process_mut())
-        })
+        }
+        monotonic_clock::add_to_linker::<_, ClocksHost>(linker, view)?;
+        system_clock::add_to_linker::<_, ClocksHost>(linker, view)
     }
 }
 
