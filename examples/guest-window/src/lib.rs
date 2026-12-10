@@ -20,7 +20,7 @@ wit_bindgen::generate!({
         "../../bridges/waos-kernel/wit/waos-kernel",
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
-        "../../bridges/waos-gpu/wit/deps/wasdk-gpu-1.0.0",
+        "../../bridges/waos-gpu/wit/wasdk-gpu",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
     ],
     generate_all,

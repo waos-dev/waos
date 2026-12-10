@@ -55,7 +55,14 @@ pub mod reexports {
 }
 
 wasmtime::component::bindgen!({
-    world: "waos:gpu-host/bindings",
+    inline: "
+        package waos:gpu-host;
+        world bindings {
+            import wasdk:gpu/types@1.0.0;
+            import wasdk:gpu/gpu@1.0.0;
+        }
+    ",
+    path: ["wit/wasdk-gpu"],
     imports: {
         "wasdk:gpu/gpu.[method]device.lost": store | tracing | trappable,
         "wasdk:gpu/gpu.[method]device.uncaptured-errors": store | tracing | trappable,

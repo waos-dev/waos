@@ -93,7 +93,7 @@ mod surface_handles_bindings {
         ",
         path: [
             "../waos-kernel/wit/waos-kernel",
-            "wit/deps/wasdk-gpu-1.0.0",
+            "wit/wasdk-gpu",
             "wit/waos-gpu-surface",
         ],
         imports: {

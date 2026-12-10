@@ -13,7 +13,7 @@ wit_bindgen::generate!({
     ",
     path: [
         "../../bridges/wasi-cli/wit/wasi-cli",
-        "../../bridges/waos-gpu/wit/deps/wasdk-gpu-1.0.0",
+        "../../bridges/waos-gpu/wit/wasdk-gpu",
     ],
     generate_all,
 });
