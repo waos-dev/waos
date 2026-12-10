@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use waos_bridge_waos_fonts::with_fonts;
 use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
 use waos_bridge_waos_permissions::with_permission_broker;
@@ -18,6 +19,7 @@ use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_files::DirHandle;
+use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
@@ -78,6 +80,7 @@ pub struct LaunchSpec {
     pub stdio: Stdio,
     pub terminal: Option<Arc<dyn Terminal>>,
     pub display: Option<Arc<DisplayHandle>>,
+    pub fonts: Option<Arc<FontsHandle>>,
     pub gpu: Option<Arc<GpuHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
@@ -92,6 +95,7 @@ impl LaunchSpec {
             stdio: Stdio::host(),
             terminal: None,
             display: None,
+            fonts: None,
             gpu: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
@@ -112,6 +116,11 @@ impl LaunchSpec {
 
     pub fn with_display(mut self, display: Arc<DisplayHandle>) -> Self {
         self.display = Some(display);
+        self
+    }
+
+    pub fn with_fonts(mut self, fonts: Arc<FontsHandle>) -> Self {
+        self.fonts = Some(fonts);
         self
     }
 
@@ -150,6 +159,7 @@ pub struct SystemBuilder {
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
     display: Option<Arc<dyn Display>>,
+    fonts: Option<Arc<dyn FontStore>>,
     gpu: Option<Arc<Gpu>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
@@ -163,6 +173,7 @@ impl SystemBuilder {
             random: None,
             packages: None,
             display: None,
+            fonts: None,
             gpu: None,
             prompter: None,
             extra_providers: Vec::new(),
@@ -190,6 +201,11 @@ impl SystemBuilder {
 
     pub fn with_display(mut self, display: Arc<dyn Display>) -> Self {
         self.display = Some(display);
+        self
+    }
+
+    pub fn with_fonts(mut self, fonts: Arc<dyn FontStore>) -> Self {
+        self.fonts = Some(fonts);
         self
     }
 
@@ -237,6 +253,10 @@ impl SystemBuilder {
 
         if let Some(display) = self.display {
             broker.register(Arc::new(DisplayProvider::new(display)));
+            has_providers = true;
+        }
+        if let Some(fonts) = self.fonts {
+            broker.register(Arc::new(FontsProvider::new(fonts)));
             has_providers = true;
         }
         if let Some(gpu) = self.gpu {
@@ -328,6 +348,9 @@ impl System {
         }
         if let Some(display) = spec.display {
             env = with_display(env, display);
+        }
+        if let Some(fonts) = spec.fonts {
+            env = with_fonts(env, fonts);
         }
         if let Some(gpu) = spec.gpu {
             env = with_gpu(env, gpu);

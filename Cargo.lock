@@ -4113,6 +4113,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-bridge-waos-fonts",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-kernel",
  "waos-bridge-waos-packages",
@@ -4125,6 +4126,7 @@ dependencies = [
  "waos-bridge-wasi-random",
  "waos-cap-clocks",
  "waos-cap-files",
+ "waos-cap-fonts",
  "waos-cap-gpu",
  "waos-cap-packages",
  "waos-cap-permissions",
@@ -4132,6 +4134,16 @@ dependencies = [
  "waos-cap-spawn",
  "waos-cap-terminal",
  "waos-cap-views",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-fonts"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-fonts",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -4272,6 +4284,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-fonts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "waos-cap-permissions",
+ "waos-kernel",
+]
+
+[[package]]
 name = "waos-cap-gpu"
 version = "0.1.0"
 dependencies = [
@@ -4366,11 +4387,13 @@ dependencies = [
  "raw-window-handle",
  "tokio",
  "tracing",
+ "valo-fontmgr",
  "waft-embedder",
  "waft-embedder-default",
  "waos-boot",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-views",
+ "waos-cap-fonts",
  "waos-cap-gpu",
  "waos-cap-views",
  "waos-kernel",

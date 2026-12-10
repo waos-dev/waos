@@ -6,6 +6,7 @@
 mod commands;
 mod convert;
 mod display;
+mod fonts;
 mod surface;
 mod view;
 
@@ -14,11 +15,13 @@ use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
 use waos_boot::{LaunchSpec, System};
+use waos_cap_fonts::FontsHandle;
 use waos_cap_gpu::{Gpu, GpuHandle};
 use waos_cap_views::DisplayHandle;
 use waos_kernel::{ExitStatus, RevokeGate};
 
 use crate::display::{DesktopClient, WaftDisplay};
+use crate::fonts::HostFontStore;
 
 fn main() {
     let target = parse_target_arg();
@@ -59,8 +62,10 @@ async fn run_guest(
         .unwrap_or("guest")
         .to_owned();
 
+    let fonts = Arc::new(HostFontStore::platform());
     let system = match System::builder(runtime)
         .with_display(display.clone())
+        .with_fonts(fonts.clone())
         .with_gpu(gpu.clone())
         .build()
     {
@@ -73,12 +78,14 @@ async fn run_guest(
     };
 
     let display_gate = RevokeGate::new();
+    let fonts_gate = RevokeGate::new();
     let gpu_gate = RevokeGate::new();
     let spec = LaunchSpec::new(&name)
         .with_display(Arc::new(DisplayHandle::new(
             display.clone(),
             display_gate.token(),
         )))
+        .with_fonts(Arc::new(FontsHandle::new(fonts, fonts_gate.token())))
         .with_gpu(Arc::new(GpuHandle::new(gpu, gpu_gate.token())));
 
     let code = match system.launch(&target, spec).await {
@@ -97,6 +104,7 @@ async fn run_guest(
     };
 
     drop(display_gate);
+    drop(fonts_gate);
     drop(gpu_gate);
     display.quit(code);
 }

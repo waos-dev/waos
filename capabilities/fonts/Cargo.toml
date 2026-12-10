@@ -1,0 +1,15 @@
+[package]
+name = "waos-cap-fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic system font lookup capability for WaOS"
+
+[dependencies]
+async-trait.workspace = true
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+
+[lints]
+workspace = true

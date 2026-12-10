@@ -11,11 +11,13 @@ async-trait.workspace = true
 raw-window-handle = "0.6"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing.workspace = true
+valo-fontmgr = "0.27"
 waft-embedder = { path = "../../../waft/crates/waft-embedder" }
 waft-embedder-default = { path = "../../../waft/crates/waft-embedder-default" }
 waos-boot.workspace = true
 waos-bridge-waos-gpu.workspace = true
 waos-bridge-waos-views.workspace = true
+waos-cap-fonts.workspace = true
 waos-cap-gpu.workspace = true
 waos-cap-views.workspace = true
 waos-kernel.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "waos-bridge-waos-fonts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for waos:fonts/store@0.1.0, gated by /svc/fonts"
+
+[dependencies]
+waos-cap-fonts.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true
