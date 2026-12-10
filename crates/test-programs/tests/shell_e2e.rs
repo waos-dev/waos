@@ -129,9 +129,11 @@ async fn interactive_shell_discovers_packages_runs_pipelines_and_reads_fs() {
 
     let spawned = system.launch("pkg://sh", spec).await.unwrap();
 
-    // Feed a scripted session covering built-ins, 2-stage and 3-stage pipes, ls, and cat.
+    // Feed a scripted session covering `/bin` auto-mounted by `packages.read`,
+    // 2-stage and 3-stage pipes, ls, and cat.
     let script = "\
-pkgs
+ls /bin
+cat /bin/echo
 echo hello pipeline | cat
 echo three stages | cat | cat
 ls /home
@@ -154,9 +156,38 @@ exit
         "stdout:\n{out}\nstderr:\n{err}"
     );
     assert!(err.is_empty(), "unexpected stderr:\n{err}");
-    assert!(out.contains("coreutils ["), "stdout:\n{out}");
+    assert!(out.contains("echo\n"), "stdout:\n{out}");
+    assert!(out.contains("pkg://coreutils#echo\n"), "stdout:\n{out}");
     assert!(out.contains("hello pipeline\n"), "stdout:\n{out}");
     assert!(out.contains("three stages\n"), "stdout:\n{out}");
     assert!(out.contains("hello.txt\n"), "stdout:\n{out}");
     assert!(out.contains("hello from waos fs\n"), "stdout:\n{out}");
+}
+
+#[tokio::test]
+async fn bin_scheme_launches_installed_command_directly() {
+    let pkgs_root = setup_shell_packages();
+    let store = Arc::new(DirPackageStore::new(Arc::new(
+        HostDirectory::open(pkgs_root.path()).unwrap(),
+    )));
+    let clock = Arc::new(SimulatedClock::new(
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+    ));
+
+    let system = System::builder(tokio::runtime::Handle::current())
+        .with_clocks(clock.clone(), clock)
+        .with_random(Arc::new(SeededRandom::new(99)))
+        .with_packages(store)
+        .with_prompter(Arc::new(AlwaysAllow))
+        .build()
+        .unwrap();
+
+    let direct_out = BufferSink::new();
+    let direct_spec = LaunchSpec::new("echo")
+        .with_stdio(Stdio::with_sinks(direct_out.clone(), BufferSink::new()))
+        .with_arg("hello")
+        .with_arg("bin");
+    let direct = system.launch("bin://echo", direct_spec).await.unwrap();
+    assert_eq!(direct.wait().await, ExitStatus::Exited(0));
+    assert_eq!(direct_out.text(), "hello bin\n");
 }

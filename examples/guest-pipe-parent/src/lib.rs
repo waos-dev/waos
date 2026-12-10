@@ -66,7 +66,7 @@ impl exports::wasi::cli::run::Guest for PipeParent {
 
         let mut forwarded: Vec<(String, Handle)> = vec![
             ("/svc/cli.stdout".to_owned(), child_stdout),
-            ("/fs/home".to_owned(), child_home),
+            ("/home".to_owned(), child_home),
         ];
         for path in [
             "/svc/cli.stderr",

@@ -12,7 +12,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use waos_kernel::{HandleError, Namespace, Object, Process, RevokeGate};
+use waos_kernel::{HandleError, Object, Process, RevokeGate};
 
 /// Capability identifier for the permission broker service itself.
 pub const CAP_PERMISSIONS_BROKER: &str = "permissions.broker";
@@ -107,24 +107,23 @@ impl Prompter for AllowListPrompter {
 }
 
 /// A granted capability ready to be bound into a process's `Namespace`.
+/// Holds an ordered list of `(path, Object)` bindings installed atomically under an optional
+/// `RevokeGate`; the first binding's path is returned to the requester.
+#[derive(Default)]
 pub struct Grant {
-    pub path: String,
-    pub object: Object,
+    pub bindings: Vec<(String, Object)>,
     pub revoke: Option<RevokeGate>,
 }
 
 impl Grant {
-    pub fn new(path: impl Into<String>, object: impl Into<Object>) -> Self {
-        Self {
-            path: path.into(),
-            object: object.into(),
-            revoke: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Creates a `Grant` bound at the canonical service path `"/svc/<capability>"`.
-    pub fn service(capability: &str, object: impl Into<Object>) -> Self {
-        Self::new(Namespace::service_path(capability), object)
+    /// Appends a `(path, object)` binding to this grant.
+    pub fn bind(mut self, path: impl Into<String>, object: impl Into<Object>) -> Self {
+        self.bindings.push((path.into(), object.into()));
+        self
     }
 
     pub fn with_revoke(mut self, gate: RevokeGate) -> Self {
@@ -210,10 +209,17 @@ impl PermissionBroker for DefaultPermissionBroker {
         }
 
         let grant = provider.grant(request).await?;
-        process
-            .namespace()
-            .bind(&grant.path, grant.object)
-            .map_err(PermissionError::Bind)?;
+        let primary_path = grant
+            .bindings
+            .first()
+            .map(|(p, _)| p.clone())
+            .unwrap_or_default();
+        for (path, obj) in grant.bindings {
+            process
+                .namespace()
+                .bind(path, obj)
+                .map_err(PermissionError::Bind)?;
+        }
 
         if let Some(gate) = grant.revoke {
             self.gates
@@ -222,7 +228,7 @@ impl PermissionBroker for DefaultPermissionBroker {
                 .push(gate);
         }
 
-        Ok(grant.path)
+        Ok(primary_path)
     }
 }
 
@@ -261,7 +267,7 @@ mod tests {
         }
 
         async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
-            Ok(Grant::new("/svc/dummy", Arc::new(42u32)))
+            Ok(Grant::new().bind("/svc/dummy", Arc::new(42u32)))
         }
     }
 

@@ -121,7 +121,7 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
         // Least privilege check: parent did NOT forward `/svc/kernel.spawner`.
         assert!(proc.namespace().handle("/svc/kernel.spawner").is_none());
 
-        let node = proc.namespace().get::<FsNodeCap>("/fs/home").unwrap();
+        let node = proc.namespace().get::<FsNodeCap>("/home").unwrap();
         let create = OpenOptions {
             read: true,
             write: true,

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{ExitStatus, Job, Killed, Process, ProcessEnv, StartError};
+use waos_kernel::{ExitStatus, Job, Killed, Namespace, Process, ProcessEnv, StartError};
 
 pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
 
@@ -41,7 +41,10 @@ impl CapabilityProvider for SpawnerProvider {
     }
 
     async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
-        Ok(Grant::service(CAP_PROCESS_SPAWN, self.spawner.clone()))
+        Ok(Grant::new().bind(
+            Namespace::service_path(CAP_PROCESS_SPAWN),
+            self.spawner.clone(),
+        ))
     }
 }
 

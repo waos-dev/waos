@@ -70,3 +70,77 @@ presentation = "window"
     gate.revoke();
     assert_eq!(scoped.get("alpha").await.err(), Some(PackageError::Revoked));
 }
+
+#[tokio::test]
+async fn package_bin_dir_projects_all_components_and_enforces_readonly_and_revocation() {
+    use waos_cap_files::{Directory, FileError, Node, OpenOptions};
+    use waos_cap_packages::PackageBinDir;
+
+    let root = tempfile::tempdir().unwrap();
+    let pkg_dir = root.path().join("suite");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        pkg_dir.join("manifest.toml"),
+        r#"
+id = "suite"
+name = "Mixed Suite"
+
+[components.ls]
+entry = "bin/suite.wasm"
+presentation = "terminal"
+
+[components.cat]
+entry = "bin/suite.wasm"
+presentation = "terminal"
+
+[components.editor]
+entry = "bin/editor.wasm"
+presentation = "window"
+"#,
+    )
+    .unwrap();
+
+    let dir_store = Arc::new(DirPackageStore::new(Arc::new(
+        HostDirectory::open(root.path()).unwrap(),
+    )));
+    let gate = RevokeGate::new();
+    let scoped = Arc::new(ScopedPackageStore::all(dir_store, gate.token()));
+    let bin_dir = PackageBinDir::new(scoped);
+
+    // Both terminal and window components are launchable from `/bin`.
+    let names: Vec<String> = bin_dir
+        .entries()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, vec!["cat", "editor", "ls"]);
+
+    // Opening `/bin/ls` returns a read-only virtual file pointing to `pkg://suite#ls`.
+    let Node::File(file) = bin_dir
+        .open(
+            "ls",
+            OpenOptions {
+                read: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected virtual file");
+    };
+    let content = String::from_utf8(file.read(0, 128).await.unwrap()).unwrap();
+    assert_eq!(content, "pkg://suite#ls\n");
+
+    // Mutating operations are refused.
+    assert_eq!(
+        bin_dir.remove_file("ls").await,
+        Err(FileError::ReadOnlyFileSystem)
+    );
+
+    // Live revocation immediately blocks further directory queries.
+    gate.revoke();
+    assert_eq!(bin_dir.entries().await.err(), Some(FileError::Revoked));
+}

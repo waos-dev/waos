@@ -15,7 +15,7 @@ use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_files::DirCap;
-use waos_cap_packages::{PackageReadProvider, PackageStore};
+use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
     AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, Prompter,
 };
@@ -167,10 +167,14 @@ impl SystemBuilder {
         let mut has_providers = false;
 
         let pkg_spawner = if let Some(store) = self.packages {
-            let resolver = Arc::new(SchemeResolver::new().with_scheme(
-                "pkg",
-                Arc::new(package_resolver(store.clone(), runner.clone())),
-            ));
+            let pkg_resolver = Arc::new(package_resolver(store.clone(), runner.clone()));
+            let bin_resolver =
+                Arc::new(PackageBinResolver::new(store.clone(), pkg_resolver.clone()));
+            let resolver = Arc::new(
+                SchemeResolver::new()
+                    .with_scheme("pkg", pkg_resolver)
+                    .with_scheme("bin", bin_resolver),
+            );
             let spawner: Arc<dyn Spawner> = Arc::new(LocalSpawner::new(resolver));
             broker.register(Arc::new(PackageReadProvider::new(store)));
             broker.register(Arc::new(SpawnerProvider::new(spawner.clone())));
@@ -226,11 +230,11 @@ impl System {
         let name = spec.name.clone();
         let env = self.assemble_env(spec)?;
 
-        if target.starts_with("pkg://") {
+        if target.starts_with("pkg://") || target.starts_with("bin://") {
             let spawner = self
                 .pkg_spawner
                 .as_ref()
-                .ok_or("running a `pkg://` target requires a package store")?;
+                .ok_or("running a `pkg://` or `bin://` target requires a package store")?;
             return spawner
                 .spawn(&self.kernel.root_job(), target, &name, env)
                 .await

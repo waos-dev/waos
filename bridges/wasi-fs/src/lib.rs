@@ -30,10 +30,8 @@ impl HasData for FsHost {
     type Data<'a> = FsView<'a>;
 }
 
-const FS_PREFIX: &str = "/fs";
-
-/// Registers a directory capability as a WASI preopened mount under `/fs<guest_path>`.
-/// Sole owner of the mount path invariant (must start with `/`).
+/// Registers a directory capability as a WASI preopened mount at `guest_path` (e.g. `"/home"`).
+/// Sole owner of the mount path invariant (must start with `/` and must not reside under `/svc`).
 pub fn mount(
     env: ProcessEnv,
     guest_path: impl Into<String>,
@@ -45,8 +43,12 @@ pub fn mount(
             "mount path must start with `/`, got `{guest_path}`"
         ));
     }
-    let ns_path = format!("{FS_PREFIX}{guest_path}");
-    Ok(env.bind(ns_path, Arc::new(FsNodeCap::Dir(dir))))
+    if guest_path == "/svc" || guest_path.starts_with("/svc/") {
+        return Err(format!(
+            "mount path `{guest_path}` cannot reside under `/svc`"
+        ));
+    }
+    Ok(env.bind(guest_path, Arc::new(FsNodeCap::Dir(dir))))
 }
 
 pub struct FsView<'a>(pub &'a mut Process);
@@ -115,7 +117,10 @@ impl fs_handles::Host for FsView<'_> {
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
         let mut preopened = Vec::new();
-        for (guest_path, node) in self.0.namespace().entries_under::<FsNodeCap>(FS_PREFIX) {
+        for (guest_path, node) in self.0.namespace().entries_under::<FsNodeCap>("/") {
+            if guest_path == "/svc" || guest_path.starts_with("/svc/") {
+                continue;
+            }
             if matches!(node.as_ref(), FsNodeCap::Dir(_)) {
                 preopened.push((self.0.resource_add(node)?, guest_path));
             }

@@ -6,6 +6,7 @@
 //! - `PackageRunner` trait & `PackageResolver`: resolves `id` / `id#component`, dispatches to the
 //!   configured runner, and automatically mounts the package's own read-only root at `/fs/pkg`.
 
+mod bin_dir;
 mod manifest;
 mod resolver;
 mod store;
@@ -14,17 +15,22 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use waos_cap_files::{DirCap, DirRights, FsNodeCap};
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::RevokeGate;
+use waos_kernel::{Namespace, RevokeGate};
 
+pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
 pub use manifest::{ComponentSpec, PackageManifest, Presentation};
 pub use resolver::{PackageResolver, PackageRunner};
 pub use store::{DirPackageStore, Package, PackageStore, ScopedPackageStore};
 
-/// Permission capability identifier for reading/listing installed packages (`/svc/packages.read`).
+/// Permission capability identifier for reading/listing installed packages.
+/// Approval binds both `/svc/packages.read` (API) and `/fs/bin` (virtual command directory)
+/// under a single `RevokeGate`.
 pub const CAP_PACKAGES_READ: &str = "packages.read";
 
-/// `CapabilityProvider` that grants a revocable `ScopedPackageStore` at `/svc/packages.read`.
+/// `CapabilityProvider` that grants a revocable `ScopedPackageStore` at `/svc/packages.read`
+/// alongside its read-only `/fs/bin` directory projection.
 pub struct PackageReadProvider {
     store: Arc<dyn PackageStore>,
 }
@@ -45,7 +51,15 @@ impl CapabilityProvider for PackageReadProvider {
         let gate = RevokeGate::new();
         let scoped: Arc<dyn PackageStore> =
             Arc::new(ScopedPackageStore::all(self.store.clone(), gate.token()));
-        Ok(Grant::service(CAP_PACKAGES_READ, scoped).with_revoke(gate))
+        let bin_dir = DirCap::new(
+            Arc::new(PackageBinDir::new(scoped.clone())),
+            DirRights::READ_ONLY,
+            gate.token(),
+        );
+        Ok(Grant::new()
+            .bind(Namespace::service_path(CAP_PACKAGES_READ), scoped)
+            .bind(BIN_MOUNT_PATH, Arc::new(FsNodeCap::Dir(bin_dir)))
+            .with_revoke(gate))
     }
 }
 

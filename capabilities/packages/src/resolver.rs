@@ -10,7 +10,7 @@ use waos_kernel::{Process, ProcessEnv, RevokeToken, StartError};
 
 use crate::{ComponentSpec, Package, PackageStore};
 
-const PKG_MOUNT_PATH: &str = "/fs/pkg";
+const PKG_MOUNT_PATH: &str = "/pkg";
 
 /// Runner-agnostic loader that turns a resolved `(Package, ComponentSpec)` into an `Executable`.
 /// Implemented by Wasm runners, native Rust runners, etc.

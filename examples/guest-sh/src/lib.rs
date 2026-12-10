@@ -1,12 +1,10 @@
 //! Minimal interactive WaOS shell (`pkg://sh`).
 //!
 //! Exercises the full WaOS capability stack end-to-end:
-//! - Requests `"packages.read"` and `"process.spawn"` dynamically if not already bound.
-//! - Discovers installed commands via `waos:packages/store@0.1.0`.
+//! - Requests `"packages.read"` (which also mounts `/fs/bin`) and `"process.spawn"` dynamically.
+//! - Launches commands directly via `bin://<cmd>` (or explicit `pkg://...`).
 //! - Runs multi-stage pipelines (`cmd1 | cmd2`) wired with kernel `pipe()` and least-privilege
 //!   handle forwarding via `waos:kernel/{handles,namespace,pipe,process}`.
-
-use std::collections::BTreeMap;
 
 wit_bindgen::generate!({
     inline: "
@@ -20,7 +18,6 @@ wit_bindgen::generate!({
             import waos:kernel/namespace@0.1.0;
             import waos:kernel/pipe@0.1.0;
             import waos:kernel/process@0.1.0;
-            import waos:packages/store@0.1.0;
             import waos:permissions/broker@0.1.0;
             export wasi:cli/run@0.3.0;
         }
@@ -28,7 +25,6 @@ wit_bindgen::generate!({
     path: [
         "../../bridges/wasi-cli/wit/wasi-cli",
         "../../bridges/waos-kernel/wit/waos-kernel",
-        "../../bridges/waos-packages/wit/waos-packages",
         "../../bridges/waos-permissions/wit/waos-permissions",
     ],
     world: "waos:sh/sh",
@@ -39,7 +35,6 @@ use waos::kernel::handles::Handle;
 use waos::kernel::namespace;
 use waos::kernel::pipe;
 use waos::kernel::process::{self, Child, ExitStatus, SpawnConfig};
-use waos::packages::store;
 use waos::permissions::broker::{self, Request};
 use wasi::cli::{environment, stderr, stdin, stdout};
 
@@ -53,7 +48,6 @@ impl exports::wasi::cli::run::Guest for ShellApp {
         ensure_capability("packages.read", "discover installed commands").await?;
         ensure_capability("process.spawn", "launch commands from shell").await?;
 
-        let commands = discover_commands().await?;
         let (mut stdin_stream, _done) = stdin::read_via_stream();
 
         loop {
@@ -71,15 +65,14 @@ impl exports::wasi::cli::run::Guest for ShellApp {
                 break;
             }
             if trimmed == "help" {
-                print_help(&commands).await;
-                continue;
-            }
-            if trimmed == "pkgs" {
-                print_packages().await;
+                let _ = write_stdout(
+                    b"built-ins: help, exit\ncommands: run `ls /bin` to list installed commands\n",
+                )
+                .await;
                 continue;
             }
 
-            if let Err(msg) = run_pipeline(trimmed, &commands).await {
+            if let Err(msg) = run_pipeline(trimmed).await {
                 let _ = write_stderr(format!("sh: {msg}\n").as_bytes()).await;
             }
         }
@@ -104,58 +97,7 @@ async fn ensure_capability(capability: &str, reason: &str) -> Result<(), ()> {
     }
 }
 
-async fn discover_commands() -> Result<BTreeMap<String, String>, ()> {
-    let pkgs = store::list_packages().await.map_err(|err| {
-        let _ = err;
-    })?;
-    let mut commands = BTreeMap::new();
-    for pkg in pkgs {
-        if pkg.default_component.is_some() {
-            commands
-                .entry(pkg.id.clone())
-                .or_insert_with(|| format!("pkg://{}", pkg.id));
-        }
-        for comp in pkg.components {
-            if comp.name != "main" {
-                commands
-                    .entry(comp.name.clone())
-                    .or_insert_with(|| format!("pkg://{}#{}", pkg.id, comp.name));
-            }
-        }
-    }
-    Ok(commands)
-}
-
-async fn print_help(commands: &BTreeMap<String, String>) {
-    let mut text = String::from("built-ins: help, pkgs, exit\ncommands:");
-    for (name, url) in commands {
-        text.push_str(&format!("\n  {name} -> {url}"));
-    }
-    text.push('\n');
-    let _ = write_stdout(text.as_bytes()).await;
-}
-
-async fn print_packages() {
-    match store::list_packages().await {
-        Ok(pkgs) => {
-            let mut out = String::new();
-            for pkg in pkgs {
-                let comps: Vec<String> = pkg
-                    .components
-                    .iter()
-                    .map(|c| format!("{}({})", c.name, c.presentation))
-                    .collect();
-                out.push_str(&format!("{} [{}]\n", pkg.id, comps.join(", ")));
-            }
-            let _ = write_stdout(out.as_bytes()).await;
-        }
-        Err(err) => {
-            let _ = write_stderr(format!("sh: failed to list packages: {err}\n").as_bytes()).await;
-        }
-    }
-}
-
-async fn run_pipeline(line: &str, commands: &BTreeMap<String, String>) -> Result<(), String> {
+async fn run_pipeline(line: &str) -> Result<(), String> {
     let stages: Vec<Vec<String>> = line
         .split('|')
         .map(|s| s.split_whitespace().map(str::to_owned).collect())
@@ -178,8 +120,7 @@ async fn run_pipeline(line: &str, commands: &BTreeMap<String, String>) -> Result
     let mut children: Vec<(String, Child)> = Vec::with_capacity(stages.len());
     for (idx, argv) in stages.iter().enumerate() {
         let cmd_name = &argv[0];
-        let url = resolve_command(cmd_name, commands)
-            .ok_or_else(|| format!("command not found: `{cmd_name}`"))?;
+        let url = resolve_command(cmd_name);
 
         let stdin_handle = if idx == 0 {
             namespace::get_handle("/svc/cli.stdin")
@@ -218,11 +159,12 @@ async fn run_pipeline(line: &str, commands: &BTreeMap<String, String>) -> Result
     Ok(())
 }
 
-fn resolve_command(name: &str, commands: &BTreeMap<String, String>) -> Option<String> {
-    if name.starts_with("pkg://") {
-        return Some(name.to_owned());
+fn resolve_command(name: &str) -> String {
+    if name.starts_with("pkg://") || name.starts_with("bin://") {
+        return name.to_owned();
     }
-    commands.get(name).cloned()
+    let bare = name.strip_prefix("/bin/").unwrap_or(name);
+    format!("bin://{bare}")
 }
 
 async fn spawn_stage(
@@ -258,10 +200,10 @@ async fn spawn_stage(
 }
 
 fn should_forward_to_child(path: &str) -> bool {
-    if path == "/fs/pkg" {
+    if path == "/pkg" {
         return false;
     }
-    if path.starts_with("/fs/") {
+    if !path.starts_with("/svc/") {
         return true;
     }
     matches!(
