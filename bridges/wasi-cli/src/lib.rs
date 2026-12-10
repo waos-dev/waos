@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use waos_cap_terminal::{CAP_TERMINAL, Terminal};
 use waos_kernel::{ByteReader, ByteWriter, Namespace, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::{Interface, ProcessExit};
+use waos_runner_wasm::{Interface, ProcessExit, WasmProcess};
 use wasmtime::component::{Access, FutureReader, HasData, Linker, Resource, StreamReader};
 
 use sink_writer::{SinkWriter, SourceReader};
@@ -134,17 +134,27 @@ use bindings::wasi::cli::{
 pub struct CliBridge;
 
 impl Interface for CliBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        environment::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        exit::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        stdin::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        stdout::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        stderr::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_input::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_output::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stdin::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stdout::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))?;
-        terminal_stderr::add_to_linker::<ProcessHandle, CliHost>(linker, |proc| CliView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        environment::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
+        exit::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
+        stdin::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
+        stdout::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
+        stderr::add_to_linker::<WasmProcess, CliHost>(linker, |wp| CliView(wp.process_mut()))?;
+        terminal_input::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+            CliView(wp.process_mut())
+        })?;
+        terminal_output::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+            CliView(wp.process_mut())
+        })?;
+        terminal_stdin::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+            CliView(wp.process_mut())
+        })?;
+        terminal_stdout::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+            CliView(wp.process_mut())
+        })?;
+        terminal_stderr::add_to_linker::<WasmProcess, CliHost>(linker, |wp| {
+            CliView(wp.process_mut())
+        })
     }
 }
 

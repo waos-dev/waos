@@ -1,0 +1,10 @@
+package waos:gpu@0.1.0;
+
+interface surface-handles {
+  use waos:kernel/handles@0.1.0.{handle};
+  use wasdk:gpu/gpu@1.0.0.{surface};
+
+  /// Wraps an opaque `SurfaceTarget` kernel handle (e.g. from `view.surface-handle()`)
+  /// into a `wasdk:gpu` surface.
+  from-handle: func(target: handle) -> result<surface, string>;
+}

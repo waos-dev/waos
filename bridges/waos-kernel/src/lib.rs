@@ -10,7 +10,7 @@ use waos_kernel::{
     ByteReader, ByteWriter, ExitStatus as KernelExitStatus, HandleId, Namespace, ProcessEnv,
     ProcessHandle, StartError, pipe as kernel_pipe,
 };
-use waos_runner_wasm::{Interface, ProcessResources, Program, Runner};
+use waos_runner_wasm::{Interface, ProcessResources, Program, Runner, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
 const DEFAULT_PIPE_CAPACITY: usize = 32;
@@ -84,11 +84,15 @@ use process::{ExitStatus, SpawnConfig};
 pub struct KernelBridge;
 
 impl Interface for KernelBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        handles::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
-        namespace::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
-        pipe::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))?;
-        process::add_to_linker::<ProcessHandle, KernelHost>(linker, |proc| KernelView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        handles::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| {
+            KernelView(wp.process_mut())
+        })?;
+        namespace::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| {
+            KernelView(wp.process_mut())
+        })?;
+        pipe::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| KernelView(wp.process_mut()))?;
+        process::add_to_linker::<WasmProcess, KernelHost>(linker, |wp| KernelView(wp.process_mut()))
     }
 }
 

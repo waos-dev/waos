@@ -12,13 +12,17 @@ publish = false
 async-trait = "0.1"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
+tracing = "0.1"
 wasmtime = { version = "51.0.0", features = ["component-model-async"] }
+wgpu-core = "30"
+wgpu-types = "30"
 
 waos-kernel = { path = "crates/kernel" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
 waos-boot = { path = "crates/boot" }
 
 waos-cap-files = { path = "capabilities/files" }
+waos-cap-gpu = { path = "capabilities/gpu" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
 waos-cap-spawn = { path = "capabilities/spawn" }
@@ -28,6 +32,7 @@ waos-cap-terminal = { path = "capabilities/terminal" }
 waos-cap-views = { path = "capabilities/views" }
 
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
+waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }
 waos-bridge-waos-packages = { path = "bridges/waos-packages" }
 waos-bridge-waos-permissions = { path = "bridges/waos-permissions" }
 waos-bridge-waos-terminal = { path = "bridges/waos-terminal" }

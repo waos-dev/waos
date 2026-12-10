@@ -1,9 +1,12 @@
 //! Decoupled WebAssembly component runner.
 //!
-//! Stores `waos_kernel::ProcessHandle` directly in Wasmtime's `Store<ProcessHandle>` and
-//! `Linker<ProcessHandle>`. Individual WIT bridges live in separate crates and project
-//! `&mut ProcessHandle` into their own local view struct via Wasmtime's `HasData`.
+//! Stores [`WasmProcess`] (a kernel [`ProcessHandle`] plus store-local per-bridge session state)
+//! in Wasmtime's `Store<WasmProcess>` and `Linker<WasmProcess>`. Individual WIT bridges live in
+//! separate crates and project `&mut WasmProcess` into their own local view struct via Wasmtime's
+//! `HasData`.
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -11,9 +14,58 @@ use waos_kernel::{HandleError, HandleId, ProcessHandle, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, Resource, TypedFunc};
 use wasmtime::{Config, Engine, Store};
 
+/// Host-side session state for a single running WebAssembly component (`Store<WasmProcess>`).
+///
+/// Combines the kernel [`ProcessHandle`] (cross-process capabilities, namespace, kernel handles)
+/// with per-bridge session state owned exclusively by this Wasmtime `Store` (zero locks, zero
+/// `Arc`, dropped automatically when the component exits).
+pub struct WasmProcess {
+    process: ProcessHandle,
+    bridge_state: HashMap<TypeId, Box<dyn Any + Send>>,
+}
+
+impl WasmProcess {
+    pub fn new(process: ProcessHandle) -> Self {
+        Self {
+            process,
+            bridge_state: HashMap::new(),
+        }
+    }
+
+    pub fn process(&self) -> &ProcessHandle {
+        &self.process
+    }
+
+    pub fn process_mut(&mut self) -> &mut ProcessHandle {
+        &mut self.process
+    }
+
+    /// Returns mutable access to this bridge's store-local session state, lazily initializing it
+    /// with `T::default()` on first access.
+    pub fn state_mut<T: Default + Send + 'static>(&mut self) -> &mut T {
+        self.bridge_state
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            .expect("bridge state TypeId mismatch")
+    }
+
+    /// Borrows the kernel [`ProcessHandle`] alongside mutable access to a bridge's store-local
+    /// session state.
+    pub fn split_mut<T: Default + Send + 'static>(&mut self) -> (&ProcessHandle, &mut T) {
+        let state = self
+            .bridge_state
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            .expect("bridge state TypeId mismatch");
+        (&self.process, state)
+    }
+}
+
 /// A pluggable WIT interface bridge (lives in its own crate, projected via `HasData`).
 pub trait Interface: Send + Sync {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()>;
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()>;
 }
 
 /// Extension helpers bridging Wasmtime `Resource` handles to `ProcessHandle::handles()`.
@@ -52,10 +104,30 @@ impl ProcessResources for ProcessHandle {
     }
 }
 
+impl ProcessResources for WasmProcess {
+    fn resource_get<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        resource: &Resource<Arc<T>>,
+    ) -> Result<Arc<T>, HandleError> {
+        self.process.resource_get(resource)
+    }
+
+    fn resource_add<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        object: Arc<T>,
+    ) -> Result<Resource<Arc<T>>, HandleError> {
+        self.process.resource_add(object)
+    }
+
+    fn resource_close<T: 'static>(&self, resource: Resource<T>) -> Result<(), HandleError> {
+        self.process.resource_close(resource)
+    }
+}
+
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
     engine: Engine,
-    linker: Linker<ProcessHandle>,
+    linker: Linker<WasmProcess>,
 }
 
 #[derive(Default)]
@@ -109,7 +181,7 @@ impl Runner {
 
 #[derive(Clone)]
 pub struct Program {
-    linked: InstancePre<ProcessHandle>,
+    linked: InstancePre<WasmProcess>,
     run_interface: Arc<str>,
 }
 
@@ -126,7 +198,7 @@ impl fmt::Display for ProcessExit {
 impl std::error::Error for ProcessExit {}
 
 async fn run(program: Program, process: ProcessHandle) -> Result<i64, String> {
-    let mut store = Store::new(program.linked.engine(), process);
+    let mut store = Store::new(program.linked.engine(), WasmProcess::new(process));
     let instance = program
         .linked
         .instantiate_async(&mut store)
@@ -161,7 +233,7 @@ fn run_interface(engine: &Engine, component: &Component) -> Option<String> {
 type RunFunction = TypedFunc<(), (Result<(), ()>,)>;
 
 fn run_function(
-    store: &mut Store<ProcessHandle>,
+    store: &mut Store<WasmProcess>,
     instance: Instance,
     interface: &str,
 ) -> Result<RunFunction, String> {

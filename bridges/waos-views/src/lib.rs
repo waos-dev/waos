@@ -8,7 +8,7 @@ use waos_cap_views::{
     ScreenInfo, Size, ViewConfig, ViewEvent, ViewHandle, ViewMetrics, WindowConfig, WindowHandle,
 };
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::{Interface, ProcessResources};
+use waos_runner_wasm::{Interface, ProcessResources, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
 
 /// Binds a `DisplayHandle` capability at `/svc/views.display`.
@@ -59,8 +59,8 @@ use bindings::waos::views::display;
 pub struct ViewsBridge;
 
 impl Interface for ViewsBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        display::add_to_linker::<ProcessHandle, ViewsHost>(linker, |proc| ViewsView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        display::add_to_linker::<WasmProcess, ViewsHost>(linker, |wp| ViewsView(wp.process_mut()))
     }
 }
 
@@ -293,6 +293,21 @@ impl display::HostView for ViewsView<'_> {
     ) -> wasmtime::Result<Result<(), String>> {
         let view = self.0.resource_get(&view)?;
         Ok(view.set_cursor(&cursor).map_err(|e| e.to_string()))
+    }
+
+    fn surface_handle(
+        &mut self,
+        view: Resource<ViewObject>,
+    ) -> wasmtime::Result<Result<Option<Resource<HandleRep>>, String>> {
+        let view = self.0.resource_get(&view)?;
+        match view.surface_target() {
+            Ok(Some(target)) => {
+                let id = self.0.handles().add(target)?;
+                Ok(Ok(Some(Resource::new_own(id.raw()))))
+            }
+            Ok(None) => Ok(Ok(None)),
+            Err(e) => Ok(Err(e.to_string())),
+        }
     }
 
     fn to_handle(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<Resource<HandleRep>> {

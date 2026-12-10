@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use waos_cap_packages::{CAP_PACKAGES_READ, PackageManifest, PackageStore, Presentation};
 use waos_kernel::{Namespace, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::Interface;
+use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker};
 
 /// Binds a `PackageStore` capability at `/svc/packages.read`.
@@ -40,8 +40,10 @@ use bindings::waos::packages::store::{self, ComponentInfo, PackageInfo};
 pub struct PackagesBridge;
 
 impl Interface for PackagesBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        store::add_to_linker::<ProcessHandle, PackagesHost>(linker, |proc| PackagesView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        store::add_to_linker::<WasmProcess, PackagesHost>(linker, |wp| {
+            PackagesView(wp.process_mut())
+        })
     }
 }
 

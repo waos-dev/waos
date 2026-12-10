@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_kernel::{ProcessEnv, ProcessHandle};
-use waos_runner_wasm::Interface;
+use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker};
 
 const MONOTONIC_PATH: &str = "/svc/clocks.monotonic";
@@ -58,11 +58,13 @@ use bindings::wasi::clocks::{
 pub struct ClocksBridge;
 
 impl Interface for ClocksBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        monotonic_clock::add_to_linker::<ProcessHandle, ClocksHost>(linker, |proc| {
-            ClocksView(proc)
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        monotonic_clock::add_to_linker::<WasmProcess, ClocksHost>(linker, |wp| {
+            ClocksView(wp.process_mut())
         })?;
-        system_clock::add_to_linker::<ProcessHandle, ClocksHost>(linker, |proc| ClocksView(proc))
+        system_clock::add_to_linker::<WasmProcess, ClocksHost>(linker, |wp| {
+            ClocksView(wp.process_mut())
+        })
     }
 }
 

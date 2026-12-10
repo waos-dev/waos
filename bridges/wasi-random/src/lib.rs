@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use waos_cap_random::RandomSource;
 use waos_kernel::{ProcessEnv, ProcessHandle};
-use waos_runner_wasm::Interface;
+use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{HasData, Linker};
 
 const RANDOM_PATH: &str = "/svc/random.source";
@@ -48,10 +48,16 @@ use bindings::wasi::random::{insecure, insecure_seed, random};
 pub struct RandomBridge;
 
 impl Interface for RandomBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        random::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))?;
-        insecure::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))?;
-        insecure_seed::add_to_linker::<ProcessHandle, RandomHost>(linker, |proc| RandomView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        random::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
+            RandomView(wp.process_mut())
+        })?;
+        insecure::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
+            RandomView(wp.process_mut())
+        })?;
+        insecure_seed::add_to_linker::<WasmProcess, RandomHost>(linker, |wp| {
+            RandomView(wp.process_mut())
+        })
     }
 }
 

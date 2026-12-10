@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
 use waos_bridge_waos_permissions::with_permission_broker;
 use waos_bridge_waos_terminal::with_terminal;
@@ -17,6 +18,7 @@ use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_files::DirHandle;
+use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
     AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, PermissionRequest,
@@ -76,6 +78,7 @@ pub struct LaunchSpec {
     pub stdio: Stdio,
     pub terminal: Option<Arc<dyn Terminal>>,
     pub display: Option<Arc<DisplayHandle>>,
+    pub gpu: Option<Arc<GpuHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -89,6 +92,7 @@ impl LaunchSpec {
             stdio: Stdio::host(),
             terminal: None,
             display: None,
+            gpu: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -108,6 +112,11 @@ impl LaunchSpec {
 
     pub fn with_display(mut self, display: Arc<DisplayHandle>) -> Self {
         self.display = Some(display);
+        self
+    }
+
+    pub fn with_gpu(mut self, gpu: Arc<GpuHandle>) -> Self {
+        self.gpu = Some(gpu);
         self
     }
 
@@ -141,6 +150,7 @@ pub struct SystemBuilder {
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
     display: Option<Arc<dyn Display>>,
+    gpu: Option<Arc<Gpu>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -153,6 +163,7 @@ impl SystemBuilder {
             random: None,
             packages: None,
             display: None,
+            gpu: None,
             prompter: None,
             extra_providers: Vec::new(),
         }
@@ -179,6 +190,11 @@ impl SystemBuilder {
 
     pub fn with_display(mut self, display: Arc<dyn Display>) -> Self {
         self.display = Some(display);
+        self
+    }
+
+    pub fn with_gpu(mut self, gpu: Arc<Gpu>) -> Self {
+        self.gpu = Some(gpu);
         self
     }
 
@@ -221,6 +237,10 @@ impl SystemBuilder {
 
         if let Some(display) = self.display {
             broker.register(Arc::new(DisplayProvider::new(display)));
+            has_providers = true;
+        }
+        if let Some(gpu) = self.gpu {
+            broker.register(Arc::new(GpuProvider::new(gpu)));
             has_providers = true;
         }
 
@@ -308,6 +328,9 @@ impl System {
         }
         if let Some(display) = spec.display {
             env = with_display(env, display);
+        }
+        if let Some(gpu) = spec.gpu {
+            env = with_gpu(env, gpu);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());

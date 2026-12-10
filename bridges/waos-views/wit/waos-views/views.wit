@@ -113,6 +113,8 @@ interface display {
     present: func() -> result<_, string>;
     set-cursor: func(cursor: string) -> result<_, string>;
     next-event: async func() -> result<option<view-event>, string>;
+    /// Exports this view's underlying GPU surface target as an opaque kernel handle (if any).
+    surface-handle: func() -> result<option<handle>, string>;
     to-handle: func() -> handle;
   }
 

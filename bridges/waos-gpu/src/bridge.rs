@@ -1,0 +1,150 @@
+//! WaOS `Interface` adapter connecting `wasdk:gpu@1.0.0` and `waos:gpu/surface-handles@0.1.0`
+//! to `Store<WasmProcess>` and `/svc/gpu`, with zero dependency on `waos-cap-views`.
+
+use std::any::Any;
+use std::sync::{Arc, OnceLock};
+
+use waos_bridge_waos_kernel::HandleRep;
+use waos_cap_gpu::{CAP_GPU, Gpu, GpuHandle};
+use waos_kernel::{HandleId, Namespace, ProcessEnv};
+use waos_runner_wasm::{Interface, WasmProcess};
+use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
+use wgpu_core::global::Global;
+use wgpu_core::id::{AdapterId, SurfaceId};
+
+use crate::{AdapterChooser, GpuCtx, HasGpuCtx, Surface, SurfaceTarget, wasdk};
+
+/// Per-store private session holding this Wasm instance's `wasdk:gpu` protocol objects and
+/// the most recently resolved `wgpu_core::Global` instance handle.
+#[derive(Default)]
+struct GpuSession {
+    table: ResourceTable,
+    instance: Option<Arc<Global>>,
+}
+
+/// Binds a `GpuHandle` capability at `/svc/gpu`.
+pub fn with_gpu(env: ProcessEnv, gpu: Arc<GpuHandle>) -> ProcessEnv {
+    env.bind(Namespace::service_path(CAP_GPU), gpu)
+}
+
+/// Packs a `SurfaceTarget` into a type-erased object suitable for `View::surface_target()`
+/// and `waos:gpu/surface-handles.from-handle`.
+pub fn surface_target_object(target: Arc<dyn SurfaceTarget>) -> Arc<dyn Any + Send + Sync> {
+    Arc::new(target)
+}
+
+struct DenyAdapterChooser;
+
+impl AdapterChooser for DenyAdapterChooser {
+    fn choose(
+        &self,
+        _instance: &Global,
+        _options: &wgpu_types::RequestAdapterOptions<SurfaceId>,
+    ) -> Option<AdapterId> {
+        None
+    }
+}
+
+fn deny_adapters() -> &'static dyn AdapterChooser {
+    static DENY: DenyAdapterChooser = DenyAdapterChooser;
+    &DENY
+}
+
+fn fallback_noop_instance() -> &'static Arc<Global> {
+    static INSTANCE: OnceLock<Arc<Global>> = OnceLock::new();
+    INSTANCE.get_or_init(|| Gpu::simulated().instance().clone())
+}
+
+fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
+    let (proc, session) = wp.split_mut::<GpuSession>();
+    let gpu_handle = proc
+        .namespace()
+        .get::<GpuHandle>(&Namespace::service_path(CAP_GPU));
+
+    match gpu_handle.and_then(|h| h.instance().ok().cloned()) {
+        Some(inst) => {
+            let instance = session.instance.insert(inst);
+            GpuCtx {
+                instance,
+                table: &mut session.table,
+                adapters: None,
+                device_opener: None,
+                submissions: None,
+                devices: None,
+            }
+        }
+        None => GpuCtx {
+            instance: fallback_noop_instance(),
+            table: &mut session.table,
+            adapters: Some(deny_adapters()),
+            device_opener: None,
+            submissions: None,
+            devices: None,
+        },
+    }
+}
+
+mod surface_handles_bindings {
+    wasmtime::component::bindgen!({
+        inline: "
+            package waos:gpu-surface-host;
+            world host {
+                import waos:gpu/surface-handles@0.1.0;
+            }
+        ",
+        path: [
+            "../waos-kernel/wit/waos-kernel",
+            "wit/deps/wasdk-gpu-1.0.0",
+            "wit/waos-gpu-surface",
+        ],
+        imports: {
+            default: trappable,
+        },
+        with: {
+            "waos:kernel/handles.handle": waos_bridge_waos_kernel::HandleRep,
+            "wasdk:gpu/gpu.surface": crate::Surface,
+        },
+    });
+}
+
+use surface_handles_bindings::waos::gpu::surface_handles;
+
+struct SurfaceHandlesHost;
+
+impl HasData for SurfaceHandlesHost {
+    type Data<'a> = SurfaceHandlesView<'a>;
+}
+
+struct SurfaceHandlesView<'a>(&'a mut WasmProcess);
+
+impl surface_handles::Host for SurfaceHandlesView<'_> {
+    fn from_handle(
+        &mut self,
+        target: Resource<HandleRep>,
+    ) -> wasmtime::Result<Result<Resource<Surface>, String>> {
+        let (proc, session) = self.0.split_mut::<GpuSession>();
+        let id = HandleId::from_raw(target.rep());
+        let obj = proc.handles().get::<Arc<dyn SurfaceTarget>>(id);
+        let _ = proc.handles().close(id);
+
+        let target = match obj {
+            Ok(t) => (*t).clone(),
+            Err(e) => return Ok(Err(format!("handle is not a GPU surface target: {e}"))),
+        };
+
+        Ok(Ok(session.table.push(Surface::new(target))?))
+    }
+}
+
+/// Built-in WaOS WIT bridge for `wasdk:gpu@1.0.0` and `waos:gpu/surface-handles@0.1.0`.
+pub struct GpuBridge;
+
+impl Interface for GpuBridge {
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        wasdk::gpu::types::add_to_linker::<WasmProcess, HasGpuCtx>(linker, gpu_ctx_for)?;
+        wasdk::gpu::gpu::add_to_linker::<WasmProcess, HasGpuCtx>(linker, gpu_ctx_for)?;
+        surface_handles::add_to_linker::<WasmProcess, SurfaceHandlesHost>(linker, |wp| {
+            SurfaceHandlesView(wp)
+        })
+    }
+}

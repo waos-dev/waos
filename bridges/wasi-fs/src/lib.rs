@@ -18,7 +18,7 @@ use tokio::sync::oneshot;
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_files::{DirHandle, FileError, FileHandle, FsHandle};
 use waos_kernel::{ByteReader, ByteWriter, HandleId, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::{Interface, ProcessResources};
+use waos_runner_wasm::{Interface, ProcessResources, WasmProcess};
 use wasmtime::component::{
     Access, Accessor, FutureReader, HasData, Lift, Linker, Lower, Resource, StreamReader,
 };
@@ -97,10 +97,10 @@ use types::{
 pub struct FilesystemBridge;
 
 impl Interface for FilesystemBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        types::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))?;
-        preopens::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))?;
-        fs_handles::add_to_linker::<ProcessHandle, FsHost>(linker, |proc| FsView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        types::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))?;
+        preopens::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))?;
+        fs_handles::add_to_linker::<WasmProcess, FsHost>(linker, |wp| FsView(wp.process_mut()))
     }
 }
 

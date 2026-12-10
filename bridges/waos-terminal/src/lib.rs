@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use waos_cap_terminal::{CAP_TERMINAL, Terminal};
 use waos_kernel::{Namespace, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::Interface;
+use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker};
 
 /// Binds a `Terminal` control capability at `/svc/terminal.control`.
@@ -40,8 +40,10 @@ use bindings::waos::terminal::control;
 pub struct TerminalBridge;
 
 impl Interface for TerminalBridge {
-    fn add_to_linker(&self, linker: &mut Linker<ProcessHandle>) -> wasmtime::Result<()> {
-        control::add_to_linker::<ProcessHandle, TerminalHost>(linker, |proc| TerminalView(proc))
+    fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
+        control::add_to_linker::<WasmProcess, TerminalHost>(linker, |wp| {
+            TerminalView(wp.process_mut())
+        })
     }
 }
 
