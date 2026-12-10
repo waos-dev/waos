@@ -141,16 +141,35 @@ pub trait CapabilityProvider: Send + Sync + 'static {
     async fn grant(&self, request: &PermissionRequest) -> Result<Grant, PermissionError>;
 }
 
-/// Capability trait for requesting dynamic permissions on behalf of a `Process`.
+/// Capability trait for authorizing and dynamically binding permissions.
 #[async_trait]
 pub trait PermissionBroker: Send + Sync + 'static {
-    /// Requests a capability for `process`. On approval, binds the granted capability into
-    /// `process.namespace()` and returns the bound namespace path.
+    /// Prompts for approval, mints a `Grant`, and tracks any associated `RevokeGate`.
+    /// Used both at startup (binding into `ProcessEnv`) and by `request` (binding at runtime).
+    async fn authorize(
+        &self,
+        requester: &str,
+        request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError>;
+
+    /// Requests a capability dynamically for a running `process`. On approval, binds every
+    /// entry of the `Grant` into `process.namespace()` and returns all bound paths.
     async fn request(
         &self,
         process: &Process,
         request: &PermissionRequest,
-    ) -> Result<String, PermissionError>;
+    ) -> Result<Vec<String>, PermissionError> {
+        let grant = self.authorize(process.name(), request).await?;
+        let mut paths = Vec::with_capacity(grant.bindings.len());
+        for (path, obj) in grant.bindings {
+            process
+                .namespace()
+                .bind(&path, obj)
+                .map_err(PermissionError::Bind)?;
+            paths.push(path);
+        }
+        Ok(paths)
+    }
 }
 
 /// Default `PermissionBroker` backed by a `Prompter` and named `CapabilityProvider`s.
@@ -193,42 +212,29 @@ impl DefaultPermissionBroker {
 
 #[async_trait]
 impl PermissionBroker for DefaultPermissionBroker {
-    async fn request(
+    async fn authorize(
         &self,
-        process: &Process,
+        requester: &str,
         request: &PermissionRequest,
-    ) -> Result<String, PermissionError> {
+    ) -> Result<Grant, PermissionError> {
         let provider = self
             .providers
             .get(&request.capability)
             .ok_or_else(|| PermissionError::Unsupported(request.capability.clone()))?;
 
-        match self.prompter.prompt(process.name(), request).await {
+        match self.prompter.prompt(requester, request).await {
             Decision::Allow => {}
             Decision::Deny => return Err(PermissionError::Denied(request.capability.clone())),
         }
 
-        let grant = provider.grant(request).await?;
-        let primary_path = grant
-            .bindings
-            .first()
-            .map(|(p, _)| p.clone())
-            .unwrap_or_default();
-        for (path, obj) in grant.bindings {
-            process
-                .namespace()
-                .bind(path, obj)
-                .map_err(PermissionError::Bind)?;
-        }
-
-        if let Some(gate) = grant.revoke {
+        let mut grant = provider.grant(request).await?;
+        if let Some(gate) = grant.revoke.take() {
             self.gates
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(gate);
         }
-
-        Ok(primary_path)
+        Ok(grant)
     }
 }
 
@@ -291,8 +297,8 @@ mod tests {
 
         let allow_broker = DefaultPermissionBroker::new(Arc::new(AlwaysAllow))
             .with_provider(Arc::new(DummyProvider));
-        let path = allow_broker.request(&proc, &req).await.unwrap();
-        assert_eq!(path, "/svc/dummy");
+        let paths = allow_broker.request(&proc, &req).await.unwrap();
+        assert_eq!(paths, vec!["/svc/dummy"]);
         assert_eq!(*proc.namespace().get::<u32>("/svc/dummy").unwrap(), 42);
     }
 }

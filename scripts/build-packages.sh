@@ -27,6 +27,19 @@ build_component() {
     -o "$out_path"
 }
 
+build_wasip3() {
+  local crate="$1"
+  local bin_name="$2"
+  local out_path="$3"
+
+  cargo build --release --target wasm32-wasip3 \
+    --manifest-path "$ROOT/examples/$crate/Cargo.toml" \
+    --target-dir "$ROOT/target/$crate"
+
+  mkdir -p "$(dirname "$out_path")"
+  cp "$ROOT/target/$crate/wasm32-wasip3/release/${bin_name}.wasm" "$out_path"
+}
+
 build_component guest-sh guest_sh "$DIST/sh/bin/sh.wasm"
 cat > "$DIST/sh/manifest.toml" <<'EOF'
 id = "sh"
@@ -35,6 +48,17 @@ default = "main"
 
 [components.main]
 entry = "bin/sh.wasm"
+presentation = "terminal"
+EOF
+
+build_wasip3 guest-brush guest-brush "$DIST/brush/bin/brush.wasm"
+cat > "$DIST/brush/manifest.toml" <<'EOF'
+id = "brush"
+name = "Brush Bash Shell"
+default = "main"
+
+[components.main]
+entry = "bin/brush.wasm"
 presentation = "terminal"
 EOF
 

@@ -88,7 +88,7 @@ impl<T: Send + 'static> broker::HostWithStore<T> for PermissionsHost {
     async fn request_capability(
         accessor: &Accessor<T, Self>,
         req: Resource<RequestObject>,
-    ) -> wasmtime::Result<Result<String, String>> {
+    ) -> wasmtime::Result<Result<Vec<String>, String>> {
         let (process, broker, request) = accessor.with(|mut access| -> wasmtime::Result<_> {
             let proc = access.get().0;
             let req_obj = proc.resource_get(&req)?;

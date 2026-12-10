@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "guest-brush"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+brush-builtins = { git = "https://github.com/waos-dev/brush", rev = "7a3b54b56d0dd573e56d563d9517efc29f03885b" }
+brush-core = { git = "https://github.com/waos-dev/brush", rev = "7a3b54b56d0dd573e56d563d9517efc29f03885b" }
+send_wrapper = { version = "0.6", features = ["futures"] }
+tokio = { version = "1", features = ["rt", "sync"] }
+wit-bindgen = { version = "=0.63.0", features = ["async"] }
+
+[profile.release]
+panic = "abort"

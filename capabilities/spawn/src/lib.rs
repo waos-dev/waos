@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{ExitStatus, Job, Killed, Namespace, Process, ProcessEnv, StartError};
+use waos_kernel::{Job, Killed, Namespace, Process, ProcessEnv, StartError};
 
 pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
 
@@ -81,33 +81,7 @@ impl Executable for NativeExecutable {
     }
 }
 
-/// Control handle for a spawned child process and its dedicated child `Job`.
-#[derive(Clone)]
-pub struct SpawnedProcess {
-    job: Job,
-    process: Process,
-}
-
-impl SpawnedProcess {
-    pub fn job(&self) -> &Job {
-        &self.job
-    }
-
-    pub fn process(&self) -> &Process {
-        &self.process
-    }
-
-    pub async fn wait(&self) -> ExitStatus {
-        self.process.wait().await
-    }
-
-    /// Kills the child's dedicated `Job`, cascading to any grandchildren it spawned.
-    pub fn kill(&self) {
-        self.job.kill();
-    }
-}
-
-/// Capability trait for spawning child processes.
+/// Capability trait for spawning child processes in a dedicated child `Job`.
 #[async_trait]
 pub trait Spawner: Send + Sync + 'static {
     async fn spawn(
@@ -116,7 +90,7 @@ pub trait Spawner: Send + Sync + 'static {
         url: &str,
         name: &str,
         env: ProcessEnv,
-    ) -> Result<SpawnedProcess, SpawnError>;
+    ) -> Result<Process, SpawnError>;
 }
 
 /// Default `Spawner` backed by a `ProgramResolver`.
@@ -131,12 +105,13 @@ impl LocalSpawner {
 }
 
 /// Spawns an already-resolved `Executable` in a dedicated child `Job` under `parent_job`.
+/// Callers can terminate the entire child tree via `process.job().kill()`.
 pub fn spawn_executable(
     parent_job: &Job,
     executable: &dyn Executable,
     name: &str,
     env: ProcessEnv,
-) -> Result<SpawnedProcess, SpawnError> {
+) -> Result<Process, SpawnError> {
     let env = executable.prepare_env(env);
     let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
     let process = child_job
@@ -146,10 +121,7 @@ pub fn spawn_executable(
         child_job.kill();
         return Err(SpawnError::Start(err));
     }
-    Ok(SpawnedProcess {
-        job: child_job,
-        process,
-    })
+    Ok(process)
 }
 
 #[async_trait]
@@ -160,7 +132,7 @@ impl Spawner for LocalSpawner {
         url: &str,
         name: &str,
         env: ProcessEnv,
-    ) -> Result<SpawnedProcess, SpawnError> {
+    ) -> Result<Process, SpawnError> {
         let executable = self.resolver.resolve(url).await?;
         spawn_executable(parent_job, executable.as_ref(), name, env)
     }

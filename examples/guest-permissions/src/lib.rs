@@ -60,11 +60,11 @@ impl exports::wasi::cli::run::Guest for PermissionsApp {
                 write_stdout(b"DENIED\n").await?;
                 return Ok(());
             }
-            Ok(bound_path) => {
-                if bound_path != "/svc/packages.read" {
+            Ok(bound_paths) => {
+                if !bound_paths.iter().any(|p| p == "/svc/packages.read") {
                     return Err(());
                 }
-                if namespace::get_handle(&bound_path).is_none() {
+                if namespace::get_handle("/svc/packages.read").is_none() {
                     return Err(());
                 }
             }
@@ -78,8 +78,8 @@ impl exports::wasi::cli::run::Guest for PermissionsApp {
         // 4. Request `"process.spawn"` and launch `pkg://demo`.
         let spawn_req = Request::new("process.spawn");
         spawn_req.set_reason("launch demo package");
-        let spawn_path = broker::request_capability(spawn_req).await.map_err(|_| ())?;
-        if spawn_path != "/svc/process.spawn" {
+        let spawn_paths = broker::request_capability(spawn_req).await.map_err(|_| ())?;
+        if !spawn_paths.iter().any(|p| p == "/svc/process.spawn") {
             return Err(());
         }
 

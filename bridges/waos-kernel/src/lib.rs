@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use waos_cap_spawn::{CAP_PROCESS_SPAWN, Executable, SpawnedProcess, Spawner};
+use waos_cap_spawn::{CAP_PROCESS_SPAWN, Executable, Spawner};
 use waos_kernel::{
     ByteReader, ByteWriter, ExitStatus as KernelExitStatus, Handle, Namespace, Process, ProcessEnv,
     StartError, pipe as kernel_pipe,
@@ -42,7 +42,7 @@ impl Executable for WasmExecutable {
 /// Marker type for opaque `waos:kernel/handles.handle` resources (whose `rep()` IS `Handle(u32)`).
 pub struct HandleRep;
 
-pub type ChildObject = Arc<SpawnedProcess>;
+pub type ChildObject = Arc<Process>;
 pub type ReaderObject = Arc<dyn ByteReader>;
 pub type WriterObject = Arc<dyn ByteWriter>;
 
@@ -187,7 +187,7 @@ impl process::Host for KernelView<'_> {}
 impl process::HostChild for KernelView<'_> {
     fn kill(&mut self, child: Resource<ChildObject>) -> wasmtime::Result<()> {
         let spawned = self.0.resource_get(&child)?;
-        spawned.kill();
+        spawned.job().kill();
         Ok(())
     }
 

@@ -17,13 +17,15 @@ use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_files::DirCap;
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
-    AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, Prompter,
+    AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, PermissionRequest,
+    Prompter,
 };
 use waos_cap_random::RandomSource;
 use waos_cap_spawn::{
-    LocalSpawner, SchemeResolver, SpawnedProcess, Spawner, SpawnerProvider, spawn_executable,
+    Executable, LocalSpawner, ProgramResolver, SchemeResolver, Spawner, SpawnerProvider,
+    spawn_executable,
 };
-use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv};
+use waos_kernel::{ByteReader, ByteWriter, Kernel, Process, ProcessEnv};
 use waos_runner_wasm::Runner;
 
 use crate::package_resolver;
@@ -71,6 +73,7 @@ pub struct LaunchSpec {
     pub mounts: Vec<(String, DirCap)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
+    pub pre_grants: Vec<String>,
 }
 
 impl LaunchSpec {
@@ -81,6 +84,7 @@ impl LaunchSpec {
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
+            pre_grants: Vec::new(),
         }
     }
 
@@ -101,6 +105,13 @@ impl LaunchSpec {
 
     pub fn with_arg(mut self, arg: impl Into<String>) -> Self {
         self.args.push(arg.into());
+        self
+    }
+
+    /// Requests and binds a capability through the `PermissionBroker` before `_start` runs
+    /// (needed for `wasi-libc` programs that snapshot preopened directories like `/bin` at startup).
+    pub fn with_capability(mut self, capability: impl Into<String>) -> Self {
+        self.pre_grants.push(capability.into());
         self
     }
 }
@@ -166,20 +177,19 @@ impl SystemBuilder {
         let mut broker = DefaultPermissionBroker::new(prompter);
         let mut has_providers = false;
 
-        let pkg_spawner = if let Some(store) = self.packages {
-            let pkg_resolver = Arc::new(package_resolver(store.clone(), runner.clone()));
-            let bin_resolver =
-                Arc::new(PackageBinResolver::new(store.clone(), pkg_resolver.clone()));
-            let resolver = Arc::new(
+        let pkg_resolver: Option<Arc<dyn ProgramResolver>> = if let Some(store) = self.packages {
+            let pkgs = Arc::new(package_resolver(store.clone(), runner.clone()));
+            let bins = Arc::new(PackageBinResolver::new(store.clone(), pkgs.clone()));
+            let resolver: Arc<dyn ProgramResolver> = Arc::new(
                 SchemeResolver::new()
-                    .with_scheme("pkg", pkg_resolver)
-                    .with_scheme("bin", bin_resolver),
+                    .with_scheme("pkg", pkgs)
+                    .with_scheme("bin", bins),
             );
-            let spawner: Arc<dyn Spawner> = Arc::new(LocalSpawner::new(resolver));
+            let spawner: Arc<dyn Spawner> = Arc::new(LocalSpawner::new(resolver.clone()));
             broker.register(Arc::new(PackageReadProvider::new(store)));
-            broker.register(Arc::new(SpawnerProvider::new(spawner.clone())));
+            broker.register(Arc::new(SpawnerProvider::new(spawner)));
             has_providers = true;
-            Some(spawner)
+            Some(resolver)
         } else {
             None
         };
@@ -200,7 +210,7 @@ impl SystemBuilder {
             runner,
             clocks: self.clocks,
             random: self.random,
-            pkg_spawner,
+            pkg_resolver,
             broker,
         })
     }
@@ -212,7 +222,7 @@ pub struct System {
     runner: Arc<Runner>,
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
     random: Option<Arc<dyn RandomSource>>,
-    pkg_spawner: Option<Arc<dyn Spawner>>,
+    pkg_resolver: Option<Arc<dyn ProgramResolver>>,
     broker: Option<Arc<dyn PermissionBroker>>,
 }
 
@@ -225,20 +235,25 @@ impl System {
         &self.kernel
     }
 
-    /// Launches either a `pkg://id[#component]` URL or a local `.wasm` component file.
-    pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<SpawnedProcess, String> {
+    /// Launches either a `pkg://id[#component]` / `bin://<cmd>` URL or a local `.wasm` file.
+    pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<Process, String> {
         let name = spec.name.clone();
-        let env = self.assemble_env(spec)?;
+        let env = self.assemble_env(spec).await?;
+        let executable = self.resolve_executable(target).await?;
+        spawn_executable(&self.kernel.root_job(), executable.as_ref(), &name, env)
+            .map_err(|e| format!("failed to launch `{target}`: {e}"))
+    }
 
-        if target.starts_with("pkg://") || target.starts_with("bin://") {
-            let spawner = self
-                .pkg_spawner
+    async fn resolve_executable(&self, target: &str) -> Result<Arc<dyn Executable>, String> {
+        if target.contains("://") {
+            let resolver = self
+                .pkg_resolver
                 .as_ref()
-                .ok_or("running a `pkg://` or `bin://` target requires a package store")?;
-            return spawner
-                .spawn(&self.kernel.root_job(), target, &name, env)
+                .ok_or("running a URL target requires a package store")?;
+            return resolver
+                .resolve(target)
                 .await
-                .map_err(|e| format!("failed to launch `{target}`: {e}"));
+                .map_err(|e| format!("failed to resolve `{target}`: {e}"));
         }
 
         let path = Path::new(target);
@@ -248,12 +263,10 @@ impl System {
             .runner
             .compile(&bytes)
             .map_err(|e| format!("failed to compile component: {e}"))?;
-        let executable = WasmExecutable::new(self.runner.clone(), program);
-        spawn_executable(&self.kernel.root_job(), &executable, &name, env)
-            .map_err(|e| format!("failed to start `{name}`: {e}"))
+        Ok(Arc::new(WasmExecutable::new(self.runner.clone(), program)))
     }
 
-    fn assemble_env(&self, spec: LaunchSpec) -> Result<ProcessEnv, String> {
+    async fn assemble_env(&self, spec: LaunchSpec) -> Result<ProcessEnv, String> {
         let mut env = with_stdio(
             ProcessEnv::new(),
             spec.stdio.stdin,
@@ -268,6 +281,17 @@ impl System {
         }
         if let Some(broker) = &self.broker {
             env = with_permission_broker(env, broker.clone());
+            for cap in spec.pre_grants {
+                let grant = broker
+                    .authorize(&spec.name, &PermissionRequest::new(cap))
+                    .await
+                    .map_err(|e| format!("failed to grant startup capability: {e}"))?;
+                for (path, obj) in grant.bindings {
+                    env = env.bind(path, obj);
+                }
+            }
+        } else if !spec.pre_grants.is_empty() {
+            return Err("pre-granting capabilities requires a permission broker".to_owned());
         }
         for (guest_path, cap) in spec.mounts {
             env = mount_dir(env, &guest_path, cap)?;

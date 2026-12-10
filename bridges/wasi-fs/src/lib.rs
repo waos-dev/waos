@@ -5,6 +5,7 @@
 //! `Arc<FsNodeCap>` in the process's `HandleTable`.
 
 mod convert;
+mod root;
 mod streams;
 
 use std::iter;
@@ -116,16 +117,8 @@ impl fs_handles::Host for FsView<'_> {
 
 impl preopens::Host for FsView<'_> {
     fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<DescriptorObject>, String)>> {
-        let mut preopened = Vec::new();
-        for (guest_path, node) in self.0.namespace().entries_under::<FsNodeCap>("/") {
-            if guest_path == "/svc" || guest_path.starts_with("/svc/") {
-                continue;
-            }
-            if matches!(node.as_ref(), FsNodeCap::Dir(_)) {
-                preopened.push((self.0.resource_add(node)?, guest_path));
-            }
-        }
-        Ok(preopened)
+        let root = root::namespace_root_cap(self.0.clone());
+        Ok(vec![(self.0.resource_add(root)?, "/".to_owned())])
     }
 }
 

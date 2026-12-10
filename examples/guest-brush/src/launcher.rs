@@ -1,0 +1,154 @@
+//! `ProcessLauncher` for `brush` over `waos:kernel/{handles,namespace,pipe,process}`.
+
+use std::any::Any;
+use std::io;
+use std::path::Path;
+
+use brush_core::ExecutionResult;
+use brush_core::ShellFd;
+use brush_core::extensions::{Pipe, ProcessLauncher};
+use brush_core::openfiles::{OpenFile, OpenFiles, OpenOptions, Stream};
+use brush_core::processes::{ChildProcess, LaunchRequest};
+use brush_core::sys::fs::NullStream;
+use send_wrapper::SendWrapper;
+
+use crate::pipes::{self, PipeReaderEnd, PipeWriterEnd};
+use crate::waos::kernel::handles::Handle;
+use crate::waos::kernel::namespace;
+use crate::waos::kernel::process::{self, ExitStatus, SpawnConfig};
+
+const KILLED: u8 = 137;
+
+const STANDARD_STREAMS: [(ShellFd, &str); 3] = [
+    (OpenFiles::STDIN_FD, "/svc/cli.stdin"),
+    (OpenFiles::STDOUT_FD, "/svc/cli.stdout"),
+    (OpenFiles::STDERR_FD, "/svc/cli.stderr"),
+];
+
+#[derive(Clone, Default)]
+pub struct Launcher;
+
+impl ProcessLauncher for Launcher {
+    fn spawn(&self, request: LaunchRequest) -> io::Result<ChildProcess> {
+        let url = resolve_program_url(&request.program.to_string_lossy());
+
+        let mut owned: Vec<(String, Handle)> = Vec::new();
+        for path in namespace::list_paths() {
+            if should_forward(&path)
+                && let Some(h) = namespace::get_handle(&path)
+            {
+                owned.push((path, h));
+            }
+        }
+
+        for (fd, svc_path) in STANDARD_STREAMS {
+            if let Some(handle) = stream_handle(&request.open_files, fd)? {
+                owned.push((svc_path.to_owned(), handle));
+            }
+        }
+
+        let ns_entries: Vec<(String, &Handle)> =
+            owned.iter().map(|(p, h)| (p.clone(), h)).collect();
+
+        let mut args = vec![request.argv0.clone()];
+        args.extend(request.args.iter().cloned());
+
+        let mut env: Vec<(String, String)> = request
+            .env
+            .iter()
+            .filter(|(k, _)| k != "PWD")
+            .cloned()
+            .collect();
+        env.push((
+            "PWD".to_owned(),
+            request.working_dir.to_string_lossy().into_owned(),
+        ));
+
+        let config = SpawnConfig {
+            name: request.argv0.clone(),
+            args,
+            env,
+            namespace: ns_entries,
+        };
+
+        let child = process::spawn(&url, &config).map_err(spawn_error)?;
+        let ended = async move {
+            match child.wait().await {
+                ExitStatus::Exited(code) => Ok(ExecutionResult::new(code as u8)),
+                ExitStatus::Killed => Ok(ExecutionResult::new(KILLED)),
+                ExitStatus::Crashed(reason) => Err(io::Error::other(reason)),
+            }
+        };
+        Ok(ChildProcess::from_future(SendWrapper::new(ended)))
+    }
+
+    fn pipe(&self) -> io::Result<Option<Pipe>> {
+        Ok(Some(pipes::pipe()))
+    }
+
+    fn open_file(
+        &self,
+        _path: &Path,
+        _options: OpenOptions,
+    ) -> io::Result<Option<Box<dyn Stream>>> {
+        Ok(None)
+    }
+}
+
+fn resolve_program_url(program: &str) -> String {
+    if program.starts_with("pkg://") || program.starts_with("bin://") {
+        return program.to_owned();
+    }
+    let bare = program.strip_prefix("/bin/").unwrap_or(program);
+    format!("bin://{bare}")
+}
+
+fn should_forward(path: &str) -> bool {
+    if path == "/pkg" {
+        return false;
+    }
+    if !path.starts_with("/svc/") {
+        return true;
+    }
+    matches!(
+        path,
+        "/svc/clocks.monotonic" | "/svc/clocks.system" | "/svc/random.source"
+    )
+}
+
+fn stream_handle(open_files: &OpenFiles, fd: ShellFd) -> io::Result<Option<Handle>> {
+    match open_files.try_fd(fd) {
+        None => Ok(None),
+        Some(OpenFile::Stdin(_)) => Ok(namespace::get_handle("/svc/cli.stdin")),
+        Some(OpenFile::Stdout(_)) => Ok(namespace::get_handle("/svc/cli.stdout")),
+        Some(OpenFile::Stderr(_)) => Ok(namespace::get_handle("/svc/cli.stderr")),
+        Some(OpenFile::Stream(stream)) => stream_to_handle(stream.as_any()),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "redirection of regular files to child stdio is not yet supported",
+        )),
+    }
+}
+
+fn stream_to_handle(stream: &dyn Any) -> io::Result<Option<Handle>> {
+    if stream.is::<NullStream>() {
+        Ok(None)
+    } else if let Some(reader) = stream.downcast_ref::<PipeReaderEnd>() {
+        Ok(Some(reader.to_handle()))
+    } else if let Some(writer) = stream.downcast_ref::<PipeWriterEnd>() {
+        Ok(Some(writer.to_handle()))
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "unsupported stream type for child process",
+        ))
+    }
+}
+
+fn spawn_error(msg: String) -> io::Error {
+    if msg.contains("not found") {
+        io::Error::new(io::ErrorKind::NotFound, msg)
+    } else {
+        io::Error::other(msg)
+    }
+}

@@ -10,7 +10,7 @@ interface broker {
     }
 
     /// Requests a capability from the host permission broker.
-    /// On approval, the capability is dynamically bound into this process's
-    /// namespace and its bound path (e.g. "/svc/packages.store") is returned.
-    request-capability: async func(req: request) -> result<string, string>;
+    /// On approval, all granted entries are dynamically bound into this process's
+    /// namespace and their bound paths (e.g. `["/svc/packages.read", "/bin"]`) are returned.
+    request-capability: async func(req: request) -> result<list<string>, string>;
 }

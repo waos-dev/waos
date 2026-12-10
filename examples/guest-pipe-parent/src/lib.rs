@@ -48,14 +48,14 @@ impl exports::wasi::cli::run::Guest for PipeParent {
         drop(tx);
 
         // Attenuate our RW `/home` down to a READ-ONLY handle on `/home/sub`.
-        let (home, _) = preopens::get_directories()
+        let (root, _) = preopens::get_directories()
             .into_iter()
-            .find(|(_, p)| p == "/home")
+            .find(|(_, p)| p == "/")
             .ok_or(())?;
-        let ro_sub = home
+        let ro_sub = root
             .open_at(
                 PathFlags::empty(),
-                "sub".to_owned(),
+                "home/sub".to_owned(),
                 OpenFlags::DIRECTORY,
                 DescriptorFlags::READ,
             )

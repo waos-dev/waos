@@ -49,12 +49,30 @@ impl exports::wasi::cli::run::Guest for DemoApp {
         println_line(&format!("[demo] wall = {}s  random = 0x{token:016x}", wall.seconds)).await;
 
         let dirs = preopens::get_directories();
-        let names: Vec<&str> = dirs.iter().map(|(_, p)| p.as_str()).collect();
-        println_line(&format!("[demo] mounts = {names:?}")).await;
+        if let Some((root, _)) = dirs.into_iter().find(|(_, p)| p == "/") {
+            let (stream, done) = root.read_directory();
+            let entries = stream.collect().await;
+            let _ = done.await;
+            let names: Vec<String> = entries
+                .into_iter()
+                .map(|e| format!("/{}", e.name))
+                .collect();
+            println_line(&format!("[demo] mounts = {names:?}")).await;
 
-        if let Some((home, _)) = dirs.into_iter().find(|(_, p)| p == "/home") {
-            let wait_for_revoke = args.iter().any(|a| a == "--wait");
-            exercise_filesystem(&home, token, wait_for_revoke).await?;
+            if let Ok(home) = root
+                .open_at(
+                    PathFlags::empty(),
+                    "home".to_owned(),
+                    OpenFlags::DIRECTORY,
+                    DescriptorFlags::READ
+                        | DescriptorFlags::WRITE
+                        | DescriptorFlags::MUTATE_DIRECTORY,
+                )
+                .await
+            {
+                let wait_for_revoke = args.iter().any(|a| a == "--wait");
+                exercise_filesystem(&home, token, wait_for_revoke).await?;
+            }
         }
 
         let elapsed_ms = monotonic_clock::now().saturating_sub(start) / 1_000_000;

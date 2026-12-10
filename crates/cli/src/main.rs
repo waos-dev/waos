@@ -98,6 +98,11 @@ fn build_launch_spec(
     for arg in &config.guest_args {
         spec = spec.with_arg(arg);
     }
+    if config.packages_dir.is_some() {
+        for cap in &config.allow {
+            spec = spec.with_capability(cap);
+        }
+    }
     Ok(spec)
 }
 
