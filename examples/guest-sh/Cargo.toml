@@ -1,7 +1,7 @@
 [workspace]
 
 [package]
-name = "spawner-guest"
+name = "guest-sh"
 version = "0.1.0"
 edition = "2024"
 publish = false
