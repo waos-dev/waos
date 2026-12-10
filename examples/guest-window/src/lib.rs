@@ -6,7 +6,9 @@ wit_bindgen::generate!({
         world guest {
             import wasi:cli/stdout@0.3.0;
             import waos:kernel/handles@0.1.0;
-            import waos:views/display@0.1.0;
+            import wasdk:views/windows@0.1.0;
+            import wasdk:views/views@0.1.0;
+            import waos:views/handles@0.1.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;
             import waos:gpu/surface-handles@0.1.0;
@@ -16,7 +18,8 @@ wit_bindgen::generate!({
     path: [
         "../../bridges/wasi-cli/wit/wasi-cli",
         "../../bridges/waos-kernel/wit/waos-kernel",
-        "../../bridges/waos-views/wit/waos-views",
+        "../../bridges/waos-views/wit/wasdk-views",
+        "../../bridges/waos-views/wit/waos-views-handles",
         "../../bridges/waos-gpu/wit/deps/wasdk-gpu-1.0.0",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
     ],
@@ -25,7 +28,7 @@ wit_bindgen::generate!({
 
 use exports::wasi::cli::run::Guest;
 use waos::gpu::surface_handles;
-use waos::views::display::{self, Size, View, ViewConfig, ViewEvent, WindowConfig};
+use waos::views::handles as view_handles;
 use wasdk::gpu::gpu::{
     self, CurrentSurfaceTexture, Device, DeviceDescriptor, FragmentState, Queue,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
@@ -38,6 +41,8 @@ use wasdk::gpu::types::{
     ShaderSource, StoreOp, SurfaceColorSpace, SurfaceConfiguration, TextureAspect, TextureFormat,
     TextureUsages, TextureViewDescriptor,
 };
+use wasdk::views::views::{self, View, ViewChange, ViewEvent};
+use wasdk::views::windows::{Size, WindowConfig};
 use wasi::cli::stdout;
 
 const SHADER_WGSL: &str = r#"
@@ -86,7 +91,7 @@ impl Guest for GuestWindow {
         let view = open_window("WaOS4 GPU Window", 800.0, 600.0).await?;
         let gpu = init_gpu(&view).await?;
 
-        let metrics = view.metrics().map_err(|_| ())?;
+        let metrics = view.metrics();
         configure_surface(&gpu, metrics.width, metrics.height);
         run_event_loop(&view, &gpu).await;
         Ok(())
@@ -94,30 +99,28 @@ impl Guest for GuestWindow {
 }
 
 async fn open_window(title: &str, width: f64, height: f64) -> Result<View, ()> {
+    let mut changes = views::watch_views();
+
     let win_cfg = WindowConfig::new();
     win_cfg.set_title(title);
     win_cfg.set_size(Size { width, height });
     win_cfg.set_visible(true);
 
-    let view_cfg = ViewConfig::new();
-    view_cfg.set_window(win_cfg);
-
-    display::request_view(view_cfg).await.map_err(|err| {
-        let _ = err;
-    })
+    let req_id = views::request_view(&win_cfg, None).map_err(|_| ())?;
+    while let Some(change) = changes.next().await {
+        match change {
+            ViewChange::Added(v) if v.request_id() == req_id => return Ok(v),
+            ViewChange::RequestFailed(f) if f.request == req_id => return Err(()),
+            _ => {}
+        }
+    }
+    Err(())
 }
 
 async fn init_gpu(view: &View) -> Result<GpuState, ()> {
-    let surface_handle = match view.surface_handle() {
-        Ok(Some(h)) => h,
-        Ok(None) => {
-            write_stdout("view has no GPU surface\n").await;
-            return Err(());
-        }
-        Err(err) => {
-            write_stdout(&format!("surface_handle failed: {err}\n")).await;
-            return Err(());
-        }
+    let Some(surface_handle) = view_handles::surface_handle(view) else {
+        write_stdout("view has no GPU surface\n").await;
+        return Err(());
     };
 
     let surface = match surface_handles::from_handle(surface_handle) {
@@ -228,24 +231,27 @@ fn create_triangle_pipeline(device: &Device, format: TextureFormat) -> RenderPip
 }
 
 async fn run_event_loop(view: &View, gpu: &GpuState) {
+    let Some(mut events) = view.events() else {
+        return;
+    };
     render_frame(gpu, view, 0);
-    let _ = view.request_frame();
+    view.request_frame();
 
     let mut frame_index: u64 = 1;
-    while let Ok(Some(event)) = view.next_event().await {
+    while let Some(event) = events.next().await {
         match event {
             ViewEvent::Metrics(next) => {
                 configure_surface(gpu, next.width, next.height);
-                let _ = view.request_frame();
+                view.request_frame();
             }
             ViewEvent::Frame(_) => {
                 render_frame(gpu, view, frame_index);
                 frame_index = frame_index.wrapping_add(1);
-                let _ = view.request_frame();
+                view.request_frame();
             }
             ViewEvent::CloseRequested => {
-                if let Ok(Some(win)) = view.window() {
-                    let _ = win.close();
+                if let Some(win) = view.window() {
+                    win.close();
                 }
                 break;
             }
@@ -324,7 +330,7 @@ fn render_frame(gpu: &GpuState, view: &View, frame_index: u64) {
 
     let cmd = gpu::CommandEncoder::finish(encoder);
     let _ = gpu.queue.submit(vec![cmd]);
-    let _ = view.present();
+    view.present();
 }
 
 async fn write_stdout(text: &str) {

@@ -1,15 +1,22 @@
-//! WIT bridge for `waos:views/display@0.1.0`.
+//! WIT bridge for `wasdk:views/{windows,screens,views}@0.1.0` and `waos:views/handles@0.1.0`.
+
+mod convert;
 
 use std::sync::Arc;
 
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_views::{
-    CAP_VIEWS_DISPLAY, DisplayHandle, KeyEvent, Point, PointerEvent, PointerPhase, Rect, ScreenId,
-    ScreenInfo, Size, ViewConfig, ViewEvent, ViewHandle, ViewMetrics, WindowConfig, WindowHandle,
+    CAP_VIEWS_DISPLAY, DisplayHandle, ScreenId, ScreenInfo, ViewChangeHandle, ViewConfig,
+    ViewHandle, WindowConfig, WindowHandle,
 };
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
-use waos_runner_wasm::{Interface, WasmProcess};
-use wasmtime::component::{Accessor, HasData, Linker, Resource, ResourceTable};
+use waos_runner_wasm::{Interface, WasmProcess, stream_reader};
+use wasmtime::component::{Access, HasData, Linker, Resource, ResourceTable, StreamReader};
+
+use crate::convert::{
+    default_wit_metrics, default_wit_rect, from_wit_point, from_wit_rect, from_wit_size,
+    to_wit_error, to_wit_event, to_wit_metrics, to_wit_rect,
+};
 
 /// Binds a `DisplayHandle` capability at `/svc/views.display`.
 pub fn with_display(env: ProcessEnv, display: Arc<DisplayHandle>) -> ProcessEnv {
@@ -64,108 +71,55 @@ mod bindings {
         inline: "
             package waos:views-host;
             world host {
-                import waos:views/display@0.1.0;
+                import wasdk:views/windows@0.1.0;
+                import wasdk:views/screens@0.1.0;
+                import wasdk:views/views@0.1.0;
+                import waos:views/handles@0.1.0;
             }
         ",
         path: [
             "../waos-kernel/wit/waos-kernel",
-            "wit/waos-views",
+            "wit/wasdk-views",
+            "wit/waos-views-handles",
         ],
         imports: {
+            "wasdk:views/screens.watch-screens": store | trappable,
+            "wasdk:views/views.watch-views": store | trappable,
+            "wasdk:views/views.[method]view.events": store | trappable,
             default: trappable,
         },
         with: {
             "waos:kernel/handles.handle": waos_bridge_waos_kernel::HandleRep,
-            "waos:views/display.window-config": waos_cap_views::WindowConfig,
-            "waos:views/display.view-config": waos_cap_views::ViewConfig,
-            "waos:views/display.view": super::ViewObject,
-            "waos:views/display.window": super::WindowObject,
+            "wasdk:views/windows.window-config": waos_cap_views::WindowConfig,
+            "wasdk:views/windows.window": super::WindowObject,
+            "wasdk:views/screens.screen": waos_cap_views::ScreenInfo,
+            "wasdk:views/views.view": super::ViewObject,
         },
     });
 }
 
-use bindings::waos::views::display;
+use bindings::waos::views::handles as wit_handles;
+use bindings::wasdk::views::{screens, views, windows};
 
 pub struct ViewsBridge;
 
 impl Interface for ViewsBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        display::add_to_linker::<_, ViewsHost>(linker, |wp| ViewsView(wp))
+        windows::add_to_linker::<_, ViewsHost>(linker, |wp| ViewsView(wp))?;
+        screens::add_to_linker::<_, ViewsHost>(linker, |wp| ViewsView(wp))?;
+        views::add_to_linker::<_, ViewsHost>(linker, |wp| ViewsView(wp))?;
+        wit_handles::add_to_linker::<_, ViewsHost>(linker, |wp| ViewsView(wp))?;
+        Ok(())
     }
 }
 
-impl display::Host for ViewsView<'_> {
-    fn screens(&mut self) -> wasmtime::Result<Result<Vec<display::ScreenInfo>, String>> {
-        let Some(disp) = get_display(self.0.process()) else {
-            return Ok(Err("display capability not granted".to_owned()));
-        };
-        Ok(disp
-            .screens()
-            .map(|list| list.into_iter().map(to_wit_screen).collect())
-            .map_err(|e| e.to_string()))
-    }
+// ---------------------------------------------------------------------------
+// wasdk:views/windows
+// ---------------------------------------------------------------------------
 
-    fn screens_revision(&mut self) -> wasmtime::Result<Result<u64, String>> {
-        let Some(disp) = get_display(self.0.process()) else {
-            return Ok(Err("display capability not granted".to_owned()));
-        };
-        Ok(disp.screens_revision().map_err(|e| e.to_string()))
-    }
+impl windows::Host for ViewsView<'_> {}
 
-    fn from_handle(
-        &mut self,
-        h: Resource<HandleRep>,
-    ) -> wasmtime::Result<Result<Resource<ViewObject>, String>> {
-        let handles = self.0.process().handles();
-        let id = HandleId::from_raw(h.rep());
-        let view = handles.get::<ViewHandle>(id);
-        let _ = handles.close(id);
-        match view {
-            Ok(view) => Ok(Ok(self.add_handle(view)?)),
-            Err(err) => Ok(Err(format!("handle is not a view: {err}"))),
-        }
-    }
-}
-
-impl<T: Send + 'static> display::HostWithStore<T> for ViewsHost {
-    async fn request_view(
-        accessor: &Accessor<T, Self>,
-        config: Resource<ViewConfig>,
-    ) -> wasmtime::Result<Result<Resource<ViewObject>, String>> {
-        let (disp, cfg) = accessor.with(|mut access| -> wasmtime::Result<_> {
-            let (proc, table) = access.get().0.split_mut::<ViewsTable>();
-            let cfg = table.0.delete(config)?;
-            Ok((get_display(proc), cfg))
-        })?;
-
-        let Some(disp) = disp else {
-            return Ok(Err("display capability not granted".to_owned()));
-        };
-
-        let view = match disp.request_view(cfg).await {
-            Ok(v) => Arc::new(v),
-            Err(e) => return Ok(Err(e.to_string())),
-        };
-        let res = accessor.with(|mut access| access.get().add_handle(view))?;
-        Ok(Ok(res))
-    }
-
-    async fn wait_screens_change(
-        accessor: &Accessor<T, Self>,
-        seen: u64,
-    ) -> wasmtime::Result<Result<u64, String>> {
-        let disp = accessor.with(|mut access| get_display(access.get().0.process()));
-        let Some(disp) = disp else {
-            return Ok(Err("display capability not granted".to_owned()));
-        };
-        Ok(disp
-            .wait_screens_change(seen)
-            .await
-            .map_err(|e| e.to_string()))
-    }
-}
-
-impl display::HostWindowConfig for ViewsView<'_> {
+impl windows::HostWindowConfig for ViewsView<'_> {
     fn new(&mut self) -> wasmtime::Result<Resource<WindowConfig>> {
         Ok(self
             .0
@@ -182,7 +136,7 @@ impl display::HostWindowConfig for ViewsView<'_> {
     fn set_size(
         &mut self,
         cfg: Resource<WindowConfig>,
-        size: display::Size,
+        size: windows::Size,
     ) -> wasmtime::Result<()> {
         self.0.state_mut::<ViewsTable>().0.get_mut(&cfg)?.size = Some(from_wit_size(size));
         Ok(())
@@ -191,7 +145,7 @@ impl display::HostWindowConfig for ViewsView<'_> {
     fn set_position(
         &mut self,
         cfg: Resource<WindowConfig>,
-        position: display::Point,
+        position: windows::Point,
     ) -> wasmtime::Result<()> {
         self.0.state_mut::<ViewsTable>().0.get_mut(&cfg)?.position = Some(from_wit_point(position));
         Ok(())
@@ -230,107 +184,348 @@ impl display::HostWindowConfig for ViewsView<'_> {
     }
 }
 
-impl display::HostViewConfig for ViewsView<'_> {
-    fn new(&mut self) -> wasmtime::Result<Resource<ViewConfig>> {
+impl windows::HostWindow for ViewsView<'_> {
+    fn frame(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<windows::Rect> {
+        let win = self.get_handle(&win)?;
+        Ok(win
+            .frame()
+            .map(to_wit_rect)
+            .unwrap_or_else(|_| default_wit_rect()))
+    }
+
+    fn set_frame(
+        &mut self,
+        win: Resource<WindowObject>,
+        frame: windows::Rect,
+    ) -> wasmtime::Result<()> {
+        let win = self.get_handle(&win)?;
+        let _ = win.set_frame(from_wit_rect(frame));
+        Ok(())
+    }
+
+    fn set_title(&mut self, win: Resource<WindowObject>, title: String) -> wasmtime::Result<()> {
+        let win = self.get_handle(&win)?;
+        let _ = win.set_title(&title);
+        Ok(())
+    }
+
+    fn set_min_size(
+        &mut self,
+        win: Resource<WindowObject>,
+        size: Option<windows::Size>,
+    ) -> wasmtime::Result<()> {
+        let win = self.get_handle(&win)?;
+        let _ = win.set_min_size(size.map(from_wit_size));
+        Ok(())
+    }
+
+    fn set_max_size(
+        &mut self,
+        win: Resource<WindowObject>,
+        size: Option<windows::Size>,
+    ) -> wasmtime::Result<()> {
+        let win = self.get_handle(&win)?;
+        let _ = win.set_max_size(size.map(from_wit_size));
+        Ok(())
+    }
+
+    fn show(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.show();
+        Ok(())
+    }
+
+    fn hide(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.hide();
+        Ok(())
+    }
+
+    fn close(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.close();
+        Ok(())
+    }
+
+    fn drag(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.drag();
+        Ok(())
+    }
+
+    fn is_maximized(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<bool> {
+        Ok(self.get_handle(&win)?.is_maximized().unwrap_or(false))
+    }
+
+    fn set_maximized(
+        &mut self,
+        win: Resource<WindowObject>,
+        maximized: bool,
+    ) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.set_maximized(maximized);
+        Ok(())
+    }
+
+    fn set_minimized(
+        &mut self,
+        win: Resource<WindowObject>,
+        minimized: bool,
+    ) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.set_minimized(minimized);
+        Ok(())
+    }
+
+    fn is_fullscreen(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<bool> {
+        Ok(self.get_handle(&win)?.is_fullscreen().unwrap_or(false))
+    }
+
+    fn set_fullscreen(
+        &mut self,
+        win: Resource<WindowObject>,
+        fullscreen: bool,
+        screen: Option<u64>,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&win)?
+            .set_fullscreen(fullscreen, screen.map(ScreenId::new));
+        Ok(())
+    }
+
+    fn activate(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&win)?.activate();
+        Ok(())
+    }
+
+    fn drop(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
+        self.close_handle(win)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// wasdk:views/screens
+// ---------------------------------------------------------------------------
+
+impl screens::Host for ViewsView<'_> {
+    fn screens(&mut self) -> wasmtime::Result<Vec<Resource<ScreenInfo>>> {
+        let Some(disp) = get_display(self.0.process()) else {
+            return Ok(Vec::new());
+        };
+        let list = disp.screens().unwrap_or_default();
+        let table = &mut self.0.state_mut::<ViewsTable>().0;
+        let mut out = Vec::with_capacity(list.len());
+        for info in list {
+            out.push(table.push(info)?);
+        }
+        Ok(out)
+    }
+}
+
+impl screens::HostWithStore<WasmProcess> for ViewsHost {
+    fn watch_screens(mut access: Access<WasmProcess, Self>) -> wasmtime::Result<StreamReader<()>> {
+        let stream = get_display(access.get().0.process())
+            .and_then(|disp| disp.subscribe_screen_changes().ok());
+        stream_reader(access, stream, |_, ()| Ok(()))
+    }
+}
+
+impl screens::HostScreen for ViewsView<'_> {
+    fn id(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<u64> {
+        Ok(self.0.state_mut::<ViewsTable>().0.get(&screen)?.id.raw())
+    }
+
+    fn name(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<String> {
         Ok(self
             .0
             .state_mut::<ViewsTable>()
             .0
-            .push(ViewConfig::default())?)
+            .get(&screen)?
+            .name
+            .clone())
     }
 
-    fn set_window(
-        &mut self,
-        cfg: Resource<ViewConfig>,
-        window: Resource<WindowConfig>,
-    ) -> wasmtime::Result<()> {
-        let table = &mut self.0.state_mut::<ViewsTable>().0;
-        let win_cfg = table.delete(window)?;
-        table.get_mut(&cfg)?.window = Some(win_cfg);
-        Ok(())
+    fn size(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<screens::PixelSize> {
+        let info = self.0.state_mut::<ViewsTable>().0.get(&screen)?;
+        Ok(screens::PixelSize {
+            width: info.physical_width,
+            height: info.physical_height,
+        })
     }
 
-    fn set_initial_data(
-        &mut self,
-        cfg: Resource<ViewConfig>,
-        data: String,
-    ) -> wasmtime::Result<()> {
-        self.0
+    fn scale(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<f64> {
+        Ok(self.0.state_mut::<ViewsTable>().0.get(&screen)?.scale)
+    }
+
+    fn refresh_rate(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<u32> {
+        Ok(self
+            .0
             .state_mut::<ViewsTable>()
             .0
-            .get_mut(&cfg)?
-            .initial_data = Some(data);
-        Ok(())
+            .get(&screen)?
+            .refresh_rate_mhz)
     }
 
-    fn drop(&mut self, cfg: Resource<ViewConfig>) -> wasmtime::Result<()> {
-        self.0.state_mut::<ViewsTable>().0.delete(cfg)?;
+    fn frame(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<windows::Rect> {
+        Ok(to_wit_rect(
+            self.0.state_mut::<ViewsTable>().0.get(&screen)?.frame,
+        ))
+    }
+
+    fn visible_frame(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<windows::Rect> {
+        Ok(to_wit_rect(
+            self.0
+                .state_mut::<ViewsTable>()
+                .0
+                .get(&screen)?
+                .visible_frame,
+        ))
+    }
+
+    fn drop(&mut self, screen: Resource<ScreenInfo>) -> wasmtime::Result<()> {
+        self.0.state_mut::<ViewsTable>().0.delete(screen)?;
         Ok(())
     }
 }
 
-impl display::HostView for ViewsView<'_> {
+// ---------------------------------------------------------------------------
+// wasdk:views/views
+// ---------------------------------------------------------------------------
+
+impl views::Host for ViewsView<'_> {
+    fn views(&mut self) -> wasmtime::Result<Vec<Resource<ViewObject>>> {
+        let Some(disp) = get_display(self.0.process()) else {
+            return Ok(Vec::new());
+        };
+        let list = disp.views().unwrap_or_default();
+        let mut out = Vec::with_capacity(list.len());
+        for view in list {
+            out.push(self.add_handle(Arc::new(view))?);
+        }
+        Ok(out)
+    }
+
+    fn request_view(
+        &mut self,
+        config: Resource<WindowConfig>,
+        initial_data: Option<String>,
+    ) -> wasmtime::Result<Result<views::RequestId, views::ViewError>> {
+        let win_cfg = self.0.state_mut::<ViewsTable>().0.get(&config)?.clone();
+        let Some(disp) = get_display(self.0.process()) else {
+            return Ok(Err(views::ViewError::Failed(
+                "display capability not granted".to_owned(),
+            )));
+        };
+        let req = ViewConfig {
+            window: Some(win_cfg),
+            initial_data,
+        };
+        Ok(disp
+            .request_view(req)
+            .map(|id| id.raw())
+            .map_err(to_wit_error))
+    }
+}
+
+impl views::HostWithStore<WasmProcess> for ViewsHost {
+    fn watch_views(
+        mut access: Access<WasmProcess, Self>,
+    ) -> wasmtime::Result<StreamReader<views::ViewChange>> {
+        let stream = get_display(access.get().0.process())
+            .and_then(|disp| disp.subscribe_view_changes().ok());
+        stream_reader(access, stream, |store, change| match change {
+            ViewChangeHandle::Added(view) => {
+                let id = store.data().process().handles().add(Arc::new(view))?;
+                Ok(views::ViewChange::Added(Resource::new_own(id.raw())))
+            }
+            ViewChangeHandle::Removed(id) => Ok(views::ViewChange::Removed(id.raw())),
+            ViewChangeHandle::RequestFailed { request_id, error } => {
+                Ok(views::ViewChange::RequestFailed(views::RequestFailure {
+                    request: request_id.raw(),
+                    error: to_wit_error(error),
+                }))
+            }
+        })
+    }
+}
+
+impl views::HostView for ViewsView<'_> {
     fn id(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<u64> {
         Ok(self.get_handle(&view)?.id().raw())
     }
 
-    fn metrics(
-        &mut self,
-        view: Resource<ViewObject>,
-    ) -> wasmtime::Result<Result<display::ViewMetrics, String>> {
+    fn request_id(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<u64> {
+        Ok(self.get_handle(&view)?.request_id().raw())
+    }
+
+    fn initial_data(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<Option<String>> {
+        Ok(self.get_handle(&view)?.initial_data())
+    }
+
+    fn metrics(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<views::Metrics> {
         let view = self.get_handle(&view)?;
         Ok(view
             .metrics()
             .map(to_wit_metrics)
-            .map_err(|e| e.to_string()))
+            .unwrap_or_else(|_| default_wit_metrics()))
     }
 
     fn window(
         &mut self,
         view: Resource<ViewObject>,
-    ) -> wasmtime::Result<Result<Option<Resource<WindowObject>>, String>> {
+    ) -> wasmtime::Result<Option<Resource<WindowObject>>> {
         let view = self.get_handle(&view)?;
-        match view.window() {
-            Ok(Some(win)) => Ok(Ok(Some(self.add_handle(Arc::new(win))?))),
-            Ok(None) => Ok(Ok(None)),
-            Err(e) => Ok(Err(e.to_string())),
+        match view.window().ok().flatten() {
+            Some(win) => Ok(Some(self.add_handle(Arc::new(win))?)),
+            None => Ok(None),
         }
     }
 
-    fn request_frame(
-        &mut self,
+    fn request_frame(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&view)?.request_frame();
+        Ok(())
+    }
+
+    fn present(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&view)?.present();
+        Ok(())
+    }
+
+    fn set_cursor(&mut self, view: Resource<ViewObject>, cursor: String) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&view)?.set_cursor(&cursor);
+        Ok(())
+    }
+
+    fn drop(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<()> {
+        self.close_handle(view)
+    }
+}
+
+impl views::HostViewWithStore<WasmProcess> for ViewsHost {
+    fn events(
+        mut access: Access<WasmProcess, Self>,
         view: Resource<ViewObject>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let view = self.get_handle(&view)?;
-        Ok(view.request_frame().map_err(|e| e.to_string()))
+    ) -> wasmtime::Result<Option<StreamReader<views::ViewEvent>>> {
+        let view = access.get().get_handle(&view)?;
+        let Some(stream) = view.take_events().ok().flatten() else {
+            return Ok(None);
+        };
+        Ok(Some(stream_reader(access, Some(stream), |_, ev| {
+            Ok(to_wit_event(ev))
+        })?))
     }
+}
 
-    fn present(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<Result<(), String>> {
-        let view = self.get_handle(&view)?;
-        Ok(view.present().map_err(|e| e.to_string()))
-    }
+// ---------------------------------------------------------------------------
+// waos:views/handles
+// ---------------------------------------------------------------------------
 
-    fn set_cursor(
-        &mut self,
-        view: Resource<ViewObject>,
-        cursor: String,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let view = self.get_handle(&view)?;
-        Ok(view.set_cursor(&cursor).map_err(|e| e.to_string()))
-    }
-
+impl wit_handles::Host for ViewsView<'_> {
     fn surface_handle(
         &mut self,
         view: Resource<ViewObject>,
-    ) -> wasmtime::Result<Result<Option<Resource<HandleRep>>, String>> {
+    ) -> wasmtime::Result<Option<Resource<HandleRep>>> {
         let view = self.get_handle(&view)?;
-        match view.surface_target() {
-            Ok(Some(target)) => {
+        match view.surface_target().ok().flatten() {
+            Some(target) => {
                 let id = self.0.process().handles().add(target)?;
-                Ok(Ok(Some(Resource::new_own(id.raw()))))
+                Ok(Some(Resource::new_own(id.raw())))
             }
-            Ok(None) => Ok(Ok(None)),
-            Err(e) => Ok(Err(e.to_string())),
+            None => Ok(None),
         }
     }
 
@@ -341,256 +536,22 @@ impl display::HostView for ViewsView<'_> {
         Ok(Resource::new_own(dup.raw()))
     }
 
-    fn drop(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<()> {
-        self.close_handle(view)
-    }
-}
-
-impl<T: Send + 'static> display::HostViewWithStore<T> for ViewsHost {
-    async fn next_event(
-        accessor: &Accessor<T, Self>,
-        view: Resource<ViewObject>,
-    ) -> wasmtime::Result<Result<Option<display::ViewEvent>, String>> {
-        let view = accessor.with(|mut access| access.get().get_handle(&view))?;
-        Ok(view
-            .next_event()
-            .await
-            .map(|opt| opt.map(to_wit_event))
-            .map_err(|e| e.to_string()))
-    }
-}
-
-impl display::HostWindow for ViewsView<'_> {
-    fn frame(
+    fn from_handle(
         &mut self,
-        win: Resource<WindowObject>,
-    ) -> wasmtime::Result<Result<display::Rect, String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.frame().map(to_wit_rect).map_err(|e| e.to_string()))
-    }
-
-    fn set_frame(
-        &mut self,
-        win: Resource<WindowObject>,
-        frame: display::Rect,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win
-            .set_frame(from_wit_rect(frame))
-            .map_err(|e| e.to_string()))
-    }
-
-    fn set_title(
-        &mut self,
-        win: Resource<WindowObject>,
-        title: String,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.set_title(&title).map_err(|e| e.to_string()))
-    }
-
-    fn set_min_size(
-        &mut self,
-        win: Resource<WindowObject>,
-        size: Option<display::Size>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win
-            .set_min_size(size.map(from_wit_size))
-            .map_err(|e| e.to_string()))
-    }
-
-    fn set_max_size(
-        &mut self,
-        win: Resource<WindowObject>,
-        size: Option<display::Size>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win
-            .set_max_size(size.map(from_wit_size))
-            .map_err(|e| e.to_string()))
-    }
-
-    fn show(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.show().map_err(|e| e.to_string()))
-    }
-
-    fn hide(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.hide().map_err(|e| e.to_string()))
-    }
-
-    fn close(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.close().map_err(|e| e.to_string()))
-    }
-
-    fn drag(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.drag().map_err(|e| e.to_string()))
-    }
-
-    fn is_maximized(
-        &mut self,
-        win: Resource<WindowObject>,
-    ) -> wasmtime::Result<Result<bool, String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.is_maximized().map_err(|e| e.to_string()))
-    }
-
-    fn set_maximized(
-        &mut self,
-        win: Resource<WindowObject>,
-        maximized: bool,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.set_maximized(maximized).map_err(|e| e.to_string()))
-    }
-
-    fn set_minimized(
-        &mut self,
-        win: Resource<WindowObject>,
-        minimized: bool,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.set_minimized(minimized).map_err(|e| e.to_string()))
-    }
-
-    fn is_fullscreen(
-        &mut self,
-        win: Resource<WindowObject>,
-    ) -> wasmtime::Result<Result<bool, String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.is_fullscreen().map_err(|e| e.to_string()))
-    }
-
-    fn set_fullscreen(
-        &mut self,
-        win: Resource<WindowObject>,
-        fullscreen: bool,
-        screen: Option<u64>,
-    ) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win
-            .set_fullscreen(fullscreen, screen.map(ScreenId::new))
-            .map_err(|e| e.to_string()))
-    }
-
-    fn activate(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<Result<(), String>> {
-        let win = self.get_handle(&win)?;
-        Ok(win.activate().map_err(|e| e.to_string()))
-    }
-
-    fn drop(&mut self, win: Resource<WindowObject>) -> wasmtime::Result<()> {
-        self.close_handle(win)
+        h: Resource<HandleRep>,
+    ) -> wasmtime::Result<Result<Resource<ViewObject>, String>> {
+        let handles = self.0.process().handles();
+        let id = HandleId::from_raw(h.rep());
+        let view = handles.get::<ViewHandle>(id);
+        let _ = handles.close(id);
+        match view {
+            Ok(view) => Ok(Ok(self.add_handle(view)?)),
+            Err(err) => Ok(Err(format!("handle is not a view: {err}"))),
+        }
     }
 }
 
 fn get_display(proc: &ProcessHandle) -> Option<Arc<DisplayHandle>> {
     proc.namespace()
         .get::<DisplayHandle>(&Namespace::service_path(CAP_VIEWS_DISPLAY))
-}
-
-fn from_wit_point(p: display::Point) -> Point {
-    Point { x: p.x, y: p.y }
-}
-
-fn to_wit_point(p: Point) -> display::Point {
-    display::Point { x: p.x, y: p.y }
-}
-
-fn from_wit_size(s: display::Size) -> Size {
-    Size {
-        width: s.width,
-        height: s.height,
-    }
-}
-
-fn to_wit_size(s: Size) -> display::Size {
-    display::Size {
-        width: s.width,
-        height: s.height,
-    }
-}
-
-fn from_wit_rect(r: display::Rect) -> Rect {
-    Rect {
-        origin: from_wit_point(r.origin),
-        size: from_wit_size(r.size),
-    }
-}
-
-fn to_wit_rect(r: Rect) -> display::Rect {
-    display::Rect {
-        origin: to_wit_point(r.origin),
-        size: to_wit_size(r.size),
-    }
-}
-
-fn to_wit_metrics(m: ViewMetrics) -> display::ViewMetrics {
-    display::ViewMetrics {
-        width: m.width,
-        height: m.height,
-        scale: m.scale,
-    }
-}
-
-fn to_wit_screen(s: ScreenInfo) -> display::ScreenInfo {
-    display::ScreenInfo {
-        id: s.id.raw(),
-        name: s.name,
-        physical_width: s.physical_width,
-        physical_height: s.physical_height,
-        scale: s.scale,
-        refresh_rate_mhz: s.refresh_rate_mhz,
-        frame: to_wit_rect(s.frame),
-        visible_frame: to_wit_rect(s.visible_frame),
-    }
-}
-
-fn to_wit_pointer(p: PointerEvent) -> display::PointerEvent {
-    let phase = match p.phase {
-        PointerPhase::Down => "down",
-        PointerPhase::Move => "move",
-        PointerPhase::Up => "up",
-        PointerPhase::Cancel => "cancel",
-        PointerPhase::Enter => "enter",
-        PointerPhase::Leave => "leave",
-        PointerPhase::Scroll => "scroll",
-    };
-    display::PointerEvent {
-        phase: phase.to_owned(),
-        pointer_id: p.pointer_id,
-        x: p.x,
-        y: p.y,
-        buttons: p.buttons,
-        scroll_dx: p.scroll_dx,
-        scroll_dy: p.scroll_dy,
-        timestamp_ns: p.timestamp_ns,
-    }
-}
-
-fn to_wit_key(k: KeyEvent) -> display::KeyEvent {
-    display::KeyEvent {
-        pressed: k.pressed,
-        repeat: k.repeat,
-        code: k.code,
-        key: k.key,
-        text: k.text,
-        modifiers: k.modifiers,
-        timestamp_ns: k.timestamp_ns,
-    }
-}
-
-fn to_wit_event(ev: ViewEvent) -> display::ViewEvent {
-    match ev {
-        ViewEvent::Frame { timestamp_ns } => display::ViewEvent::Frame(timestamp_ns),
-        ViewEvent::Metrics(m) => display::ViewEvent::Metrics(to_wit_metrics(m)),
-        ViewEvent::Pointer(p) => display::ViewEvent::Pointer(to_wit_pointer(p)),
-        ViewEvent::Key(k) => display::ViewEvent::Key(to_wit_key(k)),
-        ViewEvent::TextInput(text) => display::ViewEvent::TextInput(text),
-        ViewEvent::Focus(focused) => display::ViewEvent::Focus(focused),
-        ViewEvent::CloseRequested => display::ViewEvent::CloseRequested,
-    }
 }

@@ -1,0 +1,21 @@
+[package]
+name = "wasdk-adapter-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "GPUI Platform adapter over WaOS4 wasdk (views, fonts, and wasdk-wgpu)"
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_wgpu.workspace = true
+log.workspace = true
+raw-window-handle.workspace = true
+uuid.workspace = true
+wasdk.workspace = true
+wasdk-wgpu.workspace = true
+
+[lints]
+workspace = true

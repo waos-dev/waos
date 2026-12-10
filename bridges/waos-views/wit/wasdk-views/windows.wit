@@ -1,0 +1,51 @@
+package wasdk:views@0.1.0;
+
+/// Optional desktop window chrome around a view.
+///
+/// Positions and sizes are in logical points from the top-left of the primary screen (y down).
+interface windows {
+  record point {
+    x: f64,
+    y: f64,
+  }
+
+  record size {
+    width: f64,
+    height: f64,
+  }
+
+  record rect {
+    origin: point,
+    size: size,
+  }
+
+  /// Builder for window options passed to `views.request-view`.
+  resource window-config {
+    constructor();
+    set-title: func(title: string);
+    set-size: func(size: size);
+    set-position: func(position: point);
+    set-decorations: func(decorations: bool);
+    set-resizable: func(resizable: bool);
+    set-visible: func(visible: bool);
+  }
+
+  /// Desktop window chrome attached to a view (`view.window()`).
+  resource window {
+    frame: func() -> rect;
+    set-frame: func(frame: rect);
+    set-title: func(title: string);
+    set-min-size: func(size: option<size>);
+    set-max-size: func(size: option<size>);
+    show: func();
+    hide: func();
+    close: func();
+    drag: func();
+    is-maximized: func() -> bool;
+    set-maximized: func(maximized: bool);
+    set-minimized: func(minimized: bool);
+    is-fullscreen: func() -> bool;
+    set-fullscreen: func(fullscreen: bool, screen: option<u64>);
+    activate: func();
+  }
+}

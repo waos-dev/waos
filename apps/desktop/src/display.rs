@@ -5,14 +5,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use async_trait::async_trait;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{mpsc, watch};
 use waft_embedder::{
-    EmbedderClient, Frame, KeyData, PlatformRef, PointerReport, RequestId, ViewFocusEvent,
-    ViewFocusState, ViewId as WaftViewId, ViewRef,
+    EmbedderClient, Frame, KeyData, PlatformRef, PointerReport, RequestId as WaftRequestId,
+    ViewFocusEvent, ViewFocusState, ViewId as WaftViewId, ViewRef,
 };
 use waos_cap_views::{
-    Display, ScreenInfo, View, ViewConfig, ViewError, ViewEvent, ViewMetrics, Window,
+    Display, RequestId, ScreenInfo, View, ViewChange, ViewConfig, ViewError, ViewEvent, ViewId,
+    ViewMetrics, Window,
 };
 use wgpu_core::global::Global;
 
@@ -26,23 +26,71 @@ use crate::view::{WaftView, WaftWindow, WindowCaches};
 
 struct ScreensState {
     screens: Mutex<Vec<ScreenInfo>>,
-    revision: AtomicU64,
-    notify: Notify,
+    tx: watch::Sender<u64>,
 }
 
 impl ScreensState {
     fn new(initial: Vec<ScreenInfo>) -> Self {
         Self {
             screens: Mutex::new(initial),
-            revision: AtomicU64::new(0),
-            notify: Notify::new(),
+            tx: watch::Sender::new(0),
         }
     }
 
     fn update(&self, next: Vec<ScreenInfo>) {
         *self.screens.lock().unwrap_or_else(|p| p.into_inner()) = next;
-        self.revision.fetch_add(1, Ordering::AcqRel);
-        self.notify.notify_waiters();
+        self.tx.send_modify(|rev| *rev += 1);
+    }
+}
+
+struct SharedViewsState {
+    next_request_id: AtomicU64,
+    active_views: Mutex<Vec<(ViewId, Arc<dyn View>)>>,
+    change_subscribers: Mutex<Vec<mpsc::UnboundedSender<ViewChange>>>,
+}
+
+impl SharedViewsState {
+    fn new() -> Self {
+        Self {
+            next_request_id: AtomicU64::new(1),
+            active_views: Mutex::new(Vec::new()),
+            change_subscribers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn alloc_request_id(&self) -> RequestId {
+        RequestId::new(self.next_request_id.fetch_add(1, Ordering::Relaxed))
+    }
+
+    fn emit_change(&self, make: impl Fn() -> ViewChange) {
+        let mut subs = self
+            .change_subscribers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        subs.retain(|tx| tx.send(make()).is_ok());
+    }
+
+    fn add_view(&self, view: Arc<dyn View>) {
+        self.active_views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((view.id(), view.clone()));
+        self.emit_change(|| ViewChange::Added(view.clone()));
+    }
+
+    fn remove_view(&self, id: ViewId) {
+        self.active_views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|(vid, _)| *vid != id);
+        self.emit_change(|| ViewChange::Removed(id));
+    }
+
+    fn fail_request(&self, request_id: RequestId, error: ViewError) {
+        self.emit_change(|| ViewChange::RequestFailed {
+            request_id,
+            error: error.clone(),
+        });
     }
 }
 
@@ -50,6 +98,7 @@ impl ScreensState {
 pub struct WaftDisplay {
     bridge: MainBridge,
     screens: Arc<ScreensState>,
+    shared: Arc<SharedViewsState>,
 }
 
 impl WaftDisplay {
@@ -59,17 +108,36 @@ impl WaftDisplay {
     }
 }
 
-#[async_trait]
 impl Display for WaftDisplay {
-    async fn request_view(&self, config: ViewConfig) -> Result<Arc<dyn View>, ViewError> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::RequestView {
-            config,
-            reply: reply_tx,
-        }) {
+    fn request_view(&self, config: ViewConfig) -> Result<RequestId, ViewError> {
+        let request_id = self.shared.alloc_request_id();
+        if !self
+            .bridge
+            .send(MainCmd::RequestView { request_id, config })
+        {
             return Err(ViewError::Closed);
         }
-        reply_rx.await.unwrap_or(Err(ViewError::Closed))
+        Ok(request_id)
+    }
+
+    fn views(&self) -> Vec<Arc<dyn View>> {
+        self.shared
+            .active_views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+
+    fn subscribe_view_changes(&self) -> mpsc::UnboundedReceiver<ViewChange> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.shared
+            .change_subscribers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(tx);
+        rx
     }
 
     fn screens(&self) -> Vec<ScreenInfo> {
@@ -80,25 +148,15 @@ impl Display for WaftDisplay {
             .clone()
     }
 
-    fn screens_revision(&self) -> u64 {
-        self.screens.revision.load(Ordering::Acquire)
-    }
-
-    async fn wait_screens_change(&self, seen: u64) -> Result<u64, ViewError> {
-        loop {
-            let notified = self.screens.notify.notified();
-            let current = self.screens.revision.load(Ordering::Acquire);
-            if current != seen {
-                return Ok(current);
-            }
-            notified.await;
-        }
+    fn subscribe_screen_changes(&self) -> watch::Receiver<u64> {
+        self.screens.tx.subscribe()
     }
 }
 
 struct PendingView {
+    request_id: RequestId,
+    initial_data: Option<String>,
     visible: bool,
-    reply: oneshot::Sender<Result<Arc<dyn View>, ViewError>>,
 }
 
 struct TrackedView {
@@ -114,7 +172,8 @@ pub struct DesktopClient {
     bridge: MainBridge,
     cmd_rx: mpsc::UnboundedReceiver<MainCmd>,
     screens: Arc<ScreensState>,
-    pending: HashMap<RequestId, PendingView>,
+    shared: Arc<SharedViewsState>,
+    pending: HashMap<WaftRequestId, PendingView>,
     views: HashMap<WaftViewId, TrackedView>,
     focused_view: Option<WaftViewId>,
 }
@@ -124,9 +183,11 @@ impl DesktopClient {
         let (tx, cmd_rx) = mpsc::unbounded_channel();
         let bridge = MainBridge::new(tx, platform.dispatcher());
         let screens = Arc::new(ScreensState::new(snapshot_screens(&platform)));
+        let shared = Arc::new(SharedViewsState::new());
         let display = Arc::new(WaftDisplay {
             bridge: bridge.clone(),
             screens: screens.clone(),
+            shared: shared.clone(),
         });
         let client = Self {
             platform,
@@ -134,6 +195,7 @@ impl DesktopClient {
             bridge,
             cmd_rx,
             screens,
+            shared,
             pending: HashMap::new(),
             views: HashMap::new(),
             focused_view: None,
@@ -144,7 +206,9 @@ impl DesktopClient {
     fn drain_commands(&mut self) {
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
-                MainCmd::RequestView { config, reply } => self.handle_request_view(config, reply),
+                MainCmd::RequestView { request_id, config } => {
+                    self.handle_request_view(request_id, config);
+                }
                 MainCmd::RequestFrame(id) => self.platform.request_frame(id),
                 MainCmd::SetCursor(id, kind) => {
                     if let Some(v) = self.platform.view(id) {
@@ -157,96 +221,55 @@ impl DesktopClient {
         }
     }
 
-    fn handle_request_view(
-        &mut self,
-        config: ViewConfig,
-        reply: oneshot::Sender<Result<Arc<dyn View>, ViewError>>,
-    ) {
+    fn handle_request_view(&mut self, request_id: RequestId, config: ViewConfig) {
         let visible = config.window.as_ref().is_none_or(|w| w.visible);
         let waft_cfg = to_waft_window_config(config.window);
-        match self.platform.request_view(waft_cfg, config.initial_data) {
-            Ok(req_id) => {
-                self.pending.insert(req_id, PendingView { visible, reply });
+        let initial_data = config.initial_data;
+        match self.platform.request_view(waft_cfg, initial_data.clone()) {
+            Ok(waft_req) => {
+                self.pending.insert(
+                    waft_req,
+                    PendingView {
+                        request_id,
+                        initial_data,
+                        visible,
+                    },
+                );
             }
             Err(err) => {
-                let _ = reply.send(Err(ViewError::Failed(err.to_string())));
+                self.shared
+                    .fail_request(request_id, ViewError::Failed(err.to_string()));
             }
         }
     }
 
     fn handle_window_cmd(&self, id: WaftViewId, cmd: WindowCmd) {
-        let win = self.platform.view(id).and_then(|v| v.window());
+        let Some(w) = self.platform.view(id).and_then(|v| v.window()) else {
+            return;
+        };
         match cmd {
-            WindowCmd::Frame(reply) => {
-                let rect = win.map(|w| from_waft_rect(w.frame())).unwrap_or_default();
-                let _ = reply.send(rect);
-            }
-            WindowCmd::IsMaximized(reply) => {
-                let _ = reply.send(win.is_some_and(|w| w.is_maximized()));
-            }
-            WindowCmd::IsFullscreen(reply) => {
-                let _ = reply.send(win.is_some_and(|w| w.is_fullscreen()));
-            }
-            WindowCmd::SetFrame(rect) => {
-                if let Some(w) = win {
-                    w.set_frame(to_waft_rect(rect), None);
-                }
-            }
-            WindowCmd::SetTitle(title) => {
-                if let Some(w) = win {
-                    w.set_title(&title);
-                }
-            }
+            WindowCmd::SetFrame(rect) => w.set_frame(to_waft_rect(rect), None),
+            WindowCmd::SetTitle(title) => w.set_title(&title),
             WindowCmd::SetMinSize(size) => {
-                if let Some(limits) = win.as_ref().and_then(|w| w.size_limits()) {
+                if let Some(limits) = w.size_limits() {
                     limits.set_min_size(size.map(to_waft_size));
                 }
             }
             WindowCmd::SetMaxSize(size) => {
-                if let Some(limits) = win.as_ref().and_then(|w| w.size_limits()) {
+                if let Some(limits) = w.size_limits() {
                     limits.set_max_size(size.map(to_waft_size));
                 }
             }
-            WindowCmd::Show => {
-                if let Some(w) = win {
-                    w.show();
-                }
-            }
-            WindowCmd::Hide => {
-                if let Some(w) = win {
-                    w.hide();
-                }
-            }
-            WindowCmd::Close => {
-                if let Some(w) = win {
-                    w.close();
-                }
-            }
-            WindowCmd::Drag => {
-                if let Some(w) = win {
-                    w.drag();
-                }
-            }
-            WindowCmd::SetMaximized(v) => {
-                if let Some(w) = win {
-                    w.set_maximized(v);
-                }
-            }
-            WindowCmd::SetMinimized(v) => {
-                if let Some(w) = win {
-                    w.set_minimized(v);
-                }
-            }
+            WindowCmd::Show => w.show(),
+            WindowCmd::Hide => w.hide(),
+            WindowCmd::Close => w.close(),
+            WindowCmd::Drag => w.drag(),
+            WindowCmd::SetMaximized(v) => w.set_maximized(v),
+            WindowCmd::SetMinimized(v) => w.set_minimized(v),
             WindowCmd::SetFullscreen(v, screen) => {
-                if let Some(w) = win {
-                    w.set_fullscreen(v, screen.map(|s| waft_embedder::ScreenId(s.raw())));
-                }
+                w.set_fullscreen(v, screen.map(|s| waft_embedder::ScreenId(s.raw())));
             }
-            WindowCmd::Activate => {
-                if let Some(w) = win {
-                    w.activate();
-                }
-            }
+            WindowCmd::Activate => w.activate(),
         }
     }
 
@@ -272,6 +295,16 @@ impl DesktopClient {
             }
         }
     }
+
+    fn refresh_window_caches(waft_view: &ViewRef, caches: &WindowCaches) {
+        if let Some(w) = waft_view.window() {
+            caches.update(
+                from_waft_rect(w.frame()),
+                w.is_maximized(),
+                w.is_fullscreen(),
+            );
+        }
+    }
 }
 
 impl EmbedderClient for DesktopClient {
@@ -292,11 +325,12 @@ impl EmbedderClient for DesktopClient {
         let Some(waft_view) = self.platform.view(id) else {
             return;
         };
-        let Some(pending) = waft_view
+        let pending = waft_view
             .request_id()
-            .and_then(|req| self.pending.remove(&req))
-        else {
-            return;
+            .and_then(|req| self.pending.remove(&req));
+        let (request_id, initial_data, visible) = match pending {
+            Some(p) => (p.request_id, p.initial_data, p.visible),
+            None => (RequestId::new(0), None, true),
         };
 
         let metrics = Arc::new(Mutex::new(from_waft_metrics(waft_view.metrics())));
@@ -305,9 +339,7 @@ impl EmbedderClient for DesktopClient {
 
         // Guests draw directly to the GPU swapchain (not via `waft`'s `View::present`),
         // so show and activate the window once its surface is ready.
-        if pending.visible
-            && let Some(w) = waft_view.window()
-        {
+        if visible && let Some(w) = waft_view.window() {
             w.show();
             w.activate();
         }
@@ -333,20 +365,21 @@ impl EmbedderClient for DesktopClient {
 
         let view: Arc<dyn View> = Arc::new(WaftView::new(
             id,
+            request_id,
+            initial_data,
             metrics,
             surface,
             window,
             events_rx,
             self.bridge.clone(),
         ));
-        let _ = pending.reply.send(Ok(view));
+        self.shared.add_view(view);
     }
 
-    fn view_request_failed(&mut self, request: RequestId, error: waft_embedder::ViewError) {
+    fn view_request_failed(&mut self, request: WaftRequestId, error: waft_embedder::ViewError) {
         if let Some(pending) = self.pending.remove(&request) {
-            let _ = pending
-                .reply
-                .send(Err(ViewError::Failed(error.to_string())));
+            self.shared
+                .fail_request(pending.request_id, ViewError::Failed(error.to_string()));
         }
     }
 
@@ -354,6 +387,7 @@ impl EmbedderClient for DesktopClient {
         if let (Some(waft_view), Some(tracked)) = (self.platform.view(id), self.views.get(&id)) {
             let metrics = from_waft_metrics(waft_view.metrics());
             *tracked.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
+            Self::refresh_window_caches(&waft_view, &tracked.window_caches);
             let _ = tracked.events_tx.send(ViewEvent::Metrics(metrics));
         }
     }
@@ -363,6 +397,7 @@ impl EmbedderClient for DesktopClient {
         if self.focused_view == Some(id) {
             self.focused_view = None;
         }
+        self.shared.remove_view(ViewId::new(id.0));
     }
 
     fn screens_changed(&mut self) {
@@ -422,13 +457,9 @@ impl EmbedderClient for DesktopClient {
 
     fn window_changed(&mut self, view: WaftViewId) {
         if let (Some(waft_view), Some(tracked)) = (self.platform.view(view), self.views.get(&view))
-            && let Some(w) = waft_view.window()
         {
-            tracked.window_caches.update(
-                from_waft_rect(w.frame()),
-                w.is_maximized(),
-                w.is_fullscreen(),
-            );
+            Self::refresh_window_caches(&waft_view, &tracked.window_caches);
+            let _ = tracked.events_tx.send(ViewEvent::WindowChanged);
         }
     }
 }

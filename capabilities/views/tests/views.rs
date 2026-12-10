@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use waos_cap_views::{
-    DisplayHandle, PointerEvent, PointerPhase, SimulatedDisplay, Size, ViewConfig, ViewError,
-    ViewEvent, ViewMetrics, WindowConfig,
+    DisplayHandle, Insets, PointerEvent, PointerPhase, SimulatedDisplay, Size, ViewChangeHandle,
+    ViewConfig, ViewError, ViewEvent, ViewMetrics, WindowConfig,
 };
 use waos_kernel::RevokeGate;
 
@@ -12,10 +12,12 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     let gate = RevokeGate::new();
     let display = DisplayHandle::new(simulated.clone(), gate.token());
 
-    let rev0 = display.screens_revision().unwrap();
+    let mut screen_changes = display.subscribe_screen_changes().unwrap();
     assert_eq!(display.screens().unwrap().len(), 1);
 
-    let view = display
+    let mut changes = display.subscribe_view_changes().unwrap();
+
+    let req_id = display
         .request_view(ViewConfig {
             window: Some(WindowConfig {
                 title: "Initial".to_owned(),
@@ -27,18 +29,27 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
             }),
             initial_data: Some("hello".to_owned()),
         })
-        .await
         .unwrap();
 
-    let ctrl = simulated.wait_for_view(0).await;
+    let view = match changes.next().await {
+        Some(ViewChangeHandle::Added(view)) => view,
+        _ => panic!("expected ViewChangeHandle::Added"),
+    };
+    assert_eq!(view.request_id(), req_id);
+    assert_eq!(view.initial_data().as_deref(), Some("hello"));
+
+    let controls = simulated.wait_for_views(1).await;
+    let ctrl = &controls[0];
     assert_eq!(ctrl.id(), view.id());
-    assert_eq!(ctrl.initial_data().as_deref(), Some("hello"));
+    assert_eq!(ctrl.request_id(), req_id);
     assert_eq!(
         view.metrics().unwrap(),
         ViewMetrics {
             width: 1280,
             height: 960,
             scale: 2.0,
+            padding: Insets::default(),
+            view_insets: Insets::default(),
         }
     );
 
@@ -50,10 +61,13 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
 
     assert_eq!(ctrl.cursor(), "pointer");
     assert_eq!(ctrl.frame_requests(), 1);
-    assert_eq!(ctrl.present_count(), 1);
+    assert_eq!(ctrl.presents(), 1);
     assert_eq!(ctrl.window_snapshot().unwrap().title, "Renamed");
 
     // Push pointer & frame events and read them back in order.
+    let mut events = view.take_events().unwrap().expect("single event stream");
+    assert!(view.take_events().unwrap().is_none());
+
     let ptr = PointerEvent {
         phase: PointerPhase::Down,
         pointer_id: 1,
@@ -64,31 +78,30 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
         scroll_dy: 0.0,
         timestamp_ns: 100,
     };
-    ctrl.push_event(ViewEvent::Pointer(ptr));
-    ctrl.push_event(ViewEvent::Frame { timestamp_ns: 200 });
+    ctrl.send_event(ViewEvent::Pointer(ptr));
+    ctrl.send_event(ViewEvent::Frame { timestamp_ns: 200 });
 
+    assert_eq!(events.next().await, Some(ViewEvent::Pointer(ptr)));
     assert_eq!(
-        view.next_event().await.unwrap(),
-        Some(ViewEvent::Pointer(ptr))
-    );
-    assert_eq!(
-        view.next_event().await.unwrap(),
+        events.next().await,
         Some(ViewEvent::Frame { timestamp_ns: 200 })
     );
 
-    // Updating screens bumps revision.
+    // Updating screens notifies `ScreenChangesStream` (coalescing multiple rapid updates).
     simulated.set_screens(vec![]);
-    let rev1 = display.wait_screens_change(rev0).await.unwrap();
-    assert!(rev1 > rev0);
+    assert_eq!(screen_changes.next().await, Some(()));
     assert!(display.screens().unwrap().is_empty());
 
-    // Live revocation immediately wakes a parked `next_event()` and blocks window/view calls.
-    let parked = view.clone();
-    let waiter = tokio::spawn(async move { parked.next_event().await });
+    // Live revocation immediately ends parked event, view-change, and screen-change streams.
+    let events_waiter = tokio::spawn(async move { events.next().await });
+    let changes_waiter = tokio::spawn(async move { changes.next().await });
+    let screens_waiter = tokio::spawn(async move { screen_changes.next().await });
     tokio::task::yield_now().await;
     gate.revoke();
 
-    assert_eq!(waiter.await.unwrap(), Err(ViewError::Revoked));
+    assert_eq!(events_waiter.await.unwrap(), None);
+    assert!(changes_waiter.await.unwrap().is_none());
+    assert_eq!(screens_waiter.await.unwrap(), None);
     assert_eq!(view.present(), Err(ViewError::Revoked));
     assert_eq!(window.set_title("Blocked"), Err(ViewError::Revoked));
 }

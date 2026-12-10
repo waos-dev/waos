@@ -1,17 +1,16 @@
-//! Deterministic in-memory `SimulatedDisplay` for headless GUI tests (zero `waft` dependency).
+//! Deterministic in-memory `Display` / `View` / `Window` implementation for headless tests.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
-use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 use crate::{
-    Display, Point, Rect, ScreenId, ScreenInfo, Size, View, ViewConfig, ViewError, ViewEvent,
-    ViewId, ViewMetrics, Window,
+    Display, Insets, Point, Rect, RequestId, ScreenId, ScreenInfo, Size, View, ViewChange,
+    ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
 };
 
-/// Snapshot of a `SimulatedWindow`'s mutable state for test assertions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedWindowSnapshot {
     pub title: String,
@@ -19,151 +18,329 @@ pub struct SimulatedWindowSnapshot {
     pub min_size: Option<Size>,
     pub max_size: Option<Size>,
     pub visible: bool,
+    pub closed: bool,
     pub maximized: bool,
     pub minimized: bool,
     pub fullscreen: bool,
-    pub closed: bool,
-    pub activated_count: u64,
+    pub fullscreen_screen: Option<ScreenId>,
+    pub drag_count: u64,
+    pub activate_count: u64,
 }
 
-/// Test-side controller for a view created on a `SimulatedDisplay`.
+struct SimulatedWindowState {
+    snapshot: SimulatedWindowSnapshot,
+}
+
+struct SimulatedWindow {
+    state: Mutex<SimulatedWindowState>,
+    view_state: Arc<SimulatedViewInner>,
+}
+
+impl Window for SimulatedWindow {
+    fn frame(&self) -> Rect {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .frame
+    }
+
+    fn set_frame(&self, frame: Rect) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .frame = frame;
+    }
+
+    fn set_title(&self, title: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .title = title.to_owned();
+    }
+
+    fn set_min_size(&self, size: Option<Size>) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .min_size = size;
+    }
+
+    fn set_max_size(&self, size: Option<Size>) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .max_size = size;
+    }
+
+    fn show(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .visible = true;
+    }
+
+    fn hide(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .visible = false;
+    }
+
+    fn close(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .closed = true;
+        self.view_state.close();
+    }
+
+    fn drag(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .drag_count += 1;
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .maximized
+    }
+
+    fn set_maximized(&self, maximized: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .maximized = maximized;
+    }
+
+    fn set_minimized(&self, minimized: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .minimized = minimized;
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .fullscreen
+    }
+
+    fn set_fullscreen(&self, fullscreen: bool, screen: Option<ScreenId>) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.snapshot.fullscreen = fullscreen;
+        st.snapshot.fullscreen_screen = if fullscreen { screen } else { None };
+    }
+
+    fn activate(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .snapshot
+            .activate_count += 1;
+    }
+}
+
+struct SimulatedViewInner {
+    id: ViewId,
+    request_id: RequestId,
+    initial_data: Option<String>,
+    metrics: Mutex<ViewMetrics>,
+    cursor: Mutex<String>,
+    frame_requests: AtomicU64,
+    frame_notify: Notify,
+    presents: AtomicU64,
+    present_notify: Notify,
+    tx: Mutex<Option<mpsc::UnboundedSender<ViewEvent>>>,
+    rx: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
+    display: Arc<SimulatedDisplayState>,
+}
+
+impl SimulatedViewInner {
+    fn close(&self) {
+        let dropped = self.tx.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if dropped.is_some() {
+            self.display.remove_view(self.id);
+        }
+    }
+}
+
+struct SimulatedView {
+    inner: Arc<SimulatedViewInner>,
+    window: Option<Arc<SimulatedWindow>>,
+}
+
+impl View for SimulatedView {
+    fn id(&self) -> ViewId {
+        self.inner.id
+    }
+
+    fn request_id(&self) -> RequestId {
+        self.inner.request_id
+    }
+
+    fn initial_data(&self) -> Option<String> {
+        self.inner.initial_data.clone()
+    }
+
+    fn metrics(&self) -> ViewMetrics {
+        *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn window(&self) -> Option<Arc<dyn Window>> {
+        self.window.clone().map(|w| w as Arc<dyn Window>)
+    }
+
+    fn request_frame(&self) {
+        self.inner.frame_requests.fetch_add(1, Ordering::AcqRel);
+        self.inner.frame_notify.notify_waiters();
+    }
+
+    fn present(&self) {
+        self.inner.presents.fetch_add(1, Ordering::AcqRel);
+        self.inner.present_notify.notify_waiters();
+    }
+
+    fn set_cursor(&self, cursor: &str) {
+        *self.inner.cursor.lock().unwrap_or_else(|p| p.into_inner()) = cursor.to_owned();
+    }
+
+    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
+        self.inner
+            .rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+    }
+}
+
+/// Test-side handle for inspecting and driving a `SimulatedView`.
 #[derive(Clone)]
 pub struct SimulatedViewControl {
-    state: Arc<SimulatedViewState>,
+    inner: Arc<SimulatedViewInner>,
+    window: Option<Arc<SimulatedWindow>>,
 }
 
 impl SimulatedViewControl {
     pub fn id(&self) -> ViewId {
-        self.state.id
+        self.inner.id
     }
 
-    pub fn initial_data(&self) -> Option<String> {
-        self.state.initial_data.clone()
+    pub fn request_id(&self) -> RequestId {
+        self.inner.request_id
     }
 
-    /// Injects a `ViewEvent` into the guest's event stream (updates metrics automatically on `Metrics`).
-    pub fn push_event(&self, event: ViewEvent) {
-        if let ViewEvent::Metrics(metrics) = event {
-            *self.state.metrics.lock().unwrap() = metrics;
+    pub fn send_event(&self, event: ViewEvent) -> bool {
+        if let ViewEvent::Metrics(m) = event {
+            *self.inner.metrics.lock().unwrap_or_else(|p| p.into_inner()) = m;
         }
-        let guard = self.state.events_tx.lock().unwrap();
-        if let Some(tx) = guard.as_ref() {
-            let _ = tx.send(event);
-        }
+        let guard = self.inner.tx.lock().unwrap_or_else(|p| p.into_inner());
+        guard.as_ref().is_some_and(|tx| tx.send(event).is_ok())
     }
 
-    /// Closes the view's event stream (simulating host closure).
     pub fn close(&self) {
-        self.state.events_tx.lock().unwrap().take();
+        self.inner.close();
     }
 
     pub fn frame_requests(&self) -> u64 {
-        self.state.frame_requests.load(Ordering::Relaxed)
+        self.inner.frame_requests.load(Ordering::Acquire)
     }
 
-    pub fn present_count(&self) -> u64 {
-        self.state.present_count.load(Ordering::Relaxed)
+    pub async fn wait_frame_requests(&self, count: u64) {
+        loop {
+            let notified = self.inner.frame_notify.notified();
+            if self.frame_requests() >= count {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    pub fn presents(&self) -> u64 {
+        self.inner.presents.load(Ordering::Acquire)
+    }
+
+    pub async fn wait_presents(&self, count: u64) {
+        loop {
+            let notified = self.inner.present_notify.notified();
+            if self.presents() >= count {
+                return;
+            }
+            notified.await;
+        }
     }
 
     pub fn cursor(&self) -> String {
-        self.state.cursor.lock().unwrap().clone()
+        self.inner
+            .cursor
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     pub fn window_snapshot(&self) -> Option<SimulatedWindowSnapshot> {
-        self.state
-            .window
-            .as_ref()
-            .map(|w| w.state.lock().unwrap().clone())
-    }
-
-    /// Waits deterministically until `frame_requests() >= target`.
-    pub async fn wait_frame_requests(&self, target: u64) {
-        loop {
-            let notified = self.state.activity.notified();
-            if self.frame_requests() >= target {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    /// Waits deterministically until `present_count() >= target`.
-    pub async fn wait_presents(&self, target: u64) {
-        loop {
-            let notified = self.state.activity.notified();
-            if self.present_count() >= target {
-                return;
-            }
-            notified.await;
-        }
+        self.window.as_ref().map(|w| {
+            w.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .snapshot
+                .clone()
+        })
     }
 }
 
-/// Deterministic in-memory `Display` implementation.
-pub struct SimulatedDisplay {
+struct SimulatedDisplayState {
     next_view_id: AtomicU64,
+    next_request_id: AtomicU64,
     screens: Mutex<Vec<ScreenInfo>>,
-    screens_rev: watch::Sender<u64>,
-    views: Mutex<Vec<SimulatedViewControl>>,
-    view_added: Notify,
+    screens_tx: watch::Sender<u64>,
+    views: Mutex<HashMap<ViewId, (Arc<SimulatedView>, SimulatedViewControl)>>,
+    view_order: Mutex<Vec<ViewId>>,
+    view_notify: Notify,
+    change_subscribers: Mutex<Vec<mpsc::UnboundedSender<ViewChange>>>,
 }
 
-impl SimulatedDisplay {
-    pub fn new() -> Self {
-        let default_screen = ScreenInfo {
-            id: ScreenId::new(1),
-            name: "Simulated Display".to_owned(),
-            physical_width: 2560,
-            physical_height: 1440,
-            scale: 2.0,
-            refresh_rate_mhz: 60_000,
-            frame: Rect {
-                origin: Point { x: 0.0, y: 0.0 },
-                size: Size {
-                    width: 1280.0,
-                    height: 720.0,
-                },
-            },
-            visible_frame: Rect {
-                origin: Point { x: 0.0, y: 0.0 },
-                size: Size {
-                    width: 1280.0,
-                    height: 720.0,
-                },
-            },
-        };
-        Self::with_screens(vec![default_screen])
+impl SimulatedDisplayState {
+    fn emit_change(&self, make: impl Fn() -> ViewChange) {
+        let mut subs = self
+            .change_subscribers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        subs.retain(|tx| tx.send(make()).is_ok());
     }
 
-    pub fn with_screens(screens: Vec<ScreenInfo>) -> Self {
-        Self {
-            next_view_id: AtomicU64::new(1),
-            screens: Mutex::new(screens),
-            screens_rev: watch::Sender::new(0),
-            views: Mutex::new(Vec::new()),
-            view_added: Notify::new(),
-        }
+    fn remove_view(&self, id: ViewId) {
+        self.views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+        self.view_order
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|&v| v != id);
+        self.emit_change(|| ViewChange::Removed(id));
     }
+}
 
-    pub fn set_screens(&self, screens: Vec<ScreenInfo>) {
-        *self.screens.lock().unwrap() = screens;
-        self.screens_rev.send_modify(|r| *r += 1);
-    }
-
-    pub fn views(&self) -> Vec<SimulatedViewControl> {
-        self.views.lock().unwrap().clone()
-    }
-
-    /// Waits deterministically until at least `count` views have been requested.
-    pub async fn wait_for_view(&self, index: usize) -> SimulatedViewControl {
-        loop {
-            let notified = self.view_added.notified();
-            if let Some(ctrl) = self.views.lock().unwrap().get(index).cloned() {
-                return ctrl;
-            }
-            notified.await;
-        }
-    }
+/// Deterministic in-memory `Display` for headless unit and E2E tests.
+pub struct SimulatedDisplay {
+    state: Arc<SimulatedDisplayState>,
 }
 
 impl Default for SimulatedDisplay {
@@ -172,218 +349,205 @@ impl Default for SimulatedDisplay {
     }
 }
 
-#[async_trait]
+impl SimulatedDisplay {
+    pub fn new() -> Self {
+        let default_screen = ScreenInfo {
+            id: ScreenId::new(1),
+            name: "Simulated Display".to_owned(),
+            physical_width: 2560,
+            physical_height: 1600,
+            scale: 2.0,
+            refresh_rate_mhz: 60_000,
+            frame: Rect {
+                origin: Point { x: 0.0, y: 0.0 },
+                size: Size {
+                    width: 1280.0,
+                    height: 800.0,
+                },
+            },
+            visible_frame: Rect {
+                origin: Point { x: 0.0, y: 25.0 },
+                size: Size {
+                    width: 1280.0,
+                    height: 775.0,
+                },
+            },
+        };
+        Self {
+            state: Arc::new(SimulatedDisplayState {
+                next_view_id: AtomicU64::new(1),
+                next_request_id: AtomicU64::new(1),
+                screens: Mutex::new(vec![default_screen]),
+                screens_tx: watch::Sender::new(0),
+                views: Mutex::new(HashMap::new()),
+                view_order: Mutex::new(Vec::new()),
+                view_notify: Notify::new(),
+                change_subscribers: Mutex::new(Vec::new()),
+            }),
+        }
+    }
+
+    pub fn set_screens(&self, screens: Vec<ScreenInfo>) {
+        *self.state.screens.lock().unwrap_or_else(|p| p.into_inner()) = screens;
+        self.state.screens_tx.send_modify(|rev| *rev += 1);
+    }
+
+    pub fn view_controls(&self) -> Vec<SimulatedViewControl> {
+        let order = self
+            .state
+            .view_order
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let views = self.state.views.lock().unwrap_or_else(|p| p.into_inner());
+        order
+            .into_iter()
+            .filter_map(|id| views.get(&id).map(|(_, ctrl)| ctrl.clone()))
+            .collect()
+    }
+
+    /// Waits until at least `count` views have been opened on this display.
+    pub async fn wait_for_views(&self, count: usize) -> Vec<SimulatedViewControl> {
+        loop {
+            let notified = self.state.view_notify.notified();
+            let controls = self.view_controls();
+            if controls.len() >= count {
+                return controls;
+            }
+            notified.await;
+        }
+    }
+}
+
 impl Display for SimulatedDisplay {
-    async fn request_view(&self, config: ViewConfig) -> Result<Arc<dyn View>, ViewError> {
-        let id = ViewId::new(self.next_view_id.fetch_add(1, Ordering::Relaxed));
+    fn request_view(&self, config: ViewConfig) -> Result<RequestId, ViewError> {
+        let id = ViewId::new(self.state.next_view_id.fetch_add(1, Ordering::Relaxed));
+        let request_id = RequestId::new(self.state.next_request_id.fetch_add(1, Ordering::Relaxed));
         let scale = self
+            .state
             .screens
             .lock()
-            .unwrap()
+            .unwrap_or_else(|p| p.into_inner())
             .first()
-            .map_or(1.0, |s| s.scale);
+            .map(|s| s.scale)
+            .unwrap_or(1.0);
 
-        let (logical_size, origin) = match &config.window {
-            Some(w) => (
-                w.size.unwrap_or(Size {
-                    width: 800.0,
-                    height: 600.0,
-                }),
-                w.position.unwrap_or(Point { x: 0.0, y: 0.0 }),
-            ),
-            None => (
-                Size {
-                    width: 800.0,
-                    height: 600.0,
-                },
-                Point { x: 0.0, y: 0.0 },
-            ),
-        };
+        let logical_size = config.window.as_ref().and_then(|w| w.size).unwrap_or(Size {
+            width: 800.0,
+            height: 600.0,
+        });
+        let origin = config
+            .window
+            .as_ref()
+            .and_then(|w| w.position)
+            .unwrap_or(Point { x: 0.0, y: 0.0 });
 
         let metrics = ViewMetrics {
             width: (logical_size.width * scale).round() as u32,
             height: (logical_size.height * scale).round() as u32,
             scale,
+            padding: Insets::default(),
+            view_insets: Insets::default(),
         };
 
         let (tx, rx) = mpsc::unbounded_channel();
-        let events_tx = Arc::new(Mutex::new(Some(tx)));
-
-        let window = config.window.map(|w| {
-            Arc::new(SimulatedWindow {
-                state: Mutex::new(SimulatedWindowSnapshot {
-                    title: w.title,
-                    frame: Rect {
-                        origin,
-                        size: logical_size,
-                    },
-                    min_size: None,
-                    max_size: None,
-                    visible: w.visible,
-                    maximized: false,
-                    minimized: false,
-                    fullscreen: false,
-                    closed: false,
-                    activated_count: 0,
-                }),
-                events_tx: events_tx.clone(),
-            })
-        });
-
-        let state = Arc::new(SimulatedViewState {
+        let inner = Arc::new(SimulatedViewInner {
             id,
+            request_id,
             initial_data: config.initial_data,
             metrics: Mutex::new(metrics),
             cursor: Mutex::new("default".to_owned()),
             frame_requests: AtomicU64::new(0),
-            present_count: AtomicU64::new(0),
-            activity: Notify::new(),
-            events_tx,
-            events_rx: AsyncMutex::new(rx),
-            window,
+            frame_notify: Notify::new(),
+            presents: AtomicU64::new(0),
+            present_notify: Notify::new(),
+            tx: Mutex::new(Some(tx)),
+            rx: Mutex::new(Some(rx)),
+            display: self.state.clone(),
         });
 
-        let ctrl = SimulatedViewControl {
-            state: state.clone(),
-        };
-        self.views.lock().unwrap().push(ctrl);
-        self.view_added.notify_waiters();
+        let window = config.window.map(|wc| {
+            Arc::new(SimulatedWindow {
+                state: Mutex::new(SimulatedWindowState {
+                    snapshot: SimulatedWindowSnapshot {
+                        title: wc.title,
+                        frame: Rect {
+                            origin,
+                            size: logical_size,
+                        },
+                        min_size: None,
+                        max_size: None,
+                        visible: wc.visible,
+                        closed: false,
+                        maximized: false,
+                        minimized: false,
+                        fullscreen: false,
+                        fullscreen_screen: None,
+                        drag_count: 0,
+                        activate_count: 0,
+                    },
+                }),
+                view_state: inner.clone(),
+            })
+        });
 
-        Ok(Arc::new(SimulatedView { state }))
+        let view = Arc::new(SimulatedView {
+            inner: inner.clone(),
+            window: window.clone(),
+        });
+        let control = SimulatedViewControl { inner, window };
+
+        self.state
+            .views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(id, (view.clone(), control));
+        self.state
+            .view_order
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(id);
+        self.state.view_notify.notify_waiters();
+
+        let view_dyn: Arc<dyn View> = view;
+        self.state
+            .emit_change(|| ViewChange::Added(view_dyn.clone()));
+        Ok(request_id)
+    }
+
+    fn views(&self) -> Vec<Arc<dyn View>> {
+        let order = self
+            .state
+            .view_order
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let views = self.state.views.lock().unwrap_or_else(|p| p.into_inner());
+        order
+            .into_iter()
+            .filter_map(|id| views.get(&id).map(|(v, _)| v.clone() as Arc<dyn View>))
+            .collect()
+    }
+
+    fn subscribe_view_changes(&self) -> mpsc::UnboundedReceiver<ViewChange> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.state
+            .change_subscribers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(tx);
+        rx
     }
 
     fn screens(&self) -> Vec<ScreenInfo> {
-        self.screens.lock().unwrap().clone()
-    }
-
-    fn screens_revision(&self) -> u64 {
-        *self.screens_rev.borrow()
-    }
-
-    async fn wait_screens_change(&self, seen: u64) -> Result<u64, ViewError> {
-        let mut rx = self.screens_rev.subscribe();
-        rx.wait_for(|&r| r != seen)
-            .await
-            .map(|r| *r)
-            .map_err(|_| ViewError::Closed)
-    }
-}
-
-struct SimulatedViewState {
-    id: ViewId,
-    initial_data: Option<String>,
-    metrics: Mutex<ViewMetrics>,
-    cursor: Mutex<String>,
-    frame_requests: AtomicU64,
-    present_count: AtomicU64,
-    activity: Notify,
-    events_tx: Arc<Mutex<Option<mpsc::UnboundedSender<ViewEvent>>>>,
-    events_rx: AsyncMutex<mpsc::UnboundedReceiver<ViewEvent>>,
-    window: Option<Arc<SimulatedWindow>>,
-}
-
-struct SimulatedView {
-    state: Arc<SimulatedViewState>,
-}
-
-#[async_trait]
-impl View for SimulatedView {
-    fn id(&self) -> ViewId {
-        self.state.id
-    }
-
-    fn metrics(&self) -> ViewMetrics {
-        *self.state.metrics.lock().unwrap()
-    }
-
-    fn window(&self) -> Option<Arc<dyn Window>> {
         self.state
-            .window
-            .as_ref()
-            .map(|w| w.clone() as Arc<dyn Window>)
+            .screens
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
-    fn request_frame(&self) {
-        self.state.frame_requests.fetch_add(1, Ordering::Relaxed);
-        self.state.activity.notify_waiters();
-    }
-
-    fn present(&self) {
-        self.state.present_count.fetch_add(1, Ordering::Relaxed);
-        self.state.activity.notify_waiters();
-    }
-
-    fn set_cursor(&self, cursor: &str) {
-        *self.state.cursor.lock().unwrap() = cursor.to_owned();
-    }
-
-    async fn next_event(&self) -> Option<ViewEvent> {
-        self.state.events_rx.lock().await.recv().await
-    }
-}
-
-struct SimulatedWindow {
-    state: Mutex<SimulatedWindowSnapshot>,
-    events_tx: Arc<Mutex<Option<mpsc::UnboundedSender<ViewEvent>>>>,
-}
-
-impl Window for SimulatedWindow {
-    fn frame(&self) -> Rect {
-        self.state.lock().unwrap().frame
-    }
-
-    fn set_frame(&self, frame: Rect) {
-        self.state.lock().unwrap().frame = frame;
-    }
-
-    fn set_title(&self, title: &str) {
-        self.state.lock().unwrap().title = title.to_owned();
-    }
-
-    fn set_min_size(&self, size: Option<Size>) {
-        self.state.lock().unwrap().min_size = size;
-    }
-
-    fn set_max_size(&self, size: Option<Size>) {
-        self.state.lock().unwrap().max_size = size;
-    }
-
-    fn show(&self) {
-        self.state.lock().unwrap().visible = true;
-    }
-
-    fn hide(&self) {
-        self.state.lock().unwrap().visible = false;
-    }
-
-    fn close(&self) {
-        self.state.lock().unwrap().closed = true;
-        self.events_tx.lock().unwrap().take();
-    }
-
-    fn drag(&self) {}
-
-    fn is_maximized(&self) -> bool {
-        self.state.lock().unwrap().maximized
-    }
-
-    fn set_maximized(&self, maximized: bool) {
-        self.state.lock().unwrap().maximized = maximized;
-    }
-
-    fn set_minimized(&self, minimized: bool) {
-        self.state.lock().unwrap().minimized = minimized;
-    }
-
-    fn is_fullscreen(&self) -> bool {
-        self.state.lock().unwrap().fullscreen
-    }
-
-    fn set_fullscreen(&self, fullscreen: bool, _screen: Option<ScreenId>) {
-        self.state.lock().unwrap().fullscreen = fullscreen;
-    }
-
-    fn activate(&self) {
-        self.state.lock().unwrap().activated_count += 1;
+    fn subscribe_screen_changes(&self) -> watch::Receiver<u64> {
+        self.state.screens_tx.subscribe()
     }
 }

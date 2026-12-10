@@ -1,7 +1,7 @@
-package waos:fonts@0.1.0;
+package wasdk:fonts@0.1.0;
 
-/// Read-only system font lookup and lazy font-file streaming, gated by `/svc/fonts`.
-interface store {
+/// Read-only system font lookup and font-file loading.
+interface fonts {
   enum slant {
     upright,
     italic,
@@ -14,18 +14,12 @@ interface store {
     slant: slant,
   }
 
-  record font-file {
-    data: stream<u8>,
-    length: u64,
-    index: u32,
-  }
-
   resource typeface {
     family: func() -> string;
     style: func() -> style;
     file-id: func() -> u64;
     index: func() -> u32;
-    open-stream: func() -> result<font-file, string>;
+    read-bytes: func() -> result<list<u8>, string>;
   }
 
   families: func() -> list<string>;

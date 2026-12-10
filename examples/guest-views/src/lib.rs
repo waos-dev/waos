@@ -1,39 +1,36 @@
-//! WASI 0.3 guest exercising `waos:views/display@0.1.0` (capability check, view/window lifecycle,
-//! frame pacing, pointer input, and close).
+//! WASI 0.3 guest exercising `wasdk:views/{windows,screens,views}@0.1.0`
+//! (capability denial, `request-view` + `watch-views`, `view.events()` stream, window updates,
+//! and live revocation).
 
 wit_bindgen::generate!({
     inline: "
         package waos:guest-views;
         world guest {
             import wasi:cli/stdout@0.3.0;
-            import waos:views/display@0.1.0;
+            import wasdk:views/windows@0.1.0;
+            import wasdk:views/screens@0.1.0;
+            import wasdk:views/views@0.1.0;
             export wasi:cli/run@0.3.0;
         }
     ",
     path: [
         "../../bridges/wasi-cli/wit/wasi-cli",
-        "../../bridges/waos-kernel/wit/waos-kernel",
-        "../../bridges/waos-views/wit/waos-views",
+        "../../bridges/waos-views/wit/wasdk-views",
     ],
     generate_all,
 });
 
 use exports::wasi::cli::run::Guest;
-use waos::views::display::{self, Size, ViewConfig, ViewEvent, WindowConfig};
+use wasdk::views::screens;
+use wasdk::views::views::{self, ViewChange, ViewEvent};
+use wasdk::views::windows::{Size, WindowConfig};
 use wasi::cli::stdout;
 
 struct GuestViews;
 
 impl Guest for GuestViews {
     async fn run() -> Result<(), ()> {
-        let screens = match display::screens() {
-            Ok(s) => s,
-            Err(_) => {
-                write_stdout("NO_DISPLAY\n").await;
-                return Ok(());
-            }
-        };
-        write_stdout(&format!("SCREENS:{}\n", screens.len())).await;
+        let mut changes = views::watch_views();
 
         let win_cfg = WindowConfig::new();
         win_cfg.set_title("Hello WaOS");
@@ -42,19 +39,33 @@ impl Guest for GuestViews {
             height: 480.0,
         });
 
-        let view_cfg = ViewConfig::new();
-        view_cfg.set_window(win_cfg);
-        view_cfg.set_initial_data("guest-views");
-
-        let view = match display::request_view(view_cfg).await {
-            Ok(v) => v,
-            Err(err) => {
-                write_stdout(&format!("ERR:{err}\n")).await;
-                return Err(());
+        let req_id = match views::request_view(&win_cfg, Some("guest-views")) {
+            Ok(id) => id,
+            Err(_) => {
+                write_stdout("NO_DISPLAY\n").await;
+                return Ok(());
             }
         };
 
-        let metrics = view.metrics().map_err(|_| ())?;
+        let screens = screens::screens();
+        write_stdout(&format!("SCREENS:{}\n", screens.len())).await;
+
+        let view = loop {
+            match changes.next().await {
+                Some(ViewChange::Added(v)) if v.request_id() == req_id => break v,
+                Some(ViewChange::RequestFailed(f)) if f.request == req_id => {
+                    write_stdout(&format!("ERR:{:?}\n", f.error)).await;
+                    return Err(());
+                }
+                Some(_) => {}
+                None => {
+                    write_stdout("STREAM_ENDED\n").await;
+                    return Ok(());
+                }
+            }
+        };
+
+        let metrics = view.metrics();
         write_stdout(&format!(
             "VIEW:{}:{}x{}\n",
             view.id(),
@@ -63,39 +74,43 @@ impl Guest for GuestViews {
         ))
         .await;
 
-        let window = view.window().map_err(|_| ())?;
-        view.set_cursor("pointer").map_err(|_| ())?;
-        view.request_frame().map_err(|_| ())?;
+        let window = view.window();
+        view.set_cursor("pointer");
+        view.request_frame();
 
-        loop {
-            match view.next_event().await {
-                Ok(Some(ViewEvent::Frame(ts))) => {
-                    let _ = view.present();
+        let mut events = view.events().ok_or(())?;
+        let mut closed = false;
+        while let Some(event) = events.next().await {
+            match event {
+                ViewEvent::Frame(ts) => {
+                    view.present();
                     write_stdout(&format!("FRAME:{ts}\n")).await;
                 }
-                Ok(Some(ViewEvent::Pointer(p))) => {
+                ViewEvent::Pointer(p) => {
                     if let Some(win) = &window {
-                        let _ = win.set_title(&format!("Clicked {},{}", p.x as i64, p.y as i64));
+                        win.set_title(&format!("Clicked {},{}", p.x as i64, p.y as i64));
                     }
-                    write_stdout(&format!("POINTER:{}:{},{}\n", p.phase, p.x as i64, p.y as i64))
-                        .await;
+                    write_stdout(&format!(
+                        "POINTER:{}:{},{}\n",
+                        p.phase, p.x as i64, p.y as i64
+                    ))
+                    .await;
                 }
-                Ok(Some(ViewEvent::CloseRequested)) => {
+                ViewEvent::CloseRequested => {
                     if let Some(win) = &window {
-                        let _ = win.close();
+                        win.close();
                     }
+                    closed = true;
                     write_stdout("CLOSED\n").await;
                     break;
                 }
-                Ok(Some(_)) => {}
-                Ok(None) => break,
-                Err(err) => {
-                    write_stdout(&format!("ERR:{err}\n")).await;
-                    break;
-                }
+                _ => {}
             }
         }
 
+        if !closed {
+            write_stdout("STREAM_ENDED\n").await;
+        }
         Ok(())
     }
 }

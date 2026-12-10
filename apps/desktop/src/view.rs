@@ -3,18 +3,19 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use async_trait::async_trait;
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::mpsc;
 use waft_embedder::ViewId as WaftViewId;
 use waos_bridge_waos_gpu::surface_target_object;
-use waos_cap_views::{Rect, ScreenId, Size, View, ViewEvent, ViewId, ViewMetrics, Window};
+use waos_cap_views::{
+    Rect, RequestId, ScreenId, Size, View, ViewEvent, ViewId, ViewMetrics, Window,
+};
 use waos_kernel::Object;
 
 use crate::commands::{MainBridge, MainCmd, WindowCmd};
 use crate::convert::parse_cursor;
 use crate::surface::WaftSurfaceTarget;
 
-/// Shared window-state caches updated by the main thread and read as fallback if the loop closes.
+/// Shared window-state caches updated by the main thread on every window/metrics change.
 #[derive(Clone)]
 pub(crate) struct WindowCaches {
     pub(crate) frame: Arc<Mutex<Rect>>,
@@ -40,17 +41,22 @@ impl WindowCaches {
 
 pub(crate) struct WaftView {
     id: ViewId,
+    request_id: RequestId,
+    initial_data: Option<String>,
     waft_id: WaftViewId,
     metrics: Arc<Mutex<ViewMetrics>>,
     surface: Option<Arc<WaftSurfaceTarget>>,
     window: Option<Arc<dyn Window>>,
-    events: AsyncMutex<mpsc::UnboundedReceiver<ViewEvent>>,
+    events: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
     bridge: MainBridge,
 }
 
 impl WaftView {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         waft_id: WaftViewId,
+        request_id: RequestId,
+        initial_data: Option<String>,
         metrics: Arc<Mutex<ViewMetrics>>,
         surface: Option<Arc<WaftSurfaceTarget>>,
         window: Option<Arc<dyn Window>>,
@@ -59,20 +65,29 @@ impl WaftView {
     ) -> Self {
         Self {
             id: ViewId::new(waft_id.0),
+            request_id,
+            initial_data,
             waft_id,
             metrics,
             surface,
             window,
-            events: AsyncMutex::new(events),
+            events: Mutex::new(Some(events)),
             bridge,
         }
     }
 }
 
-#[async_trait]
 impl View for WaftView {
     fn id(&self) -> ViewId {
         self.id
+    }
+
+    fn request_id(&self) -> RequestId {
+        self.request_id
+    }
+
+    fn initial_data(&self) -> Option<String> {
+        self.initial_data.clone()
     }
 
     fn metrics(&self) -> ViewMetrics {
@@ -105,8 +120,8 @@ impl View for WaftView {
             .send(MainCmd::SetCursor(self.waft_id, parse_cursor(cursor)));
     }
 
-    async fn next_event(&self) -> Option<ViewEvent> {
-        self.events.lock().await.recv().await
+    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
+        self.events.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
@@ -128,13 +143,6 @@ impl WaftWindow {
 
 impl Window for WaftWindow {
     fn frame(&self) -> Rect {
-        if let Some(frame) = self
-            .bridge
-            .query(|tx| MainCmd::Window(self.waft_id, WindowCmd::Frame(tx)))
-        {
-            *self.caches.frame.lock().unwrap_or_else(|p| p.into_inner()) = frame;
-            return frame;
-        }
         *self.caches.frame.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -176,13 +184,6 @@ impl Window for WaftWindow {
     }
 
     fn is_maximized(&self) -> bool {
-        if let Some(v) = self
-            .bridge
-            .query(|tx| MainCmd::Window(self.waft_id, WindowCmd::IsMaximized(tx)))
-        {
-            self.caches.maximized.store(v, Ordering::Release);
-            return v;
-        }
         self.caches.maximized.load(Ordering::Acquire)
     }
 
@@ -198,13 +199,6 @@ impl Window for WaftWindow {
     }
 
     fn is_fullscreen(&self) -> bool {
-        if let Some(v) = self
-            .bridge
-            .query(|tx| MainCmd::Window(self.waft_id, WindowCmd::IsFullscreen(tx)))
-        {
-            self.caches.fullscreen.store(v, Ordering::Release);
-            return v;
-        }
         self.caches.fullscreen.load(Ordering::Acquire)
     }
 

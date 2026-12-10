@@ -1,0 +1,15 @@
+[package]
+name = "wasdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Guest-side WebAssembly SDK for WaOS (views, fonts, GPU, and async helpers)"
+
+[dependencies]
+raw-window-handle.workspace = true
+wit-bindgen.workspace = true
+
+# Single unsafe block is `WindowHandle::borrow_raw` for `HasWindowHandle` on `views::View`.
+[lints.rust]
+unsafe_code = "deny"

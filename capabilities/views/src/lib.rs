@@ -1,7 +1,8 @@
 //! Runner-agnostic GUI display, view, window, and input capability (`waos-cap-views`).
 //!
 //! Zero Wasmtime, zero `waft`, and zero `wgpu` dependencies:
-//! - `Display`: capability bound at `/svc/views.display` for requesting views and observing screens.
+//! - `Display` / `DisplayHandle`: capability bound at `/svc/views.display` for requesting views
+//!   (sync `request_view` + async `view_changes` stream) and observing screens.
 //! - `View` / `ViewHandle`: pixel surface + input/metrics/frame-pacing stream with live revocation.
 //! - `Window` / `WindowHandle`: optional desktop chrome around a `View` (`view.window()`).
 //! - `SimulatedDisplay`: deterministic in-memory implementation for headless tests.
@@ -13,10 +14,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::sync::{mpsc, watch};
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, Object, RevokeGate};
 
-pub use handle::{DisplayHandle, ViewHandle, WindowHandle};
+pub use handle::{
+    DisplayHandle, ScreenChangesStream, ViewChangeHandle, ViewChangesStream, ViewEventsStream,
+    ViewHandle, WindowHandle,
+};
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
 
 /// Permission capability identifier for opening views and inspecting screens (`/svc/views.display`).
@@ -27,6 +32,20 @@ pub const CAP_VIEWS_DISPLAY: &str = "views.display";
 pub struct ViewId(u64);
 
 impl ViewId {
+    pub fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Unique identifier for a `request_view` call, matched against `ViewChange::Added` / `RequestFailed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RequestId(u64);
+
+impl RequestId {
     pub fn new(raw: u64) -> Self {
         Self(raw)
     }
@@ -71,7 +90,16 @@ pub struct Rect {
     pub size: Size,
 }
 
-/// Physical geometry and DPI scale of a `View`.
+/// Physical pixel insets on each edge of a `View` (safe area / system bars / IME keyboard).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Insets {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+/// Physical geometry, DPI scale, and system insets of a `View`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewMetrics {
     /// Physical pixel width.
@@ -80,6 +108,22 @@ pub struct ViewMetrics {
     pub height: u32,
     /// Physical pixels per logical point (DPI scale factor).
     pub scale: f64,
+    /// Safe-area padding covered by status bar, notch, or navigation bar (physical pixels).
+    pub padding: Insets,
+    /// Insets completely occluded by transient system UI such as an on-screen keyboard (physical pixels).
+    pub view_insets: Insets,
+}
+
+impl Default for ViewMetrics {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            scale: 1.0,
+            padding: Insets::default(),
+            view_insets: Insets::default(),
+        }
+    }
 }
 
 /// Physical and logical geometry of a monitor/screen.
@@ -96,7 +140,7 @@ pub struct ScreenInfo {
     pub visible_frame: Rect,
 }
 
-/// Desktop window creation options attached to a `ViewConfig`.
+/// Desktop window creation options passed to `Display::request_view`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowConfig {
     pub title: String,
@@ -155,20 +199,27 @@ pub struct PointerEvent {
     pub timestamp_ns: u64,
 }
 
-/// Keyboard input event.
+/// Key event transition kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    Down,
+    Up,
+    Repeat,
+}
+
+/// Keyboard input event carrying USB HID `physical` and Flutter/Unicode `logical` codes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
-    pub pressed: bool,
-    pub repeat: bool,
-    /// W3C KeyboardEvent `code` (e.g. `"KeyA"`, `"Enter"`, `"Escape"`).
-    pub code: String,
-    /// W3C KeyboardEvent `key` (e.g. `"a"`, `"Enter"`, `"Shift"`).
-    pub key: String,
-    /// UTF-8 text produced by this key press, if any.
-    pub text: Option<String>,
-    /// Modifier bitmask: 1=Shift, 2=Control, 4=Alt, 8=Meta.
-    pub modifiers: u32,
     pub timestamp_ns: u64,
+    pub kind: KeyKind,
+    /// USB HID usage code (usage page in high 16 bits, e.g. `0x0007_0004` for US `A`).
+    pub physical: u64,
+    /// Character code point under current layout, or Flutter logical key id for named keys.
+    pub logical: u64,
+    /// UTF-8 text produced by this key press, if any (None on `Up`).
+    pub character: Option<String>,
+    /// True if synthesized by the platform to keep modifier/key state consistent.
+    pub synthesized: bool,
 }
 
 /// Ordered event delivered on a `View`.
@@ -176,48 +227,69 @@ pub struct KeyEvent {
 pub enum ViewEvent {
     /// A screen refresh is ready for the view to render and `present()`.
     Frame { timestamp_ns: u64 },
-    /// View size or DPI scale changed.
+    /// View size, DPI scale, or insets changed.
     Metrics(ViewMetrics),
     /// Pointer movement, click, or scroll.
     Pointer(PointerEvent),
-    /// Keyboard press or release.
+    /// Keyboard press, repeat, or release.
     Key(KeyEvent),
-    /// Committed IME / text input.
-    TextInput(String),
     /// Input focus gained (`true`) or lost (`false`).
     Focus(bool),
     /// User asked to close the view/window.
     CloseRequested,
+    /// Window chrome state (frame, maximized, fullscreen) changed.
+    WindowChanged,
+}
+
+/// Lifecycle change across a `Display`'s views.
+pub enum ViewChange {
+    /// A view arrived in response to `request_view` (or assigned by the shell).
+    Added(Arc<dyn View>),
+    /// A view was closed or removed by the shell; its event stream has ended.
+    Removed(ViewId),
+    /// A `request_view` call could not be fulfilled.
+    RequestFailed {
+        request_id: RequestId,
+        error: ViewError,
+    },
 }
 
 /// Underlying display implementation (host `waft` shell or `SimulatedDisplay`).
-#[async_trait]
 pub trait Display: Send + Sync + 'static {
-    /// Requests a new `View` from the shell/compositor.
-    async fn request_view(&self, config: ViewConfig) -> Result<Arc<dyn View>, ViewError>;
+    /// Synchronously submits a request for a new `View`. The resulting view arrives via
+    /// `subscribe_view_changes()` as `ViewChange::Added` carrying the returned `RequestId`
+    /// (or `ViewChange::RequestFailed`).
+    fn request_view(&self, config: ViewConfig) -> Result<RequestId, ViewError>;
+
+    /// Currently active views on this display.
+    fn views(&self) -> Vec<Arc<dyn View>>;
+
+    /// Subscribes to subsequent view lifecycle changes (`Added` / `Removed` / `RequestFailed`).
+    fn subscribe_view_changes(&self) -> mpsc::UnboundedReceiver<ViewChange>;
 
     /// Snapshot of currently connected screens.
     fn screens(&self) -> Vec<ScreenInfo>;
 
-    /// Monotonic change counter for `screens()`.
-    fn screens_revision(&self) -> u64;
-
-    /// Waits until `screens_revision()` differs from `seen`.
-    async fn wait_screens_change(&self, seen: u64) -> Result<u64, ViewError>;
+    /// Subscribes to subsequent screen-layout changes (coalescing watch channel).
+    fn subscribe_screen_changes(&self) -> watch::Receiver<u64>;
 }
 
 /// Underlying view implementation (pixel surface + input/frame event stream).
-#[async_trait]
 pub trait View: Send + Sync + 'static {
     fn id(&self) -> ViewId;
+
+    fn request_id(&self) -> RequestId;
+
+    fn initial_data(&self) -> Option<String> {
+        None
+    }
 
     fn metrics(&self) -> ViewMetrics;
 
     /// Desktop window holding this view, if any (`None` on mobile tabs or embedded surfaces).
     fn window(&self) -> Option<Arc<dyn Window>>;
 
-    /// Optional opaque GPU surface target (e.g. `Object::from(target: Arc<dyn SurfaceTarget>)`
-    /// consumed by `waos-bridge-waos-gpu`).
+    /// Optional opaque GPU surface target (`Object::from(target: Arc<dyn SurfaceTarget>)`).
     fn surface_target(&self) -> Option<Object> {
         None
     }
@@ -228,11 +300,11 @@ pub trait View: Send + Sync + 'static {
     /// Presents the frame most recently rendered to this view's surface.
     fn present(&self);
 
-    /// Sets the pointer cursor style using a CSS/W3C cursor name (e.g. `"default"`, `"pointer"`, `"text"`).
+    /// Sets the pointer cursor style using a CSS/W3C cursor name (e.g. `"default"`, `"pointer"`).
     fn set_cursor(&self, cursor: &str);
 
-    /// Waits for the next ordered `ViewEvent`, or `None` when the view is closed.
-    async fn next_event(&self) -> Option<ViewEvent>;
+    /// Takes the ordered `ViewEvent` stream (single-reader: returns `None` on subsequent calls).
+    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>>;
 }
 
 /// Underlying desktop window chrome around a `View`.

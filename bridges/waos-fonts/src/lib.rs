@@ -1,15 +1,11 @@
-//! WIT bridge for `waos:fonts/store@0.1.0`, gated by `/svc/fonts`.
+//! WIT bridge for `wasdk:fonts/fonts@0.1.0`, gated by `/svc/fonts`.
 
 use std::sync::Arc;
 
 use waos_cap_fonts::{CAP_FONTS, FontFace, FontSlant, FontStyle, FontsHandle};
 use waos_kernel::{Namespace, ProcessEnv};
 use waos_runner_wasm::{Interface, WasmProcess};
-use wasmtime::StoreContextMut;
-use wasmtime::component::{
-    Access, Destination, HasData, Linker, Resource, ResourceTable, StreamProducer, StreamReader,
-    StreamResult, VecBuffer,
-};
+use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 
 /// Binds a `FontsHandle` capability at `/svc/fonts`.
 pub fn with_fonts(env: ProcessEnv, fonts: Arc<FontsHandle>) -> ProcessEnv {
@@ -34,27 +30,26 @@ mod bindings {
         inline: "
             package waos:fonts-host;
             world host {
-                import waos:fonts/store@0.1.0;
+                import wasdk:fonts/fonts@0.1.0;
             }
         ",
-        path: ["wit/waos-fonts"],
+        path: ["wit/wasdk-fonts"],
         imports: {
-            "waos:fonts/store.[method]typeface.open-stream": store | trappable,
             default: trappable,
         },
         with: {
-            "waos:fonts/store.typeface": super::TypefaceEntry,
+            "wasdk:fonts/fonts.typeface": super::TypefaceEntry,
         },
     });
 }
 
-use bindings::waos::fonts::store;
+use bindings::wasdk::fonts::fonts;
 
 pub struct FontsBridge;
 
 impl Interface for FontsBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        store::add_to_linker::<_, FontsHost>(linker, |wp| FontsView(wp))
+        fonts::add_to_linker::<_, FontsHost>(linker, |wp| FontsView(wp))
     }
 }
 
@@ -64,7 +59,7 @@ fn get_fonts(wp: &WasmProcess) -> Option<Arc<FontsHandle>> {
         .get::<FontsHandle>(&Namespace::service_path(CAP_FONTS))
 }
 
-impl store::Host for FontsView<'_> {
+impl fonts::Host for FontsView<'_> {
     fn families(&mut self) -> wasmtime::Result<Vec<String>> {
         let Some(fonts) = get_fonts(self.0) else {
             return Ok(Vec::new());
@@ -88,7 +83,7 @@ impl store::Host for FontsView<'_> {
     fn system_font(
         &mut self,
         size: f32,
-        style: store::Style,
+        style: fonts::Style,
     ) -> wasmtime::Result<Option<Resource<TypefaceEntry>>> {
         let Some(fonts) = get_fonts(self.0) else {
             return Ok(None);
@@ -111,7 +106,7 @@ impl store::Host for FontsView<'_> {
     fn match_character(
         &mut self,
         family: Option<String>,
-        style: store::Style,
+        style: fonts::Style,
         locales: Vec<String>,
         ch: char,
     ) -> wasmtime::Result<Option<Resource<TypefaceEntry>>> {
@@ -134,12 +129,12 @@ impl store::Host for FontsView<'_> {
     }
 }
 
-impl store::HostTypeface for FontsView<'_> {
+impl fonts::HostTypeface for FontsView<'_> {
     fn family(&mut self, face: Resource<TypefaceEntry>) -> wasmtime::Result<String> {
         Ok(self.0.state_mut::<FontsTable>().0.get(&face)?.0.family())
     }
 
-    fn style(&mut self, face: Resource<TypefaceEntry>) -> wasmtime::Result<store::Style> {
+    fn style(&mut self, face: Resource<TypefaceEntry>) -> wasmtime::Result<fonts::Style> {
         Ok(to_wit_style(
             self.0.state_mut::<FontsTable>().0.get(&face)?.0.style(),
         ))
@@ -153,84 +148,43 @@ impl store::HostTypeface for FontsView<'_> {
         Ok(self.0.state_mut::<FontsTable>().0.get(&face)?.0.index())
     }
 
+    fn read_bytes(
+        &mut self,
+        face: Resource<TypefaceEntry>,
+    ) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        let face = self.0.state_mut::<FontsTable>().0.get(&face)?.0.clone();
+        Ok(face
+            .read_file()
+            .map(|b| b.to_vec())
+            .map_err(|e| e.to_string()))
+    }
+
     fn drop(&mut self, face: Resource<TypefaceEntry>) -> wasmtime::Result<()> {
         self.0.state_mut::<FontsTable>().0.delete(face)?;
         Ok(())
     }
 }
 
-impl<T: Send + 'static> store::HostTypefaceWithStore<T> for FontsHost {
-    fn open_stream(
-        mut access: Access<'_, T, Self>,
-        face: Resource<TypefaceEntry>,
-    ) -> wasmtime::Result<Result<store::FontFile, String>> {
-        let face = {
-            let wp = access.get().0;
-            wp.state_mut::<FontsTable>().0.get(&face)?.0.clone()
-        };
-        let data = match face.read_file() {
-            Ok(bytes) => bytes,
-            Err(err) => return Ok(Err(err.to_string())),
-        };
-        let length = data.len() as u64;
-        let index = face.index();
-        let stream = StreamReader::new(&mut access, BytesStream { data, offset: 0 })?;
-        Ok(Ok(store::FontFile {
-            data: stream,
-            length,
-            index,
-        }))
-    }
-}
-
-struct BytesStream {
-    data: Arc<[u8]>,
-    offset: usize,
-}
-
-impl<D: Send> StreamProducer<D> for BytesStream {
-    type Item = u8;
-    type Buffer = VecBuffer<u8>;
-
-    fn poll_produce<'a>(
-        mut self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-        _store: StoreContextMut<'a, D>,
-        mut finish: Destination<'a, Self::Item, Self::Buffer>,
-        _finish_when_empty: bool,
-    ) -> std::task::Poll<wasmtime::Result<StreamResult>> {
-        const CHUNK: usize = 64 * 1024;
-        if self.offset >= self.data.len() {
-            return std::task::Poll::Ready(Ok(StreamResult::Dropped));
-        }
-        let end = (self.offset + CHUNK).min(self.data.len());
-        let chunk = self.data[self.offset..end].to_vec();
-        self.offset = end;
-        finish.set_buffer(chunk.into());
-        std::task::Poll::Ready(Ok(StreamResult::Completed))
-    }
-}
-
-fn from_wit_style(s: store::Style) -> FontStyle {
+fn from_wit_style(s: fonts::Style) -> FontStyle {
     FontStyle {
         weight: s.weight,
         width: s.width,
         slant: match s.slant {
-            store::Slant::Upright => FontSlant::Upright,
-            store::Slant::Italic => FontSlant::Italic,
-            store::Slant::Oblique => FontSlant::Oblique,
+            fonts::Slant::Upright => FontSlant::Upright,
+            fonts::Slant::Italic => FontSlant::Italic,
+            fonts::Slant::Oblique => FontSlant::Oblique,
         },
     }
 }
 
-fn to_wit_style(s: FontStyle) -> store::Style {
-    store::Style {
+fn to_wit_style(s: FontStyle) -> fonts::Style {
+    fonts::Style {
         weight: s.weight,
         width: s.width,
         slant: match s.slant {
-            FontSlant::Upright => store::Slant::Upright,
-            FontSlant::Italic => store::Slant::Italic,
-            FontSlant::Oblique => store::Slant::Oblique,
+            FontSlant::Upright => fonts::Slant::Upright,
+            FontSlant::Italic => fonts::Slant::Italic,
+            FontSlant::Oblique => fonts::Slant::Oblique,
         },
     }
 }

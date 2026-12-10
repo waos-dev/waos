@@ -1,0 +1,618 @@
+//! `gpui::PlatformWindow` backed by `wasdk::views::View` + `gpui_wgpu::WgpuRenderer`.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+use gpui::{
+    AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
+    KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+    PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
+    WindowVisibility, point, px, size,
+};
+use gpui_wgpu::{WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig};
+use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
+use wasdk::views::{Insets, KeyKind, Metrics, View, ViewEvent};
+use wasdk::windows::Window as SystemWindow;
+
+use crate::display::bounds_of;
+use crate::input::pointer_to_input;
+use crate::keys::{HeldModifiers, KeyMeaning};
+use crate::slot::Slot;
+
+pub(crate) struct WasdkWindow {
+    shared: Rc<WindowShared>,
+}
+
+pub(crate) struct WindowShared {
+    handle: AnyWindowHandle,
+    context: WgpuContext,
+    atlas: Arc<WgpuAtlas>,
+    display: Rc<dyn PlatformDisplay>,
+    appearance: Rc<Cell<WindowAppearance>>,
+    view: RefCell<Option<AttachedView>>,
+    state: RefCell<WindowState>,
+    callbacks: Callbacks,
+    frame_requested: Cell<bool>,
+    frame_wanted: Cell<bool>,
+    force_render: Cell<bool>,
+}
+
+struct AttachedView {
+    view: Arc<View>,
+    system_window: Option<SystemWindow>,
+    renderer: RefCell<WgpuRenderer>,
+}
+
+struct WindowState {
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    insets: WindowInsets,
+    title: String,
+    active: bool,
+    hovered: bool,
+    mouse_position: Point<Pixels>,
+    mouse_buttons: u32,
+    keys: HeldModifiers,
+    input_handler: Option<PlatformInputHandler>,
+}
+
+type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
+type InputCallback = Box<dyn FnMut(PlatformInput) -> DispatchEventResult>;
+
+#[derive(Default)]
+struct Callbacks {
+    request_frame: Slot<Box<dyn FnMut(RequestFrameOptions)>>,
+    input: Slot<InputCallback>,
+    active_status_change: Slot<Box<dyn FnMut(bool)>>,
+    hover_status_change: Slot<Box<dyn FnMut(bool)>>,
+    resize: Slot<ResizeCallback>,
+    insets_changed: Slot<Box<dyn FnMut(WindowInsets)>>,
+    moved: Slot<Box<dyn FnMut()>>,
+    should_close: Slot<Box<dyn FnMut() -> bool>>,
+    close: Slot<Box<dyn FnOnce()>>,
+    appearance_changed: Slot<Box<dyn FnMut()>>,
+}
+
+impl WasdkWindow {
+    pub(crate) fn open(
+        handle: AnyWindowHandle,
+        params: &WindowParams,
+        context: WgpuContext,
+        display: Rc<dyn PlatformDisplay>,
+        scale: f32,
+        appearance: Rc<Cell<WindowAppearance>>,
+    ) -> Self {
+        let title = params
+            .titlebar
+            .as_ref()
+            .and_then(|t| t.title.as_ref())
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        #[allow(clippy::arc_with_non_send_sync)]
+        let atlas = Arc::new(WgpuAtlas::from_context(&context));
+        let shared = Rc::new(WindowShared {
+            handle,
+            context,
+            atlas,
+            display,
+            appearance,
+            view: RefCell::new(None),
+            state: RefCell::new(WindowState {
+                bounds: params.bounds,
+                scale,
+                insets: WindowInsets::default(),
+                title,
+                active: true,
+                hovered: false,
+                mouse_position: point(px(0.), px(0.)),
+                mouse_buttons: 0,
+                keys: HeldModifiers::default(),
+                input_handler: None,
+            }),
+            callbacks: Callbacks::default(),
+            frame_requested: Cell::new(false),
+            frame_wanted: Cell::new(false),
+            force_render: Cell::new(true),
+        });
+        Self { shared }
+    }
+
+    pub(crate) fn shared(&self) -> Rc<WindowShared> {
+        Rc::clone(&self.shared)
+    }
+}
+
+impl WindowShared {
+    pub(crate) fn handle(&self) -> AnyWindowHandle {
+        self.handle
+    }
+
+    pub(crate) fn attach(&self, view: Arc<View>) -> anyhow::Result<()> {
+        let system_window = view.window();
+        let metrics = view.metrics();
+        let surface = self
+            .context
+            .instance
+            .create_surface(view.clone())
+            .map_err(|error| anyhow::anyhow!("no surface on the view: {error}"))?;
+        let renderer = WgpuRenderer::new_from_surface_with_atlas(
+            &self.context,
+            surface,
+            WgpuSurfaceConfig {
+                size: size(
+                    DevicePixels(metrics.width.max(1) as i32),
+                    DevicePixels(metrics.height.max(1) as i32),
+                ),
+                transparent: false,
+                preferred_present_mode: None,
+            },
+            Arc::clone(&self.atlas),
+        )?;
+
+        if let Some(window) = &system_window {
+            let title = self.state.borrow().title.clone();
+            if !title.is_empty() {
+                window.set_title(&title);
+            }
+            self.state.borrow_mut().bounds.origin = bounds_of(window.frame()).origin;
+        }
+
+        *self.view.borrow_mut() = Some(AttachedView {
+            view,
+            system_window,
+            renderer: RefCell::new(renderer),
+        });
+        self.resized(&metrics);
+        self.request_frame();
+        Ok(())
+    }
+
+    pub(crate) fn view_event(&self, event: ViewEvent) {
+        match event {
+            ViewEvent::Frame(_) => self.frame_arrived(),
+            ViewEvent::Metrics(metrics) => self.resized(&metrics),
+            ViewEvent::Pointer(pointer) => {
+                let (input, hover_changed) = {
+                    let mut st = self.state.borrow_mut();
+                    let mods = st.keys.modifiers();
+                    let mut pos = st.mouse_position;
+                    let mut buttons = st.mouse_buttons;
+                    let out = pointer_to_input(&pointer, mods, &mut pos, &mut buttons);
+                    st.mouse_position = pos;
+                    st.mouse_buttons = buttons;
+                    let next_hovered = !matches!(pointer.phase.as_str(), "leave" | "cancel");
+                    let hover_changed = if st.hovered != next_hovered {
+                        st.hovered = next_hovered;
+                        Some(next_hovered)
+                    } else {
+                        None
+                    };
+                    (out, hover_changed)
+                };
+                if let Some(hovered) = hover_changed {
+                    let _ = self.callbacks.hover_status_change.call(|cb| cb(hovered));
+                }
+                if let Some(input) = input {
+                    let _ = self.callbacks.input.call(|cb| cb(input));
+                }
+            }
+            ViewEvent::Key(key) => {
+                let meaning = self.state.borrow_mut().keys.meaning(&key);
+                let input = match meaning {
+                    KeyMeaning::ModifiersChanged(modifiers, capslock) => {
+                        Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                            modifiers,
+                            capslock,
+                        }))
+                    }
+                    KeyMeaning::Keystroke { keystroke, kind } => Some(match kind {
+                        KeyKind::Down | KeyKind::Repeat => PlatformInput::KeyDown(KeyDownEvent {
+                            keystroke,
+                            is_held: kind == KeyKind::Repeat,
+                            prefer_character_input: false,
+                        }),
+                        KeyKind::Up => PlatformInput::KeyUp(KeyUpEvent { keystroke }),
+                    }),
+                    KeyMeaning::Unnamed => None,
+                };
+                if let Some(input) = input {
+                    let _ = self.callbacks.input.call(|cb| cb(input));
+                }
+            }
+            ViewEvent::Focus(focused) => {
+                self.state.borrow_mut().active = focused;
+                let _ = self.callbacks.active_status_change.call(|cb| cb(focused));
+            }
+            ViewEvent::CloseRequested => {
+                let should_close = self.callbacks.should_close.call(|cb| cb()).unwrap_or(true);
+                if should_close {
+                    self.close_system_window();
+                }
+            }
+            ViewEvent::WindowChanged => {
+                let moved = {
+                    let view_guard = self.view.borrow();
+                    if let Some(window) = view_guard.as_ref().and_then(|a| a.system_window.as_ref())
+                    {
+                        let origin = bounds_of(window.frame()).origin;
+                        let mut st = self.state.borrow_mut();
+                        if st.bounds.origin != origin {
+                            st.bounds.origin = origin;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if moved {
+                    let _ = self.callbacks.moved.call(|cb| cb());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn view_closed(&self) {
+        *self.view.borrow_mut() = None;
+        let _ = self.callbacks.close.take_and_call(|cb| cb());
+    }
+
+    pub(crate) fn set_cursor(&self, cursor: &str) {
+        if let Some(attached) = self.view.borrow().as_ref() {
+            attached.view.set_cursor(cursor);
+        }
+    }
+
+    pub(crate) fn request_frame(&self) {
+        let view = self.view.borrow();
+        let Some(attached) = view.as_ref() else {
+            self.frame_wanted.set(true);
+            return;
+        };
+        if !self.frame_requested.replace(true) {
+            attached.view.request_frame();
+        }
+    }
+
+    fn frame_arrived(&self) {
+        self.frame_requested.set(false);
+        self.frame_wanted.set(false);
+        let force_render = self.force_render.replace(false);
+        let _ = self.callbacks.request_frame.call(|cb| {
+            cb(RequestFrameOptions {
+                force_render,
+                ..Default::default()
+            })
+        });
+    }
+
+    fn resized(&self, metrics: &Metrics) {
+        let scale = (metrics.scale as f32).max(1.0);
+        let logical = size(
+            px(metrics.width as f32 / scale),
+            px(metrics.height as f32 / scale),
+        );
+        let next_insets = insets_of(metrics, scale);
+        let insets_changed = {
+            let mut st = self.state.borrow_mut();
+            st.bounds.size = logical;
+            st.scale = scale;
+            if st.insets != next_insets {
+                st.insets = next_insets.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if let Some(attached) = self.view.borrow().as_ref()
+            && metrics.width > 0
+            && metrics.height > 0
+        {
+            attached.renderer.borrow_mut().update_drawable_size(size(
+                DevicePixels(metrics.width as i32),
+                DevicePixels(metrics.height as i32),
+            ));
+        }
+        self.force_render.set(true);
+        let _ = self.callbacks.resize.call(|cb| cb(logical, scale));
+        if insets_changed {
+            let _ = self.callbacks.insets_changed.call(|cb| cb(next_insets));
+        }
+    }
+
+    fn close_system_window(&self) {
+        if let Some(attached) = self.view.borrow().as_ref()
+            && let Some(win) = &attached.system_window
+        {
+            win.close();
+        }
+    }
+}
+
+impl Drop for WasdkWindow {
+    fn drop(&mut self) {
+        self.shared.close_system_window();
+    }
+}
+
+impl HasWindowHandle for WasdkWindow {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
+
+impl HasDisplayHandle for WasdkWindow {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
+
+impl PlatformWindow for WasdkWindow {
+    fn bounds(&self) -> Bounds<Pixels> {
+        self.shared.state.borrow().bounds
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.shared
+            .view
+            .borrow()
+            .as_ref()
+            .and_then(|a| a.system_window.as_ref())
+            .is_some_and(|w| w.is_maximized())
+    }
+
+    fn window_bounds(&self) -> WindowBounds {
+        WindowBounds::Windowed(self.bounds())
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        self.shared.state.borrow().bounds.size
+    }
+
+    fn resize(&mut self, new_size: Size<Pixels>) {
+        self.shared.state.borrow_mut().bounds.size = new_size;
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            let mut frame = window.frame();
+            frame.size.width = f64::from(f32::from(new_size.width));
+            frame.size.height = f64::from(f32::from(new_size.height));
+            window.set_frame(frame);
+        }
+    }
+
+    fn scale_factor(&self) -> f32 {
+        self.shared.state.borrow().scale
+    }
+
+    fn appearance(&self) -> WindowAppearance {
+        self.shared.appearance.get()
+    }
+
+    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+        Some(Rc::clone(&self.shared.display))
+    }
+
+    fn mouse_position(&self) -> Point<Pixels> {
+        self.shared.state.borrow().mouse_position
+    }
+
+    fn modifiers(&self) -> Modifiers {
+        self.shared.state.borrow().keys.modifiers()
+    }
+
+    fn capslock(&self) -> Capslock {
+        self.shared.state.borrow().keys.capslock()
+    }
+
+    fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
+        self.shared.state.borrow_mut().input_handler = Some(input_handler);
+    }
+
+    fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
+        self.shared.state.borrow_mut().input_handler.take()
+    }
+
+    fn set_text_input_configuration(&mut self, _configuration: TextInputConfiguration) {}
+
+    fn prompt(
+        &self,
+        _level: PromptLevel,
+        _msg: &str,
+        _detail: Option<&str>,
+        _answers: &[PromptButton],
+    ) -> Option<futures::channel::oneshot::Receiver<usize>> {
+        None
+    }
+
+    fn activate(&self) {
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.show();
+            window.activate();
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.shared.state.borrow().active
+    }
+
+    fn visibility(&self) -> WindowVisibility {
+        WindowVisibility::Visible
+    }
+
+    fn is_hovered(&self) -> bool {
+        self.shared.state.borrow().hovered
+    }
+
+    fn background_appearance(&self) -> WindowBackgroundAppearance {
+        WindowBackgroundAppearance::Opaque
+    }
+
+    fn set_title(&mut self, title: &str) {
+        self.shared.state.borrow_mut().title = title.to_owned();
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.set_title(title);
+        }
+    }
+
+    fn get_title(&self) -> String {
+        self.shared.state.borrow().title.clone()
+    }
+
+    fn set_background_appearance(&self, _background_appearance: WindowBackgroundAppearance) {}
+
+    fn minimize(&self) {
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.set_minimized(true);
+        }
+    }
+
+    fn zoom(&self) {
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.set_maximized(!window.is_maximized());
+        }
+    }
+
+    fn toggle_fullscreen(&self) {
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.set_fullscreen(!window.is_fullscreen(), None);
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.shared
+            .view
+            .borrow()
+            .as_ref()
+            .and_then(|a| a.system_window.as_ref())
+            .is_some_and(|w| w.is_fullscreen())
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let shared: Weak<WindowShared> = Rc::downgrade(&self.shared);
+        Some(Rc::new(move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.request_frame();
+            }
+        }))
+    }
+
+    fn schedule_frame(&self) {
+        self.shared.request_frame();
+    }
+
+    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+        self.shared.callbacks.request_frame.set(callback);
+    }
+
+    fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
+        self.shared.callbacks.input.set(callback);
+    }
+
+    fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.shared.callbacks.active_status_change.set(callback);
+    }
+
+    fn on_visibility_change(&self, _callback: Box<dyn FnMut(WindowVisibility)>) {}
+
+    fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.shared.callbacks.hover_status_change.set(callback);
+    }
+
+    fn on_resize(&self, callback: Box<dyn FnMut(Size<Pixels>, f32)>) {
+        self.shared.callbacks.resize.set(callback);
+    }
+
+    fn insets(&self) -> WindowInsets {
+        self.shared.state.borrow().insets.clone()
+    }
+
+    fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
+        self.shared.callbacks.insets_changed.set(callback);
+    }
+
+    fn on_moved(&self, callback: Box<dyn FnMut()>) {
+        self.shared.callbacks.moved.set(callback);
+    }
+
+    fn on_display_changed(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.shared.callbacks.should_close.set(callback);
+    }
+
+    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+    }
+
+    fn on_close(&self, callback: Box<dyn FnOnce()>) {
+        self.shared.callbacks.close.set(callback);
+    }
+
+    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+        self.shared.callbacks.appearance_changed.set(callback);
+    }
+
+    fn draw(&self, scene: &Scene) {
+        if let Some(attached) = self.shared.view.borrow().as_ref() {
+            attached.renderer.borrow_mut().draw(scene);
+        }
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        Arc::clone(&self.shared.atlas) as Arc<dyn PlatformAtlas>
+    }
+
+    fn is_subpixel_rendering_supported(&self) -> bool {
+        false
+    }
+
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        self.shared
+            .view
+            .borrow()
+            .as_ref()
+            .and_then(|attached| attached.renderer.borrow().gpu_specs())
+    }
+
+    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
+
+    fn start_window_move(&self) {
+        if let Some(attached) = self.shared.view.borrow().as_ref()
+            && let Some(window) = &attached.system_window
+        {
+            window.drag();
+        }
+    }
+}
+
+fn insets_of(metrics: &Metrics, scale: f32) -> WindowInsets {
+    WindowInsets {
+        safe_area: edges_of(&metrics.padding, scale),
+        ime: edges_of(&metrics.view_insets, scale),
+        ..WindowInsets::default()
+    }
+}
+
+fn edges_of(insets: &Insets, scale: f32) -> Edges<Pixels> {
+    let logical = |physical: f64| px(physical as f32 / scale);
+    Edges {
+        top: logical(insets.top),
+        right: logical(insets.right),
+        bottom: logical(insets.bottom),
+        left: logical(insets.left),
+    }
+}

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "WIT bridge for waos:views/display@0.1.0"
+description = "WIT bridge for wasdk:views@0.1.0 and waos:views/handles@0.1.0"
 
 [dependencies]
 waos-bridge-waos-kernel.workspace = true

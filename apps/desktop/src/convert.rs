@@ -2,11 +2,11 @@
 
 use waft_embedder::{
     KeyData, KeyEventType, PlatformRef, PointerReport, ReportedChange, SystemMouseCursorKind,
-    WindowConfig as WaftWindowConfig,
+    ViewPadding, WindowConfig as WaftWindowConfig,
 };
 use waos_cap_views::{
-    KeyEvent, Point, PointerEvent, PointerPhase, Rect, ScreenId, ScreenInfo, Size, ViewMetrics,
-    WindowConfig,
+    Insets, KeyEvent, KeyKind, Point, PointerEvent, PointerPhase, Rect, ScreenId, ScreenInfo, Size,
+    ViewMetrics, WindowConfig,
 };
 
 pub(crate) fn snapshot_screens(platform: &PlatformRef) -> Vec<ScreenInfo> {
@@ -37,6 +37,17 @@ pub(crate) fn from_waft_metrics(m: waft_embedder::ViewMetrics) -> ViewMetrics {
         width: m.physical_size[0].round().max(0.0) as u32,
         height: m.physical_size[1].round().max(0.0) as u32,
         scale: m.device_pixel_ratio,
+        padding: from_waft_padding(m.padding),
+        view_insets: from_waft_padding(m.view_insets),
+    }
+}
+
+fn from_waft_padding(p: ViewPadding) -> Insets {
+    Insets {
+        top: p.top,
+        right: p.right,
+        bottom: p.bottom,
+        left: p.left,
     }
 }
 
@@ -107,16 +118,18 @@ pub(crate) fn from_waft_pointer(report: PointerReport, scale: f64) -> Option<Poi
 }
 
 pub(crate) fn from_waft_key(data: KeyData) -> KeyEvent {
-    let pressed = matches!(data.event_type, KeyEventType::Down | KeyEventType::Repeat);
-    let repeat = data.event_type == KeyEventType::Repeat;
+    let kind = match data.event_type {
+        KeyEventType::Down => KeyKind::Down,
+        KeyEventType::Up => KeyKind::Up,
+        KeyEventType::Repeat => KeyKind::Repeat,
+    };
     KeyEvent {
-        pressed,
-        repeat,
-        code: format!("0x{:x}", data.physical),
-        key: format!("0x{:x}", data.logical),
-        text: data.character,
-        modifiers: 0,
         timestamp_ns: data.time_stamp.as_nanos() as u64,
+        kind,
+        physical: data.physical,
+        logical: data.logical,
+        character: data.character,
+        synthesized: data.synthesized,
     }
 }
 

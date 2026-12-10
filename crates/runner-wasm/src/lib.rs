@@ -5,11 +5,14 @@
 //! separate crates and project `&mut WasmProcess` into their own local view struct via Wasmtime's
 //! `HasData`.
 
+mod stream;
+
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+pub use stream::stream_reader;
 use waos_kernel::{ProcessHandle, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, TypedFunc};
 use wasmtime::{Config, Engine, Store};

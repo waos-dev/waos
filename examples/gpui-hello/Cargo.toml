@@ -1,0 +1,16 @@
+[package]
+name = "gpui-hello"
+workspace = "../../sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Minimal GPUI app running on WaOS4 via wasdk-adapter-gpui"
+
+[dependencies]
+gpui.workspace = true
+wasdk.workspace = true
+wasdk-adapter-gpui.workspace = true
+
+[lints]
+workspace = true

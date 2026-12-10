@@ -33,6 +33,12 @@ WaOS WIT interfaces are designed to evolve without breaking existing guest compo
 2. **Use `resource` + additive methods for extensible options.** Do not pack growing optional parameters into a `record`. Model configuration/request payloads as a `resource` (e.g. `resource request` with `set-reason`, `set-option`, and future typed setters). Adding a new method is backwards-compatible for existing callers.
 3. **Additive-only within an interface version.** Never remove or alter existing function signatures, parameter orders, or `record` fields within a released version. Breaking changes require a new interface version.
 4. **Minimal return shapes.** Prefer simple results (`result<T, string>`, handles, or bound namespace paths) over complex structs that leak host internals.
+5. **Namespace split (`wasdk:*` vs `waos:*`).**
+   - `wasdk:*` — generic WebAssembly application interfaces (`wasdk:views`, `wasdk:fonts`, `wasdk:gpu`, ...). Must stay decoupled from each other and have zero `waos:kernel` dependencies.
+   - `waos:*` — WaOS kernel/OS primitives and cross-subsystem handle interop (`waos:kernel/*`, `waos:packages/*`, `waos:permissions/*`, `waos:views/handles`, `waos:gpu/surface-handles`).
+6. **Unified observation (`watch-xxx` streams vs one-shot `wait`).**
+   - Continuous observation uses `watch-xxx: func() -> stream<...>` (or bare `stream` for coalescing state notifications paired with a snapshot getter `xxx()`, backed by `tokio::sync::watch` so slow consumers never accumulate queues and never need synthetic list diffs). Stream end (`None`) uniformly signals revocation or shutdown.
+   - One-shot completion stays `async func` or `future<T>` (e.g. `child.wait()`, `device.lost()`, `clocks.wait-for()`).
 
 ## Testing & Verification
 

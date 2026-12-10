@@ -1,8 +1,8 @@
-//! Deterministic headless E2E tests for `waos:views/display@0.1.0` backed by `SimulatedDisplay`:
-//! - Process without `/svc/views.display` cannot access screens or open views.
-//! - Process with `DisplayHandle` opens a view, handles frame/pointer/close events, updates window
-//!   title and cursor.
-//! - Live `RevokeGate` revocation terminates an active guest's `next_event()` loop immediately.
+//! Deterministic headless E2E tests for `wasdk:views@0.1.0` backed by `SimulatedDisplay`:
+//! - Process without `/svc/views.display` cannot open views.
+//! - Process with `DisplayHandle` opens a view via `request-view` + `watch-views`, handles
+//!   frame/pointer/close events on `view.events()`, and updates window title and cursor.
+//! - Live `RevokeGate` revocation terminates an active guest's `view.events()` stream immediately.
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -68,16 +68,16 @@ async fn guest_views_lifecycle_events_window_updates_and_close() {
         .await
         .unwrap();
 
-    let ctrl = simulated.wait_for_view(0).await;
+    let ctrl = simulated.wait_for_views(1).await.remove(0);
     ctrl.wait_frame_requests(1).await;
     assert_eq!(ctrl.cursor(), "pointer");
     assert_eq!(ctrl.window_snapshot().unwrap().title, "Hello WaOS");
 
     // Deliver a frame, a pointer click, and a close request.
-    ctrl.push_event(ViewEvent::Frame { timestamp_ns: 42 });
+    ctrl.send_event(ViewEvent::Frame { timestamp_ns: 42 });
     ctrl.wait_presents(1).await;
 
-    ctrl.push_event(ViewEvent::Pointer(PointerEvent {
+    ctrl.send_event(ViewEvent::Pointer(PointerEvent {
         phase: PointerPhase::Down,
         pointer_id: 1,
         x: 120.0,
@@ -87,7 +87,7 @@ async fn guest_views_lifecycle_events_window_updates_and_close() {
         scroll_dy: 0.0,
         timestamp_ns: 100,
     }));
-    ctrl.push_event(ViewEvent::CloseRequested);
+    ctrl.send_event(ViewEvent::CloseRequested);
 
     assert_eq!(proc.wait().await, ExitStatus::Exited(0));
 
@@ -122,15 +122,15 @@ async fn revoking_display_gate_immediately_unblocks_guest_event_loop() {
         .await
         .unwrap();
 
-    let ctrl = simulated.wait_for_view(0).await;
+    let ctrl = simulated.wait_for_views(1).await.remove(0);
     ctrl.wait_frame_requests(1).await;
 
-    // Revoke while guest is parked in `next_event()`.
+    // Revoke while guest is parked reading `view.events()`.
     gate.revoke();
 
     assert_eq!(proc.wait().await, ExitStatus::Exited(0));
     assert!(
-        stdout.text().contains("ERR:view capability revoked\n"),
+        stdout.text().contains("STREAM_ENDED\n"),
         "stdout:\n{}",
         stdout.text()
     );

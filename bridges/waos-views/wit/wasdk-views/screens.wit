@@ -1,0 +1,32 @@
+package wasdk:views@0.1.0;
+
+/// Physical and virtual displays connected to the host.
+interface screens {
+  use windows.{rect};
+
+  type screen-id = u64;
+
+  /// Size in physical pixels.
+  record pixel-size {
+    width: u32,
+    height: u32,
+  }
+
+  resource screen {
+    id: func() -> screen-id;
+    name: func() -> string;
+    size: func() -> pixel-size;
+    scale: func() -> f64;
+    /// Refresh rate in millihertz (e.g. 60_000 for 60 Hz; 0 if unknown).
+    refresh-rate: func() -> u32;
+    frame: func() -> rect;
+    visible-frame: func() -> rect;
+  }
+
+  /// Snapshot of currently connected screens.
+  screens: func() -> list<screen>;
+
+  /// Coalescing change notifications for the screen layout from now on; call `screens()` to read
+  /// the latest snapshot. Ends when the capability is revoked or the host shuts down.
+  watch-screens: func() -> stream;
+}

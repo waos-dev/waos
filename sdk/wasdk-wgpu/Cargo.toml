@@ -1,0 +1,21 @@
+[package]
+name = "wasdk-wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A wgpu backend over wasdk:gpu, so a program written against wgpu draws in a component unchanged."
+
+[features]
+spirv = ["wgpu/spirv"]
+glsl = ["wgpu/glsl"]
+
+[dependencies]
+wasdk.workspace = true
+wgpu = { workspace = true, features = ["custom", "wgsl", "naga-ir", "webgpu"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+
+[lints.rust]
+unsafe_code = "deny"

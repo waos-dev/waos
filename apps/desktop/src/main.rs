@@ -15,8 +15,10 @@ use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
 use waos_boot::{LaunchSpec, System};
+use waos_cap_clocks::HostClock;
 use waos_cap_fonts::FontsHandle;
 use waos_cap_gpu::{Gpu, GpuHandle};
+use waos_cap_random::HostRandom;
 use waos_cap_views::DisplayHandle;
 use waos_kernel::{ExitStatus, RevokeGate};
 
@@ -62,8 +64,11 @@ async fn run_guest(
         .unwrap_or("guest")
         .to_owned();
 
+    let clock = Arc::new(HostClock::new());
     let fonts = Arc::new(HostFontStore::platform());
     let system = match System::builder(runtime)
+        .with_clocks(clock.clone(), clock)
+        .with_random(Arc::new(HostRandom))
         .with_display(display.clone())
         .with_fonts(fonts.clone())
         .with_gpu(gpu.clone())

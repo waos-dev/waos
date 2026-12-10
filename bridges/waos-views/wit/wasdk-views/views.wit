@@ -1,0 +1,120 @@
+package wasdk:views@0.1.0;
+
+/// Generic view lifecycle, metrics, input events, and frame pacing.
+///
+/// Programs request views via `request-view` and observe arrival and removal on `watch-views`.
+/// On desktop a view may have an attached `window`; on mobile or embedded hosts `view.window()`
+/// returns `none`.
+interface views {
+  use windows.{window, window-config};
+
+  type view-id = u64;
+  type request-id = u64;
+
+  /// Distances from a view's four edges in physical pixels (safe area, bars, or IME keyboard).
+  record insets {
+    top: f64,
+    right: f64,
+    bottom: f64,
+    left: f64,
+  }
+
+  /// Physical geometry, DPI scale, and system insets of a view.
+  record metrics {
+    width: u32,
+    height: u32,
+    scale: f64,
+    padding: insets,
+    view-insets: insets,
+  }
+
+  /// Pointer input event in logical view coordinates.
+  record pointer-event {
+    /// One of: "down", "move", "up", "cancel", "enter", "leave", "scroll".
+    phase: string,
+    pointer-id: u32,
+    x: f64,
+    y: f64,
+    /// Bitmask of currently pressed buttons (bit 0 = primary, bit 1 = secondary, bit 2 = middle).
+    buttons: u32,
+    scroll-dx: f64,
+    scroll-dy: f64,
+    timestamp-ns: u64,
+  }
+
+  enum key-kind {
+    down,
+    up,
+    repeat,
+  }
+
+  /// Keyboard input event carrying USB HID `physical` and Flutter/Unicode `logical` codes.
+  record key-event {
+    timestamp-ns: u64,
+    kind: key-kind,
+    physical: u64,
+    logical: u64,
+    character: option<string>,
+    synthesized: bool,
+  }
+
+  /// Ordered event delivered on a view's event stream.
+  variant view-event {
+    /// A screen refresh is ready; carries the frame timestamp in nanoseconds.
+    frame(u64),
+    /// View size, DPI scale, or insets changed.
+    metrics(metrics),
+    /// Pointer movement, click, or scroll.
+    pointer(pointer-event),
+    /// Keyboard press, repeat, or release.
+    key(key-event),
+    /// Input focus gained or lost.
+    focus(bool),
+    /// User asked to close the view or window.
+    close-requested,
+    /// Window chrome state (frame, maximized, fullscreen) changed.
+    window-changed,
+  }
+
+  variant view-error {
+    unsupported,
+    revoked,
+    failed(string),
+  }
+
+  record request-failure {
+    request: request-id,
+    error: view-error,
+  }
+
+  variant view-change {
+    added(view),
+    removed(view-id),
+    request-failed(request-failure),
+  }
+
+  resource view {
+    id: func() -> view-id;
+    request-id: func() -> request-id;
+    initial-data: func() -> option<string>;
+    metrics: func() -> metrics;
+    window: func() -> option<window>;
+    /// Ordered event stream for this view (single reader: subsequent calls return `none`).
+    events: func() -> option<stream<view-event>>;
+    request-frame: func();
+    present: func();
+    set-cursor: func(cursor: string);
+  }
+
+  /// Currently active views in arrival order.
+  views: func() -> list<view>;
+
+  /// Stream of view additions, removals, and request failures from now on.
+  watch-views: func() -> stream<view-change>;
+
+  /// Synchronously requests a new view; the resulting view arrives on `watch-views`.
+  request-view: func(
+    config: borrow<window-config>,
+    initial-data: option<string>,
+  ) -> result<request-id, view-error>;
+}

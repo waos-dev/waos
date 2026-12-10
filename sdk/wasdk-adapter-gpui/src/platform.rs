@@ -1,0 +1,355 @@
+//! `gpui::Platform` implementation over WaOS4 `wasdk`.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+use futures::channel::{mpsc, oneshot};
+use gpui::{
+    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
+    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OperatingSystem, OwnedMenu,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformInfo, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem, PlatformWindow, Task, ThermalState,
+    WindowAppearance, WindowKind, WindowParams,
+};
+use gpui_wgpu::WgpuContext;
+use wasdk::screens;
+use wasdk::views;
+use wasdk::windows::{Size as ViewSize, WindowConfig};
+
+use crate::dispatcher::WasdkDispatcher;
+use crate::display::WasdkDisplay;
+use crate::event_loop::Notice;
+use crate::input::cursor_name;
+use crate::slot::Slot;
+use crate::text_system::WasdkTextSystem;
+use crate::window::{WasdkWindow, WindowShared};
+
+pub(crate) struct WasdkPlatform {
+    pub(crate) dispatcher: Arc<WasdkDispatcher>,
+    background_executor: BackgroundExecutor,
+    foreground_executor: ForegroundExecutor,
+    text_system: Arc<dyn PlatformTextSystem>,
+    context: WgpuContext,
+    notices: mpsc::UnboundedSender<Notice>,
+    appearance: Rc<Cell<WindowAppearance>>,
+    pub(crate) pending_windows: RefCell<HashMap<u64, Rc<WindowShared>>>,
+    pub(crate) windows: RefCell<HashMap<u64, Rc<WindowShared>>>,
+    active_window: Cell<Option<AnyWindowHandle>>,
+    cursor: Cell<&'static str>,
+    cursor_hidden: Cell<bool>,
+    menus: RefCell<Vec<OwnedMenu>>,
+    callbacks: PlatformCallbacks,
+}
+
+#[derive(Default)]
+struct PlatformCallbacks {
+    quit: Slot<Box<dyn FnMut() -> bool>>,
+    displays_changed: Slot<Box<dyn FnMut()>>,
+}
+
+impl WasdkPlatform {
+    pub(crate) fn new(context: WgpuContext, notices: mpsc::UnboundedSender<Notice>) -> Self {
+        let dispatcher = Arc::new(WasdkDispatcher::new(notices.clone()));
+        Self {
+            background_executor: BackgroundExecutor::new(dispatcher.clone()),
+            foreground_executor: ForegroundExecutor::new(dispatcher.clone()),
+            dispatcher,
+            text_system: Arc::new(WasdkTextSystem::new()),
+            context,
+            notices,
+            appearance: Rc::new(Cell::new(WindowAppearance::Dark)),
+            pending_windows: RefCell::new(HashMap::new()),
+            windows: RefCell::new(HashMap::new()),
+            active_window: Cell::new(None),
+            cursor: Cell::new("default"),
+            cursor_hidden: Cell::new(false),
+            menus: RefCell::new(Vec::new()),
+            callbacks: PlatformCallbacks::default(),
+        }
+    }
+
+    pub(crate) fn should_quit(&self) -> bool {
+        self.callbacks.quit.call(|cb| cb()).unwrap_or(true)
+    }
+
+    pub(crate) fn displays_changed(&self) {
+        let _ = self.callbacks.displays_changed.call(|cb| cb());
+    }
+
+    pub(crate) fn set_active_window(&self, handle: Option<AnyWindowHandle>) {
+        self.active_window.set(handle);
+    }
+
+    fn primary_display_rc(&self) -> Rc<dyn PlatformDisplay> {
+        self.displays()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Rc::new(WasdkDisplay::assumed()))
+    }
+
+    fn apply_cursor(&self, cursor: &str) {
+        for window in self.windows.borrow().values() {
+            window.set_cursor(cursor);
+        }
+    }
+}
+
+impl Platform for WasdkPlatform {
+    fn platform_info(&self) -> PlatformInfo {
+        PlatformInfo {
+            os: OperatingSystem::Mac,
+            target: PlatformTarget::Native,
+        }
+    }
+
+    fn background_executor(&self) -> BackgroundExecutor {
+        self.background_executor.clone()
+    }
+
+    fn foreground_executor(&self) -> ForegroundExecutor {
+        self.foreground_executor.clone()
+    }
+
+    fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
+        Arc::clone(&self.text_system)
+    }
+
+    fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
+        on_finish_launching();
+    }
+
+    fn quit(&self) {
+        let _ = self.notices.unbounded_send(Notice::Quit);
+    }
+
+    fn restart(&self, _binary_path: Option<PathBuf>, _arguments: Vec<std::ffi::OsString>) {}
+
+    fn activate(&self, _ignoring_other_apps: bool) {}
+
+    fn hide(&self) {}
+
+    fn hide_other_apps(&self) {}
+
+    fn unhide_other_apps(&self) {}
+
+    fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
+        let list = screens::screens();
+        if list.is_empty() {
+            vec![Rc::new(WasdkDisplay::assumed())]
+        } else {
+            list.iter()
+                .map(|s| Rc::new(WasdkDisplay::from_screen(s)) as Rc<dyn PlatformDisplay>)
+                .collect()
+        }
+    }
+
+    fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+        Some(self.primary_display_rc())
+    }
+
+    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.displays_changed.set(callback);
+    }
+
+    fn active_window(&self) -> Option<AnyWindowHandle> {
+        self.active_window.get()
+    }
+
+    fn open_window(
+        &self,
+        handle: AnyWindowHandle,
+        params: WindowParams,
+    ) -> Result<Box<dyn PlatformWindow>> {
+        if let WindowKind::AnchoredPopup(_) = params.kind {
+            return Err(gpui::popup::PopupNotSupportedError.into());
+        }
+
+        let win_cfg = build_window_config(&params);
+        let request_id = views::request_view(&win_cfg, None)
+            .map_err(|err| anyhow!("request_view failed: {err:?}"))?;
+
+        let display = self.primary_display_rc();
+        let scale = screens::screens()
+            .first()
+            .map(|s| s.scale() as f32)
+            .unwrap_or(2.0);
+        let window = WasdkWindow::open(
+            handle,
+            &params,
+            self.context.clone(),
+            display,
+            scale,
+            Rc::clone(&self.appearance),
+        );
+        self.pending_windows
+            .borrow_mut()
+            .insert(request_id, window.shared());
+        Ok(Box::new(window))
+    }
+
+    fn window_appearance(&self) -> WindowAppearance {
+        self.appearance.get()
+    }
+
+    fn open_url(&self, _url: &str) {}
+
+    fn on_open_urls(&self, _callback: Box<dyn FnMut(Vec<String>)>) {}
+
+    fn register_url_scheme(&self, _url: &str) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("WaOS registers no URL schemes")))
+    }
+
+    fn prompt_for_paths(
+        &self,
+        _options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Ok(None));
+        rx
+    }
+
+    fn prompt_for_new_path(
+        &self,
+        _directory: &Path,
+        _suggested_name: Option<&str>,
+    ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Ok(None));
+        rx
+    }
+
+    fn can_select_mixed_files_and_dirs(&self) -> bool {
+        false
+    }
+
+    fn reveal_path(&self, _path: &Path) {}
+
+    fn open_with_system(&self, _path: &Path) {}
+
+    fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.callbacks.quit.set(callback);
+    }
+
+    fn on_reopen(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_system_sleep(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_system_wake(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn set_menus(&self, menus: Vec<Menu>, _keymap: &Keymap) {
+        *self.menus.borrow_mut() = menus.into_iter().map(|menu| menu.owned()).collect();
+    }
+
+    fn get_menus(&self) -> Option<Vec<OwnedMenu>> {
+        Some(self.menus.borrow().clone())
+    }
+
+    fn set_dock_menu(&self, _menu: Vec<MenuItem>, _keymap: &Keymap) {}
+
+    fn on_app_menu_action(&self, _callback: Box<dyn FnMut(&dyn Action)>) {}
+
+    fn on_will_open_app_menu(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn on_validate_app_menu_command(&self, _callback: Box<dyn FnMut(&dyn Action) -> bool>) {}
+
+    fn thermal_state(&self) -> ThermalState {
+        ThermalState::Nominal
+    }
+
+    fn on_thermal_state_change(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
+        Task::ready(Ok(ActivityGuard::noop()))
+    }
+
+    fn compositor_name(&self) -> &'static str {
+        "WaOS"
+    }
+
+    fn app_path(&self) -> Result<PathBuf> {
+        Err(anyhow!("a WaOS program has no path of its own"))
+    }
+
+    fn path_for_auxiliary_executable(&self, _name: &str) -> Result<PathBuf> {
+        Err(anyhow!("a WaOS program has no auxiliary executables"))
+    }
+
+    fn set_cursor_style(&self, style: CursorStyle) {
+        let name = cursor_name(style);
+        if self.cursor.replace(name) != name && !self.cursor_hidden.get() {
+            self.apply_cursor(name);
+        }
+    }
+
+    fn hide_cursor_until_mouse_moves(&self) {
+        if !self.cursor_hidden.replace(true) {
+            self.apply_cursor("none");
+        }
+    }
+
+    fn is_cursor_visible(&self) -> bool {
+        !self.cursor_hidden.get()
+    }
+
+    fn should_auto_hide_scrollbars(&self) -> bool {
+        true
+    }
+
+    fn read_from_clipboard(&self) -> Option<ClipboardItem> {
+        None
+    }
+
+    fn write_to_clipboard(&self, _item: ClipboardItem) {}
+
+    fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
+        Task::ready(Err(anyhow!("WaOS keeps no credentials")))
+    }
+
+    fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        Task::ready(Ok(None))
+    }
+
+    fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
+        Task::ready(Ok(()))
+    }
+
+    fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
+        Box::new(UnknownLayout)
+    }
+
+    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
+        Rc::new(DummyKeyboardMapper)
+    }
+
+    fn on_keyboard_layout_change(&self, _callback: Box<dyn FnMut()>) {}
+}
+
+fn build_window_config(params: &WindowParams) -> WindowConfig {
+    let cfg = WindowConfig::new();
+    if let Some(title) = params.titlebar.as_ref().and_then(|t| t.title.as_ref()) {
+        cfg.set_title(title.as_ref());
+    }
+    cfg.set_size(ViewSize {
+        width: f64::from(f32::from(params.bounds.size.width)).max(1.0),
+        height: f64::from(f32::from(params.bounds.size.height)).max(1.0),
+    });
+    cfg.set_resizable(params.is_resizable);
+    cfg.set_visible(params.show);
+    cfg
+}
+
+struct UnknownLayout;
+
+impl PlatformKeyboardLayout for UnknownLayout {
+    fn id(&self) -> &str {
+        "unknown"
+    }
+
+    fn name(&self) -> &str {
+        "Unknown"
+    }
+}

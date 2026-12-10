@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "wasdk",
+    "wasdk-wgpu",
+    "wasdk-adapter-gpui",
+    "../examples/gpui-hello",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+futures = "0.3"
+gpui = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
+gpui_wgpu = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
+log = "0.4"
+raw-window-handle = "0.6"
+uuid = "1"
+wgpu = "30"
+wit-bindgen = { version = "=0.63.0", features = ["async", "async-spawn"] }
+
+wasdk = { path = "wasdk" }
+wasdk-wgpu = { path = "wasdk-wgpu" }
+wasdk-adapter-gpui = { path = "wasdk-adapter-gpui" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
