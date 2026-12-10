@@ -119,32 +119,11 @@ impl exports::wasi::cli::run::Guest for PipeParent {
 }
 
 async fn write_stdout(text: &str) {
-    use std::future::{Future, poll_fn};
-    use std::pin::pin;
-    use std::task::Poll;
-
     let (mut writer, stream) = wit_stream::new::<u8>();
-    let bytes = text.as_bytes().to_vec();
-    let mut send = pin!(async move {
-        writer.write_all(bytes).await;
-    });
-    let mut recv = pin!(stdout::write_via_stream(stream));
-    let (mut s_done, mut r_done) = (false, false);
-
-    poll_fn(|cx| {
-        if !s_done && send.as_mut().poll(cx).is_ready() {
-            s_done = true;
-        }
-        if !r_done && recv.as_mut().poll(cx).is_ready() {
-            r_done = true;
-        }
-        if s_done && r_done {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    })
-    .await;
+    let done = stdout::write_via_stream(stream);
+    writer.write_all(text.as_bytes().to_vec()).await;
+    drop(writer);
+    let _ = done.await;
 }
 
 export!(PipeParent);

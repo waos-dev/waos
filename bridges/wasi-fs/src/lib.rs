@@ -410,19 +410,39 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
     }
 
     async fn metadata_hash(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
+        program: &Accessor<T, Self>,
+        descriptor: Resource<DescriptorObject>,
     ) -> FsResult<MetadataHashValue> {
-        Ok(Err(ErrorCode::Unsupported))
+        let node = node_of(program, &descriptor)?;
+        Ok(node
+            .stat()
+            .await
+            .map(|meta| MetadataHashValue {
+                upper: meta.identity.0,
+                lower: meta.identity.1,
+            })
+            .map_err(to_error_code))
     }
 
     async fn metadata_hash_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: PathFlags,
-        _: String,
+        program: &Accessor<T, Self>,
+        descriptor: Resource<DescriptorObject>,
+        path_flags: PathFlags,
+        path: String,
     ) -> FsResult<MetadataHashValue> {
-        Ok(Err(ErrorCode::Unsupported))
+        let node = node_of(program, &descriptor)?;
+        let follow = path_flags.contains(PathFlags::SYMLINK_FOLLOW);
+        Ok(match node.as_dir() {
+            Ok(dir) => dir
+                .stat(&path, follow)
+                .await
+                .map(|meta| MetadataHashValue {
+                    upper: meta.identity.0,
+                    lower: meta.identity.1,
+                })
+                .map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
+        })
     }
 }
 

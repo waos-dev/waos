@@ -2,10 +2,6 @@
 //! `Namespace` presence checks (`waos:kernel/namespace@0.1.0`), package listing
 //! (`waos:packages/store@0.1.0`), and spawning a `pkg://` target after approval.
 
-use std::future::poll_fn;
-use std::pin::pin;
-use std::task::Poll;
-
 wit_bindgen::generate!({
     inline: "
         package waos:permissions-demo;
@@ -122,32 +118,10 @@ impl exports::wasi::cli::run::Guest for PermissionsApp {
 
 async fn write_stdout(bytes: &[u8]) -> Result<(), ()> {
     let (mut writer, reader) = wit_stream::new::<u8>();
-    let mut send = pin!(stdout::write_via_stream(reader));
-    let mut write = pin!(async move {
-        writer.write_all(bytes.to_vec()).await;
-        drop(writer);
-    });
-    let mut write_done = false;
-    let mut send_res = None;
-
-    poll_fn(|cx| {
-        if !write_done && write.as_mut().poll(cx).is_ready() {
-            write_done = true;
-        }
-        if send_res.is_none()
-            && let Poll::Ready(res) = send.as_mut().poll(cx)
-        {
-            send_res = Some(res);
-        }
-        if write_done && send_res.is_some() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    })
-    .await;
-
-    send_res.unwrap().map_err(|_| ())
+    let done = stdout::write_via_stream(reader);
+    writer.write_all(bytes.to_vec()).await;
+    drop(writer);
+    done.await.map_err(|_| ())
 }
 
 export!(PermissionsApp);

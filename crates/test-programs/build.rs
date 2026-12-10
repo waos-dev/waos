@@ -7,8 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGET: &str = "wasm32-unknown-unknown";
-const GUESTS: [(&str, &str, &str); 6] = [
+const TARGET_RAW: &str = "wasm32-unknown-unknown";
+const TARGET_WASIP3: &str = "wasm32-wasip3";
+
+const RAW_GUESTS: [(&str, &str, &str); 6] = [
     ("DEMO_GUEST", "guest-demo", "guest_demo.wasm"),
     ("SPAWNER_GUEST", "guest-spawner", "guest_spawner.wasm"),
     (
@@ -25,6 +27,8 @@ const GUESTS: [(&str, &str, &str); 6] = [
     ("SH_GUEST", "guest-sh", "guest_sh.wasm"),
 ];
 
+const WASIP3_GUESTS: [(&str, &str, &str); 1] = [("STD_GUEST", "guest-std", "guest-std.wasm")];
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -36,18 +40,32 @@ fn main() {
     );
 
     let mut generated = String::new();
-    for (const_name, dir_name, wasm_name) in GUESTS {
+    for (const_name, dir_name, wasm_name) in RAW_GUESTS {
         let guest_dir = manifest_dir.join("../../examples").join(dir_name);
-        println!("cargo:rerun-if-changed={}", guest_dir.join("src").display());
-        println!(
-            "cargo:rerun-if-changed={}",
-            guest_dir.join("Cargo.toml").display()
-        );
+        watch_guest(&guest_dir);
 
-        build_guest(&guest_dir, &target_dir);
-        let core_wasm = target_dir.join(TARGET).join("release").join(wasm_name);
+        build_guest(&guest_dir, TARGET_RAW, &target_dir);
+        let core_wasm = target_dir.join(TARGET_RAW).join("release").join(wasm_name);
         let component_wasm = out_dir.join(format!("{dir_name}.wasm"));
         encode_component(&core_wasm, &component_wasm);
+
+        writeln!(
+            generated,
+            "pub const {const_name}: &str = {:?};",
+            component_wasm.display().to_string()
+        )
+        .unwrap();
+    }
+
+    for (const_name, dir_name, wasm_name) in WASIP3_GUESTS {
+        let guest_dir = manifest_dir.join("../../examples").join(dir_name);
+        watch_guest(&guest_dir);
+
+        build_guest(&guest_dir, TARGET_WASIP3, &target_dir);
+        let component_wasm = target_dir
+            .join(TARGET_WASIP3)
+            .join("release")
+            .join(wasm_name);
 
         writeln!(
             generated,
@@ -60,9 +78,17 @@ fn main() {
     fs::write(out_dir.join("programs.rs"), generated).unwrap();
 }
 
-fn build_guest(guest_dir: &Path, target_dir: &Path) {
+fn watch_guest(guest_dir: &Path) {
+    println!("cargo:rerun-if-changed={}", guest_dir.join("src").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        guest_dir.join("Cargo.toml").display()
+    );
+}
+
+fn build_guest(guest_dir: &Path, target: &str, target_dir: &Path) {
     let status = Command::new(env::var_os("CARGO").unwrap())
-        .args(["build", "--release", "--target", TARGET, "--manifest-path"])
+        .args(["build", "--release", "--target", target, "--manifest-path"])
         .arg(guest_dir.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(target_dir)

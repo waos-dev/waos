@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use waos_kernel::{ByteReader, ByteWriter, Process, ProcessEnv};
-use waos_runner_wasm::Interface;
-use wasmtime::component::{Access, Accessor, FutureReader, HasData, Linker, StreamReader};
+use waos_runner_wasm::{Interface, ProcessExit};
+use wasmtime::component::{Access, FutureReader, HasData, Linker, Resource, StreamReader};
 
 use sink_writer::{SinkWriter, SourceReader};
 
@@ -89,6 +89,9 @@ impl HasData for CliHost {
 
 pub struct CliView<'a>(pub &'a mut Process);
 
+pub struct TerminalInputRep;
+pub struct TerminalOutputRep;
+
 mod bindings {
     wasmtime::component::bindgen!({
         inline: "
@@ -96,30 +99,94 @@ mod bindings {
             world host {
                 import wasi:cli/types@0.3.0;
                 import wasi:cli/environment@0.3.0;
+                import wasi:cli/exit@0.3.0;
                 import wasi:cli/stdin@0.3.0;
                 import wasi:cli/stdout@0.3.0;
                 import wasi:cli/stderr@0.3.0;
+                import wasi:cli/terminal-input@0.3.0;
+                import wasi:cli/terminal-output@0.3.0;
+                import wasi:cli/terminal-stdin@0.3.0;
+                import wasi:cli/terminal-stdout@0.3.0;
+                import wasi:cli/terminal-stderr@0.3.0;
             }
         ",
         path: ["wit/wasi-cli"],
         imports: {
             "wasi:cli/stdin.read-via-stream": store | trappable,
+            "wasi:cli/stdout.write-via-stream": store | trappable,
+            "wasi:cli/stderr.write-via-stream": store | trappable,
             default: trappable,
+        },
+        with: {
+            "wasi:cli/terminal-input.terminal-input": super::TerminalInputRep,
+            "wasi:cli/terminal-output.terminal-output": super::TerminalOutputRep,
         },
     });
 }
 
 pub(crate) use bindings::wasi::cli::types::ErrorCode;
-use bindings::wasi::cli::{environment, stderr, stdin, stdout};
+use bindings::wasi::cli::{
+    environment, exit, stderr, stdin, stdout, terminal_input, terminal_output, terminal_stderr,
+    terminal_stdin, terminal_stdout,
+};
 
 pub struct CliBridge;
 
 impl Interface for CliBridge {
     fn add_to_linker(&self, linker: &mut Linker<Process>) -> wasmtime::Result<()> {
         environment::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        exit::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
         stdin::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
         stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
-        stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))
+        stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_input::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_output::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stdin::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stdout::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))?;
+        terminal_stderr::add_to_linker::<Process, CliHost>(linker, |proc| CliView(proc))
+    }
+}
+
+impl exit::Host for CliView<'_> {
+    fn exit(&mut self, status: Result<(), ()>) -> wasmtime::Result<()> {
+        let code = if status.is_ok() { 0 } else { 1 };
+        Err(wasmtime::Error::new(ProcessExit(code)))
+    }
+
+    fn exit_with_code(&mut self, status_code: u8) -> wasmtime::Result<()> {
+        Err(wasmtime::Error::new(ProcessExit(i64::from(status_code))))
+    }
+}
+
+impl terminal_input::Host for CliView<'_> {}
+impl terminal_input::HostTerminalInput for CliView<'_> {
+    fn drop(&mut self, _rep: Resource<TerminalInputRep>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl terminal_output::Host for CliView<'_> {}
+impl terminal_output::HostTerminalOutput for CliView<'_> {
+    fn drop(&mut self, _rep: Resource<TerminalOutputRep>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl terminal_stdin::Host for CliView<'_> {
+    fn get_terminal_stdin(&mut self) -> wasmtime::Result<Option<Resource<TerminalInputRep>>> {
+        Ok(None)
+    }
+}
+
+impl terminal_stdout::Host for CliView<'_> {
+    fn get_terminal_stdout(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
+        Ok(None)
+    }
+}
+
+impl terminal_stderr::Host for CliView<'_> {
+    fn get_terminal_stderr(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
+        Ok(None)
     }
 }
 
@@ -162,36 +229,39 @@ impl<T: Send + 'static> stdin::HostWithStore<T> for CliHost {
 }
 
 impl<T: Send + 'static> stdout::HostWithStore<T> for CliHost {
-    async fn write_via_stream(
-        accessor: &Accessor<T, Self>,
+    fn write_via_stream(
+        access: Access<'_, T, Self>,
         data: StreamReader<u8>,
-    ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDOUT_PATH, data).await
+    ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
+        pipe_to_sink(access, STDOUT_PATH, data)
     }
 }
 
 impl<T: Send + 'static> stderr::HostWithStore<T> for CliHost {
-    async fn write_via_stream(
-        accessor: &Accessor<T, Self>,
+    fn write_via_stream(
+        access: Access<'_, T, Self>,
         data: StreamReader<u8>,
-    ) -> wasmtime::Result<Result<(), ErrorCode>> {
-        pipe_to_sink(accessor, STDERR_PATH, data).await
+    ) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
+        pipe_to_sink(access, STDERR_PATH, data)
     }
 }
 
-async fn pipe_to_sink<T: Send + 'static>(
-    accessor: &Accessor<T, CliHost>,
+fn pipe_to_sink<T: Send + 'static>(
+    mut access: Access<'_, T, CliHost>,
     cap_name: &str,
     mut data: StreamReader<u8>,
-) -> wasmtime::Result<Result<(), ErrorCode>> {
+) -> wasmtime::Result<FutureReader<Result<(), ErrorCode>>> {
     let sink: Option<Arc<dyn ByteWriter>> =
-        accessor.with(|mut access| access.get().0.namespace().get::<dyn ByteWriter>(cap_name));
-    let Some(sink) = sink else {
-        accessor.with(|mut access| data.close(&mut access))?;
-        return Ok(Err(ErrorCode::Pipe));
-    };
-
+        access.get().0.namespace().get::<dyn ByteWriter>(cap_name);
     let (tx, rx) = oneshot::channel();
-    accessor.with(|mut access| data.pipe(&mut access, SinkWriter::new(sink, tx)))?;
-    Ok(rx.await.unwrap_or(Ok(())))
+    match sink {
+        Some(sink) => data.pipe(&mut access, SinkWriter::new(sink, tx))?,
+        None => {
+            data.close(&mut access)?;
+            let _ = tx.send(Err(ErrorCode::Pipe));
+        }
+    }
+    FutureReader::new(&mut access, async move {
+        wasmtime::error::Ok(rx.await.unwrap_or(Ok(())))
+    })
 }

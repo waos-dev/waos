@@ -1,10 +1,6 @@
 //! Multi-command WASI 0.3 coreutils component (`echo`, `cat`, `ls`), dispatched by `args[0]`.
 //! Packaged as a multi-component WaOS package (`pkg://coreutils#echo`, `#cat`, `#ls`).
 
-use std::future::poll_fn;
-use std::pin::pin;
-use std::task::Poll;
-
 wit_bindgen::generate!({
     inline: "
         package waos:coreutils;
@@ -173,55 +169,20 @@ fn resolve_preopen<'a>(
 
 async fn write_stdout(bytes: &[u8]) -> Result<(), String> {
     let (mut writer, reader) = wit_stream::new::<u8>();
-    let mut send = pin!(stdout::write_via_stream(reader));
-    let mut write = pin!(async move {
-        writer.write_all(bytes.to_vec()).await;
-        drop(writer);
-    });
-    drive_stream_write(write.as_mut(), send.as_mut())
-        .await
+    let done = stdout::write_via_stream(reader);
+    writer.write_all(bytes.to_vec()).await;
+    drop(writer);
+    done.await
         .map_err(|e| format!("stdout write failed: {e:?}"))
 }
 
 async fn write_stderr(bytes: &[u8]) -> Result<(), String> {
     let (mut writer, reader) = wit_stream::new::<u8>();
-    let mut send = pin!(stderr::write_via_stream(reader));
-    let mut write = pin!(async move {
-        writer.write_all(bytes.to_vec()).await;
-        drop(writer);
-    });
-    drive_stream_write(write.as_mut(), send.as_mut())
-        .await
+    let done = stderr::write_via_stream(reader);
+    writer.write_all(bytes.to_vec()).await;
+    drop(writer);
+    done.await
         .map_err(|e| format!("stderr write failed: {e:?}"))
-}
-
-async fn drive_stream_write<W, S, E>(
-    mut write: std::pin::Pin<&mut W>,
-    mut send: std::pin::Pin<&mut S>,
-) -> Result<(), E>
-where
-    W: std::future::Future<Output = ()>,
-    S: std::future::Future<Output = Result<(), E>>,
-{
-    let mut write_done = false;
-    let mut send_res = None;
-    poll_fn(|cx| {
-        if !write_done && write.as_mut().poll(cx).is_ready() {
-            write_done = true;
-        }
-        if send_res.is_none()
-            && let Poll::Ready(res) = send.as_mut().poll(cx)
-        {
-            send_res = Some(res);
-        }
-        if write_done && send_res.is_some() {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    })
-    .await;
-    send_res.unwrap()
 }
 
 export!(Coreutils);

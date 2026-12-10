@@ -33,7 +33,7 @@ interface stdout {
   @since(version = 0.3.0)
   use types.{error-code};
   @since(version = 0.3.0)
-  write-via-stream: async func(data: stream<u8>) -> result<_, error-code>;
+  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
 }
 
 @since(version = 0.3.0)
@@ -41,7 +41,51 @@ interface stderr {
   @since(version = 0.3.0)
   use types.{error-code};
   @since(version = 0.3.0)
-  write-via-stream: async func(data: stream<u8>) -> result<_, error-code>;
+  write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
+}
+
+@since(version = 0.3.0)
+interface exit {
+  @since(version = 0.3.0)
+  exit: func(status: result);
+  @since(version = 0.3.0)
+  exit-with-code: func(status-code: u8);
+}
+
+@since(version = 0.3.0)
+interface terminal-input {
+  @since(version = 0.3.0)
+  resource terminal-input;
+}
+
+@since(version = 0.3.0)
+interface terminal-output {
+  @since(version = 0.3.0)
+  resource terminal-output;
+}
+
+@since(version = 0.3.0)
+interface terminal-stdin {
+  @since(version = 0.3.0)
+  use terminal-input.{terminal-input};
+  @since(version = 0.3.0)
+  get-terminal-stdin: func() -> option<terminal-input>;
+}
+
+@since(version = 0.3.0)
+interface terminal-stdout {
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
+  @since(version = 0.3.0)
+  get-terminal-stdout: func() -> option<terminal-output>;
+}
+
+@since(version = 0.3.0)
+interface terminal-stderr {
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
+  @since(version = 0.3.0)
+  get-terminal-stderr: func() -> option<terminal-output>;
 }
 
 @since(version = 0.3.0)

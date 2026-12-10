@@ -117,34 +117,13 @@ async fn read_all(file: &Descriptor) -> Result<String, ()> {
 }
 
 async fn println_line(line: &str) {
-    use std::future::{Future, poll_fn};
-    use std::pin::pin;
-    use std::task::Poll;
-
     let (mut writer, stream) = wit_stream::new::<u8>();
+    let done = stdout::write_via_stream(stream);
     let mut bytes = line.as_bytes().to_vec();
     bytes.push(b'\n');
-
-    let mut send = pin!(async move {
-        writer.write_all(bytes).await;
-    });
-    let mut recv = pin!(stdout::write_via_stream(stream));
-    let (mut send_done, mut recv_done) = (false, false);
-
-    poll_fn(|cx| {
-        if !send_done && send.as_mut().poll(cx).is_ready() {
-            send_done = true;
-        }
-        if !recv_done && recv.as_mut().poll(cx).is_ready() {
-            recv_done = true;
-        }
-        if send_done && recv_done {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    })
-    .await;
+    writer.write_all(bytes).await;
+    drop(writer);
+    let _ = done.await;
 }
 
 export!(DemoApp);

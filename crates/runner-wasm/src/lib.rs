@@ -113,6 +113,18 @@ pub struct Program {
     run_interface: Arc<str>,
 }
 
+/// Sentinel trap error returned by `wasi:cli/exit` so `Runner` maps it to `ExitStatus::Exited`.
+#[derive(Clone, Copy, Debug)]
+pub struct ProcessExit(pub i64);
+
+impl fmt::Display for ProcessExit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "process exited with code {}", self.0)
+    }
+}
+
+impl std::error::Error for ProcessExit {}
+
 async fn run(program: Program, process: Process) -> Result<i64, String> {
     let mut store = Store::new(program.linked.engine(), process);
     let instance = program
@@ -127,7 +139,13 @@ async fn run(program: Program, process: Process) -> Result<i64, String> {
     match ran {
         Ok(Ok((Ok(()),))) => Ok(0),
         Ok(Ok((Err(()),))) => Ok(1),
-        Ok(Err(error)) | Err(error) => Err(format!("{error:#}")),
+        Ok(Err(error)) | Err(error) => {
+            if let Some(exit) = error.downcast_ref::<ProcessExit>() {
+                Ok(exit.0)
+            } else {
+                Err(format!("{error:#}"))
+            }
+        }
     }
 }
 
