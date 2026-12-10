@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use waos_kernel::RevokeToken;
 
-use crate::{Directory, Entry, File, FileError, Metadata, Node, OpenOptions};
+use crate::{BackendNode, DirBackend, Entry, FileBackend, FileError, Metadata, OpenOptions};
 
 /// Rights held on a directory capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,14 +67,14 @@ impl FileRights {
 
 /// A directory capability with explicit rights and live revocation.
 #[derive(Clone)]
-pub struct DirCap {
-    inner: Arc<dyn Directory>,
+pub struct Dir {
+    inner: Arc<dyn DirBackend>,
     rights: DirRights,
     revoke: RevokeToken,
 }
 
-impl DirCap {
-    pub fn new(inner: Arc<dyn Directory>, rights: DirRights, revoke: RevokeToken) -> Self {
+impl Dir {
+    pub fn new(inner: Arc<dyn DirBackend>, rights: DirRights, revoke: RevokeToken) -> Self {
         Self {
             inner,
             rights,
@@ -128,7 +128,7 @@ impl DirCap {
         path: &str,
         options: OpenOptions,
         requested: DirRights,
-    ) -> Result<FsNodeCap, FileError> {
+    ) -> Result<FsNode, FileError> {
         self.check_alive()?;
         if requested.read && !self.rights.read {
             return Err(FileError::AccessDenied);
@@ -140,12 +140,12 @@ impl DirCap {
         }
         let node = self.inner.open(path, options).await?;
         Ok(match node {
-            Node::Directory(dir) => FsNodeCap::Dir(DirCap {
+            BackendNode::Directory(dir) => FsNode::Dir(Dir {
                 inner: dir,
                 rights: self.rights.intersect(requested),
                 revoke: self.revoke.clone(),
             }),
-            Node::File(file) => FsNodeCap::File(FileCap {
+            BackendNode::File(file) => FsNode::File(File {
                 inner: file,
                 rights: FileRights {
                     read: requested.read && self.rights.read,
@@ -181,7 +181,7 @@ impl DirCap {
         self.inner.remove_file(path).await
     }
 
-    pub async fn rename_to(&self, from: &str, to_dir: &DirCap, to: &str) -> Result<(), FileError> {
+    pub async fn rename_to(&self, from: &str, to_dir: &Dir, to: &str) -> Result<(), FileError> {
         self.check_mutate()?;
         to_dir.check_mutate()?;
         self.inner.rename_to(from, to_dir.inner.as_ref(), to).await
@@ -190,14 +190,14 @@ impl DirCap {
 
 /// A file capability with explicit rights and live revocation.
 #[derive(Clone)]
-pub struct FileCap {
-    inner: Arc<dyn File>,
+pub struct File {
+    inner: Arc<dyn FileBackend>,
     rights: FileRights,
     revoke: RevokeToken,
 }
 
-impl FileCap {
-    pub fn new(inner: Arc<dyn File>, rights: FileRights, revoke: RevokeToken) -> Self {
+impl File {
+    pub fn new(inner: Arc<dyn FileBackend>, rights: FileRights, revoke: RevokeToken) -> Self {
         Self {
             inner,
             rights,
@@ -266,30 +266,30 @@ impl FileCap {
 
 /// Unified filesystem capability stored in `HandleTable` (identical for native & Wasm).
 #[derive(Clone)]
-pub enum FsNodeCap {
-    Dir(DirCap),
-    File(FileCap),
+pub enum FsNode {
+    Dir(Dir),
+    File(File),
 }
 
-impl FsNodeCap {
-    pub fn as_dir(&self) -> Result<&DirCap, FileError> {
+impl FsNode {
+    pub fn as_dir(&self) -> Result<&Dir, FileError> {
         match self {
-            FsNodeCap::Dir(dir) => Ok(dir),
-            FsNodeCap::File(_) => Err(FileError::NotDirectory),
+            FsNode::Dir(dir) => Ok(dir),
+            FsNode::File(_) => Err(FileError::NotDirectory),
         }
     }
 
-    pub fn as_file(&self) -> Result<&FileCap, FileError> {
+    pub fn as_file(&self) -> Result<&File, FileError> {
         match self {
-            FsNodeCap::File(file) => Ok(file),
-            FsNodeCap::Dir(_) => Err(FileError::IsDirectory),
+            FsNode::File(file) => Ok(file),
+            FsNode::Dir(_) => Err(FileError::IsDirectory),
         }
     }
 
     pub async fn stat(&self) -> Result<Metadata, FileError> {
         match self {
-            FsNodeCap::Dir(dir) => dir.stat(".", true).await,
-            FsNodeCap::File(file) => file.stat().await,
+            FsNode::Dir(dir) => dir.stat(".", true).await,
+            FsNode::File(file) => file.stat().await,
         }
     }
 }

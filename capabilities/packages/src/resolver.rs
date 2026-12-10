@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use waos_cap_files::{DirCap, DirRights, Directory, FsNodeCap};
+use waos_cap_files::{Dir, DirBackend, DirRights, FsNode};
 use waos_cap_spawn::{Executable, ProgramResolver, SpawnError};
 use waos_kernel::{Process, ProcessEnv, RevokeToken, StartError};
 
@@ -73,18 +73,18 @@ impl ProgramResolver for PackageResolver {
 }
 
 struct PackageExecutable {
-    pkg_root: Arc<dyn Directory>,
+    pkg_root: Arc<dyn DirBackend>,
     inner: Arc<dyn Executable>,
 }
 
 impl Executable for PackageExecutable {
     fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
-        let pkg_cap = DirCap::new(
+        let pkg_cap = Dir::new(
             self.pkg_root.clone(),
             DirRights::READ_ONLY,
             RevokeToken::never(),
         );
-        let env = env.bind(PKG_MOUNT_PATH, Arc::new(FsNodeCap::Dir(pkg_cap)));
+        let env = env.bind(PKG_MOUNT_PATH, Arc::new(FsNode::Dir(pkg_cap)));
         self.inner.prepare_env(env)
     }
 

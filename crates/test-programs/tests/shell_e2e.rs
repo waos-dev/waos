@@ -12,7 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use waos_boot::{LaunchSpec, Stdio, System};
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{DirCap, DirRights, HostDirectory};
+use waos_cap_files::{Dir, DirRights, HostDirectory};
 use waos_cap_packages::DirPackageStore;
 use waos_cap_permissions::AlwaysAllow;
 use waos_cap_random::SeededRandom;
@@ -112,7 +112,7 @@ async fn interactive_shell_discovers_packages_runs_pipelines_and_reads_fs() {
     let work_dir = tempfile::tempdir().unwrap();
     std::fs::write(work_dir.path().join("hello.txt"), "hello from waos fs\n").unwrap();
     let home_gate = RevokeGate::new();
-    let home = DirCap::new(
+    let home = Dir::new(
         Arc::new(HostDirectory::open(work_dir.path()).unwrap()),
         DirRights::READ_ONLY,
         home_gate.token(),

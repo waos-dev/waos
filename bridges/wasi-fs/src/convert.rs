@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use waos_cap_files::{DirRights, FileError, FsNodeCap, Kind, Metadata, OpenOptions};
+use waos_cap_files::{DirRights, FileError, FsNode, Kind, Metadata, OpenOptions};
 
 use crate::bindings::wasi::clocks::system_clock::Instant;
 use crate::bindings::wasi::filesystem::types::{
@@ -31,15 +31,15 @@ pub(crate) fn to_open_request(
     (options, rights)
 }
 
-pub(crate) fn to_descriptor_flags(node: &FsNodeCap) -> DescriptorFlags {
+pub(crate) fn to_descriptor_flags(node: &FsNode) -> DescriptorFlags {
     match node {
-        FsNodeCap::Dir(dir) => {
+        FsNode::Dir(dir) => {
             let r = dir.rights();
             flag(r.read, DescriptorFlags::READ)
                 | flag(r.write, DescriptorFlags::WRITE)
                 | flag(r.mutate, DescriptorFlags::MUTATE_DIRECTORY)
         }
-        FsNodeCap::File(file) => {
+        FsNode::File(file) => {
             let r = file.rights();
             flag(r.read, DescriptorFlags::READ) | flag(r.write, DescriptorFlags::WRITE)
         }

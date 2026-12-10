@@ -15,7 +15,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use waos_cap_files::{DirCap, DirRights, FsNodeCap};
+use waos_cap_files::{Dir, DirRights, FsNode};
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, RevokeGate};
 
@@ -51,14 +51,14 @@ impl CapabilityProvider for PackageReadProvider {
         let gate = RevokeGate::new();
         let scoped: Arc<dyn PackageStore> =
             Arc::new(ScopedPackageStore::all(self.store.clone(), gate.token()));
-        let bin_dir = DirCap::new(
+        let bin_dir = Dir::new(
             Arc::new(PackageBinDir::new(scoped.clone())),
             DirRights::READ_ONLY,
             gate.token(),
         );
         Ok(Grant::new()
             .bind(Namespace::service_path(CAP_PACKAGES_READ), scoped)
-            .bind(BIN_MOUNT_PATH, Arc::new(FsNodeCap::Dir(bin_dir)))
+            .bind(BIN_MOUNT_PATH, Arc::new(FsNode::Dir(bin_dir)))
             .with_revoke(gate))
     }
 }

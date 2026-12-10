@@ -11,7 +11,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{DirCap, DirRights, HostDirectory};
+use waos_cap_files::{Dir, DirRights, HostDirectory};
 use waos_cap_random::{RandomSource, SeededRandom};
 use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
 use waos_runner_wasm::{Program, Runner};
@@ -75,7 +75,7 @@ async fn demo_guest_rw_with_simulated_clock_and_seeded_random() {
     let random = Arc::new(SeededRandom::new(42));
     let gate = RevokeGate::new();
 
-    let dir = DirCap::new(
+    let dir = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),
@@ -123,7 +123,7 @@ async fn demo_guest_read_only_mount_refuses_write() {
     let clock = Arc::new(SimulatedClock::new(UNIX_EPOCH));
     let gate = RevokeGate::new();
 
-    let ro_dir = DirCap::new(
+    let ro_dir = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_ONLY,
         gate.token(),
@@ -157,7 +157,7 @@ async fn demo_guest_live_revocation_blocks_second_read_without_sleeping() {
     let clock = Arc::new(SimulatedClock::new(UNIX_EPOCH));
     let gate = RevokeGate::new();
 
-    let dir = DirCap::new(
+    let dir = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),

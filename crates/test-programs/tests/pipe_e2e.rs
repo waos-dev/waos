@@ -11,7 +11,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{DirCap, DirRights, HostDirectory};
+use waos_cap_files::{Dir, DirRights, HostDirectory};
 use waos_cap_random::SeededRandom;
 use waos_cap_spawn::{InMemoryResolver, LocalSpawner, SchemeResolver};
 use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
@@ -65,7 +65,7 @@ async fn wasm_parent_captures_child_stdout_via_pipe_and_attenuates_subdir_to_ro(
     let gate = RevokeGate::new();
 
     // Parent itself has READ_WRITE `/home`, and attenuates `/home/sub` to READ_ONLY for the child.
-    let home = DirCap::new(
+    let home = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),

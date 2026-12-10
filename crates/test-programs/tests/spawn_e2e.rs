@@ -15,7 +15,7 @@ use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount;
 use waos_bridge_wasi_random::with_random;
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{DirCap, DirRights, FsNodeCap, HostDirectory, OpenOptions};
+use waos_cap_files::{Dir, DirRights, FsNode, HostDirectory, OpenOptions};
 use waos_cap_random::{RandomSource, SeededRandom};
 use waos_cap_spawn::{InMemoryResolver, LocalSpawner, NativeExecutable, SchemeResolver};
 use waos_kernel::{ByteWriter, ExitStatus, Kernel, ProcessEnv, RevokeGate};
@@ -76,7 +76,7 @@ async fn wasm_parent_spawns_wasm_child_with_explicit_namespace() {
     let expected_token = SeededRandom::new(99).next_u64();
     let gate = RevokeGate::new();
 
-    let dir = DirCap::new(
+    let dir = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),
@@ -121,14 +121,14 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
         // Least privilege check: parent did NOT forward `/svc/kernel.spawner`.
         assert!(proc.namespace().handle("/svc/kernel.spawner").is_none());
 
-        let node = proc.namespace().get::<FsNodeCap>("/home").unwrap();
+        let node = proc.namespace().get::<FsNode>("/home").unwrap();
         let create = OpenOptions {
             read: true,
             write: true,
             create: true,
             ..Default::default()
         };
-        let FsNodeCap::File(f) = node
+        let FsNode::File(f) = node
             .as_dir()
             .unwrap()
             .open("from-native.txt", create, DirRights::READ_WRITE)
@@ -158,7 +158,7 @@ async fn wasm_parent_spawns_native_rust_child_via_builtin_scheme() {
     let tmp = tempfile::tempdir().unwrap();
     let stdout = BufferSink::new();
     let gate = RevokeGate::new();
-    let dir = DirCap::new(
+    let dir = Dir::new(
         Arc::new(HostDirectory::open(tmp.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),

@@ -15,7 +15,7 @@ use cap_std::fs::{Dir, FileType};
 use rustix::io::Errno;
 
 use crate::host_file::HostFile;
-use crate::{Directory, Entry, FileError, Kind, Metadata, Node, OpenOptions};
+use crate::{BackendNode, DirBackend, Entry, FileError, Kind, Metadata, OpenOptions};
 
 #[derive(Clone)]
 pub struct HostDirectory {
@@ -38,21 +38,21 @@ impl HostDirectory {
 }
 
 #[async_trait]
-impl Directory for HostDirectory {
+impl DirBackend for HostDirectory {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
         let path = path.to_owned();
         let opened = self
             .on_host(move |dir| open_in_dir(dir, &path, options))
             .await?;
         Ok(match opened {
             Opened::Directory(dir) => {
-                Node::Directory(Arc::new(HostDirectory { dir: Arc::new(dir) }))
+                BackendNode::Directory(Arc::new(HostDirectory { dir: Arc::new(dir) }))
             }
-            Opened::File(file) => Node::File(Arc::new(HostFile::new(file))),
+            Opened::File(file) => BackendNode::File(Arc::new(HostFile::new(file))),
         })
     }
 
@@ -84,7 +84,7 @@ impl Directory for HostDirectory {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn Directory,
+        to_dir: &dyn DirBackend,
         to: &str,
     ) -> Result<(), FileError> {
         let Some(target) = to_dir.as_any().downcast_ref::<HostDirectory>() else {

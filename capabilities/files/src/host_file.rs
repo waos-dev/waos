@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::host::{metadata_of, on_blocking_thread};
-use crate::{File, FileError, Metadata};
+use crate::{FileBackend, FileError, Metadata};
 
 #[cfg(unix)]
 pub(crate) struct HostFile {
@@ -30,7 +30,7 @@ impl HostFile {
 
 #[cfg(unix)]
 #[async_trait]
-impl File for HostFile {
+impl FileBackend for HostFile {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
         let file = self.file.clone();
         on_blocking_thread(move || pread_up_to(&file, offset, length)).await
@@ -149,7 +149,7 @@ impl HostFile {
 
 #[cfg(windows)]
 #[async_trait]
-impl File for HostFile {
+impl FileBackend for HostFile {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
         use std::io::{Read, Seek, SeekFrom};
         self.on_file(move |file| {

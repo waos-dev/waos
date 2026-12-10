@@ -10,22 +10,22 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_files::{
-    DirCap, DirRights, Directory, Entry, File, FileCap, FileError, FsNodeCap, Kind, Metadata, Node,
-    OpenOptions,
+    BackendNode, Dir, DirBackend, DirRights, Entry, File, FileBackend, FileError, FsNode, Kind,
+    Metadata, OpenOptions,
 };
 use waos_kernel::{Process, RevokeGate};
 
 const ROOT_DEV_ID: u64 = 0x7761_6f73_726f_6f74; // "waosroot"
 
-/// Builds the single live `"/"` root `FsNodeCap` for `process`.
-pub(crate) fn namespace_root_cap(process: Process) -> Arc<FsNodeCap> {
+/// Builds the single live `"/"` root `FsNode` for `process`.
+pub(crate) fn namespace_root_cap(process: Process) -> Arc<FsNode> {
     let gate = RevokeGate::new();
-    let dir = DirCap::new(
+    let dir = Dir::new(
         Arc::new(NamespaceRootDir { process }),
         DirRights::READ_WRITE,
         gate.token(),
     );
-    Arc::new(FsNodeCap::Dir(dir))
+    Arc::new(FsNode::Dir(dir))
 }
 
 #[derive(Clone)]
@@ -34,15 +34,16 @@ struct NamespaceRootDir {
 }
 
 impl NamespaceRootDir {
-    fn resolve_mount(&self, rel: &str) -> Result<(String, DirCap, String), FileError> {
-        let abs = format!("/{}", rel.trim_matches('/'));
-        let mut best: Option<(String, DirCap, String)> = None;
+    fn resolve_mount(&self, rel: &str) -> Result<(String, Dir, String), FileError> {
+        let normalized = normalize_root_path(rel);
+        let abs = format!("/{normalized}");
+        let mut best: Option<(String, Dir, String)> = None;
 
-        for (mount_path, node) in self.process.namespace().entries_under::<FsNodeCap>("/") {
+        for (mount_path, node) in self.process.namespace().entries_under::<FsNode>("/") {
             if mount_path == "/svc" || mount_path.starts_with("/svc/") {
                 continue;
             }
-            let FsNodeCap::Dir(dir) = node.as_ref() else {
+            let FsNode::Dir(dir) = node.as_ref() else {
                 continue;
             };
             let mount_norm = mount_path.trim_end_matches('/');
@@ -69,11 +70,11 @@ impl NamespaceRootDir {
 
     fn top_level_entries(&self) -> Vec<Entry> {
         let mut names = BTreeSet::new();
-        for (mount_path, node) in self.process.namespace().entries_under::<FsNodeCap>("/") {
+        for (mount_path, node) in self.process.namespace().entries_under::<FsNode>("/") {
             if mount_path == "/svc" || mount_path.starts_with("/svc/") {
                 continue;
             }
-            if !matches!(node.as_ref(), FsNodeCap::Dir(_)) {
+            if !matches!(node.as_ref(), FsNode::Dir(_)) {
                 continue;
             }
             if let Some(first) = mount_path.trim_start_matches('/').split('/').next()
@@ -93,20 +94,20 @@ impl NamespaceRootDir {
 }
 
 #[async_trait]
-impl Directory for NamespaceRootDir {
+impl DirBackend for NamespaceRootDir {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
-        let clean = path.trim_matches('/');
-        if clean.is_empty() || clean == "." {
-            return Ok(Node::Directory(Arc::new(self.clone())));
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
+        let clean = normalize_root_path(path);
+        if clean.is_empty() {
+            return Ok(BackendNode::Directory(Arc::new(self.clone())));
         }
-        let (_, dir, rest) = self.resolve_mount(clean)?;
+        let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             dir.check_read()?;
-            return Ok(Node::Directory(Arc::new(CapDir(dir))));
+            return Ok(BackendNode::Directory(Arc::new(CapDir(dir))));
         }
         let requested = dir.rights();
         let node = dir.open(&rest, options, requested).await?;
@@ -118,11 +119,11 @@ impl Directory for NamespaceRootDir {
     }
 
     async fn stat(&self, path: &str, follow_links: bool) -> Result<Metadata, FileError> {
-        let clean = path.trim_matches('/');
-        if clean.is_empty() || clean == "." {
+        let clean = normalize_root_path(path);
+        if clean.is_empty() {
             return Ok(root_metadata());
         }
-        let (_, dir, rest) = self.resolve_mount(clean)?;
+        let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             dir.stat(".", follow_links).await
         } else {
@@ -157,7 +158,7 @@ impl Directory for NamespaceRootDir {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn Directory,
+        to_dir: &dyn DirBackend,
         to: &str,
     ) -> Result<(), FileError> {
         let (from_mount, from_dir, from_rest) = self.resolve_mount(from)?;
@@ -181,17 +182,17 @@ impl Directory for NamespaceRootDir {
     }
 }
 
-/// Adapts a `DirCap` back into `Directory` so opening through `"/"` preserves the mount's
+/// Adapts a `Dir` back into `Directory` so opening through `"/"` preserves the mount's
 /// exact `DirRights` and live `RevokeToken`.
-struct CapDir(DirCap);
+struct CapDir(Dir);
 
 #[async_trait]
-impl Directory for CapDir {
+impl DirBackend for CapDir {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
         let requested = self.0.rights();
         Ok(cap_node_to_node(
             self.0.open(path, options, requested).await?,
@@ -221,7 +222,7 @@ impl Directory for CapDir {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn Directory,
+        to_dir: &dyn DirBackend,
         to: &str,
     ) -> Result<(), FileError> {
         if let Some(other) = to_dir.as_any().downcast_ref::<CapDir>() {
@@ -231,12 +232,12 @@ impl Directory for CapDir {
     }
 }
 
-/// Adapts a `FileCap` back into `File` so reads/writes preserve the mount's `FileRights` and
+/// Adapts a `File` back into `File` so reads/writes preserve the mount's `FileRights` and
 /// live `RevokeToken`.
-struct CapFile(FileCap);
+struct CapFile(File);
 
 #[async_trait]
-impl File for CapFile {
+impl FileBackend for CapFile {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
         self.0.read(offset, length).await
     }
@@ -262,11 +263,25 @@ impl File for CapFile {
     }
 }
 
-fn cap_node_to_node(node: FsNodeCap) -> Node {
+fn cap_node_to_node(node: FsNode) -> BackendNode {
     match node {
-        FsNodeCap::Dir(d) => Node::Directory(Arc::new(CapDir(d))),
-        FsNodeCap::File(f) => Node::File(Arc::new(CapFile(f))),
+        FsNode::Dir(d) => BackendNode::Directory(Arc::new(CapDir(d))),
+        FsNode::File(f) => BackendNode::File(Arc::new(CapFile(f))),
     }
+}
+
+fn normalize_root_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
 }
 
 fn root_metadata() -> Metadata {
@@ -277,5 +292,19 @@ fn root_metadata() -> Metadata {
         accessed: None,
         modified: None,
         identity: (ROOT_DEV_ID, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_root_path;
+
+    #[test]
+    fn normalizes_parent_and_dot_segments_at_virtual_root() {
+        assert_eq!(normalize_root_path("bin/.."), "");
+        assert_eq!(normalize_root_path("/bin/.."), "");
+        assert_eq!(normalize_root_path(".."), "");
+        assert_eq!(normalize_root_path("home/sub/.."), "home");
+        assert_eq!(normalize_root_path("home/./sub/../a.txt"), "home/a.txt");
     }
 }

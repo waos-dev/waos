@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use waos_cap_files::{Directory, Entry, File, FileError, Kind, Metadata, Node, OpenOptions};
+use waos_cap_files::{
+    BackendNode, DirBackend, Entry, FileBackend, FileError, Kind, Metadata, OpenOptions,
+};
 use waos_cap_spawn::{Executable, ProgramResolver, SpawnError};
 
 use crate::{PackageError, PackageStore};
@@ -66,18 +68,18 @@ impl PackageBinDir {
 }
 
 #[async_trait]
-impl Directory for PackageBinDir {
+impl DirBackend for PackageBinDir {
     fn as_any(&self) -> &dyn Any {
         self
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError> {
         if options.write || options.create || options.truncate {
             return Err(FileError::ReadOnlyFileSystem);
         }
         let clean = normalize_rel(path)?;
         if clean.is_empty() {
-            return Ok(Node::Directory(Arc::new(self.clone())));
+            return Ok(BackendNode::Directory(Arc::new(self.clone())));
         }
         if options.directory {
             return Err(FileError::NotDirectory);
@@ -85,7 +87,7 @@ impl Directory for PackageBinDir {
         let commands = self.commands().await?;
         let url = commands.get(clean).ok_or(FileError::NotFound)?;
         let content = format!("{url}\n");
-        Ok(Node::File(Arc::new(VirtualCommandFile {
+        Ok(BackendNode::File(Arc::new(VirtualCommandFile {
             bytes: content.into_bytes(),
             identity: (BIN_DEV_ID, stable_hash(clean)),
         })))
@@ -130,7 +132,7 @@ impl Directory for PackageBinDir {
     async fn rename_to(
         &self,
         _from: &str,
-        _to_dir: &dyn Directory,
+        _to_dir: &dyn DirBackend,
         _to: &str,
     ) -> Result<(), FileError> {
         Err(FileError::ReadOnlyFileSystem)
@@ -179,7 +181,7 @@ struct VirtualCommandFile {
 }
 
 #[async_trait]
-impl File for VirtualCommandFile {
+impl FileBackend for VirtualCommandFile {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError> {
         let start = usize::try_from(offset).unwrap_or(self.bytes.len());
         if start >= self.bytes.len() {

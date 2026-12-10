@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
-use waos_cap_files::{DirCap, HostDirectory};
+use waos_cap_files::{Dir, HostDirectory};
 use waos_cap_packages::DirPackageStore;
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
@@ -94,7 +94,7 @@ fn build_launch_spec(
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)
             .map_err(|e| format!("failed to open mount {}: {e}", mount.host_path.display()))?;
-        let cap = DirCap::new(Arc::new(dir), mount.rights, gate.child().token());
+        let cap = Dir::new(Arc::new(dir), mount.rights, gate.child().token());
         spec = spec.with_mount(&mount.guest_path, cap);
     }
     for (k, v) in &config.env_vars {

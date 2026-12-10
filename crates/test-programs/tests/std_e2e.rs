@@ -10,7 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use async_trait::async_trait;
 use waos_boot::{LaunchSpec, Stdio, System};
 use waos_cap_clocks::SimulatedClock;
-use waos_cap_files::{DirCap, DirRights, HostDirectory};
+use waos_cap_files::{Dir, DirRights, HostDirectory};
 use waos_cap_random::SeededRandom;
 use waos_kernel::{ByteWriter, ExitStatus, RevokeGate, pipe};
 
@@ -48,7 +48,7 @@ async fn wasm32_wasip3_rust_std_runs_args_env_clock_stdin_and_fs() {
     let work_dir = tempfile::tempdir().unwrap();
     std::fs::write(work_dir.path().join("input.txt"), "hello std fs\n").unwrap();
     let gate = RevokeGate::new();
-    let home = DirCap::new(
+    let home = Dir::new(
         Arc::new(HostDirectory::open(work_dir.path()).unwrap()),
         DirRights::READ_WRITE,
         gate.token(),

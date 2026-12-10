@@ -1,10 +1,10 @@
 //! Capability-based filesystem abstraction.
 //!
 //! Two layers:
-//! 1. Provider traits (`Directory`, `File`): implemented by `HostDirectory`, in-memory stores,
-//!    remote RPC proxies, or auditing decorators.
-//! 2. Capability handles (`DirCap`, `FileCap`, `FsNodeCap`): enforce monotonic rights attenuation
-//!    and live revocation (`RevokeToken`) uniformly for both native Rust and Wasm callers.
+//! 1. Storage backend traits (`DirBackend`, `FileBackend`): implemented by `HostDirectory`,
+//!    `PackageBinDir`, in-memory stores, or remote RPC proxies.
+//! 2. Rights-checked capability handles (`Dir`, `File`, `FsNode`): enforce monotonic rights
+//!    attenuation and live revocation (`RevokeToken`) uniformly for native Rust and Wasm callers.
 
 mod cap;
 mod host;
@@ -18,15 +18,15 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 
-pub use cap::{DirCap, DirRights, FileCap, FileRights, FsNodeCap};
+pub use cap::{Dir, DirRights, File, FileRights, FsNode};
 pub use host::HostDirectory;
 
-/// Backing implementation of a confined directory.
+/// Storage backend implementation of a confined directory.
 #[async_trait]
-pub trait Directory: Send + Sync + 'static {
+pub trait DirBackend: Send + Sync + 'static {
     fn as_any(&self) -> &dyn Any;
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError>;
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<BackendNode, FileError>;
     async fn entries(&self) -> Result<Vec<Entry>, FileError>;
     async fn stat(&self, path: &str, follow_links: bool) -> Result<Metadata, FileError>;
     async fn create_directory(&self, path: &str) -> Result<(), FileError>;
@@ -37,14 +37,14 @@ pub trait Directory: Send + Sync + 'static {
     async fn rename_to(
         &self,
         from: &str,
-        to_dir: &dyn Directory,
+        to_dir: &dyn DirBackend,
         to: &str,
     ) -> Result<(), FileError>;
 }
 
-/// Backing implementation of a file (positional, stateless reads/writes).
+/// Storage backend implementation of a file (positional, stateless reads/writes).
 #[async_trait]
-pub trait File: Send + Sync + 'static {
+pub trait FileBackend: Send + Sync + 'static {
     async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, FileError>;
     async fn write(&self, offset: u64, bytes: Vec<u8>) -> Result<(), FileError>;
     async fn append(&self, bytes: Vec<u8>) -> Result<(), FileError>;
@@ -56,9 +56,9 @@ pub trait File: Send + Sync + 'static {
 }
 
 #[derive(Clone)]
-pub enum Node {
-    Directory(Arc<dyn Directory>),
-    File(Arc<dyn File>),
+pub enum BackendNode {
+    Directory(Arc<dyn DirBackend>),
+    File(Arc<dyn FileBackend>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
