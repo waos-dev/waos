@@ -187,7 +187,7 @@ impl process::Host for KernelView<'_> {}
 impl process::HostChild for KernelView<'_> {
     fn kill(&mut self, child: Resource<ChildObject>) -> wasmtime::Result<()> {
         let spawned = self.0.resource_get(&child)?;
-        spawned.job().kill();
+        let _ = spawned.job().kill();
         Ok(())
     }
 
@@ -261,7 +261,7 @@ fn prepare_spawn(
     for (k, v) in config.env {
         env = env.env_var(k, v);
     }
-    Ok((spawner, parent.job().clone(), config.name, env))
+    Ok((spawner, parent.job(), config.name, env))
 }
 
 fn to_exit_status(status: KernelExitStatus) -> ExitStatus {

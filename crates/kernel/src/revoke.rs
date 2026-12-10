@@ -102,6 +102,14 @@ impl RevokeToken {
         }
     }
 
+    /// Derives a child `RevokeGate` beneath this token: revoking either any ancestor of `self`
+    /// or the returned gate invalidates tokens minted from the child gate.
+    pub fn child_gate(&self) -> RevokeGate {
+        RevokeGate {
+            state: GateState::new(Some(self.state.clone())),
+        }
+    }
+
     /// Fast lock-free check used on every capability operation.
     #[inline]
     pub fn is_revoked(&self) -> bool {

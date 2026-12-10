@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{JobHandle, Killed, Namespace, ProcessEnv, ProcessHandle, StartError};
+use waos_kernel::{JobError, JobHandle, Namespace, ProcessEnv, ProcessHandle, StartError};
 
 pub use resolver::{InMemoryResolver, ProgramResolver, SchemeResolver};
 
@@ -114,12 +114,12 @@ pub fn spawn_executable(
     env: ProcessEnv,
 ) -> Result<ProcessHandle, SpawnError> {
     let env = executable.prepare_env(env);
-    let child_job = parent_job.create_child().map_err(SpawnError::JobKilled)?;
+    let child_job = parent_job.create_child().map_err(SpawnError::Job)?;
     let process = child_job
         .create_process(name, env)
-        .map_err(SpawnError::JobKilled)?;
+        .map_err(SpawnError::Job)?;
     if let Err(err) = executable.start(&process) {
-        child_job.kill();
+        let _ = child_job.kill();
         return Err(SpawnError::Start(err));
     }
     Ok(process)
@@ -143,7 +143,7 @@ impl Spawner for LocalSpawner {
 pub enum SpawnError {
     InvalidUrl(String),
     NotFound(String),
-    JobKilled(Killed),
+    Job(JobError),
     Start(StartError),
     Other(String),
 }
@@ -153,7 +153,7 @@ impl fmt::Display for SpawnError {
         match self {
             SpawnError::InvalidUrl(url) => write!(f, "invalid program URL: {url}"),
             SpawnError::NotFound(url) => write!(f, "program not found: {url}"),
-            SpawnError::JobKilled(e) => write!(f, "{e}"),
+            SpawnError::Job(e) => write!(f, "{e}"),
             SpawnError::Start(e) => write!(f, "failed to start process: {e}"),
             SpawnError::Other(msg) => f.write_str(msg),
         }

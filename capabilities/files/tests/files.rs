@@ -45,7 +45,7 @@ async fn read_only_mount_refuses_mutations() {
         DirRights::READ_WRITE,
         RevokeToken::never(),
     );
-    let ro = rw.attenuate(DirRights::READ_ONLY);
+    let ro = rw.restrict(DirRights::READ_ONLY);
 
     let create = OpenOptions {
         read: true,

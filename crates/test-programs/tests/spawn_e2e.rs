@@ -225,7 +225,7 @@ async fn killing_parent_job_cascades_to_spawned_child() {
     child_started.notified().await;
     let child_proc = child_proc_slot.lock().unwrap().clone().unwrap();
 
-    parent_job.kill();
+    parent_job.kill().unwrap();
 
     assert_eq!(parent.wait().await, ExitStatus::Killed);
     assert_eq!(child_proc.wait().await, ExitStatus::Killed);

@@ -91,7 +91,7 @@ impl DirHandle {
     }
 
     /// Produces a strictly equal-or-weaker capability inheriting the same revocation token.
-    pub fn attenuate(&self, rights: DirRights) -> Self {
+    pub fn restrict(&self, rights: DirRights) -> Self {
         Self {
             inner: self.inner.clone(),
             rights: self.rights.intersect(rights),

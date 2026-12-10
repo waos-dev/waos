@@ -14,14 +14,85 @@ use tokio::task::AbortHandle;
 
 use crate::env::{Namespace, ProcessEnv};
 use crate::handles::HandleTable;
-use crate::job::{JobHandle, Killed};
+use crate::job::{Job, JobError, JobHandle, JobRights};
+use crate::revoke::RevokeToken;
 
+/// Unique identifier for a `Process` within its `Kernel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProcessId(u64);
+
+impl ProcessId {
+    pub(crate) fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for ProcessId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "pid-{}", self.0)
+    }
+}
+
+/// Rights held on a `ProcessHandle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessRights {
+    pub inspect: bool,
+    pub start: bool,
+    pub kill: bool,
+}
+
+impl ProcessRights {
+    pub const ALL: Self = Self {
+        inspect: true,
+        start: true,
+        kill: true,
+    };
+
+    pub const INSPECT: Self = Self {
+        inspect: true,
+        start: false,
+        kill: false,
+    };
+
+    pub const INSPECT_AND_KILL: Self = Self {
+        inspect: true,
+        start: false,
+        kill: true,
+    };
+
+    pub(crate) fn from_job_rights(rights: JobRights) -> Self {
+        Self {
+            inspect: rights.inspect,
+            start: rights.manage,
+            kill: rights.kill,
+        }
+    }
+
+    fn to_job_rights(self) -> JobRights {
+        JobRights {
+            inspect: self.inspect,
+            manage: self.start,
+            kill: self.kill,
+        }
+    }
+}
+
+/// Rights-checked, live-revocable capability handle to a `Process`.
 #[derive(Clone)]
-pub struct ProcessHandle(Arc<Process>);
+pub struct ProcessHandle {
+    inner: Arc<Process>,
+    rights: ProcessRights,
+    revoke: RevokeToken,
+}
 
 pub(crate) struct Process {
+    id: ProcessId,
     name: String,
-    job: JobHandle,
+    job: Arc<Job>,
     handles: Arc<HandleTable>,
     namespace: Namespace,
     args: Vec<String>,
@@ -41,13 +112,15 @@ impl ProcessHandle {
         job: &JobHandle,
         name: &str,
         env: ProcessEnv,
-    ) -> Result<ProcessHandle, Killed> {
+    ) -> Result<ProcessHandle, JobError> {
         let handles = Arc::new(HandleTable::default());
         let namespace = Namespace::install(env.entries, handles.clone());
+        let id = job.inner().kernel().alloc_process_id();
 
         let process = Arc::new(Process {
+            id,
             name: name.to_owned(),
-            job: job.clone(),
+            job: job.inner().clone(),
             handles,
             namespace,
             args: env.args,
@@ -56,38 +129,82 @@ impl ProcessHandle {
             ended: watch::Sender::new(None),
         });
         job.add_process(&process)?;
-        Ok(ProcessHandle(process))
+        Ok(ProcessHandle::from_inner(
+            process,
+            ProcessRights::from_job_rights(job.rights()),
+            job.revoke_token().clone(),
+        ))
+    }
+
+    pub(crate) fn from_inner(
+        inner: Arc<Process>,
+        rights: ProcessRights,
+        revoke: RevokeToken,
+    ) -> Self {
+        Self {
+            inner,
+            rights,
+            revoke,
+        }
+    }
+
+    pub fn id(&self) -> ProcessId {
+        self.inner.id
     }
 
     pub fn name(&self) -> &str {
-        &self.0.name
+        &self.inner.name
     }
 
-    pub fn job(&self) -> &JobHandle {
-        &self.0.job
+    pub fn rights(&self) -> ProcessRights {
+        self.rights
+    }
+
+    /// Returns a `JobHandle` for this process's job, monotonically bounded by this handle's rights.
+    pub fn job(&self) -> JobHandle {
+        JobHandle::from_inner(
+            self.inner.job.clone(),
+            self.rights.to_job_rights(),
+            self.revoke.clone(),
+        )
     }
 
     pub fn handles(&self) -> &HandleTable {
-        &self.0.handles
+        &self.inner.handles
     }
 
     pub fn namespace(&self) -> &Namespace {
-        &self.0.namespace
+        &self.inner.namespace
     }
 
     pub fn args(&self) -> &[String] {
-        &self.0.args
+        &self.inner.args
     }
 
     pub fn env_vars(&self) -> &[(String, String)] {
-        &self.0.env_vars
+        &self.inner.env_vars
+    }
+
+    /// Non-blocking snapshot of the process's exit status (`None` while still alive).
+    pub fn status(&self) -> Option<ExitStatus> {
+        self.inner.ended.borrow().clone()
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.inner.is_alive()
     }
 
     pub fn start(
         &self,
         main: impl Future<Output = Result<i64, String>> + Send + 'static,
     ) -> Result<(), StartError> {
-        let mut state = self.0.state_lock();
+        if self.revoke.is_revoked() {
+            return Err(StartError::Revoked);
+        }
+        if !self.rights.start {
+            return Err(StartError::AccessDenied);
+        }
+        let mut state = self.inner.state_lock();
         match *state {
             State::Initial => {}
             State::Running(_) => return Err(StartError::Started),
@@ -102,26 +219,37 @@ impl ProcessHandle {
             });
         let task = ProcessTask {
             main: Some(Box::pin(main)),
-            process: self.0.clone(),
+            process: self.inner.clone(),
             status: ExitStatus::Killed,
         };
-        let handle = self.0.job.runtime().spawn(task);
+        let handle = self.inner.job.kernel().runtime().spawn(task);
         *state = State::Running(handle.abort_handle());
         Ok(())
     }
 
     pub async fn wait(&self) -> ExitStatus {
-        let mut rx = self.0.ended.subscribe();
+        let mut rx = self.inner.ended.subscribe();
         let ended = rx.wait_for(Option::is_some).await.expect("sender alive");
         ended.clone().expect("waited for end")
     }
 
-    pub fn kill(&self) {
-        self.0.kill();
+    pub fn kill(&self) -> Result<(), JobError> {
+        if self.revoke.is_revoked() {
+            return Err(JobError::Revoked);
+        }
+        if !self.rights.kill {
+            return Err(JobError::AccessDenied);
+        }
+        self.inner.kill();
+        Ok(())
     }
 }
 
 impl Process {
+    pub(crate) fn is_alive(&self) -> bool {
+        self.ended.borrow().is_none()
+    }
+
     pub(crate) fn kill(&self) {
         let task = {
             let mut state = self.state_lock();
@@ -141,13 +269,18 @@ impl Process {
 
     fn end(&self, status: ExitStatus) {
         self.handles.close_all();
+        let mut transitioned = false;
         self.ended.send_if_modified(|ended| {
             let first = ended.is_none();
             if first {
                 *ended = Some(status);
+                transitioned = true;
             }
             first
         });
+        if transitioned {
+            self.job.bump();
+        }
     }
 
     fn state_lock(&self) -> MutexGuard<'_, State> {
@@ -206,6 +339,8 @@ pub enum ExitStatus {
 pub enum StartError {
     Started,
     Ended,
+    AccessDenied,
+    Revoked,
 }
 
 impl fmt::Display for StartError {
@@ -213,6 +348,8 @@ impl fmt::Display for StartError {
         match self {
             StartError::Started => f.write_str("process already started"),
             StartError::Ended => f.write_str("process already ended"),
+            StartError::AccessDenied => f.write_str("process start access denied"),
+            StartError::Revoked => f.write_str("process capability revoked"),
         }
     }
 }
