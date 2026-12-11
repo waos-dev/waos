@@ -1,0 +1,27 @@
+package wasdk:opener@0.1.0;
+
+/// Opening external links and guest-accessible files in host apps or the system file manager.
+interface opener {
+  variant opener-error {
+    /// Permission was not granted or was revoked, or the guest path is outside the namespace.
+    denied,
+    /// No app on this system handles the link or file.
+    no-app,
+    /// Host platform does not support this operation (or the path has no host backing).
+    unsupported,
+    /// Host system failed to open or reveal the target.
+    failed(string),
+  }
+
+  /// Opens `url` in the host app handling its scheme (e.g. browser for `https://`).
+  open-link: async func(url: string) -> result<_, opener-error>;
+
+  /// Opens the file or directory at guest `path` in the host's default app for its kind.
+  open-file: async func(path: string) -> result<_, opener-error>;
+
+  /// Reveals the file or directory at guest `path` in the system file manager.
+  reveal-file: async func(path: string) -> result<_, opener-error>;
+
+  /// Whether an app on this system handles `url`, if the host can answer.
+  can-open-link: async func(url: string) -> option<bool>;
+}

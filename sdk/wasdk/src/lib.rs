@@ -2,9 +2,9 @@
 //!
 //! Public API layout (see `sdk/wasdk/README.md` for design rules):
 //! - Top-level `wasdk::*`: portable platform WIT bindings (`views`, `windows`, `screens`, `fonts`,
-//!   `gpu`, `audio`, `clipboard`, `data_transfer`, `file_picker`, `file_watcher`, `system`,
-//!   `filesystem`, `preopens`), Rust ergonomics (`keys`, `process`), and async runtime helpers
-//!   (`#[wasdk::main]`, `spawn`, `block_on`, `sleep`, stream/future handles).
+//!   `gpu`, `audio`, `clipboard`, `data_transfer`, `file_picker`, `file_watcher`, `opener`,
+//!   `system`, `filesystem`, `preopens`), Rust ergonomics (`keys`, `process`), and async runtime
+//!   helpers (`#[wasdk::main]`, `spawn`, `block_on`, `sleep`, stream/future handles).
 //! - [`os`]: low-level WaOS OS-specific WIT bindings (`waos:kernel/*`, `waos:permissions/broker`,
 //!   `waos:terminal/*`, `waos:views/handles`, `waos:gpu/surface-handles`).
 
@@ -36,6 +36,7 @@ wit_bindgen::generate!({
             import wasdk:data-transfer/transfer@0.1.0;
             import wasdk:clipboard/clipboard@0.1.0;
             import wasdk:file-picker/picker@0.1.0;
+            import wasdk:opener/opener@0.1.0;
             import wasdk:audio/audio@1.0.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;
@@ -56,6 +57,7 @@ wit_bindgen::generate!({
         "../../bridges/waos-data-transfer/wit/wasdk-data-transfer",
         "../../bridges/waos-clipboard/wit/wasdk-clipboard",
         "../../bridges/waos-file-picker/wit/wasdk-file-picker",
+        "../../bridges/waos-opener/wit/wasdk-opener",
         "../../bridges/waos-audio/wit/wasdk-audio",
         "../../bridges/waos-gpu/wit/wasdk-gpu",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
@@ -76,6 +78,7 @@ pub use wasdk::file_watcher::watcher as file_watcher;
 pub use wasdk::fonts::fonts;
 pub use wasdk::gpu::gpu;
 pub use wasdk::gpu::types as gpu_types;
+pub use wasdk::opener::opener;
 pub use wasdk::system::system;
 pub use wasdk::views::screens;
 pub use wasdk::views::windows;

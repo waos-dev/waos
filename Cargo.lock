@@ -5007,7 +5007,7 @@ dependencies = [
 
 [[package]]
 name = "waft"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "waft-embedder",
  "waft-embedder-default",
@@ -5022,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "waft-animation"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "waft-cupertino"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "indexmap",
  "waft-animation",
@@ -5049,7 +5049,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "bytes",
  "http",
@@ -5068,7 +5068,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-android"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "ash",
  "jni",
@@ -5089,7 +5089,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-apple"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "block2",
  "dispatch2",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-default"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "waft-embedder",
  "waft-embedder-android",
@@ -5134,7 +5134,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-ios"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "block2",
  "dispatch2",
@@ -5156,7 +5156,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-web"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -5173,7 +5173,7 @@ dependencies = [
 
 [[package]]
 name = "waft-embedder-winit"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "arboard",
  "ash",
@@ -5214,7 +5214,7 @@ dependencies = [
 
 [[package]]
 name = "waft-foundation"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "async-task",
  "indexmap",
@@ -5226,7 +5226,7 @@ dependencies = [
 
 [[package]]
 name = "waft-gestures"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -5236,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "waft-macros"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5246,7 +5246,7 @@ dependencies = [
 
 [[package]]
 name = "waft-painting"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "http",
  "indexmap",
@@ -5260,14 +5260,14 @@ dependencies = [
 
 [[package]]
 name = "waft-physics"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "waft-embedder",
 ]
 
 [[package]]
 name = "waft-rendering"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "indexmap",
  "unicode-general-category",
@@ -5282,7 +5282,7 @@ dependencies = [
 
 [[package]]
 name = "waft-scheduler"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "indexmap",
  "waft-embedder",
@@ -5291,7 +5291,7 @@ dependencies = [
 
 [[package]]
 name = "waft-service-protocol"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5299,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "waft-services"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "indexmap",
  "unicode-segmentation",
@@ -5311,7 +5311,7 @@ dependencies = [
 
 [[package]]
 name = "waft-shell"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "waft-embedder",
  "waft-foundation",
@@ -5324,7 +5324,7 @@ dependencies = [
 
 [[package]]
 name = "waft-test"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "http",
  "valo-system-fonts",
@@ -5335,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "waft-video-codecs"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "h264-reader",
  "scuffle-av1",
@@ -5347,7 +5347,7 @@ dependencies = [
 
 [[package]]
 name = "waft-widgets"
-version = "0.17.0"
+version = "0.18.2"
 dependencies = [
  "base64",
  "cssparser",
@@ -5408,6 +5408,7 @@ dependencies = [
  "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
+ "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
  "waos-cap-random",
@@ -5437,6 +5438,7 @@ dependencies = [
  "waos-bridge-waos-fonts",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-kernel",
+ "waos-bridge-waos-opener",
  "waos-bridge-waos-packages",
  "waos-bridge-waos-permissions",
  "waos-bridge-waos-system",
@@ -5454,6 +5456,7 @@ dependencies = [
  "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
+ "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
  "waos-cap-random",
@@ -5561,6 +5564,17 @@ name = "waos-bridge-waos-kernel"
 version = "0.1.0"
 dependencies = [
  "waos-cap-spawn",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-opener"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-files",
+ "waos-cap-opener",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -5761,6 +5775,16 @@ dependencies = [
  "waos-kernel",
  "wgpu-core",
  "wgpu-types",
+]
+
+[[package]]
+name = "waos-cap-opener"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "waos-cap-permissions",
+ "waos-kernel",
 ]
 
 [[package]]

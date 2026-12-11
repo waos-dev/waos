@@ -5,7 +5,7 @@
 
 use std::any::Any;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,10 +14,14 @@ use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, FileType};
 use rustix::io::Errno;
+use waos_kernel::Namespace;
 
 use crate::host_file::HostFile;
 use crate::watch::watch_host_dir;
-use crate::{DirWatch, Directory, Entry, FileError, Kind, Metadata, Node, OpenOptions};
+use crate::{
+    DirHandle, DirWatch, Directory, Entry, FileError, FsHandle, Kind, Metadata, Node, OpenOptions,
+    SingleFileDir,
+};
 
 #[derive(Clone)]
 pub struct HostDirectory {
@@ -34,6 +38,31 @@ impl HostDirectory {
             dir: Arc::new(dir),
             root,
         })
+    }
+
+    /// Resolves a relative path within this host directory to a confined canonical host path.
+    pub(crate) fn resolve_relative(&self, rel: &str) -> Result<Option<PathBuf>, FileError> {
+        let Some(root) = self.root.as_ref() else {
+            return Ok(None);
+        };
+        let candidate = if rel.is_empty() || rel == "." {
+            root.clone()
+        } else {
+            let mut joined = root.clone();
+            for comp in Path::new(rel).components() {
+                match comp {
+                    Component::CurDir => {}
+                    Component::Normal(seg) => joined.push(seg),
+                    _ => return Err(FileError::AccessDenied),
+                }
+            }
+            joined
+        };
+        let canonical = std::fs::canonicalize(&candidate).map_err(FileError::from)?;
+        if !canonical.starts_with(root) {
+            return Err(FileError::AccessDenied);
+        }
+        Ok(Some(canonical))
     }
 
     async fn on_host<R: Send + 'static>(
@@ -117,6 +146,77 @@ impl Directory for HostDirectory {
         };
         watch_host_dir(root, recursive, latency)
     }
+}
+
+/// Resolves an absolute guest path in `ns` to its backing host filesystem path by downcasting
+/// the covering mount to [`HostDirectory`] or [`SingleFileDir`], enforcing directory read rights,
+/// live revocation, and mount confinement.
+///
+/// Returns `Ok(None)` when the covering mount is a virtual (non-host) directory.
+pub fn resolve_host_path(ns: &Namespace, guest_path: &str) -> Result<Option<PathBuf>, FileError> {
+    let normalized = normalize_guest_path(guest_path)?;
+    let mut best: Option<(usize, DirHandle, String)> = None;
+    for (mount_path, node) in ns.entries_under::<FsHandle>("/") {
+        let FsHandle::Dir(dir) = node.as_ref() else {
+            continue;
+        };
+        let Some(rel) = relative_under_mount(&normalized, &mount_path) else {
+            continue;
+        };
+        let mount_len = mount_path.len();
+        if best.as_ref().is_none_or(|(len, _, _)| mount_len >= *len) {
+            best = Some((mount_len, dir.clone(), rel.to_owned()));
+        }
+    }
+    let Some((_, dir, rel)) = best else {
+        return Err(FileError::NotFound);
+    };
+    let inner = dir.readable_inner()?;
+    if let Some(host_dir) = inner.as_any().downcast_ref::<HostDirectory>() {
+        host_dir.resolve_relative(&rel)
+    } else if let Some(single) = inner.as_any().downcast_ref::<SingleFileDir>() {
+        single.resolve_host_path(&rel)
+    } else {
+        Ok(None)
+    }
+}
+
+fn normalize_guest_path(guest_path: &str) -> Result<String, FileError> {
+    if !guest_path.starts_with('/') {
+        return Err(FileError::Invalid);
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in Path::new(guest_path).components() {
+        match comp {
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(seg) => {
+                let s = seg.to_str().ok_or(FileError::Invalid)?;
+                parts.push(s);
+            }
+            Component::Prefix(_) => return Err(FileError::Invalid),
+        }
+    }
+    if parts.is_empty() {
+        Ok("/".to_owned())
+    } else {
+        Ok(format!("/{}", parts.join("/")))
+    }
+}
+
+fn relative_under_mount<'a>(normalized: &'a str, mount_path: &str) -> Option<&'a str> {
+    let mount = mount_path.trim_end_matches('/');
+    if mount.is_empty() {
+        return Some(normalized.trim_start_matches('/'));
+    }
+    if normalized == mount {
+        return Some("");
+    }
+    normalized
+        .strip_prefix(mount)
+        .and_then(|rest| rest.strip_prefix('/'))
 }
 
 pub(crate) fn is_loop(error: &io::Error) -> bool {

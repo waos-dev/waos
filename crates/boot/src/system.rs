@@ -14,6 +14,7 @@ use waos_bridge_waos_file_picker::with_file_picker;
 use waos_bridge_waos_fonts::with_fonts;
 use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
+use waos_bridge_waos_opener::with_opener;
 use waos_bridge_waos_permissions::with_permission_broker;
 use waos_bridge_waos_system::with_system;
 use waos_bridge_waos_terminal::with_terminal;
@@ -35,6 +36,7 @@ use waos_cap_file_picker::{FilePicker, FilePickerHandle, FilePickerProvider};
 use waos_cap_files::{DirHandle, MountTable, SERVICE_MOUNTS};
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
+use waos_cap_opener::{Opener, OpenerHandle, OpenerProvider};
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
     AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, PermissionRequest,
@@ -102,6 +104,7 @@ pub struct LaunchSpec {
     pub clipboard_read: Option<Arc<ClipboardReadHandle>>,
     pub clipboard_write: Option<Arc<ClipboardWriteHandle>>,
     pub file_picker: Option<Arc<FilePickerHandle>>,
+    pub opener: Option<Arc<OpenerHandle>>,
     pub audio: Option<Arc<AudioHandle>>,
     pub microphone: Option<Arc<MicrophoneHandle>>,
     pub sockets: Option<Arc<SocketsHandle>>,
@@ -125,6 +128,7 @@ impl LaunchSpec {
             clipboard_read: None,
             clipboard_write: None,
             file_picker: None,
+            opener: None,
             audio: None,
             microphone: None,
             sockets: None,
@@ -178,6 +182,11 @@ impl LaunchSpec {
 
     pub fn with_file_picker(mut self, picker: Arc<FilePickerHandle>) -> Self {
         self.file_picker = Some(picker);
+        self
+    }
+
+    pub fn with_opener(mut self, opener: Arc<OpenerHandle>) -> Self {
+        self.opener = Some(opener);
         self
     }
 
@@ -237,6 +246,7 @@ pub struct SystemBuilder {
     system: Option<Arc<dyn SystemInfo>>,
     clipboard: Option<Arc<dyn Clipboard>>,
     file_picker: Option<Arc<dyn FilePicker>>,
+    opener: Option<Arc<dyn Opener>>,
     audio: Option<Arc<dyn AudioDevices>>,
     sockets: Option<Arc<dyn Sockets>>,
     prompter: Option<Arc<dyn Prompter>>,
@@ -258,6 +268,7 @@ impl SystemBuilder {
             system: None,
             clipboard: None,
             file_picker: None,
+            opener: None,
             audio: None,
             sockets: None,
             prompter: None,
@@ -317,6 +328,11 @@ impl SystemBuilder {
 
     pub fn with_file_picker(mut self, picker: Arc<dyn FilePicker>) -> Self {
         self.file_picker = Some(picker);
+        self
+    }
+
+    pub fn with_opener(mut self, opener: Arc<dyn Opener>) -> Self {
+        self.opener = Some(opener);
         self
     }
 
@@ -399,6 +415,10 @@ impl SystemBuilder {
         }
         if let Some(picker) = self.file_picker {
             broker.register(Arc::new(FilePickerProvider::new(picker)));
+            has_providers = true;
+        }
+        if let Some(opener) = self.opener {
+            broker.register(Arc::new(OpenerProvider::new(opener)));
             has_providers = true;
         }
         if let Some(audio) = self.audio {
@@ -582,6 +602,9 @@ impl System {
         }
         if let Some(picker) = spec.file_picker {
             env = with_file_picker(env, picker);
+        }
+        if let Some(opener) = spec.opener {
+            env = with_opener(env, opener);
         }
         if let Some(audio) = spec.audio {
             env = with_audio(env, audio);

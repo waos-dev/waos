@@ -129,6 +129,7 @@ fn build_system(
         .with_system(host.system)
         .with_clipboard(host.clipboard)
         .with_file_picker(host.file_picker)
+        .with_opener(host.opener)
         .with_audio(audio)
         .build()
 }

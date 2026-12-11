@@ -19,7 +19,11 @@ use crate::{Directory, Entry, File, FileError, Kind, Metadata, Node, OpenOptions
 
 enum Backing {
     /// Confined to a single filename inside an opened `cap_std::fs::Dir`.
-    Host { parent: Arc<Dir>, host_name: String },
+    Host {
+        parent: Arc<Dir>,
+        host_name: String,
+        host_path: PathBuf,
+    },
     /// Backed directly by an already-open `File` trait object (in-memory, Android SAF, Web).
     Handle(Arc<dyn File>),
 }
@@ -48,12 +52,14 @@ impl SingleFileDir {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let parent = Dir::open_ambient_dir(parent_path, ambient_authority())?;
+        let host_path = std::fs::canonicalize(&path).unwrap_or(path);
         let name = display_name.unwrap_or_else(|| host_name.clone());
         Ok(Self {
             name,
             backing: Backing::Host {
                 parent: Arc::new(parent),
                 host_name,
+                host_path,
             },
         })
     }
@@ -68,6 +74,18 @@ impl SingleFileDir {
 
     pub fn file_name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn resolve_host_path(&self, rel: &str) -> Result<Option<PathBuf>, FileError> {
+        let Backing::Host { host_path, .. } = &self.backing else {
+            return Ok(None);
+        };
+        let clean = rel.trim_start_matches("./").trim_end_matches('/');
+        if clean.is_empty() || clean == "." || self.matches(clean) {
+            Ok(Some(host_path.clone()))
+        } else {
+            Err(FileError::NotFound)
+        }
     }
 
     fn matches(&self, path: &str) -> bool {
@@ -102,9 +120,14 @@ impl Directory for SingleFileDir {
             return Ok(Node::Directory(Arc::new(Self {
                 name: self.name.clone(),
                 backing: match &self.backing {
-                    Backing::Host { parent, host_name } => Backing::Host {
+                    Backing::Host {
+                        parent,
+                        host_name,
+                        host_path,
+                    } => Backing::Host {
                         parent: parent.clone(),
                         host_name: host_name.clone(),
+                        host_path: host_path.clone(),
                     },
                     Backing::Handle(file) => Backing::Handle(file.clone()),
                 },
@@ -122,7 +145,9 @@ impl Directory for SingleFileDir {
         }
 
         match &self.backing {
-            Backing::Host { parent, host_name } => {
+            Backing::Host {
+                parent, host_name, ..
+            } => {
                 let parent = parent.clone();
                 let host_name = host_name.clone();
                 let file =
@@ -149,7 +174,9 @@ impl Directory for SingleFileDir {
 
     async fn entries(&self) -> Result<Vec<Entry>, FileError> {
         match &self.backing {
-            Backing::Host { parent, host_name } => {
+            Backing::Host {
+                parent, host_name, ..
+            } => {
                 let parent = parent.clone();
                 let host_name = host_name.clone();
                 let name = self.name.clone();
@@ -178,7 +205,9 @@ impl Directory for SingleFileDir {
             return Err(FileError::NotFound);
         }
         match &self.backing {
-            Backing::Host { parent, host_name } => {
+            Backing::Host {
+                parent, host_name, ..
+            } => {
                 let parent = parent.clone();
                 let host_name = host_name.clone();
                 on_blocking_thread(move || stat_in_dir(&parent, &host_name, follow_links)).await

@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 
 pub use cap::{DirHandle, DirRights, FileHandle, FileRights, FsHandle};
-pub use host::HostDirectory;
+pub use host::{HostDirectory, resolve_host_path};
 pub use mounts::{
     ExternalTarget, MountRecord, MountStore, MountTable, MountedEntry, PersistRef, SERVICE_MOUNTS,
     StoredMount,
@@ -183,3 +183,75 @@ impl fmt::Display for FileError {
 }
 
 impl std::error::Error for FileError {}
+
+#[cfg(test)]
+mod resolve_tests {
+    use waos_kernel::{Kernel, ProcessEnv, RevokeGate};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn resolve_host_path_confines_mounts_and_enforces_revocation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        let main_rs = proj.join("src/main.rs");
+        std::fs::write(&main_rs, b"fn main() {}").unwrap();
+        let single_file = tmp.path().join("picked.txt");
+        std::fs::write(&single_file, b"hi").unwrap();
+
+        let dir_gate = RevokeGate::new();
+        let dir_handle = DirHandle::new(
+            Arc::new(HostDirectory::open(&proj).unwrap()),
+            DirRights::READ_ONLY,
+            dir_gate.token(),
+        );
+        let file_gate = RevokeGate::new();
+        let file_handle = DirHandle::new(
+            Arc::new(SingleFileDir::open_host_file(&single_file, None).unwrap()),
+            DirRights::READ_ONLY,
+            file_gate.token(),
+        );
+
+        let kernel = Kernel::new(tokio::runtime::Handle::current());
+        let env = ProcessEnv::new()
+            .bind("/mounts/p1/proj", Arc::new(FsHandle::Dir(dir_handle)))
+            .bind("/mounts/f1", Arc::new(FsHandle::Dir(file_handle)));
+        let proc = kernel
+            .root_job()
+            .create_process("opener-test", env)
+            .unwrap();
+
+        let resolved = resolve_host_path(proc.namespace(), "/mounts/p1/proj/src/main.rs").unwrap();
+        assert_eq!(resolved, Some(std::fs::canonicalize(&main_rs).unwrap()));
+
+        let resolved_single = resolve_host_path(proc.namespace(), "/mounts/f1/picked.txt").unwrap();
+        assert_eq!(
+            resolved_single,
+            Some(std::fs::canonicalize(&single_file).unwrap())
+        );
+
+        // Paths outside mounted roots are rejected.
+        assert_eq!(
+            resolve_host_path(proc.namespace(), "/etc/passwd"),
+            Err(FileError::NotFound)
+        );
+        assert_eq!(
+            resolve_host_path(proc.namespace(), "/mounts/p1/proj/../../etc/passwd"),
+            Err(FileError::NotFound)
+        );
+        assert_eq!(
+            resolve_host_path(proc.namespace(), "relative/path"),
+            Err(FileError::Invalid)
+        );
+
+        // Revoked mount immediately blocks resolution.
+        dir_gate.revoke();
+        assert_eq!(
+            resolve_host_path(proc.namespace(), "/mounts/p1/proj/src/main.rs"),
+            Err(FileError::Revoked)
+        );
+
+        let _ = proc.kill();
+    }
+}

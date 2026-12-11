@@ -28,6 +28,7 @@ waos-cap-file-picker.workspace = true
 waos-cap-files.workspace = true
 waos-cap-fonts.workspace = true
 waos-cap-gpu.workspace = true
+waos-cap-opener.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true

@@ -9,16 +9,18 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, OperatingSystem, OwnedMenu,
-    PathPromptOptions, Platform, PlatformDisplay, PlatformInfo, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem, PlatformWindow, Task, ThermalState,
-    WindowAppearance, WindowKind, WindowParams,
+    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem,
+    ClipboardString, CursorStyle, DummyKeyboardMapper, ForegroundExecutor, Image, ImageFormat,
+    Keymap, Menu, MenuItem, OperatingSystem, OwnedMenu, PathPromptOptions, Platform,
+    PlatformDisplay, PlatformInfo, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTarget,
+    PlatformTextSystem, PlatformWindow, Task, ThermalState, WindowAppearance, WindowKind,
+    WindowParams,
 };
 use gpui_wgpu::WgpuContext;
 use wasdk::clipboard::{self, CopyOptions};
 use wasdk::data_transfer::DataDraft;
 use wasdk::file_picker::{self, FolderOptions, OpenOptions, SaveOptions};
+use wasdk::opener;
 use wasdk::screens;
 use wasdk::system::{self, Brightness, OperatingSystem as WasdkOs};
 use wasdk::views;
@@ -31,6 +33,8 @@ use crate::input::cursor_name;
 use crate::slot::Slot;
 use crate::text_system::WasdkTextSystem;
 use crate::window::{WasdkWindow, WindowShared};
+
+const CLIPBOARD_METADATA_MIME: &str = "application/x-gpui-clipboard-metadata";
 
 pub(crate) struct WasdkPlatform {
     pub(crate) dispatcher: Arc<WasdkDispatcher>,
@@ -234,7 +238,16 @@ impl Platform for WasdkPlatform {
         self.appearance.get()
     }
 
-    fn open_url(&self, _url: &str) {}
+    fn open_url(&self, url: &str) {
+        let url = url.to_owned();
+        self.foreground_executor
+            .spawn(async move {
+                if let Err(err) = opener::open_link(url).await {
+                    log::warn!("opener::open_link failed: {err:?}");
+                }
+            })
+            .detach();
+    }
 
     fn on_open_urls(&self, _callback: Box<dyn FnMut(Vec<String>)>) {}
 
@@ -251,7 +264,7 @@ impl Platform for WasdkPlatform {
         self.foreground_executor
             .spawn(async move {
                 let parent_ref = parent.as_deref().map(views::View::raw);
-                let result = if options.directories && !options.files {
+                let result = if options.directories {
                     let opts = FolderOptions::new();
                     if let Some(label) = options.prompt.as_ref() {
                         opts.set_confirm_label(label.as_ref());
@@ -325,9 +338,27 @@ impl Platform for WasdkPlatform {
         false
     }
 
-    fn reveal_path(&self, _path: &Path) {}
+    fn reveal_path(&self, path: &Path) {
+        let path = path.to_string_lossy().into_owned();
+        self.foreground_executor
+            .spawn(async move {
+                if let Err(err) = opener::reveal_file(path).await {
+                    log::warn!("opener::reveal_file failed: {err:?}");
+                }
+            })
+            .detach();
+    }
 
-    fn open_with_system(&self, _path: &Path) {}
+    fn open_with_system(&self, path: &Path) {
+        let path = path.to_string_lossy().into_owned();
+        self.foreground_executor
+            .spawn(async move {
+                if let Err(err) = opener::open_file(path).await {
+                    log::warn!("opener::open_file failed: {err:?}");
+                }
+            })
+            .detach();
+    }
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
         self.callbacks.quit.set(callback);
@@ -400,32 +431,76 @@ impl Platform for WasdkPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         wasdk::block_on(async {
-            let item = clipboard::items()
-                .await
-                .into_iter()
-                .find(|item| item.types().iter().any(|t| t.starts_with("text/plain")))?;
-            let stream = item
-                .read("text/plain".to_owned())
-                .await
-                .inspect_err(|err| log::warn!("clipboard read failed: {err:?}"))
-                .ok()?;
-            let bytes = stream.collect().await;
-            Some(ClipboardItem::new_string(
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ))
+            let mut entries = Vec::new();
+            for item in clipboard::items().await {
+                let types = item.types();
+                if let Some(text_mime) = types
+                    .iter()
+                    .find(|t| *t == "text/plain" || t.starts_with("text/plain;"))
+                    && let Ok(stream) = item.read(text_mime.clone()).await
+                {
+                    let bytes = stream.collect().await;
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let metadata = if types.iter().any(|t| t == CLIPBOARD_METADATA_MIME)
+                        && let Ok(meta_stream) = item.read(CLIPBOARD_METADATA_MIME.to_owned()).await
+                    {
+                        let meta_bytes = meta_stream.collect().await;
+                        String::from_utf8(meta_bytes).ok()
+                    } else {
+                        None
+                    };
+                    entries.push(ClipboardEntry::String(ClipboardString { text, metadata }));
+                    continue;
+                }
+                if let Some((image_mime, format)) = types.iter().find_map(|t| {
+                    let base = t.split(';').next().unwrap_or(t).trim();
+                    ImageFormat::from_mime_type(base).map(|fmt| (t.clone(), fmt))
+                }) && let Ok(stream) = item.read(image_mime).await
+                {
+                    let bytes = stream.collect().await;
+                    entries.push(ClipboardEntry::Image(Image::from_bytes(format, bytes)));
+                }
+            }
+            (!entries.is_empty()).then_some(ClipboardItem { entries })
         })
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        let Some(text) = item.text() else {
+        let entries: Vec<ClipboardEntry> = item.into_entries().collect();
+        if entries.is_empty() {
             return;
-        };
+        }
         self.foreground_executor
             .spawn(async move {
-                let draft = DataDraft::new();
-                draft.add_data("text/plain", text.as_bytes());
+                let mut drafts = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let draft = DataDraft::new();
+                    match entry {
+                        ClipboardEntry::String(s) => {
+                            draft.add_data("text/plain", s.text.as_bytes());
+                            if let Some(meta) = s.metadata {
+                                draft.add_data(CLIPBOARD_METADATA_MIME, meta.as_bytes());
+                            }
+                            drafts.push(draft);
+                        }
+                        ClipboardEntry::Image(image) => {
+                            draft.add_data(image.format.mime_type(), &image.bytes);
+                            drafts.push(draft);
+                        }
+                        ClipboardEntry::ExternalPaths(paths) => {
+                            for path in paths.paths() {
+                                let file_draft = DataDraft::new();
+                                file_draft.add_file(&path.to_string_lossy());
+                                drafts.push(file_draft);
+                            }
+                        }
+                    }
+                }
+                if drafts.is_empty() {
+                    return;
+                }
                 let options = CopyOptions::new();
-                if let Err(err) = clipboard::write(vec![draft], &options).await {
+                if let Err(err) = clipboard::write(drafts, &options).await {
                     log::warn!("clipboard write failed: {err:?}");
                 }
             })

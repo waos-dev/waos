@@ -193,6 +193,11 @@ impl DirHandle {
         self.inner.rename_to(from, to_dir.inner.as_ref(), to).await
     }
 
+    pub(crate) fn readable_inner(&self) -> Result<&dyn Directory, FileError> {
+        self.check_read()?;
+        Ok(self.inner.as_ref())
+    }
+
     /// Watches this directory for changes until the returned [`DirWatch`] is dropped or this
     /// handle is revoked.
     pub async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {

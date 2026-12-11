@@ -18,7 +18,7 @@ use wasdk::views::{Insets, KeyKind, Metrics, TextInputAction, View, ViewEvent};
 use wasdk::windows::Window as SystemWindow;
 
 use crate::display::bounds_of;
-use crate::input::pointer_to_input;
+use crate::input::{ClickTracker, pointer_to_input};
 use crate::keys::{HeldModifiers, KeyMeaning};
 use crate::slot::Slot;
 use crate::text_input::{ENTER, TextInputBridge, Typing};
@@ -57,6 +57,7 @@ struct WindowState {
     hovered: bool,
     mouse_position: Point<Pixels>,
     mouse_buttons: u32,
+    clicks: ClickTracker,
     keys: HeldModifiers,
     input_handler: Option<PlatformInputHandler>,
     text_input_configuration: TextInputConfiguration,
@@ -112,6 +113,7 @@ impl WasdkWindow {
                 hovered: false,
                 mouse_position: point(px(0.), px(0.)),
                 mouse_buttons: 0,
+                clicks: ClickTracker::default(),
                 keys: HeldModifiers::default(),
                 input_handler: None,
                 text_input_configuration: TextInputConfiguration::default(),
@@ -193,7 +195,8 @@ impl WindowShared {
                     let mods = st.keys.modifiers();
                     let mut pos = st.mouse_position;
                     let mut buttons = st.mouse_buttons;
-                    let out = pointer_to_input(&pointer, mods, &mut pos, &mut buttons);
+                    let out =
+                        pointer_to_input(&pointer, mods, &mut pos, &mut buttons, &mut st.clicks);
                     st.mouse_position = pos;
                     st.mouse_buttons = buttons;
                     let next_hovered = !matches!(pointer.phase.as_str(), "leave" | "cancel");
@@ -254,6 +257,9 @@ impl WindowShared {
                 let cleared = {
                     let mut st = self.state.borrow_mut();
                     st.active = focused;
+                    if !focused {
+                        st.clicks.reset();
+                    }
                     if !focused && st.keys.clear() {
                         Some((st.keys.modifiers(), st.keys.capslock()))
                     } else {

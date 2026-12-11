@@ -142,6 +142,7 @@ impl AppLaunch {
             waos_cap_clipboard::CAP_CLIPBOARD_READ,
             waos_cap_clipboard::CAP_CLIPBOARD_WRITE,
             waos_cap_file_picker::CAP_FILE_PICKER,
+            waos_cap_opener::CAP_OPENER,
             waos_cap_audio::CAP_AUDIO,
         ])
     }

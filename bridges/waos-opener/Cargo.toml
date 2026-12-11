@@ -1,0 +1,17 @@
+[package]
+name = "waos-bridge-waos-opener"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for wasdk:opener/opener@0.1.0, gated by /svc/opener"
+
+[dependencies]
+waos-cap-files.workspace = true
+waos-cap-opener.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

@@ -9,6 +9,7 @@ mod display;
 mod file_picker;
 mod fonts;
 mod main_thread;
+mod opener;
 mod prompter;
 mod surface;
 mod system;
@@ -29,6 +30,7 @@ pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub};
 pub use file_picker::WaftFilePicker;
 pub use fonts::HostFontStore;
 pub use main_thread::MainThread;
+pub use opener::WaftOpener;
 pub use prompter::{PermissionPromptModel, WaftPrompter};
 pub use surface::CompositionSurfaceTarget;
 pub use system::WaftSystem;
@@ -46,6 +48,7 @@ pub struct WaftHost {
     pub system: Arc<WaftSystem>,
     pub clipboard: Arc<WaftClipboard>,
     pub file_picker: Arc<WaftFilePicker>,
+    pub opener: Arc<WaftOpener>,
     pub prompter: Arc<WaftPrompter>,
 }
 
@@ -65,6 +68,7 @@ pub fn start_host_capabilities(
     let system = WaftSystem::start(app);
     let clipboard = WaftClipboard::start(app);
     let file_picker = Arc::new(WaftFilePicker::new(main.clone()));
+    let opener = Arc::new(WaftOpener::new(main.clone()));
     let prompter = WaftPrompter::new(main.clone());
 
     let host = WaftHost {
@@ -73,6 +77,7 @@ pub fn start_host_capabilities(
         system,
         clipboard,
         file_picker,
+        opener,
         prompter,
     };
     (host, view_tx, view_rx)
