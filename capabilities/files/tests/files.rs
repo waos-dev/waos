@@ -136,3 +136,33 @@ async fn cross_subdirectory_rename_succeeds() {
     };
     assert_eq!(f2.read(0, 5).await.unwrap(), b"moved");
 }
+
+#[tokio::test]
+async fn read_link_follows_posix_and_wasi_conventions() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("regular.txt"), b"hi").unwrap();
+    std::fs::create_dir(tmp.path().join("subdir")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("regular.txt", tmp.path().join("rel-link")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", tmp.path().join("abs-link")).unwrap();
+    }
+
+    let root = DirHandle::new(
+        Arc::new(HostDirectory::open(tmp.path()).unwrap()),
+        DirRights::READ_ONLY,
+        RevokeToken::never(),
+    );
+
+    // Non-symlinks must return Invalid (EINVAL) so wasi-libc realpath() / std::fs::canonicalize works.
+    assert_eq!(root.read_link("regular.txt").await, Err(FileError::Invalid));
+    assert_eq!(root.read_link("subdir").await, Err(FileError::Invalid));
+    assert_eq!(root.read_link("missing.txt").await, Err(FileError::NotFound));
+
+    #[cfg(unix)]
+    {
+        assert_eq!(root.read_link("rel-link").await, Ok("regular.txt".to_owned()));
+        // WASI readlink-at forbids exposing absolute/rooted host paths.
+        assert_eq!(root.read_link("abs-link").await, Err(FileError::AccessDenied));
+    }
+}

@@ -499,11 +499,15 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
     }
 
     async fn readlink_at(
-        _: &Accessor<T, Self>,
-        _: Resource<DescriptorObject>,
-        _: String,
+        program: &Accessor<T, Self>,
+        descriptor: Resource<DescriptorObject>,
+        path: String,
     ) -> FsResult<String> {
-        Ok(Err(ErrorCode::Unsupported))
+        let node = node_of(program, &descriptor)?;
+        Ok(match node.as_dir() {
+            Ok(dir) => dir.read_link(&path).await.map_err(to_error_code),
+            Err(err) => Err(to_error_code(err)),
+        })
     }
 
     async fn symlink_at(

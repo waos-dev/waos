@@ -7,11 +7,12 @@
 use std::any::Any;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use waos_cap_files::{
-    DirHandle, DirRights, Directory, Entry, File, FileError, FileHandle, FsHandle, Kind, Metadata,
-    Node, OpenOptions,
+    DirHandle, DirRights, DirWatch, Directory, Entry, File, FileError, FileHandle, FsHandle, Kind,
+    Metadata, Node, OpenOptions,
 };
 use waos_kernel::{ProcessHandle, RevokeGate};
 
@@ -229,6 +230,24 @@ impl Directory for NamespaceRootDir {
         }
         Err(FileError::CrossDevice)
     }
+
+    async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        let clean = self.full_clean(path);
+        if clean.is_empty() {
+            return Err(FileError::Invalid);
+        }
+        if let Ok((_, dir, rest)) = self.resolve_mount(&clean) {
+            if rest.is_empty() {
+                dir.check_read()?;
+                return Err(FileError::Invalid);
+            }
+            return dir.read_link(&rest).await;
+        }
+        if self.has_virtual_children(&clean) {
+            return Err(FileError::Invalid);
+        }
+        Err(FileError::NotFound)
+    }
 }
 
 /// Adapts a `DirHandle` back into `Directory` so opening through `"/"` preserves the mount's
@@ -278,6 +297,14 @@ impl Directory for CapDir {
             return self.0.rename_to(from, &other.0, to).await;
         }
         Err(FileError::CrossDevice)
+    }
+
+    async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        self.0.read_link(path).await
+    }
+
+    async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
+        self.0.watch(recursive, latency).await
     }
 }
 
@@ -351,7 +378,13 @@ fn virtual_dir_metadata(path: &str) -> Metadata {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_root_path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use waos_cap_files::{DirHandle, DirRights, FileError, FsHandle, HostDirectory, OpenOptions};
+    use waos_kernel::{Kernel, ProcessEnv, RevokeToken};
+
+    use super::{namespace_root_cap, normalize_root_path};
 
     #[test]
     fn normalizes_parent_and_dot_segments_at_virtual_root() {
@@ -360,5 +393,63 @@ mod tests {
         assert_eq!(normalize_root_path(".."), "");
         assert_eq!(normalize_root_path("home/sub/.."), "home");
         assert_eq!(normalize_root_path("home/./sub/../a.txt"), "home/a.txt");
+    }
+
+    #[tokio::test]
+    async fn root_read_link_and_cap_dir_watch_work_through_namespace_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join(".config");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(cfg.join("a.txt"), b"1\n").unwrap();
+
+        let data_dir = DirHandle::new(
+            Arc::new(HostDirectory::open(tmp.path()).unwrap()),
+            DirRights::READ_WRITE,
+            RevokeToken::never(),
+        );
+        let kernel = Kernel::new(tokio::runtime::Handle::current());
+        let env = ProcessEnv::new().bind("/data", Arc::new(FsHandle::Dir(data_dir)));
+        let proc = kernel.root_job().create_process("fs-test", env).unwrap();
+
+        let root_cap = namespace_root_cap(proc);
+        let root = root_cap.as_dir().unwrap();
+
+        // Virtual root, mount point, subdirectory, and regular file all return Invalid (EINVAL).
+        assert_eq!(root.read_link("").await, Err(FileError::Invalid));
+        assert_eq!(root.read_link("data").await, Err(FileError::Invalid));
+        assert_eq!(root.read_link("data/.config").await, Err(FileError::Invalid));
+        assert_eq!(
+            root.read_link("data/.config/a.txt").await,
+            Err(FileError::Invalid)
+        );
+        assert_eq!(root.read_link("data/nope").await, Err(FileError::NotFound));
+        assert_eq!(root.read_link("missing").await, Err(FileError::NotFound));
+
+        // Opening a mounted directory through "/" preserves file-watcher support.
+        let FsHandle::Dir(opened_cfg) = root
+            .open(
+                "data/.config",
+                OpenOptions {
+                    read: true,
+                    directory: true,
+                    ..Default::default()
+                },
+                DirRights::READ_ONLY,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected directory");
+        };
+        let mut watch = opened_cfg
+            .watch(false, Duration::from_millis(20))
+            .await
+            .expect("CapDir must forward watch() to underlying HostDirectory");
+        std::fs::write(cfg.join("b.txt"), b"2\n").unwrap();
+        let batch = tokio::time::timeout(Duration::from_secs(2), watch.recv())
+            .await
+            .expect("timed out waiting for watch batch")
+            .expect("watch stream closed early");
+        assert!(!batch.is_empty());
     }
 }

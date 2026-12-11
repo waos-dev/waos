@@ -5659,6 +5659,7 @@ name = "waos-bridge-wasi-fs"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "tempfile",
  "tokio",
  "waos-bridge-waos-kernel",
  "waos-cap-files",

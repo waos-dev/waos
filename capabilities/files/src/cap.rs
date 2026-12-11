@@ -167,6 +167,11 @@ impl DirHandle {
         self.inner.stat(path, follow_links).await
     }
 
+    pub async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        self.check_read()?;
+        self.inner.read_link(path).await
+    }
+
     pub async fn create_directory(&self, path: &str) -> Result<(), FileError> {
         self.check_mutate()?;
         self.inner.create_directory(path).await

@@ -51,6 +51,21 @@ pub trait Directory: Send + Sync + 'static {
         to: &str,
     ) -> Result<(), FileError>;
 
+    /// Reads the target of a symbolic link at `path`.
+    ///
+    /// Follows POSIX `readlink` semantics: returns `FileError::NotFound` if `path` does not exist,
+    /// `FileError::Invalid` if `path` exists and is not a symbolic link, and
+    /// `FileError::Unsupported` only for backends that store symbolic links without supporting
+    /// reading their target.
+    async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        let meta = self.stat(path, false).await?;
+        if meta.kind == Kind::Link {
+            Err(FileError::Unsupported)
+        } else {
+            Err(FileError::Invalid)
+        }
+    }
+
     /// Watches this directory for changes, batching events over `latency`.
     async fn watch(&self, _recursive: bool, _latency: Duration) -> Result<DirWatch, FileError> {
         Err(FileError::Unsupported)

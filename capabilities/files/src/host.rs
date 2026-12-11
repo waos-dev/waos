@@ -140,6 +140,20 @@ impl Directory for HostDirectory {
         on_blocking_thread(move || from_dir.rename(&from, &target_dir, &to)).await
     }
 
+    async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        let path = path.to_owned();
+        let target = self
+            .on_host(move |dir| dir.read_link_contents(&path))
+            .await?;
+        if target.is_absolute() {
+            return Err(FileError::AccessDenied);
+        }
+        target
+            .into_os_string()
+            .into_string()
+            .map_err(|_| FileError::Invalid)
+    }
+
     async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
         let Some(root) = self.root.clone() else {
             return Err(FileError::Unsupported);
