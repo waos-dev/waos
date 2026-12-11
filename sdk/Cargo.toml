@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "wasdk-macros",
     "wasdk",
     "wasdk-wgpu",
     "wasdk-adapter-gpui",
@@ -19,11 +20,15 @@ futures = "0.3"
 gpui = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
 gpui_wgpu = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
 log = "0.4"
+proc-macro2 = "1"
+quote = "1"
 raw-window-handle = "0.6"
+syn = { version = "2", features = ["full"] }
 uuid = "1"
 wgpu = "30"
-wit-bindgen = { version = "=0.63.0", features = ["async", "async-spawn"] }
+wit-bindgen = { version = "=0.63.0", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
+wasdk-macros = { path = "wasdk-macros" }
 wasdk = { path = "wasdk" }
 wasdk-wgpu = { path = "wasdk-wgpu" }
 wasdk-adapter-gpui = { path = "wasdk-adapter-gpui" }

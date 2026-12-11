@@ -22,12 +22,13 @@ use waos_cap_audio::{AudioHandle, LocalAudio};
 use waos_cap_clipboard::{ClipboardReadHandle, ClipboardWriteHandle};
 use waos_cap_clocks::HostClock;
 use waos_cap_file_picker::FilePickerHandle;
+use waos_cap_files::{DirHandle, DirRights, HostDirectory};
 use waos_cap_fonts::FontsHandle;
 use waos_cap_gpu::{Gpu, GpuHandle};
 use waos_cap_random::HostRandom;
 use waos_cap_system::SystemHandle;
 use waos_cap_views::DisplayHandle;
-use waos_kernel::{ExitStatus, RevokeGate};
+use waos_kernel::{ExitStatus, RevokeGate, RevokeToken};
 
 use crate::display::{DesktopClient, DesktopHost};
 use crate::fonts::HostFontStore;
@@ -102,7 +103,7 @@ async fn run_guest(
     let clipboard_write_gate = RevokeGate::new();
     let file_picker_gate = RevokeGate::new();
     let audio_gate = RevokeGate::new();
-    let spec = LaunchSpec::new(&name)
+    let mut spec = LaunchSpec::new(&name)
         .with_display(Arc::new(DisplayHandle::new(
             host.display.clone(),
             display_gate.token(),
@@ -125,7 +126,21 @@ async fn run_guest(
             host.file_picker,
             file_picker_gate.token(),
         )))
-        .with_audio(Arc::new(AudioHandle::new(audio, audio_gate.token())));
+        .with_audio(Arc::new(AudioHandle::new(audio, audio_gate.token())))
+        .with_env_var("TMPDIR", "/tmp");
+
+    match app_storage_mounts(&name) {
+        Ok(mounts) => {
+            for (guest_path, dir) in mounts {
+                spec = spec.with_mount(guest_path, dir);
+            }
+        }
+        Err(err) => {
+            eprintln!("failed to prepare app storage mounts: {err}");
+            host.display.quit(1);
+            return;
+        }
+    }
 
     let code = match system.launch(&target, spec).await {
         Ok(proc) => match proc.wait().await {
@@ -148,5 +163,24 @@ async fn run_guest(
     drop(system_gate);
     drop(clipboard_read_gate);
     drop(clipboard_write_gate);
+    drop(file_picker_gate);
+    drop(audio_gate);
     host.display.quit(code);
+}
+
+fn app_storage_mounts(name: &str) -> std::io::Result<Vec<(String, DirHandle)>> {
+    let root = std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".waos-desktop").join(name))
+        .unwrap_or_else(|| std::env::temp_dir().join("waos-desktop").join(name));
+    let mut mounts = Vec::with_capacity(3);
+    for (guest, subdir) in [("/data", "data"), ("/cache", "cache"), ("/tmp", "tmp")] {
+        let host_dir = root.join(subdir);
+        std::fs::create_dir_all(&host_dir)?;
+        let dir = Arc::new(HostDirectory::open(&host_dir)?);
+        mounts.push((
+            guest.to_owned(),
+            DirHandle::new(dir, DirRights::READ_WRITE, RevokeToken::never()),
+        ));
+    }
+    Ok(mounts)
 }

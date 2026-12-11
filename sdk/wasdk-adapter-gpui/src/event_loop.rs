@@ -9,8 +9,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use futures::channel::mpsc;
+use futures::future::{self, Either};
 use futures::stream::{self, SelectAll};
-use futures::{Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use wasdk::StreamReader;
 use wasdk::views::{View, ViewChange, ViewEvent};
 
@@ -82,6 +83,15 @@ impl EventLoop {
             if self.quitting {
                 break;
             }
+            let mut timer = match self.platform.dispatcher.next_deadline() {
+                Some(deadline) => Either::Left(
+                    Box::pin(wasdk::sleep(
+                        deadline.saturating_duration_since(Instant::now()),
+                    ))
+                    .fuse(),
+                ),
+                None => Either::Right(future::pending::<()>()),
+            };
             futures::select! {
                 notice = self.notices.next() => match notice {
                     Some(n) => {
@@ -93,6 +103,7 @@ impl EventLoop {
                 event = self.streams.select_next_some() => {
                     self.handle_stream_event(event);
                 }
+                () = timer => {}
             }
         }
     }
@@ -102,7 +113,6 @@ impl EventLoop {
         while let Some(runnable) = self.platform.dispatcher.next_work(Instant::now()) {
             runnable.run();
         }
-        let _ = self.platform.dispatcher.next_deadline();
     }
 
     fn drain_notices(&mut self) {

@@ -8,6 +8,7 @@ description = "Guest-side WebAssembly SDK for WaOS (views, fonts, GPU, and async
 
 [dependencies]
 raw-window-handle.workspace = true
+wasdk-macros.workspace = true
 wit-bindgen.workspace = true
 
 # Single unsafe block is `WindowHandle::borrow_raw` for `HasWindowHandle` on `views::View`.

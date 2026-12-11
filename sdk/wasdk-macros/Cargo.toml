@@ -1,0 +1,18 @@
+[package]
+name = "wasdk-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Procedural macros for WaOS guest programs (#[wasdk::main])"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true
+
+[lints]
+workspace = true

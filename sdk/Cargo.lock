@@ -3460,6 +3460,7 @@ name = "wasdk"
 version = "0.1.0"
 dependencies = [
  "raw-window-handle",
+ "wasdk-macros",
  "wit-bindgen 0.63.0",
 ]
 
@@ -3476,6 +3477,15 @@ dependencies = [
  "uuid",
  "wasdk",
  "wasdk-wgpu",
+]
+
+[[package]]
+name = "wasdk-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

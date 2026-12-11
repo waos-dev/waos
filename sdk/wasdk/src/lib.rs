@@ -19,6 +19,7 @@ wit_bindgen::generate!({
     inline: "
         package wasdk:guest-sdk;
         world sdk {
+            import wasi:clocks/monotonic-clock@0.3.0;
             import waos:kernel/handles@0.1.0;
             import wasdk:views/windows@0.1.0;
             import wasdk:views/screens@0.1.0;
@@ -36,6 +37,7 @@ wit_bindgen::generate!({
         }
     ",
     path: [
+        "../../bridges/wasi-clocks/wit/wasi-clocks",
         "../../bridges/waos-kernel/wit/waos-kernel",
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
@@ -68,10 +70,49 @@ pub use wasdk::gpu::types as gpu_types;
 pub use wasdk::system::system;
 pub use wasdk::views::screens;
 pub use wasdk::views::windows;
+pub use wasdk_macros::main;
 pub use wit_bindgen::rt::async_support::{
     FutureReader, FutureWriter, StreamReader, StreamResult, StreamWriter, block_on,
     spawn_local as spawn, yield_async, yield_blocking,
 };
+
+/// Suspends the current guest task for `duration` using `wasi:clocks/monotonic-clock`.
+pub async fn sleep(duration: std::time::Duration) {
+    let nanos = duration.as_nanos().min(u128::from(u64::MAX)) as u64;
+    wasi::clocks::monotonic_clock::wait_for(nanos).await;
+}
+
+/// Hidden runtime entry helpers expanded by `#[wasdk::main]`.
+#[doc(hidden)]
+pub mod __entry {
+    use std::fmt::Display;
+    use std::future::Future;
+
+    pub trait ProgramOutcome {
+        fn report(self, name: &str);
+    }
+
+    impl ProgramOutcome for () {
+        fn report(self, _name: &str) {}
+    }
+
+    impl<E: Display> ProgramOutcome for Result<(), E> {
+        fn report(self, name: &str) {
+            if let Err(error) = self {
+                eprintln!("{name}: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    pub fn run_program<F, O>(program: fn() -> F, name: &str)
+    where
+        F: Future<Output = O>,
+        O: ProgramOutcome,
+    {
+        crate::block_on(program()).report(name);
+    }
+}
 
 /// Re-exported `wasdk:views/views` interface plus a `View` wrapper carrying `raw-window-handle`
 /// and `wasdk:gpu::Surface` integration.
