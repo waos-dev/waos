@@ -28,6 +28,8 @@ pub enum GuestViewCmd {
     RequestFrame(WaftViewId),
     SetCursor(WaftViewId, SystemMouseCursor),
     TextInput(WaftViewId, TextInputCmd),
+    FocusView(WaftViewId),
+    CloseView(WaftViewId),
     CloseAppWindows(String),
 }
 
@@ -215,22 +217,15 @@ impl WindowManager for WaftDisplayHub {
     }
 
     fn focus(&self, view_id: ViewId) {
-        let id = WaftViewId(view_id.raw());
-        let _ = self.main.dispatch(move |app| {
-            if let Some(w) = app.platform().view(id).and_then(|v| v.window()) {
-                w.show();
-                w.activate();
-            }
-        });
+        let _ = self
+            .view_tx
+            .send(GuestViewCmd::FocusView(WaftViewId(view_id.raw())));
     }
 
     fn close(&self, view_id: ViewId) {
-        let id = WaftViewId(view_id.raw());
-        let _ = self.main.dispatch(move |app| {
-            if let Some(w) = app.platform().view(id).and_then(|v| v.window()) {
-                w.close();
-            }
-        });
+        let _ = self
+            .view_tx
+            .send(GuestViewCmd::CloseView(WaftViewId(view_id.raw())));
     }
 
     fn close_app_windows(&self, app_id: &str) {

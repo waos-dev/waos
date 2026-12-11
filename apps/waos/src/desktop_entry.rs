@@ -19,18 +19,22 @@ use waos_cap_packages::DirPackageStore;
 use waos_cap_random::HostRandom;
 use waos_kernel::ExitStatus;
 
-use crate::host::{HostFontStore, WaftDisplayHub, WaftHost, start_host_capabilities};
+use crate::host::{
+    HostFontStore, PromptOverlay, WaftDisplayHub, WaftHost, start_host_capabilities,
+};
 use crate::logic::launch::{LaunchConfig, LaunchMode, default_state_root};
-use crate::state::guest_views::GuestViews;
+use crate::logic::placement::PlacementPolicy;
+use crate::state::deck::DeckState;
+use crate::state::guest_views::{GuestViews, GuestViewsConfig};
 use crate::state::launcher::LauncherState;
-use crate::ui;
+use crate::ui::{self, ShellSurface};
 
 pub fn main() {
     let config = match LaunchConfig::from_args(std::env::args().skip(1)) {
         Ok(cfg) => cfg,
         Err(err) => {
             eprintln!("waos-app: {err}");
-            eprintln!("usage: waos-app [--packages <dir>] [<app.wasm>]");
+            eprintln!("usage: waos-app [--phone] [--packages <dir>] [<app.wasm>]");
             std::process::exit(2);
         }
     };
@@ -51,13 +55,24 @@ pub fn main() {
             let (host, view_tx, view_rx) = start_host_capabilities(app);
             let display_hub = host.display_hub.clone();
             let prompter = host.prompter.clone();
+            let is_phone = matches!(config.mode, LaunchMode::Phone);
+            let policy = if is_phone {
+                PlacementPolicy::phone()
+            } else {
+                PlacementPolicy::desktop()
+            };
+            let deck_state = is_phone.then(|| app.new_entity(|_| DeckState::new()));
             let guest_views = GuestViews::start(
                 app,
-                gpu_instance,
-                host.main.clone(),
-                display_hub.clone(),
-                view_tx,
-                view_rx,
+                GuestViewsConfig {
+                    gpu_instance,
+                    main: host.main.clone(),
+                    hub: display_hub.clone(),
+                    view_tx,
+                    view_rx,
+                    policy,
+                    deck: deck_state.clone(),
+                },
             );
             let system =
                 match build_system(rt_handle.clone(), host, gpu, &state_root, &packages_dir) {
@@ -71,26 +86,63 @@ pub fn main() {
 
             match config.mode {
                 LaunchMode::Direct { target, app_id } => {
-                    ui::mount_shell(app, None, guest_views, prompter);
+                    ui::mount_shell(app, ShellSurface::Direct, guest_views, prompter);
                     rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
                 }
                 LaunchMode::Launcher => {
-                    let store = Arc::new(JsonCatalogStore::new(state_root.join("apps.json")));
-                    let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
-                        eprintln!(
-                            "failed to load app catalog ({err}); starting with empty catalog"
-                        );
-                        AppCatalog::in_memory()
-                    });
-                    let manager =
-                        Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
-                    let launcher_state =
-                        app.new_entity(|cx| LauncherState::new(manager, rt_handle.clone(), cx));
-                    ui::mount_shell(app, Some(launcher_state), guest_views, prompter);
+                    let launcher = create_launcher_state(
+                        app,
+                        system,
+                        display_hub,
+                        &state_root,
+                        rt_handle.clone(),
+                    );
+                    ui::mount_shell(
+                        app,
+                        ShellSurface::Desktop { launcher },
+                        guest_views,
+                        prompter,
+                    );
+                }
+                LaunchMode::Phone => {
+                    let prompt_overlay = PromptOverlay::start(app, &prompter);
+                    let launcher = create_launcher_state(
+                        app,
+                        system,
+                        display_hub,
+                        &state_root,
+                        rt_handle.clone(),
+                    );
+                    ui::mount_shell(
+                        app,
+                        ShellSurface::Phone {
+                            launcher,
+                            deck: deck_state.expect("phone mode initializes DeckState"),
+                            prompt_overlay,
+                        },
+                        guest_views,
+                        prompter,
+                    );
                 }
             }
         })
     });
+}
+
+fn create_launcher_state(
+    app: &mut waft::App,
+    system: Arc<System>,
+    display_hub: Arc<WaftDisplayHub>,
+    state_root: &Path,
+    rt_handle: tokio::runtime::Handle,
+) -> waft::Entity<LauncherState> {
+    let store = Arc::new(JsonCatalogStore::new(state_root.join("apps.json")));
+    let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
+        eprintln!("failed to load app catalog ({err}); starting with empty catalog");
+        AppCatalog::in_memory()
+    });
+    let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
+    app.new_entity(|cx| LauncherState::new(manager, rt_handle, cx))
 }
 
 fn build_system(

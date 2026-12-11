@@ -13,8 +13,10 @@ pub struct LaunchConfig {
 /// What a desktop invocation of `waos-app` runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchMode {
-    /// Open the multi-app Launcher shell (no target argument).
+    /// Open the multi-app desktop Launcher shell (independent OS windows for apps).
     Launcher,
+    /// Open the phone-sized Safari-style Deck shell (all apps hosted in embedded tabs).
+    Phone,
     /// Run a single `.wasm` component directly and quit when it exits.
     Direct { target: String, app_id: String },
 }
@@ -22,14 +24,18 @@ pub enum LaunchMode {
 impl LaunchConfig {
     /// Parses command-line arguments (excluding argv[0]).
     ///
-    /// Supports `--packages <dir>` / `--packages=<dir>` and an optional positional `<target.wasm>`.
+    /// Supports `--phone` / `phone`, `--packages <dir>` / `--packages=<dir>`, and an optional
+    /// positional `<target.wasm>`.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut iter = args.into_iter();
         let mut packages_dir = None;
+        let mut phone = false;
         let mut target = None;
 
         while let Some(arg) = iter.next() {
-            if arg == "--packages" {
+            if arg == "--phone" || (arg == "phone" && target.is_none()) {
+                phone = true;
+            } else if arg == "--packages" {
                 let dir = iter
                     .next()
                     .ok_or_else(|| "missing directory after `--packages`".to_owned())?;
@@ -48,9 +54,14 @@ impl LaunchConfig {
             }
         }
 
-        let mode = match target {
-            None => LaunchMode::Launcher,
-            Some(target) => {
+        if phone && target.is_some() {
+            return Err("`--phone` cannot be combined with a direct `.wasm` target".to_owned());
+        }
+
+        let mode = match (phone, target) {
+            (true, _) => LaunchMode::Phone,
+            (false, None) => LaunchMode::Launcher,
+            (false, Some(target)) => {
                 let app_id = Path::new(&target)
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -125,6 +136,23 @@ mod tests {
     fn missing_packages_value_is_an_error() {
         assert!(LaunchConfig::from_args(["--packages".to_owned()]).is_err());
         assert!(LaunchConfig::from_args(["--packages=".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn phone_flag_and_subcommand_select_phone_mode() {
+        let cfg = LaunchConfig::from_args(["--phone".to_owned()]).unwrap();
+        assert_eq!(cfg.mode, LaunchMode::Phone);
+        let cfg2 = LaunchConfig::from_args([
+            "phone".to_owned(),
+            "--packages".to_owned(),
+            "dist/packages".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(cfg2.mode, LaunchMode::Phone);
+        assert_eq!(cfg2.packages_dir, Some(PathBuf::from("dist/packages")));
+        assert!(
+            LaunchConfig::from_args(["--phone".to_owned(), "dist/zed.wasm".to_owned()]).is_err()
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 //! Reactive Waft `Entity` stores connecting `waos-boot` and host capabilities to pure `ui` widgets.
 
+pub mod deck;
 pub mod guest_views;
 pub mod launcher;

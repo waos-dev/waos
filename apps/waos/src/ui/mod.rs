@@ -1,74 +1,126 @@
 //! Waft shell UI assembly mounting both the Launcher window and guest `ProgramCanvas` windows
 //! inside one unified `MultiViewApp`.
 
+pub mod deck;
 pub mod launcher;
 pub mod permission_dialog;
 pub mod program_canvas;
 mod program_text_input;
+pub mod theme;
 
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    App, Brightness, BuildContext, Directionality, Entity, IntoWidget, Listener, MultiViewApp,
-    StatelessWidget, TextDirection, ViewId, WidgetRef, WindowConfig, run_widget,
+    App, Brightness, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, StatelessWidget,
+    ViewId, WidgetRef, WindowConfig, run_widget,
 };
-use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
+use waft_cupertino::{CupertinoApp, CupertinoThemeData};
 use waos_cap_permissions::Decision;
 
-use crate::host::WaftPrompter;
-use crate::state::guest_views::GuestViews;
+use crate::host::{PromptOverlay, WaftPrompter};
+use crate::logic::deck::PHONE_WINDOW_SIZE;
+use crate::state::deck::DeckState;
+use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews};
 use crate::state::launcher::LauncherState;
+use crate::ui::deck::DeckReader;
 use crate::ui::launcher::LauncherPage;
 use crate::ui::permission_dialog::PermissionDialog;
 use crate::ui::program_canvas::ProgramCanvas;
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
 
-/// Opens the Launcher window (if `show_launcher` is true) and mounts the unified `MultiViewApp`
-/// rendering both the Launcher and every guest app's [`ProgramCanvas`].
+/// Which top-level shell window `mount_shell` opens alongside guest windows.
+pub enum ShellSurface {
+    /// Direct single-app launch (no WaOS launcher window).
+    Direct,
+    /// Desktop multi-app Launcher window + independent OS windows per guest app.
+    Desktop { launcher: Entity<LauncherState> },
+    /// Single phone-sized window hosting the Safari-style Deck + embedded guest tabs + overlay prompts.
+    Phone {
+        launcher: Entity<LauncherState>,
+        deck: Entity<DeckState>,
+        prompt_overlay: Entity<PromptOverlay>,
+    },
+}
+
+/// Opens the configured WaOS shell surface and mounts the unified `MultiViewApp`.
 pub fn mount_shell(
     app: &mut App,
-    launcher_state: Option<Entity<LauncherState>>,
+    surface: ShellSurface,
     guest_views: Entity<GuestViews>,
     prompter: Arc<WaftPrompter>,
 ) {
-    if launcher_state.is_some() {
-        let config = WindowConfig {
-            title: "WaOS".to_owned(),
-            size: [640.0, 480.0],
-            ..WindowConfig::default()
-        };
-        if let Err(err) = app
-            .platform()
-            .request_view(config, Some(LAUNCHER_VIEW_TAG.to_owned()))
-        {
-            tracing::error!("failed to open launcher window: {err}");
+    let launcher_for_close = match &surface {
+        ShellSurface::Direct => None,
+        ShellSurface::Desktop { launcher } => {
+            let config = WindowConfig {
+                title: "WaOS".to_owned(),
+                size: [640.0, 480.0],
+                ..WindowConfig::default()
+            };
+            if let Err(err) = app
+                .platform()
+                .request_view(config, Some(LAUNCHER_VIEW_TAG.to_owned()))
+            {
+                tracing::error!("failed to open launcher window: {err}");
+            }
+            Some(launcher.clone())
         }
-    }
+        ShellSurface::Phone { launcher, .. } => {
+            let config = WindowConfig {
+                title: "WaOS".to_owned(),
+                size: PHONE_WINDOW_SIZE,
+                ..WindowConfig::default()
+            };
+            if let Err(err) = app
+                .platform()
+                .request_view(config, Some(DECK_VIEW_TAG.to_owned()))
+            {
+                tracing::error!("failed to open phone deck window: {err}");
+            }
+            Some(launcher.clone())
+        }
+    };
 
-    let close_launcher = launcher_state.clone();
+    let (desktop_launcher, phone_bundle) = match surface {
+        ShellSurface::Direct => (None, None),
+        ShellSurface::Desktop { launcher } => (Some(launcher), None),
+        ShellSurface::Phone {
+            launcher,
+            deck,
+            prompt_overlay,
+        } => (None, Some((launcher, deck, prompt_overlay))),
+    };
+
     let close_guests = guest_views.clone();
     let close_prompter = prompter.clone();
     let views = MultiViewApp::new(move |app, view| {
         if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
-            let state = launcher_state.as_ref()?.clone();
-            return Some(
-                Directionality::new(
-                    TextDirection::Ltr,
-                    CupertinoTheme::new(
-                        CupertinoThemeData::new().with_brightness(Brightness::Dark),
-                        LauncherReader {
-                            state,
-                            view_id: view.id(),
-                        }
-                        .into_widget(),
-                    )
-                    .into_widget(),
-                )
+            let state = desktop_launcher.as_ref()?.clone();
+            return Some(themed_root(
+                LauncherReader {
+                    state,
+                    view_id: view.id(),
+                }
                 .into_widget(),
-            );
+            ));
+        }
+
+        if view.initial_data().as_deref() == Some(DECK_VIEW_TAG) {
+            let (launcher, deck, prompt_overlay) = phone_bundle.as_ref()?;
+            return Some(themed_root(
+                DeckReader {
+                    launcher: launcher.clone(),
+                    deck: deck.clone(),
+                    guest_views: guest_views.clone(),
+                    prompt_overlay: prompt_overlay.clone(),
+                    prompter: prompter.clone(),
+                    host_view_id: view.id(),
+                }
+                .into_widget(),
+            ));
         }
 
         if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
@@ -76,26 +128,18 @@ pub fn mount_shell(
             let view_id = view.id();
             let allow_prompter = prompter.clone();
             let deny_prompter = prompter.clone();
-            return Some(
-                Directionality::new(
-                    TextDirection::Ltr,
-                    CupertinoTheme::new(
-                        CupertinoThemeData::new().with_brightness(Brightness::Dark),
-                        PermissionDialog {
-                            model,
-                            on_allow: Listener::new(move |app| {
-                                allow_prompter.resolve(prompt_id, Decision::Allow, app, view_id);
-                            }),
-                            on_deny: Listener::new(move |app| {
-                                deny_prompter.resolve(prompt_id, Decision::Deny, app, view_id);
-                            }),
-                        }
-                        .into_widget(),
-                    )
-                    .into_widget(),
-                )
+            return Some(themed_root(
+                PermissionDialog {
+                    model,
+                    on_allow: Listener::new(move |app| {
+                        allow_prompter.resolve(prompt_id, Decision::Allow, app, Some(view_id));
+                    }),
+                    on_deny: Listener::new(move |app| {
+                        deny_prompter.resolve(prompt_id, Decision::Deny, app, Some(view_id));
+                    }),
+                }
                 .into_widget(),
-            );
+            ));
         }
 
         if guest_views.read(app).is_guest_view(view.id()) {
@@ -111,8 +155,12 @@ pub fn mount_shell(
         None
     })
     .on_close_requested(Rc::new(move |app, view| {
-        if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
-            if let Some(state) = &close_launcher {
+        let tag = view.initial_data();
+        if matches!(
+            tag.as_deref(),
+            Some(LAUNCHER_VIEW_TAG) | Some(DECK_VIEW_TAG)
+        ) {
+            if let Some(state) = &launcher_for_close {
                 state.read(app).stop_all();
             }
             if let Some(exit) = app.platform().app_exit() {
@@ -122,15 +170,20 @@ pub fn mount_shell(
             }
             return;
         }
-        if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
-            close_prompter.resolve(prompt_id, Decision::Deny, app, view.id());
+        if let Some(prompt_id) = WaftPrompter::parse_view_tag(tag.as_deref()) {
+            close_prompter.resolve(prompt_id, Decision::Deny, app, Some(view.id()));
             return;
         }
-        // Guest view close requests are already intercepted and forwarded to the guest by
-        // `HostObserver::did_request_view_close`, so nothing else to do here.
         let _ = &close_guests;
     }));
     run_widget(app, views.into_widget());
+}
+
+fn themed_root(child: WidgetRef) -> WidgetRef {
+    CupertinoApp::new()
+        .theme(CupertinoThemeData::new().with_brightness(Brightness::Dark))
+        .home(child)
+        .into_widget()
 }
 
 /// Thin reactive bridge reading `Entity<LauncherState>` and feeding values + callbacks into

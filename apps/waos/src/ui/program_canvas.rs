@@ -29,12 +29,22 @@ use crate::ui::program_text_input::ProgramTextInput;
 pub struct ProgramCanvas {
     key: KeyRef,
     handle: GuestViewHandle,
+    autofocus: bool,
 }
 
 impl ProgramCanvas {
     pub fn new(handle: GuestViewHandle) -> Self {
         let key: KeyRef = ValueKey::new(handle.view_id.0).into();
-        Self { key, handle }
+        Self {
+            key,
+            handle,
+            autofocus: true,
+        }
+    }
+
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
     }
 }
 
@@ -218,9 +228,10 @@ impl State for ProgramCanvasState {
             }))
             .child(picture);
 
+        let autofocus = self.widget(app).autofocus;
         let focused = Focus::new(pointer)
             .focus_node(focus)
-            .autofocus(true)
+            .autofocus(autofocus)
             .on_focus_change(move |app, is_focused| {
                 self.send_focus(app, is_focused);
             })
