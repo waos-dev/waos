@@ -130,6 +130,10 @@ impl WindowShared {
         self.handle
     }
 
+    pub(crate) fn view(&self) -> Option<Arc<View>> {
+        self.view.borrow().as_ref().map(|a| Arc::clone(&a.view))
+    }
+
     pub(crate) fn attach(&self, view: Arc<View>) -> anyhow::Result<()> {
         let system_window = view.window();
         let metrics = view.metrics();

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use waos_bridge_waos_clipboard::ClipboardBridge;
 use waos_bridge_waos_data_transfer::DataTransferBridge;
+use waos_bridge_waos_file_picker::FilePickerBridge;
 use waos_bridge_waos_fonts::FontsBridge;
 use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
@@ -38,6 +39,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(KernelBridge)
         .interface(DataTransferBridge)
         .interface(ClipboardBridge)
+        .interface(FilePickerBridge)
         .interface(FontsBridge)
         .interface(GpuBridge)
         .interface(PackagesBridge)

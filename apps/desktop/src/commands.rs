@@ -1,6 +1,7 @@
 //! Main-thread command channel and non-blocking `!Send` future driver for `waft-embedder`.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -8,6 +9,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use tokio::sync::{mpsc, oneshot};
 use waft_embedder::{Dispatcher, SystemMouseCursorKind, ViewId as WaftViewId};
 use waos_cap_clipboard::{CopyOptions, DataDraft, DataItem, TransferError};
+use waos_cap_file_picker::{
+    FolderOptions as PickerFolderOptions, OpenOptions as PickerOpenOptions, PickerError,
+    SaveOptions as PickerSaveOptions,
+};
 use waos_cap_views::{Rect, RequestId, ScreenId, Size, ViewConfig};
 
 pub(crate) enum MainCmd {
@@ -31,6 +36,26 @@ pub(crate) enum MainCmd {
         items: Vec<DataDraft>,
         options: CopyOptions,
         reply: oneshot::Sender<Result<(), TransferError>>,
+    },
+    PickOpenFile {
+        parent: Option<WaftViewId>,
+        options: PickerOpenOptions,
+        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
+    },
+    PickOpenFiles {
+        parent: Option<WaftViewId>,
+        options: PickerOpenOptions,
+        reply: oneshot::Sender<Result<Vec<PathBuf>, PickerError>>,
+    },
+    PickOpenFolder {
+        parent: Option<WaftViewId>,
+        options: PickerFolderOptions,
+        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
+    },
+    PickSaveFile {
+        parent: Option<WaftViewId>,
+        options: PickerSaveOptions,
+        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
     },
     Quit(i32),
 }

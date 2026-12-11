@@ -1,0 +1,18 @@
+[package]
+name = "waos-bridge-waos-file-picker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for wasdk:file-picker/picker@0.1.0, gated by /svc/file-picker"
+
+[dependencies]
+waos-bridge-waos-views.workspace = true
+waos-cap-file-picker.workspace = true
+waos-cap-views.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

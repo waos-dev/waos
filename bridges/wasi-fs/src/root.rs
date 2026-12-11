@@ -21,7 +21,10 @@ const ROOT_DEV_ID: u64 = 0x7761_6f73_726f_6f74; // "waosroot"
 pub(crate) fn namespace_root_cap(process: ProcessHandle) -> Arc<FsHandle> {
     let gate = RevokeGate::new();
     let dir = DirHandle::new(
-        Arc::new(NamespaceRootDir { process }),
+        Arc::new(NamespaceRootDir {
+            process,
+            prefix: String::new(),
+        }),
         DirRights::READ_WRITE,
         gate.token(),
     );
@@ -31,12 +34,21 @@ pub(crate) fn namespace_root_cap(process: ProcessHandle) -> Arc<FsHandle> {
 #[derive(Clone)]
 struct NamespaceRootDir {
     process: ProcessHandle,
+    /// Normalized relative path from `"/"` (`""` for root, `"mounts"` for `"/mounts"`).
+    prefix: String,
 }
 
 impl NamespaceRootDir {
-    fn resolve_mount(&self, rel: &str) -> Result<(String, DirHandle, String), FileError> {
-        let normalized = normalize_root_path(rel);
-        let abs = format!("/{normalized}");
+    fn full_clean(&self, rel: &str) -> String {
+        if self.prefix.is_empty() {
+            normalize_root_path(rel)
+        } else {
+            normalize_root_path(&format!("{}/{rel}", self.prefix))
+        }
+    }
+
+    fn resolve_mount(&self, clean: &str) -> Result<(String, DirHandle, String), FileError> {
+        let abs = format!("/{clean}");
         let mut best: Option<(String, DirHandle, String)> = None;
 
         for (mount_path, node) in self.process.namespace().entries_under::<FsHandle>("/") {
@@ -68,7 +80,7 @@ impl NamespaceRootDir {
         best.ok_or(FileError::NotFound)
     }
 
-    fn top_level_entries(&self) -> Vec<Entry> {
+    fn child_entries(&self, clean_prefix: &str) -> Vec<Entry> {
         let mut names = BTreeSet::new();
         for (mount_path, node) in self.process.namespace().entries_under::<FsHandle>("/") {
             if mount_path == "/svc" || mount_path.starts_with("/svc/") {
@@ -77,7 +89,16 @@ impl NamespaceRootDir {
             if !matches!(node.as_ref(), FsHandle::Dir(_)) {
                 continue;
             }
-            if let Some(first) = mount_path.trim_start_matches('/').split('/').next()
+            let trimmed = mount_path.trim_matches('/');
+            let rest = if clean_prefix.is_empty() {
+                Some(trimmed)
+            } else {
+                trimmed
+                    .strip_prefix(clean_prefix)
+                    .and_then(|s| s.strip_prefix('/'))
+            };
+            if let Some(rest) = rest
+                && let Some(first) = rest.split('/').next()
                 && !first.is_empty()
             {
                 names.insert(first.to_owned());
@@ -91,6 +112,10 @@ impl NamespaceRootDir {
             })
             .collect()
     }
+
+    fn has_virtual_children(&self, clean: &str) -> bool {
+        !self.child_entries(clean).is_empty()
+    }
 }
 
 #[async_trait]
@@ -100,39 +125,59 @@ impl Directory for NamespaceRootDir {
     }
 
     async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
-        let clean = normalize_root_path(path);
+        let clean = self.full_clean(path);
         if clean.is_empty() {
-            return Ok(Node::Directory(Arc::new(self.clone())));
+            return Ok(Node::Directory(Arc::new(NamespaceRootDir {
+                process: self.process.clone(),
+                prefix: String::new(),
+            })));
         }
-        let (_, dir, rest) = self.resolve_mount(&clean)?;
-        if rest.is_empty() {
-            dir.check_read()?;
-            return Ok(Node::Directory(Arc::new(CapDir(dir))));
+        if let Ok((_, dir, rest)) = self.resolve_mount(&clean) {
+            if rest.is_empty() {
+                dir.check_read()?;
+                return Ok(Node::Directory(Arc::new(CapDir(dir))));
+            }
+            let requested = dir.rights();
+            let node = dir.open(&rest, options, requested).await?;
+            return Ok(cap_node_to_node(node));
         }
-        let requested = dir.rights();
-        let node = dir.open(&rest, options, requested).await?;
-        Ok(cap_node_to_node(node))
+        if self.has_virtual_children(&clean) {
+            if options.write || options.create || options.truncate {
+                return Err(FileError::IsDirectory);
+            }
+            return Ok(Node::Directory(Arc::new(NamespaceRootDir {
+                process: self.process.clone(),
+                prefix: clean,
+            })));
+        }
+        Err(FileError::NotFound)
     }
 
     async fn entries(&self) -> Result<Vec<Entry>, FileError> {
-        Ok(self.top_level_entries())
+        Ok(self.child_entries(&self.prefix))
     }
 
     async fn stat(&self, path: &str, follow_links: bool) -> Result<Metadata, FileError> {
-        let clean = normalize_root_path(path);
+        let clean = self.full_clean(path);
         if clean.is_empty() {
-            return Ok(root_metadata());
+            return Ok(virtual_dir_metadata(""));
         }
-        let (_, dir, rest) = self.resolve_mount(&clean)?;
-        if rest.is_empty() {
-            dir.stat(".", follow_links).await
-        } else {
-            dir.stat(&rest, follow_links).await
+        if let Ok((_, dir, rest)) = self.resolve_mount(&clean) {
+            return if rest.is_empty() {
+                dir.stat(".", follow_links).await
+            } else {
+                dir.stat(&rest, follow_links).await
+            };
         }
+        if self.has_virtual_children(&clean) {
+            return Ok(virtual_dir_metadata(&clean));
+        }
+        Err(FileError::NotFound)
     }
 
     async fn create_directory(&self, path: &str) -> Result<(), FileError> {
-        let (_, dir, rest) = self.resolve_mount(path)?;
+        let clean = self.full_clean(path);
+        let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             return Err(FileError::Exists);
         }
@@ -140,7 +185,8 @@ impl Directory for NamespaceRootDir {
     }
 
     async fn remove_directory(&self, path: &str) -> Result<(), FileError> {
-        let (_, dir, rest) = self.resolve_mount(path)?;
+        let clean = self.full_clean(path);
+        let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             return Err(FileError::ReadOnlyFileSystem);
         }
@@ -148,7 +194,8 @@ impl Directory for NamespaceRootDir {
     }
 
     async fn remove_file(&self, path: &str) -> Result<(), FileError> {
-        let (_, dir, rest) = self.resolve_mount(path)?;
+        let clean = self.full_clean(path);
+        let (_, dir, rest) = self.resolve_mount(&clean)?;
         if rest.is_empty() {
             return Err(FileError::IsDirectory);
         }
@@ -161,12 +208,14 @@ impl Directory for NamespaceRootDir {
         to_dir: &dyn Directory,
         to: &str,
     ) -> Result<(), FileError> {
-        let (from_mount, from_dir, from_rest) = self.resolve_mount(from)?;
+        let from_clean = self.full_clean(from);
+        let (from_mount, from_dir, from_rest) = self.resolve_mount(&from_clean)?;
         if from_rest.is_empty() {
             return Err(FileError::ReadOnlyFileSystem);
         }
         if let Some(other_root) = to_dir.as_any().downcast_ref::<NamespaceRootDir>() {
-            let (to_mount, dst_dir, to_rest) = other_root.resolve_mount(to)?;
+            let to_clean = other_root.full_clean(to);
+            let (to_mount, dst_dir, to_rest) = other_root.resolve_mount(&to_clean)?;
             if to_rest.is_empty() {
                 return Err(FileError::ReadOnlyFileSystem);
             }
@@ -284,14 +333,19 @@ fn normalize_root_path(path: &str) -> String {
     parts.join("/")
 }
 
-fn root_metadata() -> Metadata {
+fn virtual_dir_metadata(path: &str) -> Metadata {
+    let mut hash: u64 = 14695981039346656037;
+    for byte in path.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1099511628211);
+    }
     Metadata {
         kind: Kind::Directory,
         size: 0,
         links: 1,
         accessed: None,
         modified: None,
-        identity: (ROOT_DEV_ID, 0),
+        identity: (ROOT_DEV_ID, if path.is_empty() { 0 } else { hash.max(1) }),
     }
 }
 

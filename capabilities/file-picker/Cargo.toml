@@ -1,0 +1,20 @@
+[package]
+name = "waos-cap-file-picker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic user-mediated file and folder picker capability (powerbox)"
+
+[dependencies]
+async-trait.workspace = true
+waos-cap-files.workspace = true
+waos-cap-permissions.workspace = true
+waos-cap-views.workspace = true
+waos-kernel.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

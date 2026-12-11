@@ -1,0 +1,60 @@
+package wasdk:file-picker@0.1.0;
+
+/// User-mediated file and folder picker (powerbox) for granting sandboxed access to
+/// external files and directories.
+interface picker {
+  use wasdk:views/views@0.1.0.{view};
+
+  variant picker-error {
+    denied,
+    unsupported,
+    failed(string),
+  }
+
+  /// File type filter offered by the system picker.
+  record file-type {
+    label: string,
+    /// Extensions without leading dot (e.g. "flac", "mp3").
+    extensions: list<string>,
+    mime-types: list<string>,
+  }
+
+  /// A user-selected file or directory mounted into the calling process's namespace.
+  resource picked-entry {
+    path: func() -> string;
+    display-name: func() -> string;
+    is-directory: func() -> bool;
+  }
+
+  resource open-options {
+    constructor();
+    add-type: func(file-type: file-type);
+    set-initial-folder: func(path: string);
+    set-confirm-label: func(label: string);
+    set-writable: func(writable: bool);
+  }
+
+  resource folder-options {
+    constructor();
+    set-initial-folder: func(path: string);
+    set-confirm-label: func(label: string);
+    set-writable: func(writable: bool);
+  }
+
+  resource save-options {
+    constructor();
+    add-type: func(file-type: file-type);
+    set-initial-folder: func(path: string);
+    set-suggested-name: func(name: string);
+    set-confirm-label: func(label: string);
+  }
+
+  /// Asks the user for one file to open; `none` if cancelled.
+  open-file: async func(parent: option<borrow<view>>, options: borrow<open-options>) -> result<option<picked-entry>, picker-error>;
+  /// Asks the user for one or more files to open; empty list if cancelled.
+  open-files: async func(parent: option<borrow<view>>, options: borrow<open-options>) -> result<list<picked-entry>, picker-error>;
+  /// Asks the user for a directory; `none` if cancelled.
+  open-folder: async func(parent: option<borrow<view>>, options: borrow<folder-options>) -> result<option<picked-entry>, picker-error>;
+  /// Asks the user where to save a file (mounted writable); `none` if cancelled.
+  save-file: async func(parent: option<borrow<view>>, options: borrow<save-options>) -> result<option<picked-entry>, picker-error>;
+}

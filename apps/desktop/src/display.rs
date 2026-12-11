@@ -22,6 +22,7 @@ use crate::convert::{
     from_waft_key, from_waft_metrics, from_waft_pointer, from_waft_rect, snapshot_screens,
     to_waft_rect, to_waft_size, to_waft_window_config,
 };
+use crate::file_picker::{MainFilePicker, WaftFilePicker};
 use crate::surface::WaftSurfaceTarget;
 use crate::system::WaftSystem;
 use crate::view::{WaftView, WaftWindow, WindowCaches};
@@ -189,6 +190,7 @@ pub struct DesktopHost {
     pub display: Arc<WaftDisplay>,
     pub system: Arc<WaftSystem>,
     pub clipboard: Arc<WaftClipboard>,
+    pub file_picker: Arc<WaftFilePicker>,
 }
 
 impl DesktopClient {
@@ -200,6 +202,7 @@ impl DesktopClient {
         let screens = Arc::new(ScreensState::new(snapshot_screens(&platform)));
         let system = Arc::new(WaftSystem::from_platform(&platform));
         let clipboard = Arc::new(WaftClipboard::new(bridge.clone()));
+        let file_picker = Arc::new(WaftFilePicker::new(bridge.clone()));
         let shared = Arc::new(SharedViewsState::new());
         let display = Arc::new(WaftDisplay {
             bridge: bridge.clone(),
@@ -225,6 +228,7 @@ impl DesktopClient {
             display,
             system,
             clipboard,
+            file_picker,
         };
         (client, host)
     }
@@ -263,6 +267,58 @@ impl DesktopClient {
                     self.main_clipboard.write(
                         &self.platform,
                         items,
+                        options,
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
+                MainCmd::PickOpenFile {
+                    parent,
+                    options,
+                    reply,
+                } => {
+                    MainFilePicker::open_file(
+                        &self.platform,
+                        parent,
+                        options,
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
+                MainCmd::PickOpenFiles {
+                    parent,
+                    options,
+                    reply,
+                } => {
+                    MainFilePicker::open_files(
+                        &self.platform,
+                        parent,
+                        options,
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
+                MainCmd::PickOpenFolder {
+                    parent,
+                    options,
+                    reply,
+                } => {
+                    MainFilePicker::open_folder(
+                        &self.platform,
+                        parent,
+                        options,
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
+                MainCmd::PickSaveFile {
+                    parent,
+                    options,
+                    reply,
+                } => {
+                    MainFilePicker::save_file(
+                        &self.platform,
+                        parent,
                         options,
                         &mut self.tasks,
                         reply,

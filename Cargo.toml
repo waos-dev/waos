@@ -29,6 +29,7 @@ waos-boot = { path = "crates/boot" }
 
 waos-cap-clipboard = { path = "capabilities/clipboard" }
 waos-cap-data-transfer = { path = "capabilities/data-transfer" }
+waos-cap-file-picker = { path = "capabilities/file-picker" }
 waos-cap-files = { path = "capabilities/files" }
 waos-cap-fonts = { path = "capabilities/fonts" }
 waos-cap-gpu = { path = "capabilities/gpu" }
@@ -43,6 +44,7 @@ waos-cap-views = { path = "capabilities/views" }
 
 waos-bridge-waos-clipboard = { path = "bridges/waos-clipboard" }
 waos-bridge-waos-data-transfer = { path = "bridges/waos-data-transfer" }
+waos-bridge-waos-file-picker = { path = "bridges/waos-file-picker" }
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-waos-fonts = { path = "bridges/waos-fonts" }
 waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }

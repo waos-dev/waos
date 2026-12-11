@@ -18,6 +18,7 @@ use gpui::{
 use gpui_wgpu::WgpuContext;
 use wasdk::clipboard::{self, CopyOptions};
 use wasdk::data_transfer::DataDraft;
+use wasdk::file_picker::{self, FolderOptions, OpenOptions, SaveOptions};
 use wasdk::screens;
 use wasdk::system::{self, Brightness, OperatingSystem as WasdkOs};
 use wasdk::views;
@@ -95,6 +96,19 @@ impl WasdkPlatform {
 
     pub(crate) fn set_active_window(&self, handle: Option<AnyWindowHandle>) {
         self.active_window.set(handle);
+    }
+
+    fn active_view(&self) -> Option<Arc<views::View>> {
+        let windows = self.windows.borrow();
+        if let Some(active) = self.active_window.get()
+            && let Some(found) = windows
+                .values()
+                .find(|w| w.handle() == active)
+                .and_then(|w| w.view())
+        {
+            return Some(found);
+        }
+        windows.values().find_map(|w| w.view())
     }
 
     fn primary_display_rc(&self) -> Rc<dyn PlatformDisplay> {
@@ -224,20 +238,80 @@ impl Platform for WasdkPlatform {
 
     fn prompt_for_paths(
         &self,
-        _options: PathPromptOptions,
+        options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
         let (tx, rx) = oneshot::channel();
-        let _ = tx.send(Ok(None));
+        let parent = self.active_view();
+        self.foreground_executor
+            .spawn(async move {
+                let parent_ref = parent.as_deref().map(views::View::raw);
+                let result = if options.directories && !options.files {
+                    let opts = FolderOptions::new();
+                    if let Some(label) = options.prompt.as_ref() {
+                        opts.set_confirm_label(label.as_ref());
+                    }
+                    opts.set_writable(true);
+                    file_picker::open_folder(parent_ref, &opts)
+                        .await
+                        .map(|opt| opt.map(|e| vec![PathBuf::from(e.path())]))
+                        .map_err(|err| anyhow!("open_folder failed: {err:?}"))
+                } else {
+                    let opts = OpenOptions::new();
+                    if let Some(label) = options.prompt.as_ref() {
+                        opts.set_confirm_label(label.as_ref());
+                    }
+                    opts.set_writable(true);
+                    if options.multiple {
+                        file_picker::open_files(parent_ref, &opts)
+                            .await
+                            .map(|entries| {
+                                if entries.is_empty() {
+                                    None
+                                } else {
+                                    Some(
+                                        entries
+                                            .into_iter()
+                                            .map(|e| PathBuf::from(e.path()))
+                                            .collect(),
+                                    )
+                                }
+                            })
+                            .map_err(|err| anyhow!("open_files failed: {err:?}"))
+                    } else {
+                        file_picker::open_file(parent_ref, &opts)
+                            .await
+                            .map(|opt| opt.map(|e| vec![PathBuf::from(e.path())]))
+                            .map_err(|err| anyhow!("open_file failed: {err:?}"))
+                    }
+                };
+                let _ = tx.send(result);
+            })
+            .detach();
         rx
     }
 
     fn prompt_for_new_path(
         &self,
         _directory: &Path,
-        _suggested_name: Option<&str>,
+        suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let (tx, rx) = oneshot::channel();
-        let _ = tx.send(Ok(None));
+        let parent = self.active_view();
+        let suggested = suggested_name.map(str::to_owned);
+        self.foreground_executor
+            .spawn(async move {
+                let parent_ref = parent.as_deref().map(views::View::raw);
+                let opts = SaveOptions::new();
+                if let Some(name) = suggested.as_deref() {
+                    opts.set_suggested_name(name);
+                }
+                let result = file_picker::save_file(parent_ref, &opts)
+                    .await
+                    .map(|opt| opt.map(|e| PathBuf::from(e.path())))
+                    .map_err(|err| anyhow!("save_file failed: {err:?}"));
+                let _ = tx.send(result);
+            })
+            .detach();
         rx
     }
 

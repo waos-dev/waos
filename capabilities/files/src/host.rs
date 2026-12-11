@@ -121,12 +121,12 @@ pub(crate) fn metadata_of(metadata: &cap_std::fs::Metadata) -> Metadata {
     }
 }
 
-enum Opened {
+pub(crate) enum Opened {
     Directory(Dir),
     File(cap_std::fs::File),
 }
 
-fn open_in_dir(dir: &Dir, path: &str, options: OpenOptions) -> io::Result<Opened> {
+pub(crate) fn open_in_dir(dir: &Dir, path: &str, options: OpenOptions) -> io::Result<Opened> {
     if options.create && options.directory {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -175,7 +175,7 @@ fn lookup_metadata(dir: &Dir, path: &str, follow_links: bool) -> io::Result<cap_
     }
 }
 
-fn stat_in_dir(dir: &Dir, path: &str, follow_links: bool) -> io::Result<Metadata> {
+pub(crate) fn stat_in_dir(dir: &Dir, path: &str, follow_links: bool) -> io::Result<Metadata> {
     let meta = lookup_metadata(dir, path, follow_links)?;
     Ok(metadata_of(&meta))
 }
