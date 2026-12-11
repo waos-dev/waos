@@ -5,8 +5,9 @@
 
 use std::any::Any;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
@@ -15,17 +16,24 @@ use cap_std::fs::{Dir, FileType};
 use rustix::io::Errno;
 
 use crate::host_file::HostFile;
-use crate::{Directory, Entry, FileError, Kind, Metadata, Node, OpenOptions};
+use crate::watch::watch_host_dir;
+use crate::{DirWatch, Directory, Entry, FileError, Kind, Metadata, Node, OpenOptions};
 
 #[derive(Clone)]
 pub struct HostDirectory {
     dir: Arc<Dir>,
+    root: Option<PathBuf>,
 }
 
 impl HostDirectory {
     pub fn open(path: impl AsRef<Path>) -> io::Result<HostDirectory> {
+        let path = path.as_ref();
         let dir = Dir::open_ambient_dir(path, ambient_authority())?;
-        Ok(HostDirectory { dir: Arc::new(dir) })
+        let root = std::fs::canonicalize(path).ok();
+        Ok(HostDirectory {
+            dir: Arc::new(dir),
+            root,
+        })
     }
 
     async fn on_host<R: Send + 'static>(
@@ -44,13 +52,20 @@ impl Directory for HostDirectory {
     }
 
     async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
-        let path = path.to_owned();
+        let rel = path.to_owned();
         let opened = self
-            .on_host(move |dir| open_in_dir(dir, &path, options))
+            .on_host(move |dir| open_in_dir(dir, &rel, options))
             .await?;
         Ok(match opened {
             Opened::Directory(dir) => {
-                Node::Directory(Arc::new(HostDirectory { dir: Arc::new(dir) }))
+                let child_root = self
+                    .root
+                    .as_ref()
+                    .and_then(|base| std::fs::canonicalize(base.join(path)).ok());
+                Node::Directory(Arc::new(HostDirectory {
+                    dir: Arc::new(dir),
+                    root: child_root,
+                }))
             }
             Opened::File(file) => Node::File(Arc::new(HostFile::new(file))),
         })
@@ -94,6 +109,13 @@ impl Directory for HostDirectory {
         let target_dir = target.dir.clone();
         let (from, to) = (from.to_owned(), to.to_owned());
         on_blocking_thread(move || from_dir.rename(&from, &target_dir, &to)).await
+    }
+
+    async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
+        let Some(root) = self.root.clone() else {
+            return Err(FileError::Unsupported);
+        };
+        watch_host_dir(root, recursive, latency)
     }
 }
 

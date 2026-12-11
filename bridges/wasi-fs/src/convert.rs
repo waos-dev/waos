@@ -62,6 +62,7 @@ pub(crate) fn to_error_code(error: FileError) -> ErrorCode {
         FileError::ReadOnlyFileSystem => ErrorCode::ReadOnly,
         FileError::Busy => ErrorCode::Busy,
         FileError::CrossDevice => ErrorCode::CrossDevice,
+        FileError::Unsupported => ErrorCode::Unsupported,
         FileError::Io(reason) => ErrorCode::Other(Some(reason)),
     }
 }

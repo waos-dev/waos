@@ -22,6 +22,7 @@ use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_s
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
+use waos_bridge_wasi_sockets::with_sockets;
 use waos_cap_audio::{
     AudioDevices, AudioHandle, AudioProvider, MicrophoneHandle, MicrophoneProvider,
 };
@@ -40,6 +41,7 @@ use waos_cap_permissions::{
     Prompter,
 };
 use waos_cap_random::RandomSource;
+use waos_cap_sockets::{Sockets, SocketsHandle, SocketsProvider};
 use waos_cap_spawn::{
     Executable, LocalSpawner, ProgramResolver, SchemeResolver, Spawner, SpawnerProvider,
     spawn_executable,
@@ -102,6 +104,7 @@ pub struct LaunchSpec {
     pub file_picker: Option<Arc<FilePickerHandle>>,
     pub audio: Option<Arc<AudioHandle>>,
     pub microphone: Option<Arc<MicrophoneHandle>>,
+    pub sockets: Option<Arc<SocketsHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub mount_table: Option<Arc<MountTable>>,
     pub env_vars: Vec<(String, String)>,
@@ -124,6 +127,7 @@ impl LaunchSpec {
             file_picker: None,
             audio: None,
             microphone: None,
+            sockets: None,
             mounts: Vec::new(),
             mount_table: None,
             env_vars: Vec::new(),
@@ -187,6 +191,11 @@ impl LaunchSpec {
         self
     }
 
+    pub fn with_sockets(mut self, sockets: Arc<SocketsHandle>) -> Self {
+        self.sockets = Some(sockets);
+        self
+    }
+
     pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirHandle) -> Self {
         self.mounts.push((guest_path.into(), cap));
         self
@@ -229,6 +238,7 @@ pub struct SystemBuilder {
     clipboard: Option<Arc<dyn Clipboard>>,
     file_picker: Option<Arc<dyn FilePicker>>,
     audio: Option<Arc<dyn AudioDevices>>,
+    sockets: Option<Arc<dyn Sockets>>,
     prompter: Option<Arc<dyn Prompter>>,
     storage: AppStorage,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
@@ -249,6 +259,7 @@ impl SystemBuilder {
             clipboard: None,
             file_picker: None,
             audio: None,
+            sockets: None,
             prompter: None,
             storage: AppStorage::Ephemeral,
             extra_providers: Vec::new(),
@@ -311,6 +322,11 @@ impl SystemBuilder {
 
     pub fn with_audio(mut self, audio: Arc<dyn AudioDevices>) -> Self {
         self.audio = Some(audio);
+        self
+    }
+
+    pub fn with_sockets(mut self, sockets: Arc<dyn Sockets>) -> Self {
+        self.sockets = Some(sockets);
         self
     }
 
@@ -388,6 +404,10 @@ impl SystemBuilder {
         if let Some(audio) = self.audio {
             broker.register(Arc::new(AudioProvider::new(audio.clone())));
             broker.register(Arc::new(MicrophoneProvider::new(audio)));
+            has_providers = true;
+        }
+        if let Some(sockets) = self.sockets {
+            broker.register(Arc::new(SocketsProvider::new(sockets)));
             has_providers = true;
         }
 
@@ -562,6 +582,9 @@ impl System {
         }
         if let Some(microphone) = spec.microphone {
             env = with_microphone(env, microphone);
+        }
+        if let Some(sockets) = spec.sockets {
+            env = with_sockets(env, sockets);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());

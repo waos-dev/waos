@@ -1,0 +1,18 @@
+[package]
+name = "waos-bridge-waos-file-watching"
+description = "WIT bridge for wasdk:file-watching@0.1.0 over waos-cap-files DirHandle::watch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+waos-bridge-wasi-fs.workspace = true
+waos-cap-files.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

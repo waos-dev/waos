@@ -1,0 +1,19 @@
+[package]
+name = "waos-cap-sockets"
+description = "Capability-based TCP/UDP/DNS networking (SocketsHandle, SocketsProvider, HostSockets)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync"] }
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

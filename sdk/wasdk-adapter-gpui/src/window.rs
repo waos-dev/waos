@@ -205,29 +205,60 @@ impl WindowShared {
             }
             ViewEvent::Key(key) => {
                 let meaning = self.state.borrow_mut().keys.meaning(&key);
-                let input = match meaning {
+                match meaning {
                     KeyMeaning::ModifiersChanged(modifiers, capslock) => {
-                        Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                            modifiers,
-                            capslock,
-                        }))
+                        let _ = self.callbacks.input.call(|cb| {
+                            cb(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                                modifiers,
+                                capslock,
+                            }))
+                        });
                     }
-                    KeyMeaning::Keystroke { keystroke, kind } => Some(match kind {
-                        KeyKind::Down | KeyKind::Repeat => PlatformInput::KeyDown(KeyDownEvent {
-                            keystroke,
-                            is_held: kind == KeyKind::Repeat,
-                            prefer_character_input: false,
-                        }),
-                        KeyKind::Up => PlatformInput::KeyUp(KeyUpEvent { keystroke }),
-                    }),
-                    KeyMeaning::Unnamed => None,
-                };
-                if let Some(input) = input {
-                    let _ = self.callbacks.input.call(|cb| cb(input));
+                    KeyMeaning::Keystroke { keystroke, kind } => match kind {
+                        KeyKind::Down | KeyKind::Repeat => {
+                            let key_char = keystroke.key_char.clone();
+                            let result = self.callbacks.input.call(|cb| {
+                                cb(PlatformInput::KeyDown(KeyDownEvent {
+                                    keystroke,
+                                    is_held: kind == KeyKind::Repeat,
+                                    prefer_character_input: false,
+                                }))
+                            });
+                            let consumed = result.is_some_and(|r| !r.propagate);
+                            if !consumed && let Some(text) = key_char {
+                                self.with_input_handler(|handler| {
+                                    handler.replace_text_in_range(None, &text);
+                                });
+                            }
+                        }
+                        KeyKind::Up => {
+                            let _ = self
+                                .callbacks
+                                .input
+                                .call(|cb| cb(PlatformInput::KeyUp(KeyUpEvent { keystroke })));
+                        }
+                    },
+                    KeyMeaning::Unnamed => {}
                 }
             }
             ViewEvent::Focus(focused) => {
-                self.state.borrow_mut().active = focused;
+                let cleared = {
+                    let mut st = self.state.borrow_mut();
+                    st.active = focused;
+                    if !focused && st.keys.clear() {
+                        Some((st.keys.modifiers(), st.keys.capslock()))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((modifiers, capslock)) = cleared {
+                    let _ = self.callbacks.input.call(|cb| {
+                        cb(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                            modifiers,
+                            capslock,
+                        }))
+                    });
+                }
                 let _ = self.callbacks.active_status_change.call(|cb| cb(focused));
             }
             ViewEvent::CloseRequested => {
@@ -267,6 +298,18 @@ impl WindowShared {
 
     pub(crate) fn appearance_changed(&self) {
         let _ = self.callbacks.appearance_changed.call(|cb| cb());
+    }
+
+    /// Temporarily takes the `PlatformInputHandler` out of `RefCell<WindowState>` so re-entrant
+    /// GPUI calls inside `replace_text_in_range` never double-borrow `WindowState`.
+    fn with_input_handler<R>(&self, f: impl FnOnce(&mut PlatformInputHandler) -> R) -> Option<R> {
+        let mut handler = self.state.borrow_mut().input_handler.take()?;
+        let out = f(&mut handler);
+        let mut st = self.state.borrow_mut();
+        if st.input_handler.is_none() {
+            st.input_handler = Some(handler);
+        }
+        Some(out)
     }
 
     pub(crate) fn set_cursor(&self, cursor: &str) {

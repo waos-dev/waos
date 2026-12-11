@@ -20,6 +20,9 @@ wit_bindgen::generate!({
         package wasdk:guest-sdk;
         world sdk {
             import wasi:clocks/monotonic-clock@0.3.0;
+            import wasi:filesystem/types@0.3.0;
+            import wasi:filesystem/preopens@0.3.0;
+            import wasdk:file-watching/file-watching@0.1.0;
             import waos:kernel/handles@0.1.0;
             import wasdk:views/windows@0.1.0;
             import wasdk:views/screens@0.1.0;
@@ -38,6 +41,8 @@ wit_bindgen::generate!({
     ",
     path: [
         "../../bridges/wasi-clocks/wit/wasi-clocks",
+        "../../bridges/wasi-fs/wit/wasi-filesystem",
+        "../../bridges/waos-file-watching/wit/wasdk-file-watching",
         "../../bridges/waos-kernel/wit/waos-kernel",
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
@@ -64,6 +69,7 @@ pub use wasdk::audio::audio;
 pub use wasdk::clipboard::clipboard;
 pub use wasdk::data_transfer::transfer as data_transfer;
 pub use wasdk::file_picker::picker as file_picker;
+pub use wasdk::file_watching::file_watching;
 pub use wasdk::fonts::fonts;
 pub use wasdk::gpu::gpu;
 pub use wasdk::gpu::types as gpu_types;
@@ -71,6 +77,8 @@ pub use wasdk::system::system;
 pub use wasdk::views::screens;
 pub use wasdk::views::windows;
 pub use wasdk_macros::main;
+pub use wasi::filesystem::preopens;
+pub use wasi::filesystem::types as filesystem;
 pub use wit_bindgen::rt::async_support::{
     FutureReader, FutureWriter, StreamReader, StreamResult, StreamWriter, block_on,
     spawn_local as spawn, yield_async, yield_blocking,

@@ -12,12 +12,13 @@ mod host;
 mod host_file;
 mod mounts;
 mod single_file;
+mod watch;
 
 use std::any::Any;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 
@@ -28,6 +29,7 @@ pub use mounts::{
     StoredMount,
 };
 pub use single_file::SingleFileDir;
+pub use watch::{DirWatch, FileChange};
 
 /// Underlying implementation of a confined directory.
 #[async_trait]
@@ -48,6 +50,11 @@ pub trait Directory: Send + Sync + 'static {
         to_dir: &dyn Directory,
         to: &str,
     ) -> Result<(), FileError>;
+
+    /// Watches this directory for changes, batching events over `latency`.
+    async fn watch(&self, _recursive: bool, _latency: Duration) -> Result<DirWatch, FileError> {
+        Err(FileError::Unsupported)
+    }
 }
 
 /// Underlying implementation of a file (positional, stateless reads/writes).
@@ -121,6 +128,7 @@ pub enum FileError {
     ReadOnlyFileSystem,
     Busy,
     CrossDevice,
+    Unsupported,
     Io(String),
 }
 
@@ -143,6 +151,7 @@ impl From<io::Error> for FileError {
             io::ErrorKind::ReadOnlyFilesystem => FileError::ReadOnlyFileSystem,
             io::ErrorKind::ResourceBusy => FileError::Busy,
             io::ErrorKind::CrossesDevices => FileError::CrossDevice,
+            io::ErrorKind::Unsupported => FileError::Unsupported,
             _ => FileError::Io(error.to_string()),
         }
     }
@@ -166,6 +175,7 @@ impl fmt::Display for FileError {
             FileError::ReadOnlyFileSystem => "read-only filesystem",
             FileError::Busy => "resource busy",
             FileError::CrossDevice => "cross-device rename",
+            FileError::Unsupported => "operation not supported",
             FileError::Io(reason) => reason,
         };
         f.write_str(msg)

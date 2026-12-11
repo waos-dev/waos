@@ -3,7 +3,12 @@
 //! Wraps a guest's hardware-composited [`CompositionLayer`] with Waft's standard `MouseRegion`,
 //! `Focus`, and pointer `Listener`, so guest apps work identically in independent windows
 //! (Coherence) and when composed inside a larger shell container.
+//!
+//! Synchronizes unseen modifier key changes (e.g. `Cmd+Tab` focus switches or holding `Shift`
+//! while clicking) from Waft's [`HardwareKeyboard`] by emitting synthesized key events ahead of
+//! pointer/key/focus delivery.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -12,8 +17,9 @@ use waft::{
     KeyEventResult, KeyRef, MouseRegion, PointerEvent as WaftPointerEvent, Ref, State, StateData,
     StatefulWidget, ValueKey, WidgetRef, state_accessors,
 };
+use waft_services::{HardwareKeyboard, LogicalKeyboardKey};
 use waft_widgets::Listener as PointerListener;
-use waos_cap_views::ViewEvent;
+use waos_cap_views::{KeyEvent, KeyKind, ViewEvent};
 
 use crate::host::{from_gesture_pointer, from_waft_key};
 use crate::state::guest_views::GuestViewHandle;
@@ -50,6 +56,7 @@ impl StatefulWidget for ProgramCanvas {
         ProgramCanvasState {
             state: StateData::new(),
             focus: None,
+            held_modifiers: BTreeMap::new(),
         }
     }
 }
@@ -57,10 +64,42 @@ impl StatefulWidget for ProgramCanvas {
 pub struct ProgramCanvasState {
     state: StateData<ProgramCanvas>,
     focus: Option<Ref<FocusNode>>,
+    /// Modifier keys `(physical_usage -> logical_key_id)` last reported as held to this guest.
+    held_modifiers: BTreeMap<u64, u64>,
 }
 
 impl ProgramCanvasState {
-    fn send_pointer(self: Handle<Self>, app: &App, event: WaftPointerEvent) {
+    fn sync_modifiers(self: Handle<Self>, app: &mut App, skip_physical: Option<u64>) {
+        let live = current_hardware_modifiers(app);
+        let prev = app.get(self).held_modifiers.clone();
+        if prev == live {
+            return;
+        }
+
+        let tx = self.widget(app).handle.events_tx.clone();
+        for (&physical, &logical) in &prev {
+            if Some(physical) != skip_physical && !live.contains_key(&physical) {
+                let _ = tx.send(ViewEvent::Key(synthesized_key(
+                    KeyKind::Up,
+                    physical,
+                    logical,
+                )));
+            }
+        }
+        for (&physical, &logical) in &live {
+            if Some(physical) != skip_physical && !prev.contains_key(&physical) {
+                let _ = tx.send(ViewEvent::Key(synthesized_key(
+                    KeyKind::Down,
+                    physical,
+                    logical,
+                )));
+            }
+        }
+        app.get_mut(self).held_modifiers = live;
+    }
+
+    fn send_pointer(self: Handle<Self>, app: &mut App, event: WaftPointerEvent) {
+        self.sync_modifiers(app, None);
         if let Some(ev) = from_gesture_pointer(&event) {
             let _ = self
                 .widget(app)
@@ -68,6 +107,33 @@ impl ProgramCanvasState {
                 .events_tx
                 .send(ViewEvent::Pointer(ev));
         }
+    }
+
+    fn send_key(self: Handle<Self>, app: &mut App, key: KeyEvent) {
+        let skip = is_modifier_logical(key.logical).then_some(key.physical);
+        self.sync_modifiers(app, skip);
+        if is_modifier_logical(key.logical) {
+            let held = &mut app.get_mut(self).held_modifiers;
+            if key.kind == KeyKind::Up {
+                held.remove(&key.physical);
+            } else {
+                held.insert(key.physical, key.logical);
+            }
+        }
+        let _ = self.widget(app).handle.events_tx.send(ViewEvent::Key(key));
+    }
+
+    fn send_focus(self: Handle<Self>, app: &mut App, is_focused: bool) {
+        if is_focused {
+            self.sync_modifiers(app, None);
+        } else {
+            app.get_mut(self).held_modifiers.clear();
+        }
+        let _ = self
+            .widget(app)
+            .handle
+            .events_tx
+            .send(ViewEvent::Focus(is_focused));
     }
 
     fn take_focus(self: Handle<Self>, app: &mut App) {
@@ -124,16 +190,14 @@ impl State for ProgramCanvasState {
             }))
             .child(picture);
 
-        let focus_tx = handle.events_tx.clone();
-        let key_tx = handle.events_tx;
         let focused = Focus::new(pointer)
             .focus_node(focus)
             .autofocus(true)
-            .on_focus_change(move |_app, is_focused| {
-                let _ = focus_tx.send(ViewEvent::Focus(is_focused));
+            .on_focus_change(move |app, is_focused| {
+                self.send_focus(app, is_focused);
             })
-            .on_key_event(Rc::new(move |_app, _node, event| {
-                let _ = key_tx.send(ViewEvent::Key(from_waft_key(event.to_key_data())));
+            .on_key_event(Rc::new(move |app, _node, event| {
+                self.send_key(app, from_waft_key(event.to_key_data()));
                 KeyEventResult::Handled
             }));
 
@@ -147,6 +211,43 @@ impl State for ProgramCanvasState {
             }))
             .child(focused)
             .into_widget()
+    }
+}
+
+fn current_hardware_modifiers(app: &mut App) -> BTreeMap<u64, u64> {
+    let keyboard = HardwareKeyboard::instance(app);
+    keyboard
+        .physical_keys_pressed(app)
+        .into_iter()
+        .filter_map(|physical| {
+            let logical = keyboard.look_up_layout(app, physical)?;
+            is_modifier_logical(logical.key_id).then_some((physical.usb_hid_usage, logical.key_id))
+        })
+        .collect()
+}
+
+fn is_modifier_logical(key_id: u64) -> bool {
+    matches!(
+        key_id,
+        id if id == LogicalKeyboardKey::CONTROL_LEFT.key_id
+            || id == LogicalKeyboardKey::CONTROL_RIGHT.key_id
+            || id == LogicalKeyboardKey::SHIFT_LEFT.key_id
+            || id == LogicalKeyboardKey::SHIFT_RIGHT.key_id
+            || id == LogicalKeyboardKey::ALT_LEFT.key_id
+            || id == LogicalKeyboardKey::ALT_RIGHT.key_id
+            || id == LogicalKeyboardKey::META_LEFT.key_id
+            || id == LogicalKeyboardKey::META_RIGHT.key_id
+    )
+}
+
+fn synthesized_key(kind: KeyKind, physical: u64, logical: u64) -> KeyEvent {
+    KeyEvent {
+        timestamp_ns: 0,
+        kind,
+        physical,
+        logical,
+        character: None,
+        synthesized: true,
     }
 }
 

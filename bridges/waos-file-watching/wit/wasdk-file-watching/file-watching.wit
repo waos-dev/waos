@@ -1,0 +1,21 @@
+package wasdk:file-watching@0.1.0;
+
+interface file-watching {
+    use wasi:filesystem/types@0.3.0.{descriptor, error-code};
+
+    variant change {
+        created(string),
+        modified(string),
+        removed(string),
+        renamed(tuple<string, string>),
+        moved(string),
+        other(string),
+        rescan(option<string>),
+    }
+
+    watch: async func(
+        directory: borrow<descriptor>,
+        recursive: bool,
+        latency-ms: u32,
+    ) -> result<stream<list<change>>, error-code>;
+}

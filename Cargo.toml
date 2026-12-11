@@ -38,6 +38,7 @@ waos-cap-fonts = { path = "capabilities/fonts" }
 waos-cap-gpu = { path = "capabilities/gpu" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
+waos-cap-sockets = { path = "capabilities/sockets" }
 waos-cap-spawn = { path = "capabilities/spawn" }
 waos-cap-packages = { path = "capabilities/packages" }
 waos-cap-permissions = { path = "capabilities/permissions" }
@@ -49,6 +50,7 @@ waos-bridge-waos-audio = { path = "bridges/waos-audio" }
 waos-bridge-waos-clipboard = { path = "bridges/waos-clipboard" }
 waos-bridge-waos-data-transfer = { path = "bridges/waos-data-transfer" }
 waos-bridge-waos-file-picker = { path = "bridges/waos-file-picker" }
+waos-bridge-waos-file-watching = { path = "bridges/waos-file-watching" }
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-waos-fonts = { path = "bridges/waos-fonts" }
 waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }
@@ -61,6 +63,7 @@ waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }
 waos-bridge-wasi-clocks = { path = "bridges/wasi-clocks" }
 waos-bridge-wasi-fs = { path = "bridges/wasi-fs" }
 waos-bridge-wasi-random = { path = "bridges/wasi-random" }
+waos-bridge-wasi-sockets = { path = "bridges/wasi-sockets" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

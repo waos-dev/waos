@@ -4,10 +4,11 @@
 //! across native Rust callers, Wasm bridges, and cross-process delegation.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use waos_kernel::RevokeToken;
 
-use crate::{Directory, Entry, File, FileError, Metadata, Node, OpenOptions};
+use crate::{DirWatch, Directory, Entry, File, FileError, Metadata, Node, OpenOptions};
 
 /// Rights held on a directory capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +191,14 @@ impl DirHandle {
         self.check_mutate()?;
         to_dir.check_mutate()?;
         self.inner.rename_to(from, to_dir.inner.as_ref(), to).await
+    }
+
+    /// Watches this directory for changes until the returned [`DirWatch`] is dropped or this
+    /// handle is revoked.
+    pub async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
+        self.check_read()?;
+        let watch = self.inner.watch(recursive, latency).await?;
+        Ok(watch.with_revoke(self.revoke.clone()))
     }
 }
 

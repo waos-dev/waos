@@ -10,8 +10,10 @@ publish.workspace = true
 async-trait.workspace = true
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
+futures.workspace = true
+notify = "8"
 rustix = { version = "1", features = ["fs", "std"] }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 waos-kernel.workspace = true
 

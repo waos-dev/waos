@@ -39,6 +39,14 @@ impl HeldModifiers {
         self.capslock
     }
 
+    /// Releases all held modifiers (e.g. on window blur); returns `true` if any were held.
+    pub(crate) fn clear(&mut self) -> bool {
+        let had_any = self.left_right.iter().any(|&held| held);
+        self.left_right = [false; 8];
+        self.modifiers = Modifiers::default();
+        had_any
+    }
+
     /// What `event` means, keeping the modifiers it changes.
     pub(crate) fn meaning(&mut self, event: &KeyEvent) -> KeyMeaning {
         if let Some(slot) = modifier_slot(event.logical) {

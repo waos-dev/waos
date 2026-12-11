@@ -17,6 +17,7 @@ use waos_bridge_waos_audio::AudioBridge;
 use waos_bridge_waos_clipboard::ClipboardBridge;
 use waos_bridge_waos_data_transfer::DataTransferBridge;
 use waos_bridge_waos_file_picker::FilePickerBridge;
+use waos_bridge_waos_file_watching::FileWatchingBridge;
 use waos_bridge_waos_fonts::FontsBridge;
 use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
@@ -29,6 +30,7 @@ use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
 use waos_bridge_wasi_random::RandomBridge;
+use waos_bridge_wasi_sockets::SocketsBridge;
 use waos_cap_files::{Node, OpenOptions};
 use waos_cap_packages::{ComponentSpec, Package, PackageResolver, PackageRunner, PackageStore};
 use waos_cap_spawn::{Executable, SpawnError};
@@ -49,6 +51,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(DataTransferBridge)
         .interface(ClipboardBridge)
         .interface(FilePickerBridge)
+        .interface(FileWatchingBridge)
         .interface(FontsBridge)
         .interface(GpuBridge)
         .interface(PackagesBridge)
@@ -60,6 +63,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(CliBridge)
         .interface(ClocksBridge)
         .interface(RandomBridge)
+        .interface(SocketsBridge)
         .build()
 }
 

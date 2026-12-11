@@ -1,0 +1,17 @@
+[package]
+name = "waos-bridge-wasi-sockets"
+description = "WASI 0.3 sockets bridge (wasi:sockets/types and ip-name-lookup) over waos-cap-sockets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["sync"] }
+waos-cap-sockets.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true
