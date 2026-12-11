@@ -5,13 +5,16 @@
 //! separate crates and project `&mut WasmProcess` into their own local view struct via Wasmtime's
 //! `HasData`.
 
+mod cache;
 mod stream;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use cache::CodeCache;
 pub use stream::stream_reader;
 use waos_kernel::{ProcessHandle, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, TypedFunc};
@@ -75,16 +78,24 @@ pub trait Interface: Send + Sync {
 pub struct Runner {
     engine: Engine,
     linker: Linker<WasmProcess>,
+    code_cache: Option<CodeCache>,
 }
 
 #[derive(Default)]
 pub struct RunnerBuilder {
     interfaces: Vec<Box<dyn Interface>>,
+    code_cache_dir: Option<PathBuf>,
 }
 
 impl RunnerBuilder {
     pub fn interface(mut self, interface: impl Interface + 'static) -> Self {
         self.interfaces.push(Box::new(interface));
+        self
+    }
+
+    /// Enables an on-disk mmap AOT code cache rooted at `dir`.
+    pub fn with_code_cache(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.code_cache_dir = Some(dir.into());
         self
     }
 
@@ -99,7 +110,12 @@ impl RunnerBuilder {
         for interface in &self.interfaces {
             interface.add_to_linker(&mut linker)?;
         }
-        Ok(Runner { engine, linker })
+        let code_cache = self.code_cache_dir.map(CodeCache::new);
+        Ok(Runner {
+            engine,
+            linker,
+            code_cache,
+        })
     }
 }
 
@@ -109,8 +125,11 @@ impl Runner {
     }
 
     pub fn compile(&self, bytes: &[u8]) -> Result<Program, CompileError> {
-        let component = Component::new(&self.engine, bytes)
-            .map_err(|e| CompileError::NotAComponent(format!("{e:#}")))?;
+        let component = match &self.code_cache {
+            Some(cache) => cache.load_or_compile(&self.engine, bytes),
+            None => Component::new(&self.engine, bytes),
+        }
+        .map_err(|e| CompileError::NotAComponent(format!("{e:#}")))?;
         let run_interface = run_interface(&self.engine, &component).ok_or(CompileError::NoRun)?;
         let linked = self
             .linker

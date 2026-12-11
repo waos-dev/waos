@@ -8,8 +8,14 @@ publish.workspace = true
 
 [dependencies]
 futures.workspace = true
+sha2 = "0.10"
+tracing.workspace = true
 waos-kernel.workspace = true
 wasmtime.workspace = true
 
-[lints]
-workspace = true
+[dev-dependencies]
+tempfile = "3"
+
+# Sole unsafe call is `Component::deserialize_file` in `src/cache.rs` for mmap AOT code loading.
+[lints.rust]
+unsafe_code = "deny"

@@ -10,6 +10,7 @@ mod manager;
 mod system;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -46,7 +47,12 @@ pub use system::{LaunchSpec, Stdio, System, SystemBuilder};
 
 /// Builds the standard WaOS Wasm `Runner` with all built-in bridges registered.
 pub fn wasm_runner() -> wasmtime::Result<Runner> {
-    Runner::builder()
+    wasm_runner_with_cache(None)
+}
+
+/// Builds the standard WaOS Wasm `Runner`, optionally backed by an on-disk mmap AOT code cache.
+pub fn wasm_runner_with_cache(cache_dir: Option<PathBuf>) -> wasmtime::Result<Runner> {
+    let mut builder = Runner::builder()
         .interface(KernelBridge)
         .interface(AudioBridge)
         .interface(DataTransferBridge)
@@ -65,8 +71,11 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(CliBridge)
         .interface(ClocksBridge)
         .interface(RandomBridge)
-        .interface(SocketsBridge)
-        .build()
+        .interface(SocketsBridge);
+    if let Some(dir) = cache_dir {
+        builder = builder.with_code_cache(dir);
+    }
+    builder.build()
 }
 
 /// Builds a `PackageResolver` wired with the standard `"wasm"` `PackageRunner`.

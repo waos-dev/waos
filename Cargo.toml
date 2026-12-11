@@ -69,3 +69,6 @@ waos-bridge-wasi-sockets = { path = "bridges/wasi-sockets" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.dev.package.sha2]
+opt-level = 2

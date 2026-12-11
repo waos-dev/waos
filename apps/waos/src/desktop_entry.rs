@@ -171,6 +171,7 @@ fn build_system(
     let audio = Arc::new(LocalAudio::without_microphone());
     System::builder(runtime)
         .with_app_storage(AppStorage::HostRoot(state_root.join("apps")))
+        .with_code_cache(state_root.join("code-cache"))
         .with_packages(packages)
         .with_prompter(host.prompter)
         .with_clocks(clock.clone(), clock)

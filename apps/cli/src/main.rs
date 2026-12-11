@@ -2,7 +2,7 @@ mod args;
 mod prompter;
 
 use std::io::{self, IsTerminal};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,9 +63,18 @@ async fn run_target(config: RunConfig) -> Result<ExitCode, String> {
     Ok(map_exit_status(&name, status, config.verbose))
 }
 
+fn default_code_cache_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".waos")
+        .join("code-cache")
+}
+
 fn boot_system(config: &RunConfig) -> Result<System, String> {
     let clock = Arc::new(HostClock::new());
     let mut builder = System::builder(tokio::runtime::Handle::current())
+        .with_code_cache(default_code_cache_dir())
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_prompter(Arc::new(AllowListPrompter::new(

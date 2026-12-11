@@ -5898,6 +5898,9 @@ name = "waos-runner-wasm"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "sha2",
+ "tempfile",
+ "tracing",
  "waos-kernel",
  "wasmtime",
 ]

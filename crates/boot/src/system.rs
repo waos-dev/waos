@@ -5,7 +5,7 @@
 //! without directly depending on any `waos-bridge-*` crate or manually assembling `ProcessEnv`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use waos_bridge_waos_audio::{with_audio, with_microphone};
@@ -251,6 +251,7 @@ pub struct SystemBuilder {
     sockets: Option<Arc<dyn Sockets>>,
     prompter: Option<Arc<dyn Prompter>>,
     storage: AppStorage,
+    code_cache_dir: Option<PathBuf>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
@@ -273,6 +274,7 @@ impl SystemBuilder {
             sockets: None,
             prompter: None,
             storage: AppStorage::Ephemeral,
+            code_cache_dir: None,
             extra_providers: Vec::new(),
         }
     }
@@ -357,6 +359,12 @@ impl SystemBuilder {
         self
     }
 
+    /// Enables an on-disk mmap AOT code cache rooted at `dir` (e.g. `~/.waos/code-cache`).
+    pub fn with_code_cache(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.code_cache_dir = Some(dir.into());
+        self
+    }
+
     pub fn with_permission_provider(mut self, provider: Arc<dyn CapabilityProvider>) -> Self {
         self.extra_providers.push(provider);
         self
@@ -365,7 +373,8 @@ impl SystemBuilder {
     pub fn build(self) -> Result<System, String> {
         let kernel = Kernel::new(self.runtime);
         let runner = Arc::new(
-            crate::wasm_runner().map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?,
+            crate::wasm_runner_with_cache(self.code_cache_dir)
+                .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?,
         );
 
         let prompter = self.prompter.unwrap_or_else(|| Arc::new(AlwaysDeny));
