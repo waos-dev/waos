@@ -92,6 +92,7 @@ impl StatelessWidget for AppGrid {
                         key: ValueKey::new(item.id.clone()).into(),
                         row: item.clone(),
                         icon_size,
+                        compact,
                         selected: is_selected,
                         on_open: on_open.clone(),
                         on_stop: on_stop.clone(),
@@ -219,6 +220,7 @@ pub struct AppTile {
     pub key: KeyRef,
     pub row: AppRowModel,
     pub icon_size: f64,
+    pub compact: bool,
     pub selected: bool,
     pub on_open: ValueChanged<String>,
     pub on_stop: ValueChanged<String>,
@@ -264,6 +266,7 @@ impl State for AppTileState {
         let w = self.widget(app);
         let row = w.row.clone();
         let icon_size = w.icon_size;
+        let compact = w.compact;
         let selected = w.selected;
         let on_open = w.on_open.clone();
         let on_stop = w.on_stop.clone();
@@ -278,7 +281,7 @@ impl State for AppTileState {
         let name_label = Text::new(row.name.clone())
             .style(
                 TextStyle::new()
-                    .font_size(12.5)
+                    .font_size(if compact { 11.5 } else { 12.5 })
                     .font_weight(FontWeight::W500)
                     .letter_spacing(0.0)
                     .color(theme.text_primary),
@@ -301,8 +304,13 @@ impl State for AppTileState {
             decoration = decoration.color(theme.hover_fill);
         }
 
+        let tile_pad = if compact {
+            EdgeInsetsGeometry::symmetric(8.0, 2.0)
+        } else {
+            EdgeInsetsGeometry::symmetric(10.0, 6.0)
+        };
         let content = DecoratedBox::new(decoration).child(
-            Padding::new(EdgeInsetsGeometry::symmetric(10.0, 6.0)).child(
+            Padding::new(tile_pad).child(
                 Column::new()
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Center)

@@ -7,9 +7,9 @@
 use waft::{
     Alignment, AlignmentGeometry, App, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
     BorderSide, BorderStyle, BoxDecoration, BoxShadow, Brightness, BuildContext, Center, Clip,
-    ClipRRect, ClipRSuperellipse, Color, DecoratedBox, DecorationPosition, EdgeInsets, FontWeight,
-    IntoWidget, LinearGradient, Offset, Padding, Positioned, RoundedSuperellipseBorder,
-    ShapeDecoration, SizedBox, Stack, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
+    ClipRSuperellipse, Color, DecoratedBox, DecorationPosition, EdgeInsets, FontWeight, IntoWidget,
+    LinearGradient, Offset, Padding, Positioned, RoundedSuperellipseBorder, ShapeDecoration,
+    SizedBox, Stack, Text, TextAlign, TextStyle, WidgetRef,
 };
 use waft_cupertino::{CupertinoActivityIndicator, CupertinoTheme};
 
@@ -294,73 +294,6 @@ pub fn app_icon_squircle_with_status(
             shadowed.into_widget(),
             Positioned::new(dot).right(-1.0).bottom(-1.0).into_widget(),
         ]))
-        .into_widget()
-}
-
-/// Compact pill-shaped button used in the Safari bottom bar and overview toolbar.
-pub fn pill_badge(label: impl Into<String>, active: bool, theme: &WaosTheme) -> WidgetRef {
-    let bg = if active {
-        theme.accent
-    } else {
-        theme.surface_elevated
-    };
-    let fg = if active {
-        Color::from_argb(255, 255, 255, 255)
-    } else {
-        theme.text_primary
-    };
-    DecoratedBox::new(
-        BoxDecoration::new()
-            .color(bg)
-            .border_radius(BorderRadius::circular(RADIUS_PILL))
-            .border(Border::all(
-                theme.border,
-                1.0,
-                BorderStyle::Solid,
-                BorderSide::STROKE_ALIGN_INSIDE,
-            )),
-    )
-    .child(
-        Padding::new(EdgeInsets::symmetric(6.0, 12.0)).child(
-            Text::new(label.into())
-                .style(
-                    TextStyle::new()
-                        .color(fg)
-                        .font_size(13.0)
-                        .font_weight(FontWeight::W500)
-                        .letter_spacing(0.0),
-                )
-                .max_lines(1)
-                .overflow(TextOverflow::Ellipsis),
-        ),
-    )
-    .into_widget()
-}
-
-/// Hairline-bordered rounded card surface.
-pub fn card_box(theme: &WaosTheme, radius: f64, highlighted: bool, child: WidgetRef) -> WidgetRef {
-    let border_color = if highlighted {
-        theme.accent
-    } else {
-        theme.border
-    };
-    let border_width = if highlighted { 2.0 } else { 1.0 };
-    ClipRRect::new()
-        .border_radius(BorderRadiusGeometry::from(BorderRadius::circular(radius)))
-        .child(
-            DecoratedBox::new(
-                BoxDecoration::new()
-                    .color(theme.surface)
-                    .border_radius(BorderRadius::circular(radius))
-                    .border(Border::all(
-                        border_color,
-                        border_width,
-                        BorderStyle::Solid,
-                        BorderSide::STROKE_ALIGN_INSIDE,
-                    )),
-            )
-            .child(child),
-        )
         .into_widget()
 }
 

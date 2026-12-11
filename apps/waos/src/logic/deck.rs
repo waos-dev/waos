@@ -1,9 +1,7 @@
-//! Pure tab-list state machine, page geometry, and search filtering for the Safari-style Deck.
+//! Pure tab-list state machine, page geometry, and gesture math for the Safari-style Deck.
 
 use waft::ViewId as WaftViewId;
 use waos_cap_views::{Insets, ViewMetrics};
-
-use crate::logic::launcher::AppRowModel;
 
 /// Default logical dimensions for the `--phone` preview window on desktop (iPhone 15/16 logical).
 pub const PHONE_WINDOW_SIZE: [f64; 2] = [393.0, 852.0];
@@ -11,8 +9,17 @@ pub const PHONE_WINDOW_SIZE: [f64; 2] = [393.0, 852.0];
 /// Height of the Safari-style bottom pill bar in logical pixels.
 pub const DECK_BAR_HEIGHT: f64 = 64.0;
 
+/// Width below which the Deck uses compact phone layout rather than tablet layout.
+pub const COMPACT_WIDTH_BREAKPOINT: f64 = 600.0;
+
 /// Minimum logical tab page dimension so guests never receive a 0×0 surface.
 const MIN_PAGE_DIM: f64 = 1.0;
+
+const SWIPE_VELOCITY_THRESHOLD: f64 = 180.0;
+const HORIZONTAL_SWIPE_DISTANCE: f64 = 56.0;
+const OVERVIEW_PULL_DISTANCE: f64 = 44.0;
+const MAX_PILL_DRAG_X: f64 = 96.0;
+const EDGE_RUBBER_BAND: f64 = 0.28;
 
 /// One open guest view tab hosted inside the Deck.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,19 +220,46 @@ pub fn tab_page_metrics(deck_width: f64, deck_height: f64, scale: f64) -> ViewMe
     }
 }
 
-/// Filters app rows by case-insensitive substring match on name, id, or source path.
-pub fn filter_apps<'a>(apps: &'a [AppRowModel], query: &str) -> Vec<&'a AppRowModel> {
-    let needle = query.trim().to_ascii_lowercase();
-    if needle.is_empty() {
-        return apps.iter().collect();
+/// Returns true when the Deck viewport should use compact phone spacing and grid proportions.
+pub fn is_compact_deck(width: f64) -> bool {
+    width < COMPACT_WIDTH_BREAKPOINT
+}
+
+/// Adaptive column count for the Safari tab overview card grid across phone and tablet widths.
+pub fn overview_columns(available_width: f64) -> usize {
+    if available_width < COMPACT_WIDTH_BREAKPOINT {
+        2
+    } else if available_width < 900.0 {
+        3
+    } else {
+        4
     }
-    apps.iter()
-        .filter(|app| {
-            app.name.to_ascii_lowercase().contains(&needle)
-                || app.id.to_ascii_lowercase().contains(&needle)
-                || app.source_label.to_ascii_lowercase().contains(&needle)
-        })
-        .collect()
+}
+
+/// Applies gentle edge rubber-banding and clamping to horizontal Safari pill drag offsets.
+pub fn damp_pill_drag(dx: f64, at_leading_edge: bool, at_trailing_edge: bool) -> f64 {
+    let resisted = if (dx > 0.0 && at_leading_edge) || (dx < 0.0 && at_trailing_edge) {
+        dx * EDGE_RUBBER_BAND
+    } else {
+        dx
+    };
+    resisted.clamp(-MAX_PILL_DRAG_X, MAX_PILL_DRAG_X)
+}
+
+/// Resolves a horizontal pill swipe into a strip step (`-1` previous/Home, `+1` next, `0` stay).
+pub fn resolve_horizontal_swipe(drag_dx: f64, velocity_x: f64) -> isize {
+    if velocity_x < -SWIPE_VELOCITY_THRESHOLD || drag_dx <= -HORIZONTAL_SWIPE_DISTANCE {
+        1
+    } else if velocity_x > SWIPE_VELOCITY_THRESHOLD || drag_dx >= HORIZONTAL_SWIPE_DISTANCE {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Returns true when an upward drag on the bottom pill should open the Safari card overview.
+pub fn should_open_overview_from_drag(drag_dy: f64, velocity_y: f64) -> bool {
+    velocity_y < -SWIPE_VELOCITY_THRESHOLD || drag_dy <= -OVERVIEW_PULL_DISTANCE
 }
 
 #[cfg(test)]
@@ -274,5 +308,28 @@ mod tests {
         assert_eq!(metrics.width, 786);
         assert_eq!(metrics.height, ((852.0 - DECK_BAR_HEIGHT) * 2.0) as u32);
         assert_eq!(metrics.scale, 2.0);
+    }
+
+    #[test]
+    fn adaptive_columns_and_safari_pill_gestures() {
+        assert!(is_compact_deck(393.0));
+        assert!(!is_compact_deck(768.0));
+        assert_eq!(overview_columns(393.0), 2);
+        assert_eq!(overview_columns(768.0), 3);
+        assert_eq!(overview_columns(1024.0), 4);
+
+        // Edge rubber-banding resists pulling past the strip ends.
+        assert!((damp_pill_drag(50.0, true, false) - 14.0).abs() < 0.01);
+        assert!((damp_pill_drag(-50.0, false, true) + 14.0).abs() < 0.01);
+        assert!((damp_pill_drag(-50.0, false, false) + 50.0).abs() < 0.01);
+
+        assert_eq!(resolve_horizontal_swipe(-60.0, 0.0), 1);
+        assert_eq!(resolve_horizontal_swipe(60.0, 0.0), -1);
+        assert_eq!(resolve_horizontal_swipe(0.0, -240.0), 1);
+        assert_eq!(resolve_horizontal_swipe(12.0, 20.0), 0);
+
+        assert!(should_open_overview_from_drag(-50.0, 0.0));
+        assert!(should_open_overview_from_drag(-5.0, -240.0));
+        assert!(!should_open_overview_from_drag(-10.0, -20.0));
     }
 }
