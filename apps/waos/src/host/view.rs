@@ -11,9 +11,9 @@ use waos_cap_views::{
 };
 use waos_kernel::Object;
 
-use crate::commands::{MainBridge, MainCmd, WindowCmd};
-use crate::convert::parse_cursor;
-use crate::surface::WaftSurfaceTarget;
+use super::commands::{MainBridge, MainCmd, WindowCmd};
+use super::convert::parse_cursor;
+use super::surface::WaftSurfaceTarget;
 
 /// Shared window-state caches updated by the main thread on every window/metrics change.
 #[derive(Clone)]

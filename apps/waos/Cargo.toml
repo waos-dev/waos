@@ -1,10 +1,10 @@
 [package]
-name = "waos-desktop"
+name = "waos-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Desktop GUI host for WaOS using waft-embedder and wgpu-core"
+description = "WaOS GUI application: Waft capability host, multi-app launcher, and shell"
 
 [dependencies]
 async-trait.workspace = true
@@ -32,6 +32,10 @@ waos-kernel.workspace = true
 wasmtime.workspace = true
 wgpu-core.workspace = true
 wgpu-types.workspace = true
+
+[dev-dependencies]
+waft-test = { path = "../../../waft/crates/waft-test" }
+waft-widgets = { path = "../../../waft/crates/waft-widgets", features = ["test-support"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
 workspace = true

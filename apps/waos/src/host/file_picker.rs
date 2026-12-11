@@ -15,7 +15,7 @@ use waos_cap_file_picker::{
 };
 use waos_cap_views::ViewId;
 
-use crate::commands::{MainBridge, MainCmd, MainTasks};
+use super::commands::{MainBridge, MainCmd, MainTasks};
 
 /// Host `FilePicker` capability driven by `DesktopClient`.
 pub struct WaftFilePicker {

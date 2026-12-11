@@ -4964,6 +4964,7 @@ dependencies = [
  "bytes",
  "http",
  "indexmap",
+ "pollster",
  "raw-window-handle",
  "serde_json",
  "valo",
@@ -5232,6 +5233,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "waft-test"
+version = "0.17.0"
+dependencies = [
+ "http",
+ "valo-system-fonts",
+ "waft-embedder",
+ "waft-foundation",
+ "wgpu",
+]
+
+[[package]]
 name = "waft-video-codecs"
 version = "0.17.0"
 dependencies = [
@@ -5262,6 +5274,8 @@ dependencies = [
  "waft-rendering",
  "waft-scheduler",
  "waft-services",
+ "waft-shell",
+ "waft-test",
 ]
 
 [[package]]
@@ -5272,6 +5286,39 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "waos-app"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "raw-window-handle",
+ "tokio",
+ "tracing",
+ "valo-fontmgr",
+ "waft",
+ "waft-cupertino",
+ "waft-embedder",
+ "waft-embedder-default",
+ "waft-test",
+ "waft-widgets",
+ "waos-boot",
+ "waos-bridge-waos-gpu",
+ "waos-bridge-waos-views",
+ "waos-cap-audio",
+ "waos-cap-clipboard",
+ "waos-cap-clocks",
+ "waos-cap-file-picker",
+ "waos-cap-fonts",
+ "waos-cap-gpu",
+ "waos-cap-random",
+ "waos-cap-system",
+ "waos-cap-views",
+ "waos-kernel",
+ "wasmtime",
+ "wgpu-core",
+ "wgpu-types",
 ]
 
 [[package]]
@@ -5673,37 +5720,6 @@ dependencies = [
  "waos-cap-random",
  "waos-cap-terminal",
  "waos-kernel",
-]
-
-[[package]]
-name = "waos-desktop"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "raw-window-handle",
- "tokio",
- "tracing",
- "valo-fontmgr",
- "waft",
- "waft-cupertino",
- "waft-embedder",
- "waft-embedder-default",
- "waos-boot",
- "waos-bridge-waos-gpu",
- "waos-bridge-waos-views",
- "waos-cap-audio",
- "waos-cap-clipboard",
- "waos-cap-clocks",
- "waos-cap-file-picker",
- "waos-cap-fonts",
- "waos-cap-gpu",
- "waos-cap-random",
- "waos-cap-system",
- "waos-cap-views",
- "waos-kernel",
- "wasmtime",
- "wgpu-core",
- "wgpu-types",
 ]
 
 [[package]]

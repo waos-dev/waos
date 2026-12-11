@@ -19,16 +19,16 @@ use waos_cap_views::{
 };
 use wgpu_core::global::Global;
 
-use crate::clipboard::{MainClipboard, WaftClipboard};
-use crate::commands::{MainBridge, MainCmd, MainTasks, WindowCmd};
-use crate::convert::{
+use super::clipboard::{MainClipboard, WaftClipboard};
+use super::commands::{MainBridge, MainCmd, MainTasks, WindowCmd};
+use super::convert::{
     from_waft_key, from_waft_metrics, from_waft_pointer, from_waft_rect, snapshot_screens,
     to_waft_rect, to_waft_size, to_waft_window_config,
 };
-use crate::file_picker::{MainFilePicker, WaftFilePicker};
-use crate::surface::WaftSurfaceTarget;
-use crate::system::WaftSystem;
-use crate::view::{WaftView, WaftWindow, WindowCaches};
+use super::file_picker::{MainFilePicker, WaftFilePicker};
+use super::surface::WaftSurfaceTarget;
+use super::system::WaftSystem;
+use super::view::{WaftView, WaftWindow, WindowCaches};
 
 struct ScreensState {
     screens: Mutex<Vec<ScreenInfo>>,

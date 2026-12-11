@@ -20,7 +20,7 @@ use waos_cap_clipboard::{
     ExternalTarget, TransferError,
 };
 
-use crate::commands::{MainBridge, MainCmd, MainTasks};
+use super::commands::{MainBridge, MainCmd, MainTasks};
 
 /// Host `Clipboard` capability driven by `DesktopClient`.
 pub struct WaftClipboard {

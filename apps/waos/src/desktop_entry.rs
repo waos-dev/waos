@@ -1,23 +1,10 @@
-//! Desktop GUI host for WaOS:
+//! Desktop entry point for `waos-app`:
 //!
 //! - Multi-app Launcher box (default, no arguments):
-//!   `cargo run -p waos-desktop`
+//!   `cargo run -p waos-app`
 //! - Direct single-app launch (for quick dev/testing):
-//!   `cargo run -p waos-desktop -- <path-to-component.wasm>`
-#![feature(arbitrary_self_types)]
+//!   `cargo run -p waos-app -- <path-to-component.wasm>`
 
-mod clipboard;
-mod commands;
-mod convert;
-mod display;
-mod file_picker;
-mod fonts;
-mod launcher;
-mod surface;
-mod system;
-mod view;
-
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
@@ -28,11 +15,12 @@ use waos_cap_gpu::Gpu;
 use waos_cap_random::HostRandom;
 use waos_kernel::ExitStatus;
 
-use crate::display::{DesktopClient, DesktopHost};
-use crate::fonts::HostFontStore;
+use crate::host::{DesktopClient, DesktopDisplayHub, DesktopHost, HostFontStore};
+use crate::logic::launch::{LaunchMode, default_state_root};
+use crate::ui;
 
-fn main() {
-    let direct_target = std::env::args().nth(1);
+pub fn main() {
+    let mode = LaunchMode::from_args(std::env::args().skip(1));
     let gpu = Arc::new(Gpu::host());
     let gpu_instance = gpu.instance().clone();
 
@@ -54,26 +42,25 @@ fn main() {
             }
         };
 
-        if let Some(target) = direct_target {
-            rt_handle.spawn(run_direct_guest(target, system, display_hub));
-        } else {
-            let store = Arc::new(JsonCatalogStore::new(state_root().join("apps.json")));
-            let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
-                eprintln!("failed to load app catalog ({err}); starting with empty catalog");
-                AppCatalog::in_memory()
-            });
-            let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
-            client.attach_shell(launcher::create_shell(platform, manager, rt_handle.clone()));
+        match mode {
+            LaunchMode::Direct { target, app_id } => {
+                rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
+            }
+            LaunchMode::Launcher => {
+                let store = Arc::new(JsonCatalogStore::new(
+                    default_state_root().join("apps.json"),
+                ));
+                let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
+                    eprintln!("failed to load app catalog ({err}); starting with empty catalog");
+                    AppCatalog::in_memory()
+                });
+                let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
+                client.attach_shell(ui::create_shell(platform, manager, rt_handle.clone()));
+            }
         }
 
         client
     });
-}
-
-fn state_root() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".waos-desktop"))
-        .unwrap_or_else(|| std::env::temp_dir().join("waos-desktop"))
 }
 
 fn build_system(
@@ -85,7 +72,7 @@ fn build_system(
     let fonts = Arc::new(HostFontStore::platform());
     let audio = Arc::new(LocalAudio::without_microphone());
     System::builder(runtime)
-        .with_app_storage(AppStorage::HostRoot(state_root()))
+        .with_app_storage(AppStorage::HostRoot(default_state_root()))
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_display_factory(host.display_hub)
@@ -99,16 +86,11 @@ fn build_system(
 }
 
 async fn run_direct_guest(
+    app_id: String,
     target: String,
     system: Arc<System>,
-    display_hub: Arc<crate::display::DesktopDisplayHub>,
+    display_hub: Arc<DesktopDisplayHub>,
 ) {
-    let app_id = PathBuf::from(&target)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("guest")
-        .to_owned();
-
     let code = match system
         .launch_app(&app_id, &target, AppLaunch::desktop())
         .await
