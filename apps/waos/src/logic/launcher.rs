@@ -12,14 +12,6 @@ pub enum AppRowState {
     Running,
 }
 
-/// Filter segment applied to the Launcher grid.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum LauncherFilter {
-    #[default]
-    All,
-    Running,
-}
-
 /// Arrow-key movement step inside the Launcher icon grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridStep {
@@ -29,18 +21,10 @@ pub enum GridStep {
     Down,
 }
 
-/// Filters `rows` by run-state segment and case-insensitive substring query.
-pub fn filter_launcher_rows(
-    rows: &[AppRowModel],
-    query: &str,
-    filter: LauncherFilter,
-) -> Vec<AppRowModel> {
+/// Filters `rows` by case-insensitive substring query against name, id, or source path.
+pub fn filter_launcher_rows(rows: &[AppRowModel], query: &str) -> Vec<AppRowModel> {
     let needle = query.trim().to_ascii_lowercase();
     rows.iter()
-        .filter(|row| match filter {
-            LauncherFilter::All => true,
-            LauncherFilter::Running => row.state == AppRowState::Running,
-        })
         .filter(|row| {
             needle.is_empty()
                 || row.name.to_ascii_lowercase().contains(&needle)
@@ -101,12 +85,6 @@ pub struct LauncherModel {
     pub rows: Vec<AppRowModel>,
     pub running_count: usize,
     pub error: Option<String>,
-}
-
-impl LauncherModel {
-    pub fn subtitle(&self) -> String {
-        format!("{} running · {} apps", self.running_count, self.rows.len())
-    }
 }
 
 /// Projects `AppManager`'s catalog/run statuses plus transient UI state into a [`LauncherModel`].
@@ -173,7 +151,6 @@ mod tests {
 
         let model = project_launcher(&apps, &launching, Some("disk full"));
         assert_eq!(model.running_count, 1);
-        assert_eq!(model.subtitle(), "1 running · 3 apps");
         assert_eq!(model.error.as_deref(), Some("disk full"));
         assert_eq!(model.rows[0].state, AppRowState::Running);
         assert_eq!(model.rows[1].state, AppRowState::Launching);
@@ -194,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_rows_by_query_and_running_segment() {
+    fn filters_rows_by_query() {
         let rows = vec![
             AppRowModel {
                 id: "zed".to_owned(),
@@ -210,12 +187,9 @@ mod tests {
             },
         ];
 
-        assert_eq!(filter_launcher_rows(&rows, "", LauncherFilter::All).len(), 2);
-        let running = filter_launcher_rows(&rows, "", LauncherFilter::Running);
-        assert_eq!(running.len(), 1);
-        assert_eq!(running[0].id, "zed");
+        assert_eq!(filter_launcher_rows(&rows, "").len(), 2);
 
-        let searched = filter_launcher_rows(&rows, "HUM", LauncherFilter::All);
+        let searched = filter_launcher_rows(&rows, "HUM");
         assert_eq!(searched.len(), 1);
         assert_eq!(searched[0].id, "hummingbird");
     }

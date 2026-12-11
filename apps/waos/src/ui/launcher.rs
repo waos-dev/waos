@@ -14,9 +14,9 @@ use waft::{
     ColoredBox, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsetsGeometry, Expanded,
     Focus, FocusNode, FocusNodeLeaf, FontWeight, FrameCallback, GestureDetector, GlobalKey, Handle,
     HitTestBehavior, Icon, IntoWidget, KeyEventResult, Listenable, Listener, MainAxisAlignment,
-    MainAxisSize, MouseRegion, Padding, Ref, Row, SchedulerBinding, ScrollPositionAlignmentPolicy,
-    Scrollable, SizedBox, State, StateData, StatefulWidget, StatelessWidget, Text,
-    TextEditingController, TextEditingControllerLeaf, TextStyle, ValueChanged, WidgetRef,
+    MouseRegion, Padding, Ref, Row, SchedulerBinding, ScrollPositionAlignmentPolicy, Scrollable,
+    SizedBox, State, StateData, StatefulWidget, Text, TextEditingController,
+    TextEditingControllerLeaf, TextStyle, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoButton, CupertinoButtonSize, CupertinoIcons, CupertinoSearchTextField,
@@ -24,9 +24,7 @@ use waft_cupertino::{
 use waft_embedder::{TitleBarAction, WindowRef};
 use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 
-use crate::logic::launcher::{
-    GridStep, LauncherFilter, LauncherModel, filter_launcher_rows, step_grid_selection,
-};
+use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
 use crate::ui::app_grid::AppGrid;
 use crate::ui::theme::{RADIUS_BUTTON, WaosTheme};
 
@@ -34,7 +32,7 @@ use crate::ui::theme::{RADIUS_BUTTON, WaosTheme};
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;
 
 /// Horizontal clearance on macOS for the traffic-light buttons inside the 52pt titlebar band.
-const MACOS_TRAFFIC_LIGHTS_INSET: f64 = 84.0;
+const MACOS_TRAFFIC_LIGHTS_INSET: f64 = 92.0;
 
 /// Stateful Desktop Launcher view driven by [`LauncherModel`] and host callbacks.
 pub struct LauncherPage {
@@ -71,7 +69,6 @@ impl StatefulWidget for LauncherPage {
             search_controller: None,
             search_focus: None,
             query: String::new(),
-            filter: LauncherFilter::All,
             selected_index: None,
             selected_key: GlobalKey::new(),
             grid_columns: Rc::new(Cell::new(5)),
@@ -84,7 +81,6 @@ pub struct LauncherPageState {
     search_controller: Option<Ref<TextEditingController>>,
     search_focus: Option<Ref<FocusNode>>,
     query: String,
-    filter: LauncherFilter,
     selected_index: Option<usize>,
     selected_key: GlobalKey,
     grid_columns: Rc<Cell<usize>>,
@@ -97,7 +93,7 @@ impl LauncherPageState {
         state_handle: Handle<Self>,
     ) -> Vec<crate::logic::launcher::AppRowModel> {
         let model = &state_handle.widget(app).model;
-        filter_launcher_rows(&model.rows, &self.query, self.filter)
+        filter_launcher_rows(&model.rows, &self.query)
     }
 
     fn on_search_typed(self: Handle<Self>, app: &mut App) {
@@ -113,17 +109,6 @@ impl LauncherPageState {
                 s.selected_index = None;
             });
         }
-    }
-
-    fn toggle_running_filter(self: Handle<Self>, app: &mut App) {
-        let next = match app.get(self).filter {
-            LauncherFilter::All => LauncherFilter::Running,
-            LauncherFilter::Running => LauncherFilter::All,
-        };
-        self.set_state(app, |s| {
-            s.filter = next;
-            s.selected_index = None;
-        });
     }
 
     fn open_selected_or_first(self: Handle<Self>, app: &mut App) -> bool {
@@ -221,10 +206,6 @@ impl LauncherPageState {
                 self.set_state(app, |s| s.query.clear());
                 return KeyEventResult::Handled;
             }
-            if app.get(self).filter != LauncherFilter::All {
-                self.set_state(app, |s| s.filter = LauncherFilter::All);
-                return KeyEventResult::Handled;
-            }
         }
         KeyEventResult::Ignored
     }
@@ -269,7 +250,7 @@ impl State for LauncherPageState {
         let on_remove = widget.on_remove.clone();
         let on_dismiss_error = widget.on_dismiss_error.clone();
 
-        let (controller, search_focus, query, mut filter, selected_index, selected_key, grid_cols) = {
+        let (controller, search_focus, query, selected_index, selected_key, grid_cols) = {
             let st = app.get(self);
             (
                 st.search_controller
@@ -281,31 +262,22 @@ impl State for LauncherPageState {
                     .expect("initialized in init_state")
                     .erase(),
                 st.query.clone(),
-                st.filter,
                 st.selected_index,
                 st.selected_key.clone(),
                 st.grid_columns.clone(),
             )
         };
 
-        // If the last running app stops while filtered to Running, fall back gracefully to All.
-        if model.running_count == 0 && filter == LauncherFilter::Running {
-            filter = LauncherFilter::All;
-        }
-
-        let visible_rows = filter_launcher_rows(&model.rows, &query, filter);
+        let visible_rows = filter_launcher_rows(&model.rows, &query);
         let clamped_selection = selected_index.filter(|&i| i < visible_rows.len());
-        let is_filtered = !query.trim().is_empty() || filter != LauncherFilter::All;
+        let is_filtered = !query.trim().is_empty();
 
         let top_bar = unified_toolbar(
-            &model,
             &theme,
             window,
             inset_traffic_lights,
             controller,
             search_focus,
-            filter,
-            Listener::new(move |app| self.toggle_running_filter(app)),
             Rc::new(move |app, _| {
                 self.open_selected_or_first(app);
             }),
@@ -351,21 +323,19 @@ impl State for LauncherPageState {
                 );
 
         Focus::new(surface)
-            .on_key_event(Rc::new(move |app, _node, event| self.handle_key(app, event)))
+            .on_key_event(Rc::new(move |app, _node, event| {
+                self.handle_key(app, event)
+            }))
             .into_widget()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn unified_toolbar(
-    model: &LauncherModel,
     theme: &WaosTheme,
     window: Option<WindowRef>,
     inset_traffic_lights: bool,
     search_controller: waft::TextEditingControllerRef,
     search_focus: waft::FocusNodeRef,
-    filter: LauncherFilter,
-    on_toggle_running: Listener,
     on_search_submitted: ValueChanged<String>,
     on_add_wasm: Listener,
 ) -> WidgetRef {
@@ -375,54 +345,15 @@ fn unified_toolbar(
         20.0
     };
 
-    let count_text = if model.running_count > 0 {
-        format!("{} running", model.running_count)
-    } else {
-        format!(
-            "{} {}",
-            model.rows.len(),
-            if model.rows.len() == 1 { "app" } else { "apps" }
+    let title = Text::new("WaOS")
+        .style(
+            TextStyle::new()
+                .font_size(14.5)
+                .font_weight(FontWeight::W600)
+                .letter_spacing(-0.1)
+                .color(theme.text_primary),
         )
-    };
-
-    let title_group = Row::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .spacing(8.0)
-        .children([
-            Text::new("WaOS")
-                .style(
-                    TextStyle::new()
-                        .font_size(14.5)
-                        .font_weight(FontWeight::W600)
-                        .letter_spacing(-0.1)
-                        .color(theme.text_primary),
-                )
-                .into_widget(),
-            Text::new(count_text)
-                .style(
-                    TextStyle::new()
-                        .font_size(12.0)
-                        .letter_spacing(0.0)
-                        .color(theme.text_secondary),
-                )
-                .into_widget(),
-        ])
         .into_widget();
-
-    let mut trailing: Vec<WidgetRef> = Vec::new();
-
-    if model.running_count > 0 {
-        let active = filter == LauncherFilter::Running;
-        trailing.push(
-            RunningFilterChip {
-                count: model.running_count,
-                active,
-                on_tap: on_toggle_running,
-            }
-            .into_widget(),
-        );
-    }
 
     let search = SizedBox::new()
         .width(210.0)
@@ -453,15 +384,12 @@ fn unified_toolbar(
                 .on_submitted(move |app, text| on_search_submitted(app, text)),
         )
         .into_widget();
-    trailing.push(search);
 
-    trailing.push(
-        ToolbarIconButton {
-            icon: CupertinoIcons::add(),
-            on_tap: on_add_wasm,
-        }
-        .into_widget(),
-    );
+    let add_button = ToolbarIconButton {
+        icon: CupertinoIcons::add(),
+        on_tap: on_add_wasm,
+    }
+    .into_widget();
 
     let drag_window = window.clone();
     let dbl_window = window;
@@ -490,22 +418,12 @@ fn unified_toolbar(
         .main_axis_alignment(MainAxisAlignment::SpaceBetween)
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .spacing(10.0)
-        .children(
-            std::iter::once(title_group)
-                .chain(std::iter::once(drag_spacer))
-                .chain(trailing)
-                .collect::<Vec<_>>(),
-        );
+        .children([title, drag_spacer, search, add_button]);
 
     DecoratedBox::new(BoxDecoration::new().color(theme.toolbar_tint))
-        .child(
-            SizedBox::new()
-                .height(UNIFIED_TOOLBAR_HEIGHT)
-                .child(
-                    Padding::new(EdgeInsetsGeometry::from_ltrb(left_pad, 0.0, 14.0, 0.0))
-                        .child(bar_row),
-                ),
-        )
+        .child(SizedBox::new().height(UNIFIED_TOOLBAR_HEIGHT).child(
+            Padding::new(EdgeInsetsGeometry::from_ltrb(left_pad, 0.0, 14.0, 0.0)).child(bar_row),
+        ))
         .into_widget()
 }
 
@@ -564,79 +482,8 @@ impl State for ToolbarIconButtonState {
                 GestureDetector::new().on_tap(on_tap).child(
                     DecoratedBox::new(deco).child(
                         SizedBox::new().width(30.0).height(28.0).child(
-                            Center::new().child(
-                                Icon::new(Some(icon))
-                                    .size(18.0)
-                                    .color(theme.text_primary),
-                            ),
-                        ),
-                    ),
-                ),
-            )
-            .into_widget()
-    }
-}
-
-/// Compact macOS-style pill toggle for filtering to currently running apps.
-struct RunningFilterChip {
-    count: usize,
-    active: bool,
-    on_tap: Listener,
-}
-
-impl fmt::Debug for RunningFilterChip {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RunningFilterChip")
-            .field("count", &self.count)
-            .field("active", &self.active)
-            .finish_non_exhaustive()
-    }
-}
-
-impl StatelessWidget for RunningFilterChip {
-    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let theme = WaosTheme::from_context(app, context);
-        let bg = if self.active {
-            theme.selection_fill
-        } else {
-            theme.hover_fill
-        };
-        let fg = if self.active {
-            theme.accent
-        } else {
-            theme.text_secondary
-        };
-        let border = if self.active {
-            theme.accent
-        } else {
-            theme.border
-        };
-
-        MouseRegion::new()
-            .cursor(SystemMouseCursors::CLICK.into())
-            .child(
-                GestureDetector::new().on_tap(self.on_tap.clone()).child(
-                    DecoratedBox::new(
-                        BoxDecoration::new()
-                            .color(bg)
-                            .border_radius(BorderRadius::circular(7.0))
-                            .border(Border::all(
-                                border,
-                                1.0,
-                                BorderStyle::Solid,
-                                BorderSide::STROKE_ALIGN_INSIDE,
-                            )),
-                    )
-                    .child(
-                        Padding::new(EdgeInsetsGeometry::symmetric(4.0, 9.0)).child(
-                            Text::new(format!("Running ({})", self.count))
-                                .style(
-                                    TextStyle::new()
-                                        .font_size(12.0)
-                                        .font_weight(FontWeight::W500)
-                                        .letter_spacing(0.0)
-                                        .color(fg),
-                                ),
+                            Center::new()
+                                .child(Icon::new(Some(icon)).size(18.0).color(theme.text_primary)),
                         ),
                     ),
                 ),
@@ -743,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn icon_grid_filters_by_running_launches_on_tap_and_dismisses_error() {
+    fn icon_grid_launches_on_tap_and_dismisses_error() {
         let mut tester = WidgetTester::new();
         let launched: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let dismissed = Rc::new(Cell::new(0usize));
@@ -784,16 +631,14 @@ mod tests {
         assert!(!find::text("Zed").evaluate(&tester).is_empty());
         assert!(!find::text("Hummingbird").evaluate(&tester).is_empty());
 
+        // Running state is indicated by the icon dot alone, without redundant text labels or chips.
+        assert!(find::text("Running").evaluate(&tester).is_empty());
+        assert!(find::text("1 running").evaluate(&tester).is_empty());
+
         // Tapping an icon launches/focuses that app.
         tester.tap(find::text("Hummingbird"));
         tester.pump();
         assert_eq!(*launched.borrow(), vec!["hummingbird".to_owned()]);
-
-        // Clicking Running filter hides stopped apps and keeps running apps.
-        tester.tap(find::text("Running (1)"));
-        tester.pump();
-        assert!(!find::text("Zed").evaluate(&tester).is_empty());
-        assert!(find::text("Hummingbird").evaluate(&tester).is_empty());
 
         // Dismiss error banner.
         tester.tap(find::text("Dismiss"));

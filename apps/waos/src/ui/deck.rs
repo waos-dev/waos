@@ -29,7 +29,7 @@ use crate::logic::launcher::{AppRowModel, AppRowState, LauncherModel};
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViewHandle, GuestViews};
 use crate::state::launcher::LauncherState;
-use crate::ui::permission_dialog::PermissionDialog;
+use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 use crate::ui::program_canvas::ProgramCanvas;
 use crate::ui::theme::{
     RADIUS_CARD, RADIUS_PILL, WaosTheme, app_icon_squircle, card_box, modal_scrim, pill_badge,
@@ -184,27 +184,18 @@ impl StatelessWidget for DeckView {
             let prompt_id = *prompt_id;
             let on_allow_cb = self.on_resolve_prompt.clone();
             let on_deny_cb = self.on_resolve_prompt.clone();
-            let dialog = card_box(
-                &theme,
-                RADIUS_CARD,
-                false,
-                SizedBox::new()
-                    .width(340.0)
-                    .height(220.0)
-                    .child(
-                        PermissionDialog {
-                            model: model.clone(),
-                            on_allow: Listener::new(move |app| {
-                                (on_allow_cb)(app, prompt_id, Decision::Allow);
-                            }),
-                            on_deny: Listener::new(move |app| {
-                                (on_deny_cb)(app, prompt_id, Decision::Deny);
-                            }),
-                        }
-                        .into_widget(),
-                    )
-                    .into_widget(),
-            );
+            let dialog = PermissionDialog {
+                model: model.clone(),
+                presentation: PermissionPresentation::ModalOverlay,
+                window: None,
+                on_allow: Listener::new(move |app| {
+                    (on_allow_cb)(app, prompt_id, Decision::Allow);
+                }),
+                on_deny: Listener::new(move |app| {
+                    (on_deny_cb)(app, prompt_id, Decision::Deny);
+                }),
+            }
+            .into_widget();
             layers.push(modal_scrim(&theme, dialog));
         }
 
@@ -818,7 +809,7 @@ mod tests {
         tester.pump();
 
         assert!(
-            !find::text("Allow \"zed\" access?")
+            !find::text("Allow “zed” access?")
                 .evaluate(&tester)
                 .is_empty()
         );

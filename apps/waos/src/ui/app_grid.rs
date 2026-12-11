@@ -98,9 +98,7 @@ impl StatelessWidget for AppGrid {
                         on_remove: on_remove.clone(),
                     }
                     .into_widget();
-                    let cell = if is_selected
-                        && let Some(gkey) = selected_key.clone()
-                    {
+                    let cell = if is_selected && let Some(gkey) = selected_key.clone() {
                         KeyedSubtree::new(tile).key(gkey.into()).into_widget()
                     } else {
                         tile
@@ -168,7 +166,7 @@ fn empty_grid_state(
         .text_align(TextAlign::Center)
         .into_widget(),
         Text::new(if is_filtered {
-            "Try a different search term or switch back to All."
+            "Try a different search term."
         } else {
             "Add a WebAssembly app to run it in its own sandboxed window."
         })
@@ -274,23 +272,14 @@ impl State for AppTileState {
         let running = row.state == AppRowState::Running;
         let launching = row.state == AppRowState::Launching;
         let icon = app_icon_squircle_with_status(
-            &row.name,
-            &row.id,
-            icon_size,
-            running,
-            launching,
-            &theme,
+            &row.name, &row.id, icon_size, running, launching, &theme,
         );
 
         let name_label = Text::new(row.name.clone())
             .style(
                 TextStyle::new()
                     .font_size(12.5)
-                    .font_weight(if selected || running {
-                        FontWeight::W600
-                    } else {
-                        FontWeight::W500
-                    })
+                    .font_weight(FontWeight::W500)
                     .letter_spacing(0.0)
                     .color(theme.text_primary),
             )
@@ -299,39 +288,15 @@ impl State for AppTileState {
             .overflow(TextOverflow::Ellipsis)
             .into_widget();
 
-        let status_label = match row.state {
-            AppRowState::Running => Some(("Running", theme.success)),
-            AppRowState::Launching => Some(("Starting…", theme.text_secondary)),
-            AppRowState::Stopped => None,
-        };
-
-        let mut col_children = vec![icon, name_label];
-        if let Some((text, color)) = status_label {
-            col_children.push(
-                Text::new(text)
-                    .style(
-                        TextStyle::new()
-                            .font_size(10.5)
-                            .font_weight(FontWeight::W500)
-                            .letter_spacing(0.0)
-                            .color(color),
-                    )
-                    .text_align(TextAlign::Center)
-                    .max_lines(1)
-                    .into_widget(),
-            );
-        }
-
-        let mut decoration = BoxDecoration::new().border_radius(BorderRadius::circular(RADIUS_TILE));
+        let mut decoration =
+            BoxDecoration::new().border_radius(BorderRadius::circular(RADIUS_TILE));
         if selected {
-            decoration = decoration
-                .color(theme.selection_fill)
-                .border(Border::all(
-                    theme.accent,
-                    1.5,
-                    BorderStyle::Solid,
-                    BorderSide::STROKE_ALIGN_INSIDE,
-                ));
+            decoration = decoration.color(theme.selection_fill).border(Border::all(
+                theme.accent,
+                1.5,
+                BorderStyle::Solid,
+                BorderSide::STROKE_ALIGN_INSIDE,
+            ));
         } else if hovered {
             decoration = decoration.color(theme.hover_fill);
         }
@@ -342,7 +307,7 @@ impl State for AppTileState {
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .spacing(6.0)
-                    .children(col_children),
+                    .children([icon, name_label]),
             ),
         );
 

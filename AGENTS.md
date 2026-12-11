@@ -7,6 +7,8 @@ This document defines the architectural invariants and coding rules for this rep
 - `crates/` — core runtime and binaries (`waos-kernel`, `waos-runner-wasm`, `waos-boot`, `waos-cli`, `waos-test-programs`).
 - `capabilities/` — runner-agnostic capability crates (`waos-cap-*`). **Must have zero Wasmtime or WIT dependencies.**
 - `bridges/` — independent WIT bridges (`waos-bridge-*`) projecting capabilities onto `wasmtime::Store<ProcessHandle>`.
+- `apps/` — host shell applications (`apps/waos`, binary `waos-app`).
+- `sdk/` — guest-side Rust SDKs and UI framework adapters (`wasdk`, `wasdk-adapter-*`).
 - `examples/` — standalone `wasm32-unknown-unknown` guest components built automatically by `crates/test-programs/build.rs`.
 
 ## Core Principles
@@ -39,6 +41,14 @@ WaOS WIT interfaces are designed to evolve without breaking existing guest compo
 6. **Unified observation (`watch-xxx` streams vs one-shot `wait`).**
    - Continuous observation uses `watch-xxx: func() -> stream<...>` (or bare `stream` for coalescing state notifications paired with a snapshot getter `xxx()`, backed by `tokio::sync::watch` so slow consumers never accumulate queues and never need synthetic list diffs). Stream end (`None`) uniformly signals revocation or shutdown.
    - One-shot completion stays `async func` or `future<T>` (e.g. `child.wait()`, `device.lost()`, `clocks.wait-for()`).
+
+## Shell UI Guidelines
+
+For all work in `apps/waos/src/ui/` and `apps/waos/src/host/`, follow [docs/ui-design.md](docs/ui-design.md):
+
+1. **Essential UI only.** Zero decorative chrome; express each state once (never repeat the same status across dots, text labels, toolbar counters, and filter chips).
+2. **Unified Cupertino foundation.** Follow system Light/Dark dynamically via `WaosTheme::from_context` and prefer native Waft / `waft-cupertino` widgets and platform scroll/windowing physics over custom approximations.
+3. **Visual verification.** Alongside `WidgetTester` tests, inspect live UI changes with `cargo waft ext --app <PID> screenshot` and `tree`.
 
 ## Testing & Verification
 

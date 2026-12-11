@@ -14,10 +14,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    App, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, StatelessWidget, ViewId,
-    WidgetRef, WindowConfig, run_widget,
+    App, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, RouteSettingsRef,
+    StatelessWidget, ViewId, WidgetRef, WindowConfig, run_widget,
 };
-use waft_cupertino::{CupertinoApp, install_cupertino_icon_font};
+use waft_cupertino::{CupertinoApp, CupertinoPageRoute, install_cupertino_icon_font};
 use waft_embedder::{MacosTitleBar, MacosWindowConfig, WindowBackground, WindowRef};
 use waos_cap_permissions::Decision;
 
@@ -28,7 +28,7 @@ use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews};
 use crate::state::launcher::LauncherState;
 use crate::ui::deck::DeckReader;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
-use crate::ui::permission_dialog::PermissionDialog;
+use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 use crate::ui::program_canvas::ProgramCanvas;
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
@@ -149,6 +149,8 @@ pub fn mount_shell(
             return Some(themed_root(
                 PermissionDialog {
                     model,
+                    presentation: PermissionPresentation::DesktopWindow,
+                    window: view.window(),
                     on_allow: Listener::new(move |app| {
                         allow_prompter.resolve(prompt_id, Decision::Allow, app, Some(view_id));
                     }),
@@ -197,10 +199,19 @@ pub fn mount_shell(
     run_widget(app, views.into_widget());
 }
 
+/// Wraps a top-level view in `CupertinoApp` with `fullscreen_dialog(true)` on its root route so
+/// `CupertinoPageRoute`'s translucent transition barrier (`0x18000000`) is not painted behind
+/// transparent or macOS vibrancy windows.
 fn themed_root(child: WidgetRef) -> WidgetRef {
     CupertinoApp::new()
         .debug_show_checked_mode_banner(false)
-        .home(child)
+        .on_generate_route(move |app, settings| {
+            let content = child.clone();
+            let route = CupertinoPageRoute::new(app, Rc::new(move |_, _| content.clone()))
+                .fullscreen_dialog(app, true)
+                .settings(app, RouteSettingsRef::Settings(settings.clone()));
+            Some(route.into_erased())
+        })
         .into_widget()
 }
 

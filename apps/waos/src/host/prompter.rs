@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 use waft::{App, Context, Entity, ViewId, WindowConfig};
+use waft_embedder::{WindowBackground, WindowLevel};
 use waos_cap_permissions::{Decision, PermissionRequest, Prompter};
 
 use super::MainThread;
@@ -194,8 +195,12 @@ impl Prompter for WaftPrompter {
             self.main.dispatch(move |app| {
                 let config = WindowConfig {
                     title: "Permission Request".to_owned(),
-                    size: [420.0, 220.0],
+                    size: [300.0, 268.0],
+                    decorations: false,
                     resizable: false,
+                    level: WindowLevel::AlwaysOnTop,
+                    background: WindowBackground::Transparent,
+                    shadow: true,
                     ..WindowConfig::default()
                 };
                 if let Err(err) = app.platform().request_view(config, Some(tag)) {
