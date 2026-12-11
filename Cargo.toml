@@ -70,5 +70,39 @@ waos-bridge-wasi-sockets = { path = "bridges/wasi-sockets" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+# Cranelift, Wasmtime, and code-cache hashing optimized in dev builds so cold Wasm AOT compilation
+# and guest backtraces run at near-release speed while workspace crates stay unoptimized.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+[profile.dev.package.cranelift-control]
+opt-level = 3
+[profile.dev.package.regalloc2]
+opt-level = 3
+[profile.dev.package.wasmparser]
+opt-level = 3
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+[profile.dev.package.wasmtime]
+opt-level = 3
+[profile.dev.package.gimli]
+opt-level = 3
+[profile.dev.package.addr2line]
+opt-level = 3
 [profile.dev.package.sha2]
-opt-level = 2
+opt-level = 3
