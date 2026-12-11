@@ -4113,6 +4113,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-bridge-waos-clipboard",
+ "waos-bridge-waos-data-transfer",
  "waos-bridge-waos-fonts",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-kernel",
@@ -4125,6 +4127,7 @@ dependencies = [
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
  "waos-bridge-wasi-random",
+ "waos-cap-clipboard",
  "waos-cap-clocks",
  "waos-cap-files",
  "waos-cap-fonts",
@@ -4136,6 +4139,28 @@ dependencies = [
  "waos-cap-system",
  "waos-cap-terminal",
  "waos-cap-views",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-clipboard"
+version = "0.1.0"
+dependencies = [
+ "waos-bridge-waos-data-transfer",
+ "waos-cap-clipboard",
+ "waos-cap-data-transfer",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-data-transfer"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-data-transfer",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -4275,11 +4300,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-clipboard"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "tokio",
+ "waos-cap-data-transfer",
+ "waos-cap-permissions",
+ "waos-kernel",
+]
+
+[[package]]
 name = "waos-cap-clocks"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+]
+
+[[package]]
+name = "waos-cap-data-transfer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "waos-kernel",
 ]
 
 [[package]]
@@ -4416,6 +4462,7 @@ dependencies = [
  "waos-boot",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-views",
+ "waos-cap-clipboard",
  "waos-cap-clocks",
  "waos-cap-fonts",
  "waos-cap-gpu",

@@ -41,20 +41,14 @@ pub async fn run_with(
 
     // Subscribe to view, screen, and system changes before `on_launch` so requests made inside
     // `on_launch` are guaranteed to deliver their `ViewChange::Added` on this stream.
-    let view_changes = wasdk::views::watch_views();
-    let screen_changes = wasdk::screens::watch_screens();
-    let system_changes = wasdk::system::watch_system();
     let (notices_tx, notices_rx) = mpsc::unbounded();
     let platform = Rc::new(WasdkPlatform::new(context, notices_tx));
+    let mut event_loop = EventLoop::new(Rc::clone(&platform), notices_rx);
+    event_loop.watch_views(wasdk::views::watch_views());
+    event_loop.watch_screens(wasdk::screens::watch_screens());
+    event_loop.watch_system(wasdk::system::watch_system());
+
     let application = Application::with_platform(Rc::clone(&platform) as Rc<dyn gpui::Platform>);
     let _app = configure(application).run_embedded(on_launch);
-    EventLoop::new(
-        platform,
-        notices_rx,
-        view_changes,
-        screen_changes,
-        system_changes,
-    )
-    .run()
-    .await;
+    event_loop.run().await;
 }

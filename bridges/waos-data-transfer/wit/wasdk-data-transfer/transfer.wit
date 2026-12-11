@@ -1,0 +1,57 @@
+package wasdk:data-transfer@0.1.0;
+
+/// Shared data-transfer primitives used by both `wasdk:clipboard` and drag-and-drop.
+interface transfer {
+  variant transfer-error {
+    changed,
+    not-found,
+    denied,
+    unsupported,
+    failed(string),
+  }
+
+  /// A file or directory received via clipboard or drag-and-drop, mounted read-only into
+  /// the process namespace when opened via `data-item.open-file`.
+  resource transferred-entry {
+    path: func() -> string;
+    display-name: func() -> string;
+    is-directory: func() -> bool;
+  }
+
+  /// One delayed-rendering request for a promised representation or promised file.
+  resource data-request {
+    /// Supplies the complete payload in one buffer.
+    provide-bytes: func(data: list<u8>);
+    /// Streams the payload incrementally; `done` settles the transfer as ok or error.
+    provide-stream: func(data: stream<u8>, done: future<result<_, string>>);
+    /// Fails the request immediately with `reason`.
+    fail: func(reason: string);
+  }
+
+  /// One item being written to the clipboard or dragged out.
+  /// Writing the same MIME twice replaces the earlier representation (dropping any old promise).
+  resource data-draft {
+    constructor();
+    add-data: func(mime: string, data: list<u8>);
+    /// Registers a delayed representation; each paste or `flush` delivers a request on the
+    /// returned stream, which ends once this item is replaced, flushed, or dropped.
+    add-promise: func(mime: string) -> stream<data-request>;
+    /// Attaches an existing file or directory by its guest path.
+    add-file: func(path: string);
+    /// Attaches a promised file created on demand when pasted or dropped.
+    add-file-promise: func(name: string) -> stream<data-request>;
+  }
+
+  /// One listed item on the clipboard or in a drag-and-drop operation.
+  /// A single item may simultaneously carry MIME byte representations and a file reference.
+  resource data-item {
+    /// MIME types offered as byte data, most faithful first.
+    types: func() -> list<string>;
+    /// Whether this item carries a file or directory reference (safe to inspect before drop).
+    has-file: func() -> bool;
+    /// Streams the item's bytes for `mime`.
+    read: async func(mime: string) -> result<stream<u8>, transfer-error>;
+    /// Explicitly mounts the item's file or directory read-only and returns its entry.
+    open-file: async func() -> result<transferred-entry, transfer-error>;
+  }
+}

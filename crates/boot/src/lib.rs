@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use waos_bridge_waos_clipboard::ClipboardBridge;
+use waos_bridge_waos_data_transfer::DataTransferBridge;
 use waos_bridge_waos_fonts::FontsBridge;
 use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
@@ -34,6 +36,8 @@ pub use system::{LaunchSpec, Stdio, System, SystemBuilder};
 pub fn wasm_runner() -> wasmtime::Result<Runner> {
     Runner::builder()
         .interface(KernelBridge)
+        .interface(DataTransferBridge)
+        .interface(ClipboardBridge)
         .interface(FontsBridge)
         .interface(GpuBridge)
         .interface(PackagesBridge)

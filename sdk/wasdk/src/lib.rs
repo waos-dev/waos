@@ -26,6 +26,8 @@ wit_bindgen::generate!({
             import waos:views/handles@0.1.0;
             import wasdk:fonts/fonts@0.1.0;
             import wasdk:system/system@0.1.0;
+            import wasdk:data-transfer/transfer@0.1.0;
+            import wasdk:clipboard/clipboard@0.1.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;
             import waos:gpu/surface-handles@0.1.0;
@@ -37,6 +39,8 @@ wit_bindgen::generate!({
         "../../bridges/waos-views/wit/waos-views-handles",
         "../../bridges/waos-fonts/wit/wasdk-fonts",
         "../../bridges/waos-system/wit/wasdk-system",
+        "../../bridges/waos-data-transfer/wit/wasdk-data-transfer",
+        "../../bridges/waos-clipboard/wit/wasdk-clipboard",
         "../../bridges/waos-gpu/wit/wasdk-gpu",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
     ],
@@ -50,6 +54,8 @@ wit_bindgen::generate!({
 pub use waos::gpu::surface_handles;
 pub use waos::kernel::handles;
 pub use waos::views::handles as view_handles;
+pub use wasdk::clipboard::clipboard;
+pub use wasdk::data_transfer::transfer as data_transfer;
 pub use wasdk::fonts::fonts;
 pub use wasdk::gpu::gpu;
 pub use wasdk::gpu::types as gpu_types;

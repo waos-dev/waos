@@ -16,7 +16,8 @@ use waos_cap_views::{
 };
 use wgpu_core::global::Global;
 
-use crate::commands::{MainBridge, MainCmd, WindowCmd};
+use crate::clipboard::{MainClipboard, WaftClipboard};
+use crate::commands::{MainBridge, MainCmd, MainTasks, WindowCmd};
 use crate::convert::{
     from_waft_key, from_waft_metrics, from_waft_pointer, from_waft_rect, snapshot_screens,
     to_waft_rect, to_waft_size, to_waft_window_config,
@@ -172,23 +173,33 @@ pub struct DesktopClient {
     gpu_instance: Arc<Global>,
     bridge: MainBridge,
     cmd_rx: mpsc::UnboundedReceiver<MainCmd>,
+    tasks: MainTasks,
     screens: Arc<ScreensState>,
     system: Arc<WaftSystem>,
+    clipboard: Arc<WaftClipboard>,
+    main_clipboard: MainClipboard,
     shared: Arc<SharedViewsState>,
     pending: HashMap<WaftRequestId, PendingView>,
     views: HashMap<WaftViewId, TrackedView>,
     focused_view: Option<WaftViewId>,
 }
 
+/// Host capabilities produced alongside `DesktopClient` for `waos-boot`.
+pub struct DesktopHost {
+    pub display: Arc<WaftDisplay>,
+    pub system: Arc<WaftSystem>,
+    pub clipboard: Arc<WaftClipboard>,
+}
+
 impl DesktopClient {
-    pub fn new(
-        platform: PlatformRef,
-        gpu_instance: Arc<Global>,
-    ) -> (Self, Arc<WaftDisplay>, Arc<WaftSystem>) {
+    pub fn new(platform: PlatformRef, gpu_instance: Arc<Global>) -> (Self, DesktopHost) {
         let (tx, cmd_rx) = mpsc::unbounded_channel();
-        let bridge = MainBridge::new(tx, platform.dispatcher());
+        let dispatcher = platform.dispatcher();
+        let bridge = MainBridge::new(tx, dispatcher.clone());
+        let tasks = MainTasks::new(dispatcher);
         let screens = Arc::new(ScreensState::new(snapshot_screens(&platform)));
         let system = Arc::new(WaftSystem::from_platform(&platform));
+        let clipboard = Arc::new(WaftClipboard::new(bridge.clone()));
         let shared = Arc::new(SharedViewsState::new());
         let display = Arc::new(WaftDisplay {
             bridge: bridge.clone(),
@@ -200,14 +211,22 @@ impl DesktopClient {
             gpu_instance,
             bridge,
             cmd_rx,
+            tasks,
             screens,
             system: system.clone(),
+            clipboard: clipboard.clone(),
+            main_clipboard: MainClipboard::new(),
             shared,
             pending: HashMap::new(),
             views: HashMap::new(),
             focused_view: None,
         };
-        (client, display, system)
+        let host = DesktopHost {
+            display,
+            system,
+            clipboard,
+        };
+        (client, host)
     }
 
     fn drain_commands(&mut self) {
@@ -223,6 +242,32 @@ impl DesktopClient {
                     }
                 }
                 MainCmd::Window(id, win_cmd) => self.handle_window_cmd(id, win_cmd),
+                MainCmd::ClipboardItems { reply } => {
+                    self.main_clipboard.list_items(
+                        &self.platform,
+                        self.bridge.clone(),
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
+                MainCmd::ClipboardRead { id, mime, reply } => {
+                    self.main_clipboard
+                        .read_item(id, mime, &mut self.tasks, reply);
+                }
+                MainCmd::ClipboardDropItem(id) => self.main_clipboard.drop_item(id),
+                MainCmd::ClipboardWrite {
+                    items,
+                    options,
+                    reply,
+                } => {
+                    self.main_clipboard.write(
+                        &self.platform,
+                        items,
+                        options,
+                        &mut self.tasks,
+                        reply,
+                    );
+                }
                 MainCmd::Quit(code) => self.handle_quit(code),
             }
         }
@@ -317,6 +362,7 @@ impl DesktopClient {
 impl EmbedderClient for DesktopClient {
     fn wake(&mut self, _elapsed: Duration) {
         self.drain_commands();
+        self.tasks.poll_all();
     }
 
     fn frame(&mut self, views: &[WaftViewId], frame: Frame) {
@@ -418,6 +464,10 @@ impl EmbedderClient for DesktopClient {
 
     fn locales_changed(&mut self) {
         self.system.update_locales(self.platform.locales());
+    }
+
+    fn clipboard_changed(&mut self) {
+        self.clipboard.notify_changed();
     }
 
     fn view_focus_changed(&mut self, event: ViewFocusEvent) {

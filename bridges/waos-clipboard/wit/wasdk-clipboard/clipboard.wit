@@ -1,0 +1,44 @@
+package wasdk:clipboard@0.1.0;
+
+/// System clipboard: multi-item, multi-MIME, copy options, delayed rendering, and one-shot
+/// user-gesture `copy-request` / `paste` capabilities over `wasdk:data-transfer`.
+interface clipboard {
+  use wasdk:data-transfer/transfer@0.1.0.{data-draft, data-item, transfer-error};
+
+  /// Copy options builder (additive setters).
+  resource copy-options {
+    constructor();
+    set-sensitive: func(sensitive: bool);
+    set-this-device-only: func(this-device-only: bool);
+    /// Clears the copy after `nanos` nanoseconds if still current on the clipboard.
+    set-expires-after: func(nanos: u64);
+  }
+
+  /// One-shot user-gesture copy/cut capability delivered from a view's system Copy/Cut command.
+  resource copy-request {
+    write: async func(
+      items: list<data-draft>,
+      options: borrow<copy-options>,
+    ) -> result<_, transfer-error>;
+  }
+
+  /// One-shot user-gesture paste snapshot delivered from a view's system Paste command.
+  resource paste {
+    items: func() -> list<data-item>;
+  }
+
+  /// Lists items currently on the clipboard (empty if read permission is not granted).
+  items: async func() -> list<data-item>;
+
+  /// Coalescing change notifications whenever the clipboard changes; call `items()` to read.
+  watch-clipboard: func() -> stream;
+
+  /// Replaces the clipboard with `items` treated according to `options`.
+  write: async func(
+    items: list<data-draft>,
+    options: borrow<copy-options>,
+  ) -> result<_, transfer-error>;
+
+  /// Materializes all promised representations owned by this program so they outlive exit.
+  flush: async func();
+}

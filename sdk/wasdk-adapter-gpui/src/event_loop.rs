@@ -1,15 +1,15 @@
-//! Cooperative single-threaded event loop driving GPUI over `wasdk` view streams and notices.
+//! Cooperative single-threaded event loop driving GPUI over `wasdk` streams and notices.
 //!
-//! All streams (`watch-views`, `watch-screens`, per-view `events`, and dispatcher `notices`) are multiplexed
-//! directly inside `EventLoop::run()` with zero background `wasdk::spawn` tasks, so exiting the
-//! loop drops every stream cleanly and lets `wasdk::block_on` return immediately.
+//! All WIT streams (`watch-views`, `watch-screens`, `watch-system`, per-view `events`, ...) are
+//! multiplexed into a single `SelectAll` inside `EventLoop::run()` with zero background
+//! `wasdk::spawn` tasks, so exiting drops every stream cleanly and lets `wasdk::block_on` return.
 
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Instant;
 
 use futures::channel::mpsc;
-use futures::stream::{self, FusedStream, SelectAll};
+use futures::stream::{self, SelectAll};
 use futures::{Stream, StreamExt};
 use wasdk::StreamReader;
 use wasdk::views::{View, ViewChange, ViewEvent};
@@ -22,20 +22,21 @@ pub(crate) enum Notice {
     Quit,
 }
 
-enum ViewStreamItem {
-    Event(u64, ViewEvent),
-    Ended(u64),
+enum StreamEvent {
+    ViewChange(ViewChange),
+    ViewChangesEnded,
+    ScreensChanged,
+    SystemChanged,
+    ViewEvent(u64, ViewEvent),
+    ViewEnded(u64),
 }
 
-type ViewEventsStream = Pin<Box<dyn Stream<Item = ViewStreamItem>>>;
+type EventStream = Pin<Box<dyn Stream<Item = StreamEvent>>>;
 
 pub(crate) struct EventLoop {
     platform: Rc<WasdkPlatform>,
     notices: mpsc::UnboundedReceiver<Notice>,
-    view_changes: Pin<Box<dyn FusedStream<Item = ViewChange>>>,
-    screen_changes: Pin<Box<dyn FusedStream<Item = ()>>>,
-    system_changes: Pin<Box<dyn FusedStream<Item = ()>>>,
-    view_events: SelectAll<ViewEventsStream>,
+    streams: SelectAll<EventStream>,
     quitting: bool,
 }
 
@@ -43,19 +44,36 @@ impl EventLoop {
     pub(crate) fn new(
         platform: Rc<WasdkPlatform>,
         notices: mpsc::UnboundedReceiver<Notice>,
-        view_changes: StreamReader<ViewChange>,
-        screen_changes: StreamReader<()>,
-        system_changes: StreamReader<()>,
     ) -> Self {
         Self {
             platform,
             notices,
-            view_changes: Box::pin(into_stream(view_changes).fuse()),
-            screen_changes: Box::pin(into_stream(screen_changes).fuse()),
-            system_changes: Box::pin(into_stream(system_changes).fuse()),
-            view_events: SelectAll::new(),
+            streams: SelectAll::new(),
             quitting: false,
         }
+    }
+
+    pub(crate) fn watch_views(&mut self, reader: StreamReader<ViewChange>) {
+        let s = into_stream(reader)
+            .map(StreamEvent::ViewChange)
+            .chain(stream::once(async { StreamEvent::ViewChangesEnded }));
+        self.streams.push(Box::pin(s));
+    }
+
+    pub(crate) fn watch_screens(&mut self, reader: StreamReader<()>) {
+        self.push_stream(reader, |()| StreamEvent::ScreensChanged);
+    }
+
+    pub(crate) fn watch_system(&mut self, reader: StreamReader<()>) {
+        self.push_stream(reader, |()| StreamEvent::SystemChanged);
+    }
+
+    fn push_stream<T: 'static>(
+        &mut self,
+        reader: StreamReader<T>,
+        map: impl Fn(T) -> StreamEvent + 'static,
+    ) {
+        self.streams.push(Box::pin(into_stream(reader).map(map)));
     }
 
     pub(crate) async fn run(mut self) {
@@ -72,26 +90,8 @@ impl EventLoop {
                     }
                     None => break,
                 },
-                change = self.view_changes.next() => match change {
-                    Some(c) => self.handle_view_change(c),
-                    None => {
-                        if self.platform.windows.borrow().is_empty() {
-                            break;
-                        }
-                    }
-                },
-                changed = self.screen_changes.next() => {
-                    if changed.is_some() {
-                        self.platform.displays_changed();
-                    }
-                },
-                changed = self.system_changes.next() => {
-                    if changed.is_some() {
-                        self.platform.system_changed();
-                    }
-                },
-                item = self.view_events.select_next_some() => {
-                    self.handle_view_stream_item(item);
+                event = self.streams.select_next_some() => {
+                    self.handle_stream_event(event);
                 }
             }
         }
@@ -126,6 +126,29 @@ impl EventLoop {
         }
     }
 
+    fn handle_stream_event(&mut self, event: StreamEvent) {
+        match event {
+            StreamEvent::ViewChange(change) => self.handle_view_change(change),
+            StreamEvent::ViewChangesEnded => {
+                if self.platform.windows.borrow().is_empty() {
+                    self.quitting = true;
+                }
+            }
+            StreamEvent::ScreensChanged => self.platform.displays_changed(),
+            StreamEvent::SystemChanged => self.platform.system_changed(),
+            StreamEvent::ViewEvent(id, ev) => {
+                let window = self.platform.windows.borrow().get(&id).cloned();
+                if let Some(window) = window {
+                    if let ViewEvent::Focus(true) = &ev {
+                        self.platform.set_active_window(Some(window.handle()));
+                    }
+                    window.view_event(ev);
+                }
+            }
+            StreamEvent::ViewEnded(id) => self.remove_view(id),
+        }
+    }
+
     fn handle_view_change(&mut self, change: ViewChange) {
         match change {
             ViewChange::Added(raw) => {
@@ -146,9 +169,9 @@ impl EventLoop {
                 self.platform.windows.borrow_mut().insert(id, shared);
                 if let Some(reader) = events {
                     let s = into_stream(reader)
-                        .map(move |ev| ViewStreamItem::Event(id, ev))
-                        .chain(stream::once(async move { ViewStreamItem::Ended(id) }));
-                    self.view_events.push(Box::pin(s));
+                        .map(move |ev| StreamEvent::ViewEvent(id, ev))
+                        .chain(stream::once(async move { StreamEvent::ViewEnded(id) }));
+                    self.streams.push(Box::pin(s));
                 }
             }
             ViewChange::Removed(id) => self.remove_view(id),
@@ -163,21 +186,6 @@ impl EventLoop {
                     .borrow_mut()
                     .remove(&failure.request);
             }
-        }
-    }
-
-    fn handle_view_stream_item(&mut self, item: ViewStreamItem) {
-        match item {
-            ViewStreamItem::Event(id, ev) => {
-                let window = self.platform.windows.borrow().get(&id).cloned();
-                if let Some(window) = window {
-                    if let ViewEvent::Focus(true) = &ev {
-                        self.platform.set_active_window(Some(window.handle()));
-                    }
-                    window.view_event(ev);
-                }
-            }
-            ViewStreamItem::Ended(id) => self.remove_view(id),
         }
     }
 

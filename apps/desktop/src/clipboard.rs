@@ -1,0 +1,409 @@
+//! `WaftClipboard` (`waos_cap_clipboard::Clipboard`) bridging async guest calls onto
+//! `waft-embedder`'s main-thread `Clipboard`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use tokio::sync::{mpsc, oneshot, watch};
+use waft_embedder::{
+    ClipboardError as WaftClipboardError, ClipboardItem as WaftClipboardItem,
+    Content as WaftContent, CopyOptions as WaftCopyOptions, DataTransferItem, FileSink,
+    PlatformRef, URI_LIST,
+};
+use waos_cap_clipboard::{
+    Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile,
+    TransferError, TransferredEntry,
+};
+
+use crate::commands::{MainBridge, MainCmd, MainTasks};
+
+/// Host `Clipboard` capability driven by `DesktopClient`.
+pub struct WaftClipboard {
+    bridge: MainBridge,
+    changes_tx: watch::Sender<u64>,
+}
+
+impl WaftClipboard {
+    pub(crate) fn new(bridge: MainBridge) -> Self {
+        Self {
+            bridge,
+            changes_tx: watch::Sender::new(0),
+        }
+    }
+
+    pub(crate) fn notify_changed(&self) {
+        self.changes_tx.send_modify(|rev| *rev += 1);
+    }
+}
+
+#[async_trait]
+impl Clipboard for WaftClipboard {
+    async fn items(&self) -> Vec<Arc<dyn DataItem>> {
+        let (reply, rx) = oneshot::channel();
+        if !self.bridge.send(MainCmd::ClipboardItems { reply }) {
+            return Vec::new();
+        }
+        rx.await.unwrap_or_default()
+    }
+
+    fn subscribe_changes(&self) -> watch::Receiver<u64> {
+        self.changes_tx.subscribe()
+    }
+
+    async fn write(
+        &self,
+        items: Vec<DataDraft>,
+        options: CopyOptions,
+    ) -> Result<(), TransferError> {
+        let (reply, rx) = oneshot::channel();
+        if !self.bridge.send(MainCmd::ClipboardWrite {
+            items,
+            options,
+            reply,
+        }) {
+            return Err(TransferError::Failed("desktop host closed".to_owned()));
+        }
+        rx.await
+            .unwrap_or_else(|_| Err(TransferError::Failed("desktop host closed".to_owned())))
+    }
+
+    async fn flush(&self) {}
+}
+
+struct RemoteClipboardItem {
+    id: u64,
+    types: Vec<String>,
+    bridge: MainBridge,
+}
+
+#[async_trait]
+impl DataItem for RemoteClipboardItem {
+    fn types(&self) -> Vec<String> {
+        self.types.clone()
+    }
+
+    fn has_file(&self) -> bool {
+        self.types.iter().any(|t| t == URI_LIST)
+    }
+
+    async fn read(&self, mime: &str) -> Result<Vec<u8>, TransferError> {
+        let (reply, rx) = oneshot::channel();
+        if !self.bridge.send(MainCmd::ClipboardRead {
+            id: self.id,
+            mime: mime.to_owned(),
+            reply,
+        }) {
+            return Err(TransferError::Failed("desktop host closed".to_owned()));
+        }
+        rx.await
+            .unwrap_or_else(|_| Err(TransferError::Failed("desktop host closed".to_owned())))
+    }
+
+    async fn open_file(&self) -> Result<TransferredEntry, TransferError> {
+        if !self.has_file() {
+            return Err(TransferError::NotFound);
+        }
+        // Mounted dynamically into the process namespace once `DynamicMounter` + `SingleFileDir`
+        // land alongside `wasdk:file-dialogs`.
+        Err(TransferError::Unsupported)
+    }
+}
+
+impl Drop for RemoteClipboardItem {
+    fn drop(&mut self) {
+        let _ = self.bridge.send(MainCmd::ClipboardDropItem(self.id));
+    }
+}
+
+struct PromiseReplyState {
+    chunks: Vec<u8>,
+    reply: Option<oneshot::Sender<Option<Vec<u8>>>>,
+}
+
+struct PromiseRequest {
+    state: Mutex<PromiseReplyState>,
+}
+
+impl PromiseRequest {
+    fn new(reply: oneshot::Sender<Option<Vec<u8>>>) -> Self {
+        Self {
+            state: Mutex::new(PromiseReplyState {
+                chunks: Vec::new(),
+                reply: Some(reply),
+            }),
+        }
+    }
+}
+
+impl DataRequest for PromiseRequest {
+    fn provide_bytes(&self, bytes: Vec<u8>) {
+        if let Some(tx) = self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reply
+            .take()
+        {
+            let _ = tx.send(Some(bytes));
+        }
+    }
+
+    fn push_chunk(&self, chunk: Vec<u8>) -> bool {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if st.reply.is_none() {
+            return false;
+        }
+        st.chunks.extend_from_slice(&chunk);
+        true
+    }
+
+    fn finish_stream(&self, result: Result<(), String>) {
+        let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(tx) = st.reply.take() {
+            let payload = result.ok().map(|()| std::mem::take(&mut st.chunks));
+            let _ = tx.send(payload);
+        }
+    }
+
+    fn fail(&self, _reason: String) {
+        if let Some(tx) = self
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reply
+            .take()
+        {
+            let _ = tx.send(None);
+        }
+    }
+}
+
+enum FileChunk {
+    Data(Vec<u8>),
+    Done(Result<(), String>),
+}
+
+struct FilePromiseRequest {
+    tx: Mutex<Option<mpsc::UnboundedSender<FileChunk>>>,
+}
+
+impl FilePromiseRequest {
+    fn new(tx: mpsc::UnboundedSender<FileChunk>) -> Self {
+        Self {
+            tx: Mutex::new(Some(tx)),
+        }
+    }
+}
+
+impl DataRequest for FilePromiseRequest {
+    fn provide_bytes(&self, bytes: Vec<u8>) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = tx.send(FileChunk::Data(bytes));
+            let _ = tx.send(FileChunk::Done(Ok(())));
+        }
+    }
+
+    fn push_chunk(&self, chunk: Vec<u8>) -> bool {
+        let guard = self.tx.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            Some(tx) => tx.send(FileChunk::Data(chunk)).is_ok(),
+            None => false,
+        }
+    }
+
+    fn finish_stream(&self, result: Result<(), String>) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = tx.send(FileChunk::Done(result));
+        }
+    }
+
+    fn fail(&self, reason: String) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            let _ = tx.send(FileChunk::Done(Err(reason)));
+        }
+    }
+}
+
+struct MainClipboardStore {
+    next_id: u64,
+    items: HashMap<u64, Box<dyn DataTransferItem>>,
+}
+
+/// Main-thread owner of listed `!Send` `waft_embedder::DataTransferItem` handles.
+pub(crate) struct MainClipboard {
+    store: Rc<RefCell<MainClipboardStore>>,
+}
+
+impl MainClipboard {
+    pub(crate) fn new() -> Self {
+        Self {
+            store: Rc::new(RefCell::new(MainClipboardStore {
+                next_id: 1,
+                items: HashMap::new(),
+            })),
+        }
+    }
+
+    pub(crate) fn list_items(
+        &self,
+        platform: &PlatformRef,
+        bridge: MainBridge,
+        tasks: &mut MainTasks,
+        reply: oneshot::Sender<Vec<Arc<dyn DataItem>>>,
+    ) {
+        let Some(cb) = platform.clipboard() else {
+            let _ = reply.send(Vec::new());
+            return;
+        };
+        let fut = cb.items();
+        let store = Rc::clone(&self.store);
+        tasks.spawn(async move {
+            let raw_items = fut.await;
+            let mut st = store.borrow_mut();
+            let mut out = Vec::with_capacity(raw_items.len());
+            for raw in raw_items {
+                let id = st.next_id;
+                st.next_id += 1;
+                let types = raw.types().to_vec();
+                st.items.insert(id, raw);
+                out.push(Arc::new(RemoteClipboardItem {
+                    id,
+                    types,
+                    bridge: bridge.clone(),
+                }) as Arc<dyn DataItem>);
+            }
+            let _ = reply.send(out);
+        });
+    }
+
+    pub(crate) fn read_item(
+        &self,
+        id: u64,
+        mime: String,
+        tasks: &mut MainTasks,
+        reply: oneshot::Sender<Result<Vec<u8>, TransferError>>,
+    ) {
+        let fut = {
+            let st = self.store.borrow();
+            let Some(item) = st.items.get(&id) else {
+                let _ = reply.send(Err(TransferError::Changed));
+                return;
+            };
+            item.read(&mime)
+        };
+        tasks.spawn(async move {
+            let _ = reply.send(fut.await.map_err(from_waft_error));
+        });
+    }
+
+    pub(crate) fn drop_item(&self, id: u64) {
+        self.store.borrow_mut().items.remove(&id);
+    }
+
+    pub(crate) fn write(
+        &self,
+        platform: &PlatformRef,
+        items: Vec<DataDraft>,
+        options: CopyOptions,
+        tasks: &mut MainTasks,
+        reply: oneshot::Sender<Result<(), TransferError>>,
+    ) {
+        let Some(cb) = platform.clipboard() else {
+            let _ = reply.send(Err(TransferError::Unsupported));
+            return;
+        };
+        let waft_items = items.into_iter().map(to_waft_item).collect();
+        let waft_opts = to_waft_options(options);
+        let fut = cb.write(waft_items, waft_opts);
+        tasks.spawn(async move {
+            let _ = reply.send(fut.await.map_err(from_waft_error));
+        });
+    }
+}
+
+fn to_waft_item(draft: DataDraft) -> WaftClipboardItem {
+    let mut representations: Vec<(String, WaftContent)> = draft
+        .representations
+        .into_iter()
+        .map(|(mime, content)| (mime, to_waft_content(content)))
+        .collect();
+    if let Some(file) = draft.file {
+        representations.push((URI_LIST.to_owned(), to_waft_file(file)));
+    }
+    WaftClipboardItem { representations }
+}
+
+fn to_waft_content(content: DataContent) -> WaftContent {
+    match content {
+        DataContent::Data(bytes) => WaftContent::Data(bytes),
+        DataContent::Promise(tx) => WaftContent::Promise(Rc::new(move || {
+            let (reply_tx, reply_rx) = oneshot::channel();
+            let req = Arc::new(PromiseRequest::new(reply_tx));
+            let sent = tx.send(req).is_ok();
+            Box::pin(async move {
+                if !sent {
+                    return None;
+                }
+                reply_rx.await.ok().flatten()
+            })
+        })),
+    }
+}
+
+fn to_waft_file(file: DraftFile) -> WaftContent {
+    match file {
+        DraftFile::Existing(path) => WaftContent::File(PathBuf::from(path)),
+        DraftFile::Promised { name, requests } => WaftContent::FilePromise {
+            name,
+            produce: Rc::new(move |mut sink: Box<dyn FileSink>| {
+                let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel();
+                let req = Arc::new(FilePromiseRequest::new(chunk_tx));
+                let sent = requests.send(req).is_ok();
+                Box::pin(async move {
+                    if !sent {
+                        return Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            "file promise producer closed",
+                        ));
+                    }
+                    while let Some(chunk) = chunk_rx.recv().await {
+                        match chunk {
+                            FileChunk::Data(bytes) => sink.write(&bytes).await?,
+                            FileChunk::Done(Ok(())) => return Ok(()),
+                            FileChunk::Done(Err(msg)) => return Err(io::Error::other(msg)),
+                        }
+                    }
+                    Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "file promise request dropped before completion",
+                    ))
+                })
+            }),
+        },
+    }
+}
+
+fn to_waft_options(opts: CopyOptions) -> WaftCopyOptions {
+    let mut out = WaftCopyOptions::new()
+        .sensitive(opts.sensitive)
+        .this_device_only(opts.this_device_only);
+    if let Some(duration) = opts.expires_after {
+        out = out.expires_after(duration);
+    }
+    out
+}
+
+fn from_waft_error(err: WaftClipboardError) -> TransferError {
+    match err {
+        WaftClipboardError::Changed => TransferError::Changed,
+        WaftClipboardError::NotFound => TransferError::NotFound,
+        WaftClipboardError::Denied => TransferError::Denied,
+        WaftClipboardError::Unsupported => TransferError::Unsupported,
+        WaftClipboardError::Failed(msg) => TransferError::Failed(msg),
+    }
+}

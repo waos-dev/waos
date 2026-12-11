@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use waos_bridge_waos_clipboard::{with_clipboard_read, with_clipboard_write};
 use waos_bridge_waos_fonts::with_fonts;
 use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
@@ -18,6 +19,10 @@ use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_s
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
+use waos_cap_clipboard::{
+    Clipboard, ClipboardReadHandle, ClipboardReadProvider, ClipboardWriteHandle,
+    ClipboardWriteProvider,
+};
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_files::DirHandle;
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
@@ -85,6 +90,8 @@ pub struct LaunchSpec {
     pub fonts: Option<Arc<FontsHandle>>,
     pub gpu: Option<Arc<GpuHandle>>,
     pub system: Option<Arc<SystemHandle>>,
+    pub clipboard_read: Option<Arc<ClipboardReadHandle>>,
+    pub clipboard_write: Option<Arc<ClipboardWriteHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -101,6 +108,8 @@ impl LaunchSpec {
             fonts: None,
             gpu: None,
             system: None,
+            clipboard_read: None,
+            clipboard_write: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -138,6 +147,16 @@ impl LaunchSpec {
         self
     }
 
+    pub fn with_clipboard_read(mut self, read: Arc<ClipboardReadHandle>) -> Self {
+        self.clipboard_read = Some(read);
+        self
+    }
+
+    pub fn with_clipboard_write(mut self, write: Arc<ClipboardWriteHandle>) -> Self {
+        self.clipboard_write = Some(write);
+        self
+    }
+
     pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirHandle) -> Self {
         self.mounts.push((guest_path.into(), cap));
         self
@@ -171,6 +190,7 @@ pub struct SystemBuilder {
     fonts: Option<Arc<dyn FontStore>>,
     gpu: Option<Arc<Gpu>>,
     system: Option<Arc<dyn SystemInfo>>,
+    clipboard: Option<Arc<dyn Clipboard>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -186,6 +206,7 @@ impl SystemBuilder {
             fonts: None,
             gpu: None,
             system: None,
+            clipboard: None,
             prompter: None,
             extra_providers: Vec::new(),
         }
@@ -227,6 +248,11 @@ impl SystemBuilder {
 
     pub fn with_system(mut self, system: Arc<dyn SystemInfo>) -> Self {
         self.system = Some(system);
+        self
+    }
+
+    pub fn with_clipboard(mut self, clipboard: Arc<dyn Clipboard>) -> Self {
+        self.clipboard = Some(clipboard);
         self
     }
 
@@ -281,6 +307,11 @@ impl SystemBuilder {
         }
         if let Some(system) = self.system {
             broker.register(Arc::new(SystemProvider::new(system)));
+            has_providers = true;
+        }
+        if let Some(clipboard) = self.clipboard {
+            broker.register(Arc::new(ClipboardReadProvider::new(clipboard.clone())));
+            broker.register(Arc::new(ClipboardWriteProvider::new(clipboard)));
             has_providers = true;
         }
 
@@ -377,6 +408,12 @@ impl System {
         }
         if let Some(system) = spec.system {
             env = with_system(env, system);
+        }
+        if let Some(read) = spec.clipboard_read {
+            env = with_clipboard_read(env, read);
+        }
+        if let Some(write) = spec.clipboard_write {
+            env = with_clipboard_write(env, write);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());

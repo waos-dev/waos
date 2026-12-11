@@ -1,0 +1,18 @@
+[package]
+name = "waos-cap-clipboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic system clipboard capability with separate read/write gates and delayed rendering"
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+tokio.workspace = true
+waos-cap-data-transfer.workspace = true
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+
+[lints]
+workspace = true

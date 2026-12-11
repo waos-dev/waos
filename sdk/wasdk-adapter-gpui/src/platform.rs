@@ -16,6 +16,8 @@ use gpui::{
     WindowAppearance, WindowKind, WindowParams,
 };
 use gpui_wgpu::WgpuContext;
+use wasdk::clipboard::{self, CopyOptions};
+use wasdk::data_transfer::DataDraft;
 use wasdk::screens;
 use wasdk::system::{self, Brightness, OperatingSystem as WasdkOs};
 use wasdk::views;
@@ -317,10 +319,38 @@ impl Platform for WasdkPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        None
+        wasdk::block_on(async {
+            let item = clipboard::items()
+                .await
+                .into_iter()
+                .find(|item| item.types().iter().any(|t| t.starts_with("text/plain")))?;
+            let stream = item
+                .read("text/plain".to_owned())
+                .await
+                .inspect_err(|err| log::warn!("clipboard read failed: {err:?}"))
+                .ok()?;
+            let bytes = stream.collect().await;
+            Some(ClipboardItem::new_string(
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ))
+        })
     }
 
-    fn write_to_clipboard(&self, _item: ClipboardItem) {}
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        let Some(text) = item.text() else {
+            return;
+        };
+        self.foreground_executor
+            .spawn(async move {
+                let draft = DataDraft::new();
+                draft.add_data("text/plain", text.as_bytes());
+                let options = CopyOptions::new();
+                if let Err(err) = clipboard::write(vec![draft], &options).await {
+                    log::warn!("clipboard write failed: {err:?}");
+                }
+            })
+            .detach();
+    }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
         Task::ready(Err(anyhow!("WaOS keeps no credentials")))

@@ -1,0 +1,15 @@
+[package]
+name = "waos-cap-data-transfer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic data-transfer primitives (items, drafts, promises, file entries) shared by clipboard and drag-and-drop"
+
+[dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+waos-kernel.workspace = true
+
+[lints]
+workspace = true

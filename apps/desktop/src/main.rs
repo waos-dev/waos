@@ -3,6 +3,7 @@
 //! Usage:
 //!   cargo run -p waos-desktop -- <path-to-component.wasm>
 
+mod clipboard;
 mod commands;
 mod convert;
 mod display;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
 use waos_boot::{LaunchSpec, System};
+use waos_cap_clipboard::{ClipboardReadHandle, ClipboardWriteHandle};
 use waos_cap_clocks::HostClock;
 use waos_cap_fonts::FontsHandle;
 use waos_cap_gpu::{Gpu, GpuHandle};
@@ -24,9 +26,8 @@ use waos_cap_system::SystemHandle;
 use waos_cap_views::DisplayHandle;
 use waos_kernel::{ExitStatus, RevokeGate};
 
-use crate::display::{DesktopClient, WaftDisplay};
+use crate::display::{DesktopClient, DesktopHost};
 use crate::fonts::HostFontStore;
-use crate::system::WaftSystem;
 
 fn main() {
     let target = parse_target_arg();
@@ -40,9 +41,9 @@ fn main() {
     let rt_handle = runtime.handle().clone();
 
     DefaultEmbedder::default().run(move |platform| {
-        let (client, display, system_info) = DesktopClient::new(platform, gpu_instance);
+        let (client, host) = DesktopClient::new(platform, gpu_instance);
         let task_rt = rt_handle.clone();
-        rt_handle.spawn(run_guest(target, task_rt, display, system_info, gpu));
+        rt_handle.spawn(run_guest(target, task_rt, host, gpu));
         client
     });
 }
@@ -58,8 +59,7 @@ fn parse_target_arg() -> String {
 async fn run_guest(
     target: String,
     runtime: tokio::runtime::Handle,
-    display: Arc<WaftDisplay>,
-    system_info: Arc<WaftSystem>,
+    host: DesktopHost,
     gpu: Arc<Gpu>,
 ) {
     let name = PathBuf::from(&target)
@@ -73,16 +73,17 @@ async fn run_guest(
     let system = match System::builder(runtime)
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
-        .with_display(display.clone())
+        .with_display(host.display.clone())
         .with_fonts(fonts.clone())
         .with_gpu(gpu.clone())
-        .with_system(system_info.clone())
+        .with_system(host.system.clone())
+        .with_clipboard(host.clipboard.clone())
         .build()
     {
         Ok(s) => s,
         Err(err) => {
             eprintln!("failed to boot WaOS system: {err}");
-            display.quit(1);
+            host.display.quit(1);
             return;
         }
     };
@@ -91,16 +92,26 @@ async fn run_guest(
     let fonts_gate = RevokeGate::new();
     let gpu_gate = RevokeGate::new();
     let system_gate = RevokeGate::new();
+    let clipboard_read_gate = RevokeGate::new();
+    let clipboard_write_gate = RevokeGate::new();
     let spec = LaunchSpec::new(&name)
         .with_display(Arc::new(DisplayHandle::new(
-            display.clone(),
+            host.display.clone(),
             display_gate.token(),
         )))
         .with_fonts(Arc::new(FontsHandle::new(fonts, fonts_gate.token())))
         .with_gpu(Arc::new(GpuHandle::new(gpu, gpu_gate.token())))
         .with_system(Arc::new(SystemHandle::new(
-            system_info,
+            host.system,
             system_gate.token(),
+        )))
+        .with_clipboard_read(Arc::new(ClipboardReadHandle::new(
+            host.clipboard.clone(),
+            clipboard_read_gate.token(),
+        )))
+        .with_clipboard_write(Arc::new(ClipboardWriteHandle::new(
+            host.clipboard,
+            clipboard_write_gate.token(),
         )));
 
     let code = match system.launch(&target, spec).await {
@@ -122,5 +133,7 @@ async fn run_guest(
     drop(fonts_gate);
     drop(gpu_gate);
     drop(system_gate);
-    display.quit(code);
+    drop(clipboard_read_gate);
+    drop(clipboard_write_gate);
+    host.display.quit(code);
 }

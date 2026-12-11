@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 tokio.workspace = true
+waos-bridge-waos-clipboard.workspace = true
+waos-bridge-waos-data-transfer.workspace = true
 waos-bridge-waos-fonts.workspace = true
 waos-bridge-waos-gpu.workspace = true
 waos-bridge-waos-kernel.workspace = true
@@ -21,6 +23,7 @@ waos-bridge-wasi-cli.workspace = true
 waos-bridge-wasi-clocks.workspace = true
 waos-bridge-wasi-fs.workspace = true
 waos-bridge-wasi-random.workspace = true
+waos-cap-clipboard.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
 waos-cap-fonts.workspace = true
