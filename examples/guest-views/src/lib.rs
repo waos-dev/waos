@@ -91,7 +91,7 @@ impl Guest for GuestViews {
                         win.set_title(&format!("Clicked {},{}", p.x as i64, p.y as i64));
                     }
                     write_stdout(&format!(
-                        "POINTER:{}:{},{}\n",
+                        "POINTER:{:?}:{},{}\n",
                         p.phase, p.x as i64, p.y as i64
                     ))
                     .await;

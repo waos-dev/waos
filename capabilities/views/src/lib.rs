@@ -176,7 +176,19 @@ pub struct ViewConfig {
     pub initial_data: Option<String>,
 }
 
-/// Pointer input phase.
+/// Input device producing a pointer event (matches Flutter's `PointerDeviceKind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerDeviceKind {
+    #[default]
+    Mouse,
+    Touch,
+    Stylus,
+    InvertedStylus,
+    Trackpad,
+    Unknown,
+}
+
+/// Pointer input phase or gesture transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerPhase {
     Down,
@@ -185,21 +197,40 @@ pub enum PointerPhase {
     Cancel,
     Enter,
     Leave,
+    /// Discrete or continuous scroll signal (viewport delta: `+dy` = scroll down).
     Scroll,
+    /// Touch on a trackpad cancelled ongoing scroll inertia.
+    ScrollInertiaCancel,
+    /// Trackpad pan/zoom/rotate gesture began.
+    PanZoomStart,
+    /// Trackpad pan/zoom/rotate gesture updated (`pan_dx`/`pan_dy` in finger/content direction).
+    PanZoomUpdate,
+    /// Trackpad pan/zoom/rotate gesture ended.
+    PanZoomEnd,
 }
 
-/// Pointer input event in logical view coordinates.
+/// Pointer input event in logical view coordinates (top-left origin, y down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
+    pub device_kind: PointerDeviceKind,
     pub pointer_id: u32,
     pub x: f64,
     pub y: f64,
     /// Bitmask of currently pressed buttons (bit 0 = primary, bit 1 = secondary, bit 2 = middle).
     pub buttons: u32,
-    /// Scroll delta in logical points (non-zero when `phase == PointerPhase::Scroll`).
+    /// Viewport scroll delta in logical points (non-zero when `phase == PointerPhase::Scroll`;
+    /// Flutter / W3C WheelEvent sign: `+dy` scrolls the viewport down).
     pub scroll_dx: f64,
     pub scroll_dy: f64,
+    /// Step pan delta in logical points along finger/content movement
+    /// (non-zero when `phase == PointerPhase::PanZoomUpdate`).
+    pub pan_dx: f64,
+    pub pan_dy: f64,
+    /// Cumulative gesture magnification (`1.0` at gesture start).
+    pub scale: f64,
+    /// Cumulative clockwise gesture rotation in radians (`0.0` at gesture start).
+    pub rotation: f64,
     /// Monotonic timestamp in nanoseconds.
     pub timestamp_ns: u64,
 }

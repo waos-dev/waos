@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use waos_boot::{AppCatalog, AppEntry, AppManager, AppRunState, LaunchSpec, Stdio, System};
 use waos_cap_views::{
-    CAP_VIEWS_DISPLAY, Display, DisplayFactory, DisplayHandle, ManagedWindow, PointerEvent,
-    PointerPhase, SimulatedDisplay, ViewEvent, ViewId, WindowManager,
+    CAP_VIEWS_DISPLAY, Display, DisplayFactory, DisplayHandle, ManagedWindow, PointerDeviceKind,
+    PointerEvent, PointerPhase, SimulatedDisplay, ViewEvent, ViewId, WindowManager,
 };
 use waos_kernel::{ByteWriter, ExitStatus, RevokeGate};
 
@@ -83,12 +83,17 @@ async fn guest_views_lifecycle_events_window_updates_and_close() {
 
     ctrl.send_event(ViewEvent::Pointer(PointerEvent {
         phase: PointerPhase::Down,
+        device_kind: PointerDeviceKind::Mouse,
         pointer_id: 1,
         x: 120.0,
         y: 80.0,
         buttons: 1,
         scroll_dx: 0.0,
         scroll_dy: 0.0,
+        pan_dx: 0.0,
+        pan_dy: 0.0,
+        scale: 1.0,
+        rotation: 0.0,
         timestamp_ns: 100,
     }));
     ctrl.send_event(ViewEvent::CloseRequested);
@@ -99,7 +104,10 @@ async fn guest_views_lifecycle_events_window_updates_and_close() {
     assert!(out.contains("SCREENS:1\n"), "stdout:\n{out}");
     assert!(out.contains("VIEW:1:1280x960\n"), "stdout:\n{out}");
     assert!(out.contains("FRAME:42\n"), "stdout:\n{out}");
-    assert!(out.contains("POINTER:down:120,80\n"), "stdout:\n{out}");
+    assert!(
+        out.contains("POINTER:PointerPhase::Down:120,80\n"),
+        "stdout:\n{out}"
+    );
     assert!(out.contains("CLOSED\n"), "stdout:\n{out}");
 
     let win = ctrl.window_snapshot().unwrap();

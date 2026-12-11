@@ -28,17 +28,60 @@ interface views {
     view-insets: insets,
   }
 
-  /// Pointer input event in logical view coordinates.
+  /// Input device producing a pointer event (matches Flutter's `PointerDeviceKind`).
+  enum pointer-device-kind {
+    mouse,
+    touch,
+    stylus,
+    inverted-stylus,
+    trackpad,
+    unknown,
+  }
+
+  /// Transition or gesture phase of a pointer event.
+  enum pointer-phase {
+    down,
+    move,
+    up,
+    cancel,
+    enter,
+    leave,
+    /// Discrete or continuous scroll signal (e.g. mouse wheel).
+    /// `scroll-dx` / `scroll-dy` are viewport scroll deltas in logical points
+    /// (Flutter / W3C WheelEvent convention: `+dy` scrolls the viewport down).
+    scroll,
+    /// Touch on a trackpad cancelled ongoing scroll inertia.
+    scroll-inertia-cancel,
+    /// Trackpad pan/zoom/rotate gesture began.
+    pan-zoom-start,
+    /// Trackpad pan/zoom/rotate gesture updated.
+    /// `pan-dx` / `pan-dy` are step deltas in logical points along finger/content movement
+    /// (opposite sign from `scroll-dx` / `scroll-dy`), `scale` is cumulative magnification
+    /// starting at `1.0`, and `rotation` is cumulative clockwise angle in radians.
+    pan-zoom-update,
+    /// Trackpad pan/zoom/rotate gesture ended.
+    pan-zoom-end,
+  }
+
+  /// Pointer input event in logical view coordinates (top-left origin, y down).
   record pointer-event {
-    /// One of: "down", "move", "up", "cancel", "enter", "leave", "scroll".
-    phase: string,
+    phase: pointer-phase,
+    device-kind: pointer-device-kind,
     pointer-id: u32,
     x: f64,
     y: f64,
     /// Bitmask of currently pressed buttons (bit 0 = primary, bit 1 = secondary, bit 2 = middle).
     buttons: u32,
+    /// Viewport scroll delta in logical points (non-zero for `scroll`; `+dy` = scroll down).
     scroll-dx: f64,
     scroll-dy: f64,
+    /// Step pan delta in logical points along finger/content movement (non-zero for `pan-zoom-update`).
+    pan-dx: f64,
+    pan-dy: f64,
+    /// Cumulative gesture magnification (`1.0` at gesture start; active during `pan-zoom-update`).
+    scale: f64,
+    /// Cumulative clockwise gesture rotation in radians (`0.0` at gesture start).
+    rotation: f64,
     timestamp-ns: u64,
   }
 

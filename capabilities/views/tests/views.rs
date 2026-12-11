@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use waos_cap_views::{
-    DisplayHandle, Insets, PointerEvent, PointerPhase, SimulatedDisplay, Size, ViewChangeHandle,
-    ViewConfig, ViewError, ViewEvent, ViewMetrics, WindowConfig,
+    DisplayHandle, Insets, PointerDeviceKind, PointerEvent, PointerPhase, SimulatedDisplay, Size,
+    ViewChangeHandle, ViewConfig, ViewError, ViewEvent, ViewMetrics, WindowConfig,
 };
 use waos_kernel::RevokeGate;
 
@@ -70,12 +70,17 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
 
     let ptr = PointerEvent {
         phase: PointerPhase::Down,
+        device_kind: PointerDeviceKind::Mouse,
         pointer_id: 1,
         x: 10.0,
         y: 20.0,
         buttons: 1,
         scroll_dx: 0.0,
         scroll_dy: 0.0,
+        pan_dx: 0.0,
+        pan_dy: 0.0,
+        scale: 1.0,
+        rotation: 0.0,
         timestamp_ns: 100,
     };
     ctrl.send_event(ViewEvent::Pointer(ptr));

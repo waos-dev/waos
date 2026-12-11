@@ -10,15 +10,15 @@ use gpui::{
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
-    WindowVisibility, point, px, size,
+    WindowVisibility, px, size,
 };
 use gpui_wgpu::{WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
-use wasdk::views::{Insets, KeyKind, Metrics, TextInputAction, View, ViewEvent};
+use wasdk::views::{Insets, KeyKind, Metrics, PointerPhase, TextInputAction, View, ViewEvent};
 use wasdk::windows::Window as SystemWindow;
 
 use crate::display::bounds_of;
-use crate::input::{ClickTracker, pointer_to_input};
+use crate::input::PointerState;
 use crate::keys::{HeldModifiers, KeyMeaning};
 use crate::slot::Slot;
 use crate::text_input::{ENTER, TextInputBridge, Typing};
@@ -55,9 +55,7 @@ struct WindowState {
     title: String,
     active: bool,
     hovered: bool,
-    mouse_position: Point<Pixels>,
-    mouse_buttons: u32,
-    clicks: ClickTracker,
+    pointer: PointerState,
     keys: HeldModifiers,
     input_handler: Option<PlatformInputHandler>,
     text_input_configuration: TextInputConfiguration,
@@ -111,9 +109,7 @@ impl WasdkWindow {
                 title,
                 active: true,
                 hovered: false,
-                mouse_position: point(px(0.), px(0.)),
-                mouse_buttons: 0,
-                clicks: ClickTracker::default(),
+                pointer: PointerState::default(),
                 keys: HeldModifiers::default(),
                 input_handler: None,
                 text_input_configuration: TextInputConfiguration::default(),
@@ -193,13 +189,9 @@ impl WindowShared {
                 let (input, hover_changed) = {
                     let mut st = self.state.borrow_mut();
                     let mods = st.keys.modifiers();
-                    let mut pos = st.mouse_position;
-                    let mut buttons = st.mouse_buttons;
-                    let out =
-                        pointer_to_input(&pointer, mods, &mut pos, &mut buttons, &mut st.clicks);
-                    st.mouse_position = pos;
-                    st.mouse_buttons = buttons;
-                    let next_hovered = !matches!(pointer.phase.as_str(), "leave" | "cancel");
+                    let out = st.pointer.input(&pointer, mods);
+                    let next_hovered =
+                        !matches!(pointer.phase, PointerPhase::Leave | PointerPhase::Cancel);
                     let hover_changed = if st.hovered != next_hovered {
                         st.hovered = next_hovered;
                         Some(next_hovered)
@@ -258,7 +250,7 @@ impl WindowShared {
                     let mut st = self.state.borrow_mut();
                     st.active = focused;
                     if !focused {
-                        st.clicks.reset();
+                        st.pointer.reset_clicks();
                     }
                     if !focused && st.keys.clear() {
                         Some((st.keys.modifiers(), st.keys.capslock()))
@@ -541,7 +533,7 @@ impl PlatformWindow for WasdkWindow {
     }
 
     fn mouse_position(&self) -> Point<Pixels> {
-        self.shared.state.borrow().mouse_position
+        self.shared.state.borrow().pointer.position()
     }
 
     fn modifiers(&self) -> Modifiers {

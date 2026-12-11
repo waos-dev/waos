@@ -226,6 +226,15 @@ impl State for ProgramCanvasState {
             .on_pointer_signal(Rc::new(move |app, event| {
                 self.send_pointer(app, event);
             }))
+            .on_pointer_pan_zoom_start(Rc::new(move |app, event| {
+                self.send_pointer(app, WaftPointerEvent::PanZoomStart(event));
+            }))
+            .on_pointer_pan_zoom_update(Rc::new(move |app, event| {
+                self.send_pointer(app, WaftPointerEvent::PanZoomUpdate(event));
+            }))
+            .on_pointer_pan_zoom_end(Rc::new(move |app, event| {
+                self.send_pointer(app, WaftPointerEvent::PanZoomEnd(event));
+            }))
             .child(picture);
 
         let autofocus = self.widget(app).autofocus;

@@ -13,7 +13,7 @@ use futures::future::{self, Either};
 use futures::stream::{self, SelectAll};
 use futures::{FutureExt, Stream, StreamExt};
 use wasdk::StreamReader;
-use wasdk::views::{View, ViewChange, ViewEvent};
+use wasdk::views::{PointerPhase, View, ViewChange, ViewEvent};
 
 use crate::platform::WasdkPlatform;
 
@@ -154,7 +154,10 @@ impl EventLoop {
                             self.platform.set_active_window(Some(window.handle()));
                         }
                         ViewEvent::Pointer(p)
-                            if matches!(p.phase.as_str(), "move" | "down" | "enter") =>
+                            if matches!(
+                                p.phase,
+                                PointerPhase::Move | PointerPhase::Down | PointerPhase::Enter
+                            ) =>
                         {
                             self.platform.mouse_moved();
                         }

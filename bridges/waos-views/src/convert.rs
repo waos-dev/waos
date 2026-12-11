@@ -1,8 +1,8 @@
 //! Type conversions between `waos-cap-views` domain types and `wasdk:views` WIT types.
 
 use waos_cap_views::{
-    Insets, KeyEvent, KeyKind, NumberFormat, PixelRect, Point, PointerEvent, PointerPhase, Rect,
-    Size, TextAffinity, TextCapitalization, TextEditingValue, TextInputAction,
+    Insets, KeyEvent, KeyKind, NumberFormat, PixelRect, Point, PointerDeviceKind, PointerEvent,
+    PointerPhase, Rect, Size, TextAffinity, TextCapitalization, TextEditingValue, TextInputAction,
     TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewError, ViewEvent,
     ViewMetrics,
 };
@@ -89,22 +89,39 @@ pub fn to_wit_error(err: ViewError) -> views::ViewError {
 
 fn to_wit_pointer(p: PointerEvent) -> views::PointerEvent {
     let phase = match p.phase {
-        PointerPhase::Down => "down",
-        PointerPhase::Move => "move",
-        PointerPhase::Up => "up",
-        PointerPhase::Cancel => "cancel",
-        PointerPhase::Enter => "enter",
-        PointerPhase::Leave => "leave",
-        PointerPhase::Scroll => "scroll",
+        PointerPhase::Down => views::PointerPhase::Down,
+        PointerPhase::Move => views::PointerPhase::Move,
+        PointerPhase::Up => views::PointerPhase::Up,
+        PointerPhase::Cancel => views::PointerPhase::Cancel,
+        PointerPhase::Enter => views::PointerPhase::Enter,
+        PointerPhase::Leave => views::PointerPhase::Leave,
+        PointerPhase::Scroll => views::PointerPhase::Scroll,
+        PointerPhase::ScrollInertiaCancel => views::PointerPhase::ScrollInertiaCancel,
+        PointerPhase::PanZoomStart => views::PointerPhase::PanZoomStart,
+        PointerPhase::PanZoomUpdate => views::PointerPhase::PanZoomUpdate,
+        PointerPhase::PanZoomEnd => views::PointerPhase::PanZoomEnd,
+    };
+    let device_kind = match p.device_kind {
+        PointerDeviceKind::Mouse => views::PointerDeviceKind::Mouse,
+        PointerDeviceKind::Touch => views::PointerDeviceKind::Touch,
+        PointerDeviceKind::Stylus => views::PointerDeviceKind::Stylus,
+        PointerDeviceKind::InvertedStylus => views::PointerDeviceKind::InvertedStylus,
+        PointerDeviceKind::Trackpad => views::PointerDeviceKind::Trackpad,
+        PointerDeviceKind::Unknown => views::PointerDeviceKind::Unknown,
     };
     views::PointerEvent {
-        phase: phase.to_owned(),
+        phase,
+        device_kind,
         pointer_id: p.pointer_id,
         x: p.x,
         y: p.y,
         buttons: p.buttons,
         scroll_dx: p.scroll_dx,
         scroll_dy: p.scroll_dy,
+        pan_dx: p.pan_dx,
+        pan_dy: p.pan_dy,
+        scale: p.scale,
+        rotation: p.rotation,
         timestamp_ns: p.timestamp_ns,
     }
 }
