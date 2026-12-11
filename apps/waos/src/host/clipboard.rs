@@ -1,5 +1,5 @@
-//! `WaftClipboard` (`waos_cap_clipboard::Clipboard`) bridging async guest calls onto
-//! `waft-embedder`'s main-thread `Clipboard`.
+//! Self-contained `WaftClipboard` (`waos_cap_clipboard::Clipboard`) bridging async guest calls
+//! onto `waft-embedder`'s main-thread `Clipboard` and `ServicesBinding` change notifications.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -10,34 +10,78 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
-use waft::App;
+use waft::{App, ListenableObject, Listener};
 use waft_embedder::{
     ClipboardError as WaftClipboardError, ClipboardItem as WaftClipboardItem,
     Content as WaftContent, CopyOptions as WaftCopyOptions, DataTransferItem, FileSink, URI_LIST,
 };
+use waft_services::ServicesBinding;
 use waos_cap_clipboard::{
     Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile,
     ExternalTarget, TransferError,
 };
 
-use super::commands::{MainBridge, MainCmd};
+enum ClipboardCmd {
+    ListItems {
+        reply: oneshot::Sender<Vec<Arc<dyn DataItem>>>,
+    },
+    ReadItem {
+        id: u64,
+        mime: String,
+        reply: oneshot::Sender<Result<Vec<u8>, TransferError>>,
+    },
+    DropItem(u64),
+    Write {
+        items: Vec<DataDraft>,
+        options: CopyOptions,
+        reply: oneshot::Sender<Result<(), TransferError>>,
+    },
+}
 
-/// Host `Clipboard` capability driven by `DesktopClient`.
+/// Host `Clipboard` capability owning its own main-thread actor loop and change listener.
 pub struct WaftClipboard {
-    bridge: MainBridge,
+    tx: mpsc::UnboundedSender<ClipboardCmd>,
     changes_tx: watch::Sender<u64>,
 }
 
 impl WaftClipboard {
-    pub(crate) fn new(bridge: MainBridge) -> Self {
-        Self {
-            bridge,
-            changes_tx: watch::Sender::new(0),
-        }
-    }
+    /// Starts the clipboard actor on `app` and subscribes to `ServicesBinding`'s clipboard changes.
+    pub fn start(app: &mut App) -> Arc<Self> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (changes_tx, _) = watch::channel(0u64);
+        let clipboard = Arc::new(Self {
+            tx: tx.clone(),
+            changes_tx,
+        });
 
-    pub(crate) fn notify_changed(&self) {
-        self.changes_tx.send_modify(|rev| *rev += 1);
+        let cb_notifier = ServicesBinding::instance(app).clipboard(app);
+        let changes_for_listener = clipboard.changes_tx.clone();
+        cb_notifier.add_listener(
+            app,
+            Listener::new(move |_| changes_for_listener.send_modify(|rev| *rev += 1)),
+        );
+
+        let main_store = MainClipboard::new();
+        app.spawn(async move |cx| {
+            while let Some(cmd) = rx.recv().await {
+                cx.update(|app| match cmd {
+                    ClipboardCmd::ListItems { reply } => {
+                        main_store.list_items(app, tx.clone(), reply);
+                    }
+                    ClipboardCmd::ReadItem { id, mime, reply } => {
+                        main_store.read_item(app, id, mime, reply);
+                    }
+                    ClipboardCmd::DropItem(id) => main_store.drop_item(id),
+                    ClipboardCmd::Write {
+                        items,
+                        options,
+                        reply,
+                    } => main_store.write(app, items, options, reply),
+                });
+            }
+        });
+
+        clipboard
     }
 }
 
@@ -45,7 +89,7 @@ impl WaftClipboard {
 impl Clipboard for WaftClipboard {
     async fn items(&self) -> Vec<Arc<dyn DataItem>> {
         let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::ClipboardItems { reply }) {
+        if self.tx.send(ClipboardCmd::ListItems { reply }).is_err() {
             return Vec::new();
         }
         rx.await.unwrap_or_default()
@@ -61,11 +105,15 @@ impl Clipboard for WaftClipboard {
         options: CopyOptions,
     ) -> Result<(), TransferError> {
         let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::ClipboardWrite {
-            items,
-            options,
-            reply,
-        }) {
+        if self
+            .tx
+            .send(ClipboardCmd::Write {
+                items,
+                options,
+                reply,
+            })
+            .is_err()
+        {
             return Err(TransferError::Failed("desktop host closed".to_owned()));
         }
         rx.await
@@ -78,7 +126,7 @@ impl Clipboard for WaftClipboard {
 struct RemoteClipboardItem {
     id: u64,
     types: Vec<String>,
-    bridge: MainBridge,
+    tx: mpsc::UnboundedSender<ClipboardCmd>,
 }
 
 #[async_trait]
@@ -93,11 +141,15 @@ impl DataItem for RemoteClipboardItem {
 
     async fn read(&self, mime: &str) -> Result<Vec<u8>, TransferError> {
         let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::ClipboardRead {
-            id: self.id,
-            mime: mime.to_owned(),
-            reply,
-        }) {
+        if self
+            .tx
+            .send(ClipboardCmd::ReadItem {
+                id: self.id,
+                mime: mime.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
             return Err(TransferError::Failed("desktop host closed".to_owned()));
         }
         rx.await
@@ -128,7 +180,7 @@ impl DataItem for RemoteClipboardItem {
 
 impl Drop for RemoteClipboardItem {
     fn drop(&mut self) {
-        let _ = self.bridge.send(MainCmd::ClipboardDropItem(self.id));
+        let _ = self.tx.send(ClipboardCmd::DropItem(self.id));
     }
 }
 
@@ -247,12 +299,12 @@ struct MainClipboardStore {
 }
 
 /// Main-thread owner of listed `!Send` `waft_embedder::DataTransferItem` handles.
-pub(crate) struct MainClipboard {
+struct MainClipboard {
     store: Rc<RefCell<MainClipboardStore>>,
 }
 
 impl MainClipboard {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             store: Rc::new(RefCell::new(MainClipboardStore {
                 next_id: 1,
@@ -261,10 +313,10 @@ impl MainClipboard {
         }
     }
 
-    pub(crate) fn list_items(
+    fn list_items(
         &self,
         app: &mut App,
-        bridge: MainBridge,
+        tx: mpsc::UnboundedSender<ClipboardCmd>,
         reply: oneshot::Sender<Vec<Arc<dyn DataItem>>>,
     ) {
         let platform = app.platform();
@@ -286,14 +338,14 @@ impl MainClipboard {
                 out.push(Arc::new(RemoteClipboardItem {
                     id,
                     types,
-                    bridge: bridge.clone(),
+                    tx: tx.clone(),
                 }) as Arc<dyn DataItem>);
             }
             let _ = reply.send(out);
         });
     }
 
-    pub(crate) fn read_item(
+    fn read_item(
         &self,
         app: &mut App,
         id: u64,
@@ -313,11 +365,11 @@ impl MainClipboard {
         });
     }
 
-    pub(crate) fn drop_item(&self, id: u64) {
+    fn drop_item(&self, id: u64) {
         self.store.borrow_mut().items.remove(&id);
     }
 
-    pub(crate) fn write(
+    fn write(
         &self,
         app: &mut App,
         items: Vec<DataDraft>,

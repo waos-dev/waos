@@ -1,4 +1,4 @@
-//! Reactive Waft `Entity` stores connecting `waos-boot` (`AppManager`) and async host tasks
-//! to pure `ui` widgets.
+//! Reactive Waft `Entity` stores connecting `waos-boot` and host capabilities to pure `ui` widgets.
 
+pub mod guest_views;
 pub mod launcher;

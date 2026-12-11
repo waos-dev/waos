@@ -58,6 +58,6 @@ waft-embedder-apple = { path = "../../../waft/crates/waft-embedder-apple" }
 workspace = true
 features = ["wgsl", "spirv", "glsl", "metal", "noop"]
 
-# Sole unsafe module is `host/surface.rs` importing hardware buffers into `wgpu-core` Metal textures.
+# Sole unsafe module is `src/os/<platform>.rs` for OS/GPU hardware-buffer interop.
 [lints.rust]
 unsafe_code = "deny"

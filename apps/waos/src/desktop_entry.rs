@@ -15,8 +15,9 @@ use waos_cap_gpu::Gpu;
 use waos_cap_random::HostRandom;
 use waos_kernel::ExitStatus;
 
-use crate::host::{HostFontStore, WaftDisplayHub, WaftHost, start_host};
+use crate::host::{HostFontStore, WaftDisplayHub, WaftHost, start_host_capabilities};
 use crate::logic::launch::{LaunchMode, default_state_root};
+use crate::state::guest_views::GuestViews;
 use crate::state::launcher::LauncherState;
 use crate::ui;
 
@@ -33,8 +34,16 @@ pub fn main() {
 
     DefaultEmbedder::default().run(move |platform| {
         Shell::new(platform, move |app| {
-            let (host, guest_views) = start_host(app, gpu_instance);
+            let (host, view_tx, view_rx) = start_host_capabilities(app);
             let display_hub = host.display_hub.clone();
+            let guest_views = GuestViews::start(
+                app,
+                gpu_instance,
+                host.main.clone(),
+                display_hub.clone(),
+                view_tx,
+                view_rx,
+            );
             let system = match build_system(rt_handle.clone(), host, gpu) {
                 Ok(sys) => Arc::new(sys),
                 Err(err) => {

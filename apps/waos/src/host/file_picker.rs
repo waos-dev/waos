@@ -1,11 +1,10 @@
-//! `WaftFilePicker` (`waos_cap_file_picker::FilePicker`) bridging async guest calls onto
-//! `waft-embedder`'s main-thread `FileDialogs` and returning [`ExternalTarget`]s.
+//! `WaftFilePicker` (`waos_cap_file_picker::FilePicker`) dispatching native `waft-embedder`
+//! `FileDialogs` directly onto `waft::App` via [`MainThread`].
 
 use std::path::PathBuf;
 
 use async_trait::async_trait;
 use tokio::sync::oneshot;
-use waft::App;
 use waft_embedder::{
     FileDialogError as WaftDialogError, FileType as WaftFileType,
     FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions, PickedFile, PickedFolder,
@@ -16,16 +15,16 @@ use waos_cap_file_picker::{
 };
 use waos_cap_views::ViewId;
 
-use super::commands::{MainBridge, MainCmd};
+use super::main_thread::MainThread;
 
-/// Host `FilePicker` capability driven by `DesktopClient`.
+/// Host `FilePicker` capability backed by Waft's `FileDialogs`.
 pub struct WaftFilePicker {
-    bridge: MainBridge,
+    main: MainThread,
 }
 
 impl WaftFilePicker {
-    pub(crate) fn new(bridge: MainBridge) -> Self {
-        Self { bridge }
+    pub fn new(main: MainThread) -> Self {
+        Self { main }
     }
 }
 
@@ -37,17 +36,25 @@ impl FilePicker for WaftFilePicker {
         options: OpenOptions,
     ) -> Result<Option<ExternalTarget>, PickerError> {
         let writable = options.writable;
-        let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::PickOpenFile {
-            parent: parent.map(|id| WaftViewId(id.raw())),
-            options,
-            reply,
-        }) {
-            return Err(PickerError::Failed("desktop host closed".to_owned()));
-        }
-        let picked = rx
-            .await
-            .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
+        let parent = parent.map(|id| WaftViewId(id.raw()));
+        let waft_opts = to_waft_open_options(options);
+        let picked = run_dialog(&self.main, move |app, reply| {
+            let platform = app.platform();
+            let Some(dialogs) = platform.file_dialogs() else {
+                let _ = reply.send(Err(PickerError::Unsupported));
+                return;
+            };
+            let fut = dialogs.open_file(parent, waft_opts);
+            app.spawn(async move |_cx| {
+                let res = match fut.await {
+                    Ok(Some(file)) => file_to_path(file).map(Some),
+                    Ok(None) => Ok(None),
+                    Err(err) => Err(from_waft_error(err)),
+                };
+                let _ = reply.send(res);
+            });
+        })
+        .await?;
         picked
             .map(|path| {
                 ExternalTarget::host_file(path, writable)
@@ -62,17 +69,24 @@ impl FilePicker for WaftFilePicker {
         options: OpenOptions,
     ) -> Result<Vec<ExternalTarget>, PickerError> {
         let writable = options.writable;
-        let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::PickOpenFiles {
-            parent: parent.map(|id| WaftViewId(id.raw())),
-            options,
-            reply,
-        }) {
-            return Err(PickerError::Failed("desktop host closed".to_owned()));
-        }
-        let picked = rx
-            .await
-            .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
+        let parent = parent.map(|id| WaftViewId(id.raw()));
+        let waft_opts = to_waft_open_options(options);
+        let picked: Vec<PathBuf> = run_dialog(&self.main, move |app, reply| {
+            let platform = app.platform();
+            let Some(dialogs) = platform.file_dialogs() else {
+                let _ = reply.send(Err(PickerError::Unsupported));
+                return;
+            };
+            let fut = dialogs.open_files(parent, waft_opts);
+            app.spawn(async move |_cx| {
+                let res = match fut.await {
+                    Ok(files) => files.into_iter().map(file_to_path).collect(),
+                    Err(err) => Err(from_waft_error(err)),
+                };
+                let _ = reply.send(res);
+            });
+        })
+        .await?;
         picked
             .into_iter()
             .map(|path| {
@@ -88,17 +102,25 @@ impl FilePicker for WaftFilePicker {
         options: FolderOptions,
     ) -> Result<Option<ExternalTarget>, PickerError> {
         let writable = options.writable;
-        let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::PickOpenFolder {
-            parent: parent.map(|id| WaftViewId(id.raw())),
-            options,
-            reply,
-        }) {
-            return Err(PickerError::Failed("desktop host closed".to_owned()));
-        }
-        let picked = rx
-            .await
-            .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
+        let parent = parent.map(|id| WaftViewId(id.raw()));
+        let waft_opts = to_waft_folder_options(options);
+        let picked = run_dialog(&self.main, move |app, reply| {
+            let platform = app.platform();
+            let Some(dialogs) = platform.file_dialogs() else {
+                let _ = reply.send(Err(PickerError::Unsupported));
+                return;
+            };
+            let fut = dialogs.open_folder(parent, waft_opts);
+            app.spawn(async move |_cx| {
+                let res = match fut.await {
+                    Ok(Some(folder)) => folder_to_path(folder).map(Some),
+                    Ok(None) => Ok(None),
+                    Err(err) => Err(from_waft_error(err)),
+                };
+                let _ = reply.send(res);
+            });
+        })
+        .await?;
         picked
             .map(|path| {
                 ExternalTarget::host_dir(path, writable)
@@ -112,17 +134,25 @@ impl FilePicker for WaftFilePicker {
         parent: Option<ViewId>,
         options: SaveOptions,
     ) -> Result<Option<ExternalTarget>, PickerError> {
-        let (reply, rx) = oneshot::channel();
-        if !self.bridge.send(MainCmd::PickSaveFile {
-            parent: parent.map(|id| WaftViewId(id.raw())),
-            options,
-            reply,
-        }) {
-            return Err(PickerError::Failed("desktop host closed".to_owned()));
-        }
-        let picked = rx
-            .await
-            .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
+        let parent = parent.map(|id| WaftViewId(id.raw()));
+        let waft_opts = to_waft_save_options(options);
+        let picked = run_dialog(&self.main, move |app, reply| {
+            let platform = app.platform();
+            let Some(dialogs) = platform.file_dialogs() else {
+                let _ = reply.send(Err(PickerError::Unsupported));
+                return;
+            };
+            let fut = dialogs.save_file(parent, waft_opts);
+            app.spawn(async move |_cx| {
+                let res = match fut.await {
+                    Ok(Some(file)) => file_to_path(file).map(Some),
+                    Ok(None) => Ok(None),
+                    Err(err) => Err(from_waft_error(err)),
+                };
+                let _ = reply.send(res);
+            });
+        })
+        .await?;
         picked
             .map(|path| {
                 ExternalTarget::host_file(path, true)
@@ -132,96 +162,16 @@ impl FilePicker for WaftFilePicker {
     }
 }
 
-/// Main-thread driver forwarding file-picker commands to `waft-embedder::FileDialogs`.
-pub(crate) struct MainFilePicker;
-
-impl MainFilePicker {
-    pub(crate) fn open_file(
-        app: &mut App,
-        parent: Option<WaftViewId>,
-        options: OpenOptions,
-        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
-    ) {
-        let platform = app.platform();
-        let Some(dialogs) = platform.file_dialogs() else {
-            let _ = reply.send(Err(PickerError::Unsupported));
-            return;
-        };
-        let fut = dialogs.open_file(parent, to_waft_open_options(options));
-        app.spawn(async move |_cx| {
-            let res = match fut.await {
-                Ok(Some(file)) => file_to_path(file).map(Some),
-                Ok(None) => Ok(None),
-                Err(err) => Err(from_waft_error(err)),
-            };
-            let _ = reply.send(res);
-        });
+async fn run_dialog<T: Send + 'static>(
+    main: &MainThread,
+    launch: impl FnOnce(&mut waft::App, oneshot::Sender<Result<T, PickerError>>) + Send + 'static,
+) -> Result<T, PickerError> {
+    let (reply, rx) = oneshot::channel();
+    if !main.dispatch(move |app| launch(app, reply)) {
+        return Err(PickerError::Failed("desktop host closed".to_owned()));
     }
-
-    pub(crate) fn open_files(
-        app: &mut App,
-        parent: Option<WaftViewId>,
-        options: OpenOptions,
-        reply: oneshot::Sender<Result<Vec<PathBuf>, PickerError>>,
-    ) {
-        let platform = app.platform();
-        let Some(dialogs) = platform.file_dialogs() else {
-            let _ = reply.send(Err(PickerError::Unsupported));
-            return;
-        };
-        let fut = dialogs.open_files(parent, to_waft_open_options(options));
-        app.spawn(async move |_cx| {
-            let res = match fut.await {
-                Ok(files) => files.into_iter().map(file_to_path).collect(),
-                Err(err) => Err(from_waft_error(err)),
-            };
-            let _ = reply.send(res);
-        });
-    }
-
-    pub(crate) fn open_folder(
-        app: &mut App,
-        parent: Option<WaftViewId>,
-        options: FolderOptions,
-        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
-    ) {
-        let platform = app.platform();
-        let Some(dialogs) = platform.file_dialogs() else {
-            let _ = reply.send(Err(PickerError::Unsupported));
-            return;
-        };
-        let fut = dialogs.open_folder(parent, to_waft_folder_options(options));
-        app.spawn(async move |_cx| {
-            let res = match fut.await {
-                Ok(Some(folder)) => folder_to_path(folder).map(Some),
-                Ok(None) => Ok(None),
-                Err(err) => Err(from_waft_error(err)),
-            };
-            let _ = reply.send(res);
-        });
-    }
-
-    pub(crate) fn save_file(
-        app: &mut App,
-        parent: Option<WaftViewId>,
-        options: SaveOptions,
-        reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
-    ) {
-        let platform = app.platform();
-        let Some(dialogs) = platform.file_dialogs() else {
-            let _ = reply.send(Err(PickerError::Unsupported));
-            return;
-        };
-        let fut = dialogs.save_file(parent, to_waft_save_options(options));
-        app.spawn(async move |_cx| {
-            let res = match fut.await {
-                Ok(Some(file)) => file_to_path(file).map(Some),
-                Ok(None) => Ok(None),
-                Err(err) => Err(from_waft_error(err)),
-            };
-            let _ = reply.send(res);
-        });
-    }
+    rx.await
+        .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))
 }
 
 fn file_to_path(file: PickedFile) -> Result<PathBuf, PickerError> {

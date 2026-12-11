@@ -13,7 +13,7 @@ use waft::{
 };
 use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
 
-use crate::host::GuestViews;
+use crate::state::guest_views::GuestViews;
 use crate::state::launcher::LauncherState;
 use crate::ui::launcher::LauncherPage;
 use crate::ui::program_canvas::ProgramCanvas;

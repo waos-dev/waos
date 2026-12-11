@@ -1,9 +1,8 @@
-//! Zero-copy `SurfaceTarget` presenting guest `wgpu-core` frames onto a Waft `CompositionLayer`
-//! via platform `HardwareBuffer`s (`IOSurface` on Apple platforms).
+//! Platform-agnostic `SurfaceTarget` presenting guest `wgpu-core` frames onto a Waft
+//! [`CompositionLayer`] via a ring of [`HardwareBuffer`]s.
 //!
-//! Because guest pixels land on a `CompositionLayer` instead of hijacking a window's raw handle,
-//! guest views render as regular `CompositionLayerView` widgets inside `waft::Shell` — enabling
-//! both independent native windows (Coherence) and composed shell layouts / overlaid prompts.
+//! All OS-specific buffer/GPU interop lives in [`crate::os`]; this file has zero `#[cfg]` and
+//! zero `unsafe`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,12 +14,14 @@ use waft_embedder::{
 };
 use waos_bridge_waos_gpu::{Device, GpuObject, SurfaceFrame, SurfaceTarget};
 use wgpu_core::global::Global;
-use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
+use wgpu_core::id::{AdapterId, DeviceId, QueueId};
 use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
 use wgpu_types::{
     CompositeAlphaMode, DisplayHdrInfo, PollType, PresentMode, SurfaceCapabilities,
     SurfaceConfiguration, SurfaceStatus, TextureFormat, TextureUsages,
 };
+
+use crate::os::{self, SurfaceTextureSpec};
 
 const MAX_POOL_BUFFERS: usize = 6;
 
@@ -180,23 +181,22 @@ impl SurfaceTarget for CompositionSurfaceTarget {
             }
         };
 
-        let texture_id = match import_buffer_texture(
-            &self.instance,
-            device_id,
-            &buffer,
+        let spec = SurfaceTextureSpec {
             width,
             height,
             format,
             usage,
-            &view_formats,
-        ) {
-            Ok(id) => id,
-            Err(err) => {
-                in_use.store(false, Ordering::Release);
-                tracing::warn!("failed to import hardware buffer as wgpu texture: {err}");
-                return Ok(Err(SurfaceError::Invalid));
-            }
+            view_formats: &view_formats,
         };
+        let texture_id =
+            match os::import_hardware_buffer_texture(&self.instance, device_id, &buffer, &spec) {
+                Ok(id) => id,
+                Err(err) => {
+                    in_use.store(false, Ordering::Release);
+                    tracing::warn!("failed to import hardware buffer as wgpu texture: {err}");
+                    return Ok(Err(SurfaceError::Invalid));
+                }
+            };
 
         state.current = Some(AcquiredFrame { buffer, in_use });
         Ok(Ok(SurfaceFrame {
@@ -226,7 +226,7 @@ fn acquire_slot(
 ) -> Result<(Arc<dyn HardwareBuffer>, Arc<AtomicBool>), String> {
     if let Some(slot) = pool
         .iter()
-        .find(|s| !s.in_use.load(Ordering::Acquire) && !is_buffer_busy(&s.buffer))
+        .find(|s| !s.in_use.load(Ordering::Acquire) && !os::is_hardware_buffer_busy(&s.buffer))
     {
         slot.in_use.store(true, Ordering::Release);
         return Ok((slot.buffer.clone(), slot.in_use.clone()));
@@ -248,149 +248,4 @@ fn acquire_slot(
         });
     }
     Ok((buffer, in_use))
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn is_buffer_busy(buffer: &Arc<dyn HardwareBuffer>) -> bool {
-    let any: &dyn std::any::Any = &**buffer;
-    any.downcast_ref::<waft_embedder_apple::hardware_buffers::SurfaceBuffer>()
-        .is_some_and(|sb| sb.surface().is_in_use())
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-fn is_buffer_busy(_buffer: &Arc<dyn HardwareBuffer>) -> bool {
-    false
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-#[allow(clippy::too_many_arguments)]
-fn import_buffer_texture(
-    gpu: &Global,
-    device_id: DeviceId,
-    buffer: &Arc<dyn HardwareBuffer>,
-    width: u32,
-    height: u32,
-    format: TextureFormat,
-    usage: TextureUsages,
-    view_formats: &[TextureFormat],
-) -> Result<TextureId, String> {
-    use objc2_metal::{
-        MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType,
-        MTLTextureUsage,
-    };
-    use waft_embedder_apple::hardware_buffers::SurfaceBuffer;
-
-    let any: &dyn std::any::Any = &**buffer;
-    let sb = any
-        .downcast_ref::<SurfaceBuffer>()
-        .ok_or_else(|| "hardware buffer is not an Apple SurfaceBuffer".to_owned())?;
-
-    let metal_format = match format {
-        TextureFormat::Bgra8Unorm => MTLPixelFormat::BGRA8Unorm,
-        TextureFormat::Bgra8UnormSrgb => MTLPixelFormat::BGRA8Unorm_sRGB,
-        other => return Err(format!("unsupported Apple surface format: {other:?}")),
-    };
-
-    let mut metal_usage = MTLTextureUsage::empty();
-    if usage.contains(TextureUsages::RENDER_ATTACHMENT) {
-        metal_usage |= MTLTextureUsage::RenderTarget;
-    }
-    if usage.contains(TextureUsages::TEXTURE_BINDING) {
-        metal_usage |= MTLTextureUsage::ShaderRead;
-    }
-    if usage.contains(TextureUsages::STORAGE_BINDING) {
-        metal_usage |= MTLTextureUsage::ShaderWrite;
-    }
-    if !view_formats.is_empty() {
-        metal_usage |= MTLTextureUsage::PixelFormatView;
-    }
-
-    let desc = MTLTextureDescriptor::new();
-    desc.setTextureType(MTLTextureType::Type2D);
-    desc.setPixelFormat(metal_format);
-    #[allow(unsafe_code)]
-    unsafe {
-        desc.setWidth(width as usize);
-        desc.setHeight(height as usize);
-    }
-    desc.setStorageMode(MTLStorageMode::Shared);
-    desc.setUsage(metal_usage);
-
-    #[allow(unsafe_code)]
-    let metal_texture = {
-        let hal = unsafe { gpu.device_as_hal::<wgpu_core::api::Metal>(device_id) }
-            .ok_or_else(|| "wgpu device is not backed by Metal".to_owned())?;
-        hal.raw_device()
-            .newTextureWithDescriptor_iosurface_plane(&desc, sb.surface(), 0)
-            .ok_or_else(|| "Metal failed to wrap IOSurface in a texture".to_owned())?
-    };
-
-    // Hold the `HardwareBuffer` until `wgpu-core` finishes with the texture.
-    let held_buffer = buffer.clone();
-    let release: wgpu_hal::DropCallback = Box::new(move || drop(held_buffer));
-
-    #[allow(unsafe_code)]
-    let hal_texture = unsafe {
-        wgpu_hal::metal::Device::texture_from_raw(
-            metal_texture,
-            format,
-            MTLTextureType::Type2D,
-            1,
-            1,
-            wgpu_hal::CopyExtent {
-                width,
-                height,
-                depth: 1,
-            },
-            Some(release),
-        )
-    };
-
-    let descriptor = wgpu_types::TextureDescriptor {
-        label: Some(std::borrow::Cow::Borrowed("waos-composition-surface")),
-        size: wgpu_types::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu_types::TextureDimension::D2,
-        format,
-        usage,
-        view_formats: view_formats.to_vec(),
-    };
-
-    #[allow(unsafe_code)]
-    let (texture_id, err) = unsafe {
-        gpu.create_texture_from_hal(
-            Box::new(hal_texture),
-            device_id,
-            &descriptor,
-            wgpu_types::TextureUses::UNINITIALIZED,
-            None,
-        )
-    };
-    if let Some(err) = err {
-        return Err(format!("create_texture_from_hal failed: {err:?}"));
-    }
-    Ok(texture_id)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-#[allow(clippy::too_many_arguments)]
-fn import_buffer_texture(
-    _gpu: &Global,
-    _device_id: DeviceId,
-    _buffer: &Arc<dyn HardwareBuffer>,
-    _width: u32,
-    _height: u32,
-    _format: TextureFormat,
-    _usage: TextureUsages,
-    _view_formats: &[TextureFormat],
-) -> Result<TextureId, String> {
-    Err(
-        "CompositionSurfaceTarget hardware-buffer import is not yet implemented on this OS"
-            .to_owned(),
-    )
 }

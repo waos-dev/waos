@@ -1,4 +1,4 @@
-//! `waos_cap_views::{View, Window}` implementations backed by `MainBridge`.
+//! `waos_cap_views::{View, Window}` implementations dispatching directly onto `waft::App`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,20 +11,21 @@ use waos_cap_views::{
 };
 use waos_kernel::Object;
 
-use super::commands::{MainBridge, MainCmd, WindowCmd};
-use super::convert::parse_cursor;
+use super::convert::{parse_cursor, to_waft_rect, to_waft_size};
+use super::display::{GuestViewCmd, WaftDisplayHub};
+use super::main_thread::MainThread;
 use super::surface::CompositionSurfaceTarget;
 
-/// Shared window-state caches updated by the main thread on every window/metrics change.
+/// Shared window-state caches updated by the main thread on metrics/window changes.
 #[derive(Clone)]
-pub(crate) struct WindowCaches {
-    pub(crate) frame: Arc<Mutex<Rect>>,
-    pub(crate) maximized: Arc<AtomicBool>,
-    pub(crate) fullscreen: Arc<AtomicBool>,
+pub struct WindowCaches {
+    pub frame: Arc<Mutex<Rect>>,
+    pub maximized: Arc<AtomicBool>,
+    pub fullscreen: Arc<AtomicBool>,
 }
 
 impl WindowCaches {
-    pub(crate) fn new(frame: Rect, maximized: bool, fullscreen: bool) -> Self {
+    pub fn new(frame: Rect, maximized: bool, fullscreen: bool) -> Self {
         Self {
             frame: Arc::new(Mutex::new(frame)),
             maximized: Arc::new(AtomicBool::new(maximized)),
@@ -32,14 +33,14 @@ impl WindowCaches {
         }
     }
 
-    pub(crate) fn update(&self, frame: Rect, maximized: bool, fullscreen: bool) {
+    pub fn update(&self, frame: Rect, maximized: bool, fullscreen: bool) {
         *self.frame.lock().unwrap_or_else(|p| p.into_inner()) = frame;
         self.maximized.store(maximized, Ordering::Release);
         self.fullscreen.store(fullscreen, Ordering::Release);
     }
 }
 
-pub(crate) struct WaftView {
+pub struct WaftView {
     id: ViewId,
     request_id: RequestId,
     initial_data: Option<String>,
@@ -48,12 +49,12 @@ pub(crate) struct WaftView {
     surface: Option<Arc<CompositionSurfaceTarget>>,
     window: Option<Arc<dyn Window>>,
     events: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
-    bridge: MainBridge,
+    view_tx: mpsc::UnboundedSender<GuestViewCmd>,
 }
 
 impl WaftView {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    pub fn new(
         waft_id: WaftViewId,
         request_id: RequestId,
         initial_data: Option<String>,
@@ -61,7 +62,7 @@ impl WaftView {
         surface: Option<Arc<CompositionSurfaceTarget>>,
         window: Option<Arc<dyn Window>>,
         events: mpsc::UnboundedReceiver<ViewEvent>,
-        bridge: MainBridge,
+        view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     ) -> Self {
         Self {
             id: ViewId::new(waft_id.0),
@@ -72,7 +73,7 @@ impl WaftView {
             surface,
             window,
             events: Mutex::new(Some(events)),
-            bridge,
+            view_tx,
         }
     }
 }
@@ -105,7 +106,7 @@ impl View for WaftView {
     }
 
     fn request_frame(&self) {
-        let _ = self.bridge.send(MainCmd::RequestFrame(self.waft_id));
+        let _ = self.view_tx.send(GuestViewCmd::RequestFrame(self.waft_id));
     }
 
     fn present(&self) {
@@ -116,8 +117,8 @@ impl View for WaftView {
 
     fn set_cursor(&self, cursor: &str) {
         let _ = self
-            .bridge
-            .send(MainCmd::SetCursor(self.waft_id, parse_cursor(cursor)));
+            .view_tx
+            .send(GuestViewCmd::SetCursor(self.waft_id, parse_cursor(cursor)));
     }
 
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
@@ -125,19 +126,35 @@ impl View for WaftView {
     }
 }
 
-pub(crate) struct WaftWindow {
+pub struct WaftWindow {
     waft_id: WaftViewId,
-    bridge: MainBridge,
+    main: MainThread,
+    hub: Arc<WaftDisplayHub>,
     caches: WindowCaches,
 }
 
 impl WaftWindow {
-    pub(crate) fn new(waft_id: WaftViewId, bridge: MainBridge, caches: WindowCaches) -> Self {
+    pub fn new(
+        waft_id: WaftViewId,
+        main: MainThread,
+        hub: Arc<WaftDisplayHub>,
+        caches: WindowCaches,
+    ) -> Self {
         Self {
             waft_id,
-            bridge,
+            main,
+            hub,
             caches,
         }
+    }
+
+    fn with_window(&self, act: impl FnOnce(&waft_embedder::WindowRef) + Send + 'static) {
+        let id = self.waft_id;
+        let _ = self.main.dispatch(move |app| {
+            if let Some(w) = app.platform().view(id).and_then(|v| v.window()) {
+                act(&w);
+            }
+        });
     }
 }
 
@@ -148,39 +165,45 @@ impl Window for WaftWindow {
 
     fn set_frame(&self, frame: Rect) {
         *self.caches.frame.lock().unwrap_or_else(|p| p.into_inner()) = frame;
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetFrame(frame));
+        self.with_window(move |w| w.set_frame(to_waft_rect(frame), None));
     }
 
     fn set_title(&self, title: &str) {
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetTitle(title.to_owned()));
+        let title = title.to_owned();
+        self.hub.set_window_title(self.waft_id, title.clone());
+        self.with_window(move |w| w.set_title(&title));
     }
 
     fn set_min_size(&self, size: Option<Size>) {
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetMinSize(size));
+        self.with_window(move |w| {
+            if let Some(limits) = w.size_limits() {
+                limits.set_min_size(size.map(to_waft_size));
+            }
+        });
     }
 
     fn set_max_size(&self, size: Option<Size>) {
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetMaxSize(size));
+        self.with_window(move |w| {
+            if let Some(limits) = w.size_limits() {
+                limits.set_max_size(size.map(to_waft_size));
+            }
+        });
     }
 
     fn show(&self) {
-        self.bridge.send_window(self.waft_id, WindowCmd::Show);
+        self.with_window(|w| w.show());
     }
 
     fn hide(&self) {
-        self.bridge.send_window(self.waft_id, WindowCmd::Hide);
+        self.with_window(|w| w.hide());
     }
 
     fn close(&self) {
-        self.bridge.send_window(self.waft_id, WindowCmd::Close);
+        self.with_window(|w| w.close());
     }
 
     fn drag(&self) {
-        self.bridge.send_window(self.waft_id, WindowCmd::Drag);
+        self.with_window(|w| w.drag());
     }
 
     fn is_maximized(&self) -> bool {
@@ -188,14 +211,11 @@ impl Window for WaftWindow {
     }
 
     fn set_maximized(&self, maximized: bool) {
-        self.caches.maximized.store(maximized, Ordering::Release);
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetMaximized(maximized));
+        self.with_window(move |w| w.set_maximized(maximized));
     }
 
     fn set_minimized(&self, minimized: bool) {
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetMinimized(minimized));
+        self.with_window(move |w| w.set_minimized(minimized));
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -203,12 +223,15 @@ impl Window for WaftWindow {
     }
 
     fn set_fullscreen(&self, fullscreen: bool, screen: Option<ScreenId>) {
-        self.caches.fullscreen.store(fullscreen, Ordering::Release);
-        self.bridge
-            .send_window(self.waft_id, WindowCmd::SetFullscreen(fullscreen, screen));
+        self.with_window(move |w| {
+            w.set_fullscreen(fullscreen, screen.map(|s| waft_embedder::ScreenId(s.raw())));
+        });
     }
 
     fn activate(&self) {
-        self.bridge.send_window(self.waft_id, WindowCmd::Activate);
+        self.with_window(|w| {
+            w.show();
+            w.activate();
+        });
     }
 }

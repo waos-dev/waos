@@ -15,7 +15,8 @@ use waft::{
 use waft_widgets::Listener as PointerListener;
 use waos_cap_views::ViewEvent;
 
-use crate::host::{GuestViewHandle, from_gesture_pointer, from_waft_key};
+use crate::host::{from_gesture_pointer, from_waft_key};
+use crate::state::guest_views::GuestViewHandle;
 
 /// Waft widget displaying one WaOS guest view and forwarding pointer, key, focus, and cursor.
 pub struct ProgramCanvas {
