@@ -10,17 +10,17 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
+use waft::App;
 use waft_embedder::{
     ClipboardError as WaftClipboardError, ClipboardItem as WaftClipboardItem,
-    Content as WaftContent, CopyOptions as WaftCopyOptions, DataTransferItem, FileSink,
-    PlatformRef, URI_LIST,
+    Content as WaftContent, CopyOptions as WaftCopyOptions, DataTransferItem, FileSink, URI_LIST,
 };
 use waos_cap_clipboard::{
     Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile,
     ExternalTarget, TransferError,
 };
 
-use super::commands::{MainBridge, MainCmd, MainTasks};
+use super::commands::{MainBridge, MainCmd};
 
 /// Host `Clipboard` capability driven by `DesktopClient`.
 pub struct WaftClipboard {
@@ -263,18 +263,18 @@ impl MainClipboard {
 
     pub(crate) fn list_items(
         &self,
-        platform: &PlatformRef,
+        app: &mut App,
         bridge: MainBridge,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Vec<Arc<dyn DataItem>>>,
     ) {
+        let platform = app.platform();
         let Some(cb) = platform.clipboard() else {
             let _ = reply.send(Vec::new());
             return;
         };
         let fut = cb.items();
         let store = Rc::clone(&self.store);
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let raw_items = fut.await;
             let mut st = store.borrow_mut();
             let mut out = Vec::with_capacity(raw_items.len());
@@ -295,9 +295,9 @@ impl MainClipboard {
 
     pub(crate) fn read_item(
         &self,
+        app: &mut App,
         id: u64,
         mime: String,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<Vec<u8>, TransferError>>,
     ) {
         let fut = {
@@ -308,7 +308,7 @@ impl MainClipboard {
             };
             item.read(&mime)
         };
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let _ = reply.send(fut.await.map_err(from_waft_error));
         });
     }
@@ -319,12 +319,12 @@ impl MainClipboard {
 
     pub(crate) fn write(
         &self,
-        platform: &PlatformRef,
+        app: &mut App,
         items: Vec<DataDraft>,
         options: CopyOptions,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<(), TransferError>>,
     ) {
+        let platform = app.platform();
         let Some(cb) = platform.clipboard() else {
             let _ = reply.send(Err(TransferError::Unsupported));
             return;
@@ -332,7 +332,7 @@ impl MainClipboard {
         let waft_items = items.into_iter().map(to_waft_item).collect();
         let waft_opts = to_waft_options(options);
         let fut = cb.write(waft_items, waft_opts);
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let _ = reply.send(fut.await.map_err(from_waft_error));
         });
     }

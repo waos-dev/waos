@@ -5,17 +5,18 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use tokio::sync::oneshot;
+use waft::App;
 use waft_embedder::{
     FileDialogError as WaftDialogError, FileType as WaftFileType,
     FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions, PickedFile, PickedFolder,
-    PlatformRef, SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
+    SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
 };
 use waos_cap_file_picker::{
     ExternalTarget, FilePicker, FileType, FolderOptions, OpenOptions, PickerError, SaveOptions,
 };
 use waos_cap_views::ViewId;
 
-use super::commands::{MainBridge, MainCmd, MainTasks};
+use super::commands::{MainBridge, MainCmd};
 
 /// Host `FilePicker` capability driven by `DesktopClient`.
 pub struct WaftFilePicker {
@@ -136,18 +137,18 @@ pub(crate) struct MainFilePicker;
 
 impl MainFilePicker {
     pub(crate) fn open_file(
-        platform: &PlatformRef,
+        app: &mut App,
         parent: Option<WaftViewId>,
         options: OpenOptions,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
     ) {
+        let platform = app.platform();
         let Some(dialogs) = platform.file_dialogs() else {
             let _ = reply.send(Err(PickerError::Unsupported));
             return;
         };
         let fut = dialogs.open_file(parent, to_waft_open_options(options));
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let res = match fut.await {
                 Ok(Some(file)) => file_to_path(file).map(Some),
                 Ok(None) => Ok(None),
@@ -158,18 +159,18 @@ impl MainFilePicker {
     }
 
     pub(crate) fn open_files(
-        platform: &PlatformRef,
+        app: &mut App,
         parent: Option<WaftViewId>,
         options: OpenOptions,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<Vec<PathBuf>, PickerError>>,
     ) {
+        let platform = app.platform();
         let Some(dialogs) = platform.file_dialogs() else {
             let _ = reply.send(Err(PickerError::Unsupported));
             return;
         };
         let fut = dialogs.open_files(parent, to_waft_open_options(options));
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let res = match fut.await {
                 Ok(files) => files.into_iter().map(file_to_path).collect(),
                 Err(err) => Err(from_waft_error(err)),
@@ -179,18 +180,18 @@ impl MainFilePicker {
     }
 
     pub(crate) fn open_folder(
-        platform: &PlatformRef,
+        app: &mut App,
         parent: Option<WaftViewId>,
         options: FolderOptions,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
     ) {
+        let platform = app.platform();
         let Some(dialogs) = platform.file_dialogs() else {
             let _ = reply.send(Err(PickerError::Unsupported));
             return;
         };
         let fut = dialogs.open_folder(parent, to_waft_folder_options(options));
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let res = match fut.await {
                 Ok(Some(folder)) => folder_to_path(folder).map(Some),
                 Ok(None) => Ok(None),
@@ -201,18 +202,18 @@ impl MainFilePicker {
     }
 
     pub(crate) fn save_file(
-        platform: &PlatformRef,
+        app: &mut App,
         parent: Option<WaftViewId>,
         options: SaveOptions,
-        tasks: &mut MainTasks,
         reply: oneshot::Sender<Result<Option<PathBuf>, PickerError>>,
     ) {
+        let platform = app.platform();
         let Some(dialogs) = platform.file_dialogs() else {
             let _ = reply.send(Err(PickerError::Unsupported));
             return;
         };
         let fut = dialogs.save_file(parent, to_waft_save_options(options));
-        tasks.spawn(async move {
+        app.spawn(async move |_cx| {
             let res = match fut.await {
                 Ok(Some(file)) => file_to_path(file).map(Some),
                 Ok(None) => Ok(None),

@@ -1,33 +1,33 @@
-//! Waft shell assembly connecting `state` (`Entity<LauncherState>`) to pure `ui` widgets.
+//! Waft shell UI assembly mounting both the Launcher window and guest `ProgramCanvas` windows
+//! inside one unified `MultiViewApp`.
 
 pub mod launcher;
+pub mod program_canvas;
 
 use std::fmt;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use waft::{
     App, Brightness, BuildContext, Directionality, Entity, IntoWidget, Listener, MultiViewApp,
-    Shell, StatelessWidget, TextDirection, ViewId, WidgetRef, WindowConfig, run_widget,
+    StatelessWidget, TextDirection, ViewId, WidgetRef, WindowConfig, run_widget,
 };
 use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
-use waft_embedder::PlatformRef;
-use waos_boot::AppManager;
 
+use crate::host::GuestViews;
 use crate::state::launcher::LauncherState;
 use crate::ui::launcher::LauncherPage;
+use crate::ui::program_canvas::ProgramCanvas;
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
 
-/// Creates the native Waft [`Shell`] hosting the WaOS Launcher window.
-pub fn create_shell(
-    platform: PlatformRef,
-    manager: Arc<AppManager>,
-    runtime: tokio::runtime::Handle,
-) -> Shell {
-    Shell::new(platform, move |app| {
-        let state = app.new_entity(|cx| LauncherState::new(manager, runtime, cx));
-
+/// Opens the Launcher window (if `show_launcher` is true) and mounts the unified `MultiViewApp`
+/// rendering both the Launcher and every guest app's [`ProgramCanvas`].
+pub fn mount_shell(
+    app: &mut App,
+    launcher_state: Option<Entity<LauncherState>>,
+    guest_views: Entity<GuestViews>,
+) {
+    if launcher_state.is_some() {
         let config = WindowConfig {
             title: "WaOS".to_owned(),
             size: [640.0, 480.0],
@@ -39,21 +39,20 @@ pub fn create_shell(
         {
             tracing::error!("failed to open launcher window: {err}");
         }
+    }
 
-        let build_state = state.clone();
-        let close_state = state;
-        let views = MultiViewApp::new(move |_app, view| {
-            // Only mount Waft widgets on our Launcher view; guest GPU views return `None`.
-            if view.initial_data().as_deref() != Some(LAUNCHER_VIEW_TAG) {
-                return None;
-            }
-            Some(
+    let close_launcher = launcher_state.clone();
+    let close_guests = guest_views.clone();
+    let views = MultiViewApp::new(move |app, view| {
+        if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
+            let state = launcher_state.as_ref()?.clone();
+            return Some(
                 Directionality::new(
                     TextDirection::Ltr,
                     CupertinoTheme::new(
                         CupertinoThemeData::new().with_brightness(Brightness::Dark),
                         LauncherReader {
-                            state: build_state.clone(),
+                            state,
                             view_id: view.id(),
                         }
                         .into_widget(),
@@ -61,18 +60,38 @@ pub fn create_shell(
                     .into_widget(),
                 )
                 .into_widget(),
-            )
-        })
-        .on_close_requested(Rc::new(move |app, _view| {
-            close_state.read(app).stop_all();
+            );
+        }
+
+        if guest_views.read(app).is_guest_view(view.id()) {
+            return Some(
+                GuestCanvasReader {
+                    guest_views: guest_views.clone(),
+                    view_id: view.id(),
+                }
+                .into_widget(),
+            );
+        }
+
+        None
+    })
+    .on_close_requested(Rc::new(move |app, view| {
+        if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
+            if let Some(state) = &close_launcher {
+                state.read(app).stop_all();
+            }
             if let Some(exit) = app.platform().app_exit() {
                 exit.quit(0);
             } else {
                 std::process::exit(0);
             }
-        }));
-        run_widget(app, views.into_widget());
-    })
+            return;
+        }
+        // Guest view close requests are already intercepted and forwarded to the guest by
+        // `HostObserver::did_request_view_close`, so nothing else to do here.
+        let _ = &close_guests;
+    }));
+    run_widget(app, views.into_widget());
 }
 
 /// Thin reactive bridge reading `Entity<LauncherState>` and feeding values + callbacks into
@@ -117,5 +136,28 @@ impl StatelessWidget for LauncherReader {
             }),
         }
         .into_widget()
+    }
+}
+
+/// Thin reactive bridge reading `Entity<GuestViews>` so cursor updates rebuild `ProgramCanvas`.
+struct GuestCanvasReader {
+    guest_views: Entity<GuestViews>,
+    view_id: ViewId,
+}
+
+impl fmt::Debug for GuestCanvasReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GuestCanvasReader")
+            .field("view_id", &self.view_id)
+            .finish()
+    }
+}
+
+impl StatelessWidget for GuestCanvasReader {
+    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+        match self.guest_views.read(app).canvas(self.view_id) {
+            Some(handle) => ProgramCanvas::new(handle).into_widget(),
+            None => waft::SizedBox::new().into_widget(),
+        }
     }
 }

@@ -1,13 +1,14 @@
-//! Main-thread command channel and non-blocking `!Send` future driver for `waft-embedder`.
+//! Cross-thread command channel from WaOS capability handles onto `waft::App`'s main thread.
+//!
+//! Because `tokio::sync::mpsc` wakes Waft's `AppCell` executor directly, no custom waker or
+//! manual `!Send` future poller is needed.
 
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
 
 use tokio::sync::{mpsc, oneshot};
-use waft_embedder::{Dispatcher, SystemMouseCursorKind, ViewId as WaftViewId};
+use waft_embedder::ViewId as WaftViewId;
+use waft_services::SystemMouseCursor;
 use waos_cap_clipboard::{CopyOptions, DataDraft, DataItem, TransferError};
 use waos_cap_file_picker::{
     FolderOptions as PickerFolderOptions, OpenOptions as PickerOpenOptions, PickerError,
@@ -22,7 +23,7 @@ pub(crate) enum MainCmd {
         config: ViewConfig,
     },
     RequestFrame(WaftViewId),
-    SetCursor(WaftViewId, SystemMouseCursorKind),
+    SetCursor(WaftViewId, SystemMouseCursor),
     Window(WaftViewId, WindowCmd),
     CloseAppWindows(String),
     ClipboardItems {
@@ -80,70 +81,18 @@ pub(crate) enum WindowCmd {
 #[derive(Clone)]
 pub(crate) struct MainBridge {
     tx: mpsc::UnboundedSender<MainCmd>,
-    dispatcher: Arc<dyn Dispatcher>,
 }
 
 impl MainBridge {
-    pub(crate) fn new(tx: mpsc::UnboundedSender<MainCmd>, dispatcher: Arc<dyn Dispatcher>) -> Self {
-        Self { tx, dispatcher }
+    pub(crate) fn new(tx: mpsc::UnboundedSender<MainCmd>) -> Self {
+        Self { tx }
     }
 
     pub(crate) fn send(&self, cmd: MainCmd) -> bool {
-        let ok = self.tx.send(cmd).is_ok();
-        if ok {
-            self.dispatcher.wake_now();
-        }
-        ok
+        self.tx.send(cmd).is_ok()
     }
 
     pub(crate) fn send_window(&self, id: WaftViewId, cmd: WindowCmd) {
         let _ = self.send(MainCmd::Window(id, cmd));
-    }
-}
-
-struct DispatcherWaker(Arc<dyn Dispatcher>);
-
-impl Wake for DispatcherWaker {
-    fn wake(self: Arc<Self>) {
-        self.0.wake_now();
-    }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.0.wake_now();
-    }
-}
-
-/// Polls main-thread `!Send` futures (clipboard, file dialogs) on each `EmbedderClient::wake`.
-pub(crate) struct MainTasks {
-    waker: Waker,
-    tasks: Vec<Pin<Box<dyn Future<Output = ()>>>>,
-}
-
-impl MainTasks {
-    pub(crate) fn new(dispatcher: Arc<dyn Dispatcher>) -> Self {
-        Self {
-            waker: Waker::from(Arc::new(DispatcherWaker(dispatcher))),
-            tasks: Vec::new(),
-        }
-    }
-
-    pub(crate) fn spawn(&mut self, fut: impl Future<Output = ()> + 'static) {
-        let mut pinned: Pin<Box<dyn Future<Output = ()>>> = Box::pin(fut);
-        let mut cx = Context::from_waker(&self.waker);
-        if matches!(pinned.as_mut().poll(&mut cx), Poll::Pending) {
-            self.tasks.push(pinned);
-        }
-    }
-
-    pub(crate) fn poll_all(&mut self) {
-        let mut cx = Context::from_waker(&self.waker);
-        let mut i = 0;
-        while i < self.tasks.len() {
-            if matches!(self.tasks[i].as_mut().poll(&mut cx), Poll::Ready(())) {
-                drop(self.tasks.swap_remove(i));
-            } else {
-                i += 1;
-            }
-        }
     }
 }

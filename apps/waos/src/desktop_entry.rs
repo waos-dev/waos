@@ -1,12 +1,12 @@
 //! Desktop entry point for `waos-app`:
 //!
-//! - Multi-app Launcher box (default, no arguments):
-//!   `cargo run -p waos-app`
-//! - Direct single-app launch (for quick dev/testing):
-//!   `cargo run -p waos-app -- <path-to-component.wasm>`
+//! Runs directly on `waft::Shell` with no custom `EmbedderClient` wrapper:
+//! - Multi-app Launcher box (default, no arguments): `cargo run -p waos-app`
+//! - Direct single-app launch (same shell, launcher hidden): `cargo run -p waos-app -- <app.wasm>`
 
 use std::sync::Arc;
 
+use waft::Shell;
 use waft_embedder_default::DefaultEmbedder;
 use waos_boot::{AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, System};
 use waos_cap_audio::LocalAudio;
@@ -15,8 +15,9 @@ use waos_cap_gpu::Gpu;
 use waos_cap_random::HostRandom;
 use waos_kernel::ExitStatus;
 
-use crate::host::{DesktopClient, DesktopDisplayHub, DesktopHost, HostFontStore};
+use crate::host::{HostFontStore, WaftDisplayHub, WaftHost, start_host};
 use crate::logic::launch::{LaunchMode, default_state_root};
+use crate::state::launcher::LauncherState;
 use crate::ui;
 
 pub fn main() {
@@ -31,41 +32,47 @@ pub fn main() {
     let rt_handle = runtime.handle().clone();
 
     DefaultEmbedder::default().run(move |platform| {
-        let (mut client, host) = DesktopClient::new(platform.clone(), gpu_instance);
-        let display_hub = host.display_hub.clone();
-        let system = match build_system(rt_handle.clone(), host, gpu) {
-            Ok(sys) => Arc::new(sys),
-            Err(err) => {
-                eprintln!("failed to boot WaOS system: {err}");
-                display_hub.quit(1);
-                return client;
-            }
-        };
+        Shell::new(platform, move |app| {
+            let (host, guest_views) = start_host(app, gpu_instance);
+            let display_hub = host.display_hub.clone();
+            let system = match build_system(rt_handle.clone(), host, gpu) {
+                Ok(sys) => Arc::new(sys),
+                Err(err) => {
+                    eprintln!("failed to boot WaOS system: {err}");
+                    display_hub.quit(1);
+                    return;
+                }
+            };
 
-        match mode {
-            LaunchMode::Direct { target, app_id } => {
-                rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
+            match mode {
+                LaunchMode::Direct { target, app_id } => {
+                    ui::mount_shell(app, None, guest_views);
+                    rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
+                }
+                LaunchMode::Launcher => {
+                    let store = Arc::new(JsonCatalogStore::new(
+                        default_state_root().join("apps.json"),
+                    ));
+                    let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
+                        eprintln!(
+                            "failed to load app catalog ({err}); starting with empty catalog"
+                        );
+                        AppCatalog::in_memory()
+                    });
+                    let manager =
+                        Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
+                    let launcher_state =
+                        app.new_entity(|cx| LauncherState::new(manager, rt_handle.clone(), cx));
+                    ui::mount_shell(app, Some(launcher_state), guest_views);
+                }
             }
-            LaunchMode::Launcher => {
-                let store = Arc::new(JsonCatalogStore::new(
-                    default_state_root().join("apps.json"),
-                ));
-                let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
-                    eprintln!("failed to load app catalog ({err}); starting with empty catalog");
-                    AppCatalog::in_memory()
-                });
-                let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
-                client.attach_shell(ui::create_shell(platform, manager, rt_handle.clone()));
-            }
-        }
-
-        client
+        })
     });
 }
 
 fn build_system(
     runtime: tokio::runtime::Handle,
-    host: DesktopHost,
+    host: WaftHost,
     gpu: Arc<Gpu>,
 ) -> Result<System, String> {
     let clock = Arc::new(HostClock::new());
@@ -89,7 +96,7 @@ async fn run_direct_guest(
     app_id: String,
     target: String,
     system: Arc<System>,
-    display_hub: Arc<DesktopDisplayHub>,
+    display_hub: Arc<WaftDisplayHub>,
 ) {
     let code = match system
         .launch_app(&app_id, &target, AppLaunch::desktop())

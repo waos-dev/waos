@@ -13,7 +13,7 @@ use waos_kernel::Object;
 
 use super::commands::{MainBridge, MainCmd, WindowCmd};
 use super::convert::parse_cursor;
-use super::surface::WaftSurfaceTarget;
+use super::surface::CompositionSurfaceTarget;
 
 /// Shared window-state caches updated by the main thread on every window/metrics change.
 #[derive(Clone)]
@@ -45,7 +45,7 @@ pub(crate) struct WaftView {
     initial_data: Option<String>,
     waft_id: WaftViewId,
     metrics: Arc<Mutex<ViewMetrics>>,
-    surface: Option<Arc<WaftSurfaceTarget>>,
+    surface: Option<Arc<CompositionSurfaceTarget>>,
     window: Option<Arc<dyn Window>>,
     events: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
     bridge: MainBridge,
@@ -58,7 +58,7 @@ impl WaftView {
         request_id: RequestId,
         initial_data: Option<String>,
         metrics: Arc<Mutex<ViewMetrics>>,
-        surface: Option<Arc<WaftSurfaceTarget>>,
+        surface: Option<Arc<CompositionSurfaceTarget>>,
         window: Option<Arc<dyn Window>>,
         events: mpsc::UnboundedReceiver<ViewEvent>,
         bridge: MainBridge,

@@ -1,8 +1,7 @@
-//! Waft-embedder <-> WaOS host capability adapters.
+//! Waft-Shell <-> WaOS host capability adapters.
 //!
-//! Bridges `waft-embedder` platform APIs (windows, GPU surfaces, clipboard, file dialogs, fonts,
-//! system info) into WaOS capability traits (`DisplayFactory`, `WindowManager`, `Clipboard`,
-//! `FilePicker`, `FontStore`, `SystemInfo`). Contains zero UI widgets.
+//! Bridges Waft's platform APIs (`Compositor`, `HardwareBufferAllocator`, `Clipboard`,
+//! `FileDialogs`, `Screens`, `WidgetsBinding`, `SchedulerBinding`) into WaOS capability traits.
 
 mod clipboard;
 mod commands;
@@ -14,5 +13,6 @@ mod surface;
 mod system;
 mod view;
 
-pub use display::{DesktopClient, DesktopDisplayHub, DesktopHost};
+pub use convert::{from_gesture_pointer, from_waft_key};
+pub use display::{GuestViewHandle, GuestViews, WaftDisplayHub, WaftHost, start_host};
 pub use fonts::HostFontStore;

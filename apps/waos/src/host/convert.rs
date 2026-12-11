@@ -1,9 +1,11 @@
-//! Pure conversions between `waft-embedder` and `waos-cap-views` types.
+//! Pure conversions between Waft (`waft-embedder`, `waft-gestures`, `waft-services`) and
+//! `waos-cap-views` types.
 
+use waft::PointerEvent as WaftPointerEvent;
 use waft_embedder::{
-    KeyData, KeyEventType, PlatformRef, PointerReport, ReportedChange, SystemMouseCursorKind,
-    ViewPadding, WindowConfig as WaftWindowConfig,
+    KeyData, KeyEventType, PlatformRef, ViewPadding, WindowConfig as WaftWindowConfig,
 };
+use waft_services::{SystemMouseCursor, SystemMouseCursors};
 use waos_cap_views::{
     Insets, KeyEvent, KeyKind, Point, PointerEvent, PointerPhase, Rect, ScreenId, ScreenInfo, Size,
     ViewMetrics, WindowConfig,
@@ -89,35 +91,100 @@ pub(crate) fn to_waft_window_config(cfg: Option<WindowConfig>) -> WaftWindowConf
     out
 }
 
-pub(crate) fn from_waft_pointer(report: PointerReport, scale: f64) -> Option<PointerEvent> {
-    let (phase, buttons, scroll_dx, scroll_dy) = match report.change {
-        ReportedChange::Add => (PointerPhase::Enter, 0, 0.0, 0.0),
-        ReportedChange::Remove => (PointerPhase::Leave, 0, 0.0, 0.0),
-        ReportedChange::Hover { buttons } | ReportedChange::Move { buttons } => {
-            (PointerPhase::Move, buttons as u32, 0.0, 0.0)
-        }
-        ReportedChange::Down { buttons } => (PointerPhase::Down, buttons as u32, 0.0, 0.0),
-        ReportedChange::Up { buttons } => (PointerPhase::Up, buttons as u32, 0.0, 0.0),
-        ReportedChange::Cancel { buttons } => (PointerPhase::Cancel, buttons as u32, 0.0, 0.0),
-        ReportedChange::Scroll { delta } => {
-            (PointerPhase::Scroll, 0, delta[0] / scale, delta[1] / scale)
-        }
+/// Translates a Waft widget-local [`WaftPointerEvent`] into a WaOS [`PointerEvent`].
+///
+/// Uses `local_position` (logical pixels relative to the guest canvas widget), so coordinates stay
+/// accurate both in standalone windows and when composed inside a larger shell layout.
+pub fn from_gesture_pointer(event: &WaftPointerEvent) -> Option<PointerEvent> {
+    let (phase, pointer_id, pos, buttons, scroll_dx, scroll_dy, timestamp) = match event {
+        WaftPointerEvent::Enter(e) => (
+            PointerPhase::Enter,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Exit(e) => (
+            PointerPhase::Leave,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Hover(e) => (
+            PointerPhase::Move,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Move(e) => (
+            PointerPhase::Move,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Down(e) => (
+            PointerPhase::Down,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Up(e) => (
+            PointerPhase::Up,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Cancel(e) => (
+            PointerPhase::Cancel,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            0.0,
+            0.0,
+            e.time_stamp,
+        ),
+        WaftPointerEvent::Scroll(e) => (
+            PointerPhase::Scroll,
+            e.device as u32,
+            e.local_position(),
+            e.buttons as u32,
+            e.scroll_delta.dx(),
+            e.scroll_delta.dy(),
+            e.time_stamp,
+        ),
         _ => return None,
     };
 
     Some(PointerEvent {
         phase,
-        pointer_id: report.device as u32,
-        x: report.position[0] / scale,
-        y: report.position[1] / scale,
+        pointer_id,
+        x: pos.dx(),
+        y: pos.dy(),
         buttons,
         scroll_dx,
         scroll_dy,
-        timestamp_ns: report.time_stamp.as_nanos() as u64,
+        timestamp_ns: timestamp.as_nanos() as u64,
     })
 }
 
-pub(crate) fn from_waft_key(data: KeyData) -> KeyEvent {
+pub fn from_waft_key(data: KeyData) -> KeyEvent {
     let kind = match data.event_type {
         KeyEventType::Down => KeyKind::Down,
         KeyEventType::Up => KeyKind::Up,
@@ -133,20 +200,20 @@ pub(crate) fn from_waft_key(data: KeyData) -> KeyEvent {
     }
 }
 
-pub(crate) fn parse_cursor(name: &str) -> SystemMouseCursorKind {
+pub(crate) fn parse_cursor(name: &str) -> SystemMouseCursor {
     match name {
-        "none" => SystemMouseCursorKind::None,
-        "pointer" => SystemMouseCursorKind::Click,
-        "text" => SystemMouseCursorKind::Text,
-        "crosshair" => SystemMouseCursorKind::Precise,
-        "move" => SystemMouseCursorKind::Move,
-        "grab" => SystemMouseCursorKind::Grab,
-        "grabbing" => SystemMouseCursorKind::Grabbing,
-        "not-allowed" => SystemMouseCursorKind::Forbidden,
-        "wait" => SystemMouseCursorKind::Wait,
-        "progress" => SystemMouseCursorKind::Progress,
-        "ew-resize" => SystemMouseCursorKind::ResizeLeftRight,
-        "ns-resize" => SystemMouseCursorKind::ResizeUpDown,
-        _ => SystemMouseCursorKind::Basic,
+        "none" => SystemMouseCursors::NONE,
+        "pointer" => SystemMouseCursors::CLICK,
+        "text" => SystemMouseCursors::TEXT,
+        "crosshair" => SystemMouseCursors::PRECISE,
+        "move" => SystemMouseCursors::MOVE,
+        "grab" => SystemMouseCursors::GRAB,
+        "grabbing" => SystemMouseCursors::GRABBING,
+        "not-allowed" => SystemMouseCursors::FORBIDDEN,
+        "wait" => SystemMouseCursors::WAIT,
+        "progress" => SystemMouseCursors::PROGRESS,
+        "ew-resize" => SystemMouseCursors::RESIZE_LEFT_RIGHT,
+        "ns-resize" => SystemMouseCursors::RESIZE_UP_DOWN,
+        _ => SystemMouseCursors::BASIC,
     }
 }

@@ -5293,14 +5293,19 @@ name = "waos-app"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "raw-window-handle",
+ "objc2",
+ "objc2-io-surface",
+ "objc2-metal",
  "tokio",
  "tracing",
  "valo-fontmgr",
  "waft",
  "waft-cupertino",
  "waft-embedder",
+ "waft-embedder-apple",
  "waft-embedder-default",
+ "waft-scheduler",
+ "waft-services",
  "waft-test",
  "waft-widgets",
  "waos-boot",
@@ -5318,6 +5323,7 @@ dependencies = [
  "waos-kernel",
  "wasmtime",
  "wgpu-core",
+ "wgpu-hal",
  "wgpu-types",
 ]
 
