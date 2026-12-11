@@ -104,7 +104,11 @@ impl CapabilityProvider for GpuProvider {
         CAP_GPU
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(GpuHandle::new(self.gpu.clone(), gate.token()));
         Ok(Grant::new()

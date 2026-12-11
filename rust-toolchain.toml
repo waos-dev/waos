@@ -1,4 +1,4 @@
 [toolchain]
-channel = "1.100.0"
+channel = "nightly-2026-11-15"
 components = ["rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown", "wasm32-wasip3"]

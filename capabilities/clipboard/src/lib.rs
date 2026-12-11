@@ -80,7 +80,11 @@ impl CapabilityProvider for ClipboardReadProvider {
         CAP_CLIPBOARD_READ
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(ClipboardReadHandle::new(
             self.clipboard.clone(),
@@ -109,7 +113,11 @@ impl CapabilityProvider for ClipboardWriteProvider {
         CAP_CLIPBOARD_WRITE
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(ClipboardWriteHandle::new(
             self.clipboard.clone(),

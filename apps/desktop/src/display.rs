@@ -1,4 +1,6 @@
-//! `WaftDisplay` capability and main-thread `DesktopClient` (`EmbedderClient`).
+//! Multi-app `DesktopDisplayHub` (`DisplayFactory` + `WindowManager`) and main-thread
+//! `DesktopClient` (`EmbedderClient`) hosting both zero-copy guest GPU views and the optional
+//! native Waft Launcher `Shell`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,12 +9,13 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
 use waft_embedder::{
-    EmbedderClient, Frame, KeyData, PlatformRef, PointerReport, RequestId as WaftRequestId,
-    ViewFocusEvent, ViewFocusState, ViewId as WaftViewId, ViewRef,
+    AppExitReply, AppLifecycleState, ClipboardEvent, DragReport, EditCommand, EmbedderClient,
+    Frame, KeyData, PlatformRef, PointerReport, RequestId as WaftRequestId, TextEditingValue,
+    TextInputAction, ViewFocusEvent, ViewFocusState, ViewId as WaftViewId, ViewRef,
 };
 use waos_cap_views::{
-    Display, RequestId, ScreenInfo, View, ViewChange, ViewConfig, ViewError, ViewEvent, ViewId,
-    ViewMetrics, Window,
+    Display, DisplayFactory, ManagedWindow, RequestId, ScreenInfo, View, ViewChange, ViewConfig,
+    ViewError, ViewEvent, ViewId, ViewMetrics, Window, WindowManager,
 };
 use wgpu_core::global::Global;
 
@@ -97,27 +100,141 @@ impl SharedViewsState {
     }
 }
 
-/// Host `Display` capability backed by `waft-embedder`.
-pub struct WaftDisplay {
+/// Multi-app display coordinator: mints one isolated [`WaftDisplay`] per `app_id` and tracks all
+/// open guest windows for [`WindowManager`].
+pub struct DesktopDisplayHub {
     bridge: MainBridge,
     screens: Arc<ScreensState>,
-    shared: Arc<SharedViewsState>,
+    per_app: Mutex<HashMap<String, Arc<SharedViewsState>>>,
+    window_index: Mutex<HashMap<WaftViewId, ManagedWindow>>,
 }
 
-impl WaftDisplay {
+impl DesktopDisplayHub {
+    fn new(bridge: MainBridge, screens: Arc<ScreensState>) -> Self {
+        Self {
+            bridge,
+            screens,
+            per_app: Mutex::new(HashMap::new()),
+            window_index: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn state_for(&self, app_id: &str) -> Arc<SharedViewsState> {
+        self.per_app
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(app_id.to_owned())
+            .or_insert_with(|| Arc::new(SharedViewsState::new()))
+            .clone()
+    }
+
+    fn register_window(&self, id: WaftViewId, app_id: String, title: String, focused: bool) {
+        let mut index = self.window_index.lock().unwrap_or_else(|p| p.into_inner());
+        if focused {
+            for win in index.values_mut() {
+                win.focused = false;
+            }
+        }
+        index.insert(
+            id,
+            ManagedWindow {
+                app_id,
+                view_id: ViewId::new(id.0),
+                title,
+                focused,
+            },
+        );
+    }
+
+    fn unregister_window(&self, id: WaftViewId) {
+        self.window_index
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+    }
+
+    fn set_window_title(&self, id: WaftViewId, title: String) {
+        if let Some(win) = self
+            .window_index
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get_mut(&id)
+        {
+            win.title = title;
+        }
+    }
+
+    fn set_window_focus(&self, id: WaftViewId, focused: bool) {
+        let mut index = self.window_index.lock().unwrap_or_else(|p| p.into_inner());
+        if focused {
+            for (vid, win) in index.iter_mut() {
+                win.focused = *vid == id;
+            }
+        } else if let Some(win) = index.get_mut(&id) {
+            win.focused = false;
+        }
+    }
+
     /// Requests the desktop event loop to quit with `exit_code`.
     pub fn quit(&self, exit_code: i32) {
         let _ = self.bridge.send(MainCmd::Quit(exit_code));
     }
 }
 
+impl DisplayFactory for DesktopDisplayHub {
+    fn display_for(&self, app_id: &str) -> Arc<dyn Display> {
+        Arc::new(WaftDisplay {
+            app_id: app_id.to_owned(),
+            bridge: self.bridge.clone(),
+            screens: self.screens.clone(),
+            shared: self.state_for(app_id),
+        })
+    }
+}
+
+impl WindowManager for DesktopDisplayHub {
+    fn windows(&self) -> Vec<ManagedWindow> {
+        self.window_index
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn focus(&self, view_id: ViewId) {
+        self.bridge
+            .send_window(WaftViewId(view_id.raw()), WindowCmd::Activate);
+    }
+
+    fn close(&self, view_id: ViewId) {
+        self.bridge
+            .send_window(WaftViewId(view_id.raw()), WindowCmd::Close);
+    }
+
+    fn close_app_windows(&self, app_id: &str) {
+        let _ = self
+            .bridge
+            .send(MainCmd::CloseAppWindows(app_id.to_owned()));
+    }
+}
+
+/// Per-app `Display` capability backed by `waft-embedder`.
+struct WaftDisplay {
+    app_id: String,
+    bridge: MainBridge,
+    screens: Arc<ScreensState>,
+    shared: Arc<SharedViewsState>,
+}
+
 impl Display for WaftDisplay {
     fn request_view(&self, config: ViewConfig) -> Result<RequestId, ViewError> {
         let request_id = self.shared.alloc_request_id();
-        if !self
-            .bridge
-            .send(MainCmd::RequestView { request_id, config })
-        {
+        if !self.bridge.send(MainCmd::RequestView {
+            app_id: self.app_id.clone(),
+            request_id,
+            config,
+        }) {
             return Err(ViewError::Closed);
         }
         Ok(request_id)
@@ -157,18 +274,21 @@ impl Display for WaftDisplay {
 }
 
 struct PendingView {
+    app_id: String,
     request_id: RequestId,
+    title: String,
     initial_data: Option<String>,
     visible: bool,
 }
 
 struct TrackedView {
+    app_id: String,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
     metrics: Arc<Mutex<ViewMetrics>>,
     window_caches: WindowCaches,
 }
 
-/// Main-thread `waft-embedder` client driving `WaftDisplay`.
+/// Main-thread `waft-embedder` client driving per-app guest GPU views and the optional Waft shell.
 pub struct DesktopClient {
     platform: PlatformRef,
     gpu_instance: Arc<Global>,
@@ -179,15 +299,16 @@ pub struct DesktopClient {
     system: Arc<WaftSystem>,
     clipboard: Arc<WaftClipboard>,
     main_clipboard: MainClipboard,
-    shared: Arc<SharedViewsState>,
+    hub: Arc<DesktopDisplayHub>,
     pending: HashMap<WaftRequestId, PendingView>,
     views: HashMap<WaftViewId, TrackedView>,
     focused_view: Option<WaftViewId>,
+    shell: Option<waft::Shell>,
 }
 
 /// Host capabilities produced alongside `DesktopClient` for `waos-boot`.
 pub struct DesktopHost {
-    pub display: Arc<WaftDisplay>,
+    pub display_hub: Arc<DesktopDisplayHub>,
     pub system: Arc<WaftSystem>,
     pub clipboard: Arc<WaftClipboard>,
     pub file_picker: Arc<WaftFilePicker>,
@@ -203,12 +324,7 @@ impl DesktopClient {
         let system = Arc::new(WaftSystem::from_platform(&platform));
         let clipboard = Arc::new(WaftClipboard::new(bridge.clone()));
         let file_picker = Arc::new(WaftFilePicker::new(bridge.clone()));
-        let shared = Arc::new(SharedViewsState::new());
-        let display = Arc::new(WaftDisplay {
-            bridge: bridge.clone(),
-            screens: screens.clone(),
-            shared: shared.clone(),
-        });
+        let hub = Arc::new(DesktopDisplayHub::new(bridge.clone(), screens.clone()));
         let client = Self {
             platform,
             gpu_instance,
@@ -219,13 +335,14 @@ impl DesktopClient {
             system: system.clone(),
             clipboard: clipboard.clone(),
             main_clipboard: MainClipboard::new(),
-            shared,
+            hub: hub.clone(),
             pending: HashMap::new(),
             views: HashMap::new(),
             focused_view: None,
+            shell: None,
         };
         let host = DesktopHost {
-            display,
+            display_hub: hub,
             system,
             clipboard,
             file_picker,
@@ -233,12 +350,19 @@ impl DesktopClient {
         (client, host)
     }
 
+    /// Attaches a native Waft [`waft::Shell`] (e.g. the WaOS Launcher window) alongside guest views.
+    pub fn attach_shell(&mut self, shell: waft::Shell) {
+        self.shell = Some(shell);
+    }
+
     fn drain_commands(&mut self) {
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
-                MainCmd::RequestView { request_id, config } => {
-                    self.handle_request_view(request_id, config);
-                }
+                MainCmd::RequestView {
+                    app_id,
+                    request_id,
+                    config,
+                } => self.handle_request_view(app_id, request_id, config),
                 MainCmd::RequestFrame(id) => self.platform.request_frame(id),
                 MainCmd::SetCursor(id, kind) => {
                     if let Some(v) = self.platform.view(id) {
@@ -246,6 +370,7 @@ impl DesktopClient {
                     }
                 }
                 MainCmd::Window(id, win_cmd) => self.handle_window_cmd(id, win_cmd),
+                MainCmd::CloseAppWindows(app_id) => self.handle_close_app_windows(&app_id),
                 MainCmd::ClipboardItems { reply } => {
                     self.main_clipboard.list_items(
                         &self.platform,
@@ -329,8 +454,13 @@ impl DesktopClient {
         }
     }
 
-    fn handle_request_view(&mut self, request_id: RequestId, config: ViewConfig) {
+    fn handle_request_view(&mut self, app_id: String, request_id: RequestId, config: ViewConfig) {
         let visible = config.window.as_ref().is_none_or(|w| w.visible);
+        let title = config
+            .window
+            .as_ref()
+            .map(|w| w.title.clone())
+            .unwrap_or_default();
         let waft_cfg = to_waft_window_config(config.window);
         let initial_data = config.initial_data;
         match self.platform.request_view(waft_cfg, initial_data.clone()) {
@@ -338,14 +468,17 @@ impl DesktopClient {
                 self.pending.insert(
                     waft_req,
                     PendingView {
+                        app_id,
                         request_id,
+                        title,
                         initial_data,
                         visible,
                     },
                 );
             }
             Err(err) => {
-                self.shared
+                self.hub
+                    .state_for(&app_id)
                     .fail_request(request_id, ViewError::Failed(err.to_string()));
             }
         }
@@ -357,7 +490,10 @@ impl DesktopClient {
         };
         match cmd {
             WindowCmd::SetFrame(rect) => w.set_frame(to_waft_rect(rect), None),
-            WindowCmd::SetTitle(title) => w.set_title(&title),
+            WindowCmd::SetTitle(title) => {
+                self.hub.set_window_title(id, title.clone());
+                w.set_title(&title);
+            }
             WindowCmd::SetMinSize(size) => {
                 if let Some(limits) = w.size_limits() {
                     limits.set_min_size(size.map(to_waft_size));
@@ -377,7 +513,23 @@ impl DesktopClient {
             WindowCmd::SetFullscreen(v, screen) => {
                 w.set_fullscreen(v, screen.map(|s| waft_embedder::ScreenId(s.raw())));
             }
-            WindowCmd::Activate => w.activate(),
+            WindowCmd::Activate => {
+                w.show();
+                w.activate();
+            }
+        }
+    }
+
+    fn handle_close_app_windows(&self, app_id: &str) {
+        let ids: Vec<WaftViewId> = self
+            .views
+            .iter()
+            .filter_map(|(&id, tracked)| (tracked.app_id == app_id).then_some(id))
+            .collect();
+        for id in ids {
+            if let Some(w) = self.platform.view(id).and_then(|v| v.window()) {
+                w.close();
+            }
         }
     }
 
@@ -416,17 +568,28 @@ impl DesktopClient {
 }
 
 impl EmbedderClient for DesktopClient {
-    fn wake(&mut self, _elapsed: Duration) {
+    fn wake(&mut self, elapsed: Duration) {
         self.drain_commands();
         self.tasks.poll_all();
+        if let Some(shell) = &mut self.shell {
+            shell.wake(elapsed);
+        }
     }
 
     fn frame(&mut self, views: &[WaftViewId], frame: Frame) {
         let timestamp_ns = frame.elapsed.as_nanos() as u64;
-        for id in views {
-            if let Some(tracked) = self.views.get(id) {
+        let mut shell_views = Vec::new();
+        for &id in views {
+            if let Some(tracked) = self.views.get(&id) {
                 let _ = tracked.events_tx.send(ViewEvent::Frame { timestamp_ns });
+            } else {
+                shell_views.push(id);
             }
+        }
+        if !shell_views.is_empty()
+            && let Some(shell) = &mut self.shell
+        {
+            shell.frame(&shell_views, frame);
         }
     }
 
@@ -437,9 +600,11 @@ impl EmbedderClient for DesktopClient {
         let pending = waft_view
             .request_id()
             .and_then(|req| self.pending.remove(&req));
-        let (request_id, initial_data, visible) = match pending {
-            Some(p) => (p.request_id, p.initial_data, p.visible),
-            None => (RequestId::new(0), None, true),
+        let Some(pending) = pending else {
+            if let Some(shell) = &mut self.shell {
+                shell.view_added(id);
+            }
+            return;
         };
 
         let metrics = Arc::new(Mutex::new(from_waft_metrics(waft_view.metrics())));
@@ -448,7 +613,9 @@ impl EmbedderClient for DesktopClient {
 
         // Guests draw directly to the GPU swapchain (not via `waft`'s `View::present`),
         // so show and activate the window once its surface is ready.
-        if visible && let Some(w) = waft_view.window() {
+        if pending.visible
+            && let Some(w) = waft_view.window()
+        {
             w.show();
             w.activate();
         }
@@ -465,119 +632,232 @@ impl EmbedderClient for DesktopClient {
         self.views.insert(
             id,
             TrackedView {
+                app_id: pending.app_id.clone(),
                 events_tx,
                 metrics: metrics.clone(),
                 window_caches,
             },
         );
         self.focused_view = Some(id);
+        self.hub
+            .register_window(id, pending.app_id.clone(), pending.title, pending.visible);
 
         let view: Arc<dyn View> = Arc::new(WaftView::new(
             id,
-            request_id,
-            initial_data,
+            pending.request_id,
+            pending.initial_data,
             metrics,
             surface,
             window,
             events_rx,
             self.bridge.clone(),
         ));
-        self.shared.add_view(view);
+        self.hub.state_for(&pending.app_id).add_view(view);
     }
 
     fn view_request_failed(&mut self, request: WaftRequestId, error: waft_embedder::ViewError) {
         if let Some(pending) = self.pending.remove(&request) {
-            self.shared
+            self.hub
+                .state_for(&pending.app_id)
                 .fail_request(pending.request_id, ViewError::Failed(error.to_string()));
+        } else if let Some(shell) = &mut self.shell {
+            shell.view_request_failed(request, error);
         }
     }
 
     fn view_metrics_changed(&mut self, id: WaftViewId) {
-        if let (Some(waft_view), Some(tracked)) = (self.platform.view(id), self.views.get(&id)) {
-            let metrics = from_waft_metrics(waft_view.metrics());
-            *tracked.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
-            Self::refresh_window_caches(&waft_view, &tracked.window_caches);
-            let _ = tracked.events_tx.send(ViewEvent::Metrics(metrics));
+        if let Some(tracked) = self.views.get(&id) {
+            if let Some(waft_view) = self.platform.view(id) {
+                let metrics = from_waft_metrics(waft_view.metrics());
+                *tracked.metrics.lock().unwrap_or_else(|p| p.into_inner()) = metrics;
+                Self::refresh_window_caches(&waft_view, &tracked.window_caches);
+                let _ = tracked.events_tx.send(ViewEvent::Metrics(metrics));
+            }
+        } else if let Some(shell) = &mut self.shell {
+            shell.view_metrics_changed(id);
         }
     }
 
     fn view_removed(&mut self, id: WaftViewId) {
-        self.views.remove(&id);
         if self.focused_view == Some(id) {
             self.focused_view = None;
         }
-        self.shared.remove_view(ViewId::new(id.0));
+        if let Some(tracked) = self.views.remove(&id) {
+            self.hub.unregister_window(id);
+            self.hub
+                .state_for(&tracked.app_id)
+                .remove_view(ViewId::new(id.0));
+        } else if let Some(shell) = &mut self.shell {
+            shell.view_removed(id);
+        }
     }
 
     fn screens_changed(&mut self) {
         self.screens.update(snapshot_screens(&self.platform));
+        if let Some(shell) = &mut self.shell {
+            shell.screens_changed();
+        }
     }
 
     fn platform_brightness_changed(&mut self) {
         self.system
             .update_brightness(self.platform.platform_brightness());
+        if let Some(shell) = &mut self.shell {
+            shell.platform_brightness_changed();
+        }
     }
 
     fn locales_changed(&mut self) {
         self.system.update_locales(self.platform.locales());
+        if let Some(shell) = &mut self.shell {
+            shell.locales_changed();
+        }
     }
 
     fn clipboard_changed(&mut self) {
         self.clipboard.notify_changed();
+        if let Some(shell) = &mut self.shell {
+            shell.clipboard_changed();
+        }
     }
 
     fn view_focus_changed(&mut self, event: ViewFocusEvent) {
         let focused = event.state == ViewFocusState::Focused;
         if focused {
             self.focused_view = Some(event.view_id);
+        } else if self.focused_view == Some(event.view_id) {
+            self.focused_view = None;
         }
         if let Some(tracked) = self.views.get(&event.view_id) {
+            self.hub.set_window_focus(event.view_id, focused);
             let _ = tracked.events_tx.send(ViewEvent::Focus(focused));
+        } else if let Some(shell) = &mut self.shell {
+            shell.view_focus_changed(event);
         }
     }
 
     fn pointer_reports(&mut self, reports: Vec<PointerReport>) {
+        let mut shell_reports = Vec::new();
         for report in reports {
-            let Some(tracked) = self.views.get(&report.view_id) else {
-                continue;
-            };
-            let scale = tracked
-                .metrics
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .scale
-                .max(1.0);
-            if let Some(ev) = from_waft_pointer(report, scale) {
-                let _ = tracked.events_tx.send(ViewEvent::Pointer(ev));
+            if let Some(tracked) = self.views.get(&report.view_id) {
+                let scale = tracked
+                    .metrics
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .scale
+                    .max(1.0);
+                if let Some(ev) = from_waft_pointer(report, scale) {
+                    let _ = tracked.events_tx.send(ViewEvent::Pointer(ev));
+                }
+            } else {
+                shell_reports.push(report);
             }
+        }
+        if !shell_reports.is_empty()
+            && let Some(shell) = &mut self.shell
+        {
+            shell.pointer_reports(shell_reports);
         }
     }
 
     fn key_data(&mut self, data: KeyData) -> bool {
-        let Some(target) = self
+        let guest_target = self
             .focused_view
-            .or_else(|| self.views.keys().next().copied())
-        else {
-            return false;
-        };
-        let Some(tracked) = self.views.get(&target) else {
-            return false;
-        };
-        let _ = tracked.events_tx.send(ViewEvent::Key(from_waft_key(data)));
-        true
+            .filter(|id| self.views.contains_key(id))
+            .or_else(|| {
+                self.shell
+                    .is_none()
+                    .then(|| self.views.keys().next().copied())
+                    .flatten()
+            });
+        if let Some(target) = guest_target
+            && let Some(tracked) = self.views.get(&target)
+        {
+            let _ = tracked.events_tx.send(ViewEvent::Key(from_waft_key(data)));
+            return true;
+        }
+        if let Some(shell) = &mut self.shell {
+            return shell.key_data(data);
+        }
+        false
     }
 
     fn view_close_requested(&mut self, view: WaftViewId) {
         if let Some(tracked) = self.views.get(&view) {
             let _ = tracked.events_tx.send(ViewEvent::CloseRequested);
+        } else if let Some(shell) = &mut self.shell {
+            shell.view_close_requested(view);
         }
     }
 
     fn window_changed(&mut self, view: WaftViewId) {
-        if let (Some(waft_view), Some(tracked)) = (self.platform.view(view), self.views.get(&view))
+        if let Some(tracked) = self.views.get(&view) {
+            if let Some(waft_view) = self.platform.view(view) {
+                Self::refresh_window_caches(&waft_view, &tracked.window_caches);
+                let _ = tracked.events_tx.send(ViewEvent::WindowChanged);
+            }
+        } else if let Some(shell) = &mut self.shell {
+            shell.window_changed(view);
+        }
+    }
+
+    fn drag_report(&mut self, report: DragReport) {
+        if !self.views.contains_key(&report.view_id)
+            && let Some(shell) = &mut self.shell
         {
-            Self::refresh_window_caches(&waft_view, &tracked.window_caches);
-            let _ = tracked.events_tx.send(ViewEvent::WindowChanged);
+            shell.drag_report(report);
+        }
+    }
+
+    fn clipboard_event(&mut self, view: WaftViewId, event: ClipboardEvent) {
+        if !self.views.contains_key(&view)
+            && let Some(shell) = &mut self.shell
+        {
+            shell.clipboard_event(view, event);
+        }
+    }
+
+    fn edit_command(&mut self, view: WaftViewId, command: EditCommand) {
+        if !self.views.contains_key(&view)
+            && let Some(shell) = &mut self.shell
+        {
+            shell.edit_command(view, command);
+        }
+    }
+
+    fn request_app_exit(&mut self, reply: AppExitReply) {
+        if let Some(shell) = &mut self.shell {
+            shell.request_app_exit(reply);
+        }
+    }
+
+    fn app_lifecycle_state_changed(&mut self, state: AppLifecycleState) {
+        if let Some(shell) = &mut self.shell {
+            shell.app_lifecycle_state_changed(state);
+        }
+    }
+
+    fn text_input_editing_value(&mut self, view: WaftViewId, value: TextEditingValue) {
+        if !self.views.contains_key(&view)
+            && let Some(shell) = &mut self.shell
+        {
+            shell.text_input_editing_value(view, value);
+        }
+    }
+
+    fn text_input_action(&mut self, view: WaftViewId, action: TextInputAction) {
+        if !self.views.contains_key(&view)
+            && let Some(shell) = &mut self.shell
+        {
+            shell.text_input_action(view, action);
+        }
+    }
+
+    fn text_input_closed(&mut self, view: WaftViewId) {
+        if !self.views.contains_key(&view)
+            && let Some(shell) = &mut self.shell
+        {
+            shell.text_input_closed(view);
         }
     }
 }

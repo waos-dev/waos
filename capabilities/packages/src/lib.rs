@@ -47,7 +47,11 @@ impl CapabilityProvider for PackageReadProvider {
         CAP_PACKAGES_READ
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let scoped: Arc<dyn PackageStore> =
             Arc::new(ScopedPackageStore::all(self.store.clone(), gate.token()));

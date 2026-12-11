@@ -138,7 +138,11 @@ pub trait CapabilityProvider: Send + Sync + 'static {
     /// Namespaced capability identifier handled by this provider (e.g. `"packages.read"`).
     fn capability(&self) -> &str;
 
-    async fn grant(&self, request: &PermissionRequest) -> Result<Grant, PermissionError>;
+    async fn grant(
+        &self,
+        requester: &str,
+        request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError>;
 }
 
 /// Capability trait for authorizing and dynamically binding permissions.
@@ -200,12 +204,16 @@ impl DefaultPermissionBroker {
 
     /// Mints a `Grant` directly from the registered `CapabilityProvider` without prompting,
     /// returning its `RevokeGate` to the caller (e.g. `AppSession` for per-app revocation).
-    pub async fn mint(&self, request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    pub async fn mint(
+        &self,
+        requester: &str,
+        request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let provider = self
             .providers
             .get(&request.capability)
             .ok_or_else(|| PermissionError::Unsupported(request.capability.clone()))?;
-        provider.grant(request).await
+        provider.grant(requester, request).await
     }
 
     /// Live-revokes all revocable capabilities previously granted by this broker.
@@ -237,7 +245,7 @@ impl PermissionBroker for DefaultPermissionBroker {
             Decision::Deny => return Err(PermissionError::Denied(request.capability.clone())),
         }
 
-        let mut grant = provider.grant(request).await?;
+        let mut grant = provider.grant(requester, request).await?;
         if let Some(gate) = grant.revoke.take() {
             self.gates
                 .lock()
@@ -282,7 +290,11 @@ mod tests {
             "dummy.read"
         }
 
-        async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+        async fn grant(
+            &self,
+            _requester: &str,
+            _request: &PermissionRequest,
+        ) -> Result<Grant, PermissionError> {
             Ok(Grant::new().bind("/svc/dummy", Arc::new(42u32)))
         }
     }

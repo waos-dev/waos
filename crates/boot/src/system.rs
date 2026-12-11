@@ -46,7 +46,7 @@ use waos_cap_spawn::{
 };
 use waos_cap_system::{SystemHandle, SystemInfo, SystemProvider};
 use waos_cap_terminal::Terminal;
-use waos_cap_views::{Display, DisplayHandle, DisplayProvider};
+use waos_cap_views::{Display, DisplayFactory, DisplayHandle, DisplayProvider};
 use waos_kernel::{ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::Runner;
 
@@ -222,6 +222,7 @@ pub struct SystemBuilder {
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
     display: Option<Arc<dyn Display>>,
+    display_factory: Option<Arc<dyn DisplayFactory>>,
     fonts: Option<Arc<dyn FontStore>>,
     gpu: Option<Arc<Gpu>>,
     system: Option<Arc<dyn SystemInfo>>,
@@ -241,6 +242,7 @@ impl SystemBuilder {
             random: None,
             packages: None,
             display: None,
+            display_factory: None,
             fonts: None,
             gpu: None,
             system: None,
@@ -274,6 +276,11 @@ impl SystemBuilder {
 
     pub fn with_display(mut self, display: Arc<dyn Display>) -> Self {
         self.display = Some(display);
+        self
+    }
+
+    pub fn with_display_factory(mut self, factory: Arc<dyn DisplayFactory>) -> Self {
+        self.display_factory = Some(factory);
         self
     }
 
@@ -350,7 +357,10 @@ impl SystemBuilder {
             None
         };
 
-        if let Some(display) = self.display {
+        if let Some(factory) = self.display_factory {
+            broker.register(Arc::new(DisplayProvider::from_factory(factory)));
+            has_providers = true;
+        } else if let Some(display) = self.display {
             broker.register(Arc::new(DisplayProvider::new(display)));
             has_providers = true;
         }
@@ -475,7 +485,7 @@ impl System {
                 .ok_or("granting app capabilities requires capabilities registered on System")?;
             for cap in launch.capabilities {
                 let grant = broker
-                    .mint(&PermissionRequest::new(&cap))
+                    .mint(&app_id, &PermissionRequest::new(&cap))
                     .await
                     .map_err(|e| {
                         format!("failed to mint capability `{cap}` for `{app_id}`: {e}")

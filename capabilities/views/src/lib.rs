@@ -326,14 +326,53 @@ pub trait Window: Send + Sync + 'static {
     fn activate(&self);
 }
 
+/// Per-app factory producing an isolated [`Display`] capability for each `app_id`.
+///
+/// Decouples windowing mode (single-process independent windows, composed shell container, or
+/// macOS per-app child `.app` window processes) from `System`, `AppManager`, and WIT bridges.
+pub trait DisplayFactory: Send + Sync + 'static {
+    fn display_for(&self, app_id: &str) -> Arc<dyn Display>;
+}
+
+struct SharedDisplayFactory(Arc<dyn Display>);
+
+impl DisplayFactory for SharedDisplayFactory {
+    fn display_for(&self, _app_id: &str) -> Arc<dyn Display> {
+        self.0.clone()
+    }
+}
+
+/// Summary of a top-level managed guest window across apps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedWindow {
+    pub app_id: String,
+    pub view_id: ViewId,
+    pub title: String,
+    pub focused: bool,
+}
+
+/// Host/shell window management capability (focus, close, enumerate guest windows across apps).
+pub trait WindowManager: Send + Sync + 'static {
+    fn windows(&self) -> Vec<ManagedWindow>;
+    fn focus(&self, view_id: ViewId);
+    fn close(&self, view_id: ViewId);
+    fn close_app_windows(&self, app_id: &str);
+}
+
 /// `CapabilityProvider` that grants a `Display` at `/svc/views.display`.
 pub struct DisplayProvider {
-    display: Arc<dyn Display>,
+    factory: Arc<dyn DisplayFactory>,
 }
 
 impl DisplayProvider {
     pub fn new(display: Arc<dyn Display>) -> Self {
-        Self { display }
+        Self {
+            factory: Arc::new(SharedDisplayFactory(display)),
+        }
+    }
+
+    pub fn from_factory(factory: Arc<dyn DisplayFactory>) -> Self {
+        Self { factory }
     }
 }
 
@@ -343,9 +382,14 @@ impl CapabilityProvider for DisplayProvider {
         CAP_VIEWS_DISPLAY
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
-        let handle = Arc::new(DisplayHandle::new(self.display.clone(), gate.token()));
+        let display = self.factory.display_for(requester);
+        let handle = Arc::new(DisplayHandle::new(display, gate.token()));
         Ok(Grant::new()
             .bind(Namespace::service_path(CAP_VIEWS_DISPLAY), handle)
             .with_revoke(gate))

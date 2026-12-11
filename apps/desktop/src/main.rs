@@ -1,7 +1,10 @@
-//! Desktop GUI host for running WebAssembly components with real native windows and GPU.
+//! Desktop GUI host for WaOS:
 //!
-//! Usage:
-//!   cargo run -p waos-desktop -- <path-to-component.wasm>
+//! - Multi-app Launcher box (default, no arguments):
+//!   `cargo run -p waos-desktop`
+//! - Direct single-app launch (for quick dev/testing):
+//!   `cargo run -p waos-desktop -- <path-to-component.wasm>`
+#![feature(arbitrary_self_types)]
 
 mod clipboard;
 mod commands;
@@ -9,6 +12,7 @@ mod convert;
 mod display;
 mod file_picker;
 mod fonts;
+mod launcher;
 mod surface;
 mod system;
 mod view;
@@ -17,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
-use waos_boot::{AppLaunch, AppStorage, System};
+use waos_boot::{AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, System};
 use waos_cap_audio::LocalAudio;
 use waos_cap_clocks::HostClock;
 use waos_cap_gpu::Gpu;
@@ -28,7 +32,7 @@ use crate::display::{DesktopClient, DesktopHost};
 use crate::fonts::HostFontStore;
 
 fn main() {
-    let target = parse_target_arg();
+    let direct_target = std::env::args().nth(1);
     let gpu = Arc::new(Gpu::host());
     let gpu_instance = gpu.instance().clone();
 
@@ -39,19 +43,31 @@ fn main() {
     let rt_handle = runtime.handle().clone();
 
     DefaultEmbedder::default().run(move |platform| {
-        let (client, host) = DesktopClient::new(platform, gpu_instance);
-        let task_rt = rt_handle.clone();
-        rt_handle.spawn(run_guest(target, task_rt, host, gpu));
+        let (mut client, host) = DesktopClient::new(platform.clone(), gpu_instance);
+        let display_hub = host.display_hub.clone();
+        let system = match build_system(rt_handle.clone(), host, gpu) {
+            Ok(sys) => Arc::new(sys),
+            Err(err) => {
+                eprintln!("failed to boot WaOS system: {err}");
+                display_hub.quit(1);
+                return client;
+            }
+        };
+
+        if let Some(target) = direct_target {
+            rt_handle.spawn(run_direct_guest(target, system, display_hub));
+        } else {
+            let store = Arc::new(JsonCatalogStore::new(state_root().join("apps.json")));
+            let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
+                eprintln!("failed to load app catalog ({err}); starting with empty catalog");
+                AppCatalog::in_memory()
+            });
+            let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
+            client.attach_shell(launcher::create_shell(platform, manager, rt_handle.clone()));
+        }
+
         client
     });
-}
-
-fn parse_target_arg() -> String {
-    let Some(target) = std::env::args().nth(1) else {
-        eprintln!("usage: waos-desktop <path-to-component.wasm>");
-        std::process::exit(2);
-    };
-    target
 }
 
 fn state_root() -> PathBuf {
@@ -60,26 +76,19 @@ fn state_root() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("waos-desktop"))
 }
 
-async fn run_guest(
-    target: String,
+fn build_system(
     runtime: tokio::runtime::Handle,
     host: DesktopHost,
     gpu: Arc<Gpu>,
-) {
-    let app_id = PathBuf::from(&target)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("guest")
-        .to_owned();
-
+) -> Result<System, String> {
     let clock = Arc::new(HostClock::new());
     let fonts = Arc::new(HostFontStore::platform());
     let audio = Arc::new(LocalAudio::without_microphone());
-    let system = match System::builder(runtime)
+    System::builder(runtime)
         .with_app_storage(AppStorage::HostRoot(state_root()))
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
-        .with_display(host.display.clone())
+        .with_display_factory(host.display_hub)
         .with_fonts(fonts)
         .with_gpu(gpu)
         .with_system(host.system)
@@ -87,14 +96,18 @@ async fn run_guest(
         .with_file_picker(host.file_picker)
         .with_audio(audio)
         .build()
-    {
-        Ok(s) => s,
-        Err(err) => {
-            eprintln!("failed to boot WaOS system: {err}");
-            host.display.quit(1);
-            return;
-        }
-    };
+}
+
+async fn run_direct_guest(
+    target: String,
+    system: Arc<System>,
+    display_hub: Arc<crate::display::DesktopDisplayHub>,
+) {
+    let app_id = PathBuf::from(&target)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("guest")
+        .to_owned();
 
     let code = match system
         .launch_app(&app_id, &target, AppLaunch::desktop())
@@ -114,5 +127,5 @@ async fn run_guest(
         }
     };
 
-    host.display.quit(code);
+    display_hub.quit(code);
 }

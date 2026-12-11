@@ -125,7 +125,11 @@ impl CapabilityProvider for FilePickerProvider {
         CAP_FILE_PICKER
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(FilePickerHandle::new(self.picker.clone(), gate.token()));
         Ok(Grant::new()

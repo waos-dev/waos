@@ -6,6 +6,7 @@
 //!   so `capabilities/packages` stays completely free of Wasmtime dependencies.
 
 mod app;
+mod manager;
 mod system;
 
 use std::collections::HashMap;
@@ -34,6 +35,10 @@ use waos_cap_spawn::{Executable, SpawnError};
 use waos_runner_wasm::{Program, Runner};
 
 pub use app::{AppContainer, AppLaunch, AppSession, AppStorage, JsonMountStore};
+pub use manager::{
+    AppCatalog, AppEntry, AppManager, AppRunState, AppSource, AppStatus, CatalogStore,
+    JsonCatalogStore,
+};
 pub use system::{LaunchSpec, Stdio, System, SystemBuilder};
 
 /// Builds the standard WaOS Wasm `Runner` with all built-in bridges registered.

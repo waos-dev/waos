@@ -4,12 +4,16 @@
 //!   frame/pointer/close events on `view.events()`, and updates window title and cursor.
 //! - Live `RevokeGate` revocation terminates an active guest's `view.events()` stream immediately.
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use waos_boot::{LaunchSpec, Stdio, System};
-use waos_cap_views::{DisplayHandle, PointerEvent, PointerPhase, SimulatedDisplay, ViewEvent};
+use waos_boot::{AppCatalog, AppEntry, AppManager, AppRunState, LaunchSpec, Stdio, System};
+use waos_cap_views::{
+    CAP_VIEWS_DISPLAY, Display, DisplayFactory, DisplayHandle, ManagedWindow, PointerEvent,
+    PointerPhase, SimulatedDisplay, ViewEvent, ViewId, WindowManager,
+};
 use waos_kernel::{ByteWriter, ExitStatus, RevokeGate};
 
 struct BufferSink(Mutex<Vec<u8>>);
@@ -134,4 +138,111 @@ async fn revoking_display_gate_immediately_unblocks_guest_event_loop() {
         "stdout:\n{}",
         stdout.text()
     );
+}
+
+struct PerAppSimDisplays {
+    displays: Mutex<HashMap<String, Arc<SimulatedDisplay>>>,
+    closed_apps: Mutex<Vec<String>>,
+}
+
+impl PerAppSimDisplays {
+    fn new() -> Self {
+        Self {
+            displays: Mutex::new(HashMap::new()),
+            closed_apps: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn display(&self, app_id: &str) -> Arc<SimulatedDisplay> {
+        self.displays
+            .lock()
+            .unwrap()
+            .entry(app_id.to_owned())
+            .or_insert_with(|| Arc::new(SimulatedDisplay::new()))
+            .clone()
+    }
+}
+
+impl DisplayFactory for PerAppSimDisplays {
+    fn display_for(&self, app_id: &str) -> Arc<dyn Display> {
+        self.display(app_id)
+    }
+}
+
+impl WindowManager for PerAppSimDisplays {
+    fn windows(&self) -> Vec<ManagedWindow> {
+        Vec::new()
+    }
+
+    fn focus(&self, _view_id: ViewId) {}
+
+    fn close(&self, _view_id: ViewId) {}
+
+    fn close_app_windows(&self, app_id: &str) {
+        self.closed_apps.lock().unwrap().push(app_id.to_owned());
+    }
+}
+
+#[tokio::test]
+async fn app_manager_isolates_displays_per_app_and_cleans_up_on_exit() {
+    let hub = Arc::new(PerAppSimDisplays::new());
+    let system = Arc::new(
+        System::builder(tokio::runtime::Handle::current())
+            .with_display_factory(hub.clone())
+            .build()
+            .unwrap(),
+    );
+    let manager = AppManager::new(system, AppCatalog::in_memory()).with_windows(hub.clone());
+
+    for (id, name) in [("app-a", "App A"), ("app-b", "App B")] {
+        manager
+            .register(
+                AppEntry::local_wasm(id, name, waos_test_programs::VIEWS_GUEST)
+                    .with_capabilities([CAP_VIEWS_DISPLAY]),
+            )
+            .unwrap();
+    }
+
+    let session_a = manager.launch("app-a").await.unwrap();
+    let session_b = manager.launch("app-b").await.unwrap();
+    assert!(manager.is_running("app-a"));
+    assert!(manager.is_running("app-b"));
+
+    // Each app only sees its own isolated `SimulatedDisplay` view.
+    let disp_a = hub.display("app-a");
+    let disp_b = hub.display("app-b");
+    let ctrl_a = disp_a.wait_for_views(1).await.remove(0);
+    let ctrl_b = disp_b.wait_for_views(1).await.remove(0);
+    assert_eq!(disp_a.views().len(), 1);
+    assert_eq!(disp_b.views().len(), 1);
+
+    // Re-launching an already running app returns the exact same session.
+    let same_a = manager.focus_or_launch("app-a").await.unwrap();
+    assert!(Arc::ptr_eq(&session_a, &same_a));
+
+    // Close app-a gracefully: AppManager clears its session and closes its windows, while app-b stays up.
+    let mut changes = manager.subscribe_changes();
+    ctrl_a.send_event(ViewEvent::CloseRequested);
+    assert_eq!(session_a.wait().await, ExitStatus::Exited(0));
+    changes.changed().await.unwrap();
+
+    assert!(!manager.is_running("app-a"));
+    assert!(manager.is_running("app-b"));
+    assert!(
+        hub.closed_apps
+            .lock()
+            .unwrap()
+            .contains(&"app-a".to_owned())
+    );
+
+    // Stop app-b forcibly and verify both apps are now stopped.
+    assert!(manager.stop("app-b"));
+    assert_eq!(session_b.wait().await, ExitStatus::Killed);
+    assert!(
+        manager
+            .apps()
+            .iter()
+            .all(|s| s.state == AppRunState::Stopped)
+    );
+    let _ = ctrl_b;
 }

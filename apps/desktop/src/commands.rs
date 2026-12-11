@@ -17,12 +17,14 @@ use waos_cap_views::{Rect, RequestId, ScreenId, Size, ViewConfig};
 
 pub(crate) enum MainCmd {
     RequestView {
+        app_id: String,
         request_id: RequestId,
         config: ViewConfig,
     },
     RequestFrame(WaftViewId),
     SetCursor(WaftViewId, SystemMouseCursorKind),
     Window(WaftViewId, WindowCmd),
+    CloseAppWindows(String),
     ClipboardItems {
         reply: oneshot::Sender<Vec<Arc<dyn DataItem>>>,
     },

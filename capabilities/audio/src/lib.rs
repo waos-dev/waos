@@ -91,7 +91,11 @@ impl CapabilityProvider for AudioProvider {
         CAP_AUDIO
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(AudioHandle::new(self.devices.clone(), gate.token()));
         Ok(Grant::new()
@@ -117,7 +121,11 @@ impl CapabilityProvider for MicrophoneProvider {
         CAP_MICROPHONE
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
         let handle = Arc::new(MicrophoneHandle::new(self.devices.clone(), gate.token()));
         Ok(Grant::new()

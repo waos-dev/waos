@@ -40,7 +40,11 @@ impl CapabilityProvider for SpawnerProvider {
         CAP_PROCESS_SPAWN
     }
 
-    async fn grant(&self, _request: &PermissionRequest) -> Result<Grant, PermissionError> {
+    async fn grant(
+        &self,
+        _requester: &str,
+        _request: &PermissionRequest,
+    ) -> Result<Grant, PermissionError> {
         Ok(Grant::new().bind(
             Namespace::service_path(CAP_PROCESS_SPAWN),
             self.spawner.clone(),
