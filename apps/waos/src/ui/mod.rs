@@ -4,6 +4,7 @@
 pub mod launcher;
 pub mod permission_dialog;
 pub mod program_canvas;
+mod program_text_input;
 
 use std::fmt;
 use std::rc::Rc;

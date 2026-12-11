@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
-    KeyDownEvent, KeyUpEvent, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
@@ -14,13 +14,14 @@ use gpui::{
 };
 use gpui_wgpu::{WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
-use wasdk::views::{Insets, KeyKind, Metrics, View, ViewEvent};
+use wasdk::views::{Insets, KeyKind, Metrics, TextInputAction, View, ViewEvent};
 use wasdk::windows::Window as SystemWindow;
 
 use crate::display::bounds_of;
 use crate::input::pointer_to_input;
 use crate::keys::{HeldModifiers, KeyMeaning};
 use crate::slot::Slot;
+use crate::text_input::{ENTER, TextInputBridge, Typing};
 
 pub(crate) struct WasdkWindow {
     shared: Rc<WindowShared>,
@@ -44,6 +45,7 @@ struct AttachedView {
     view: Arc<View>,
     system_window: Option<SystemWindow>,
     renderer: RefCell<WgpuRenderer>,
+    text_input: Option<RefCell<TextInputBridge>>,
 }
 
 struct WindowState {
@@ -57,6 +59,7 @@ struct WindowState {
     mouse_buttons: u32,
     keys: HeldModifiers,
     input_handler: Option<PlatformInputHandler>,
+    text_input_configuration: TextInputConfiguration,
 }
 
 type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
@@ -111,6 +114,7 @@ impl WasdkWindow {
                 mouse_buttons: 0,
                 keys: HeldModifiers::default(),
                 input_handler: None,
+                text_input_configuration: TextInputConfiguration::default(),
             }),
             callbacks: Callbacks::default(),
             frame_requested: Cell::new(false),
@@ -164,10 +168,15 @@ impl WindowShared {
             self.state.borrow_mut().bounds.origin = bounds_of(window.frame()).origin;
         }
 
+        let text_input = view
+            .text_input()
+            .map(|ti| RefCell::new(TextInputBridge::new(ti)));
+
         *self.view.borrow_mut() = Some(AttachedView {
             view,
             system_window,
             renderer: RefCell::new(renderer),
+            text_input,
         });
         self.resized(&metrics);
         self.request_frame();
@@ -261,6 +270,22 @@ impl WindowShared {
                 }
                 let _ = self.callbacks.active_status_change.call(|cb| cb(focused));
             }
+            ViewEvent::TextInputEditingValue(value) => {
+                let mut typing = Vec::new();
+                self.with_text_input(|bridge, handler| {
+                    if let Some(handler) = handler {
+                        typing = bridge.apply(value, handler);
+                    }
+                });
+                for step in typing {
+                    self.type_step(step);
+                }
+            }
+            ViewEvent::TextInputAction(TextInputAction::Newline) => {}
+            ViewEvent::TextInputAction(_) => self.type_step(Typing::Key(ENTER)),
+            ViewEvent::TextInputClosed => {
+                self.with_text_input(|bridge, handler| bridge.closed(handler));
+            }
             ViewEvent::CloseRequested => {
                 let should_close = self.callbacks.should_close.call(|cb| cb()).unwrap_or(true);
                 if should_close {
@@ -312,6 +337,66 @@ impl WindowShared {
         Some(out)
     }
 
+    fn with_text_input(
+        &self,
+        f: impl FnOnce(&mut TextInputBridge, Option<&mut PlatformInputHandler>),
+    ) {
+        let view = self.view.borrow();
+        let Some(bridge) = view.as_ref().and_then(|a| a.text_input.as_ref()) else {
+            return;
+        };
+        let mut handler = self.state.borrow_mut().input_handler.take();
+        f(&mut bridge.borrow_mut(), handler.as_mut());
+        if let Some(handler) = handler {
+            let mut st = self.state.borrow_mut();
+            if st.input_handler.is_none() {
+                st.input_handler = Some(handler);
+            }
+        }
+    }
+
+    fn sync_text_input(&self) {
+        let (scale, configuration) = {
+            let st = self.state.borrow();
+            (st.scale, st.text_input_configuration.clone())
+        };
+        self.with_text_input(|bridge, handler| bridge.sync(handler, &configuration, scale));
+    }
+
+    fn type_step(&self, step: Typing) {
+        match step {
+            Typing::Text(text) => {
+                self.with_input_handler(|handler| handler.replace_text_in_range(None, &text));
+            }
+            Typing::Preview(text) => {
+                self.with_input_handler(|handler| {
+                    handler.replace_and_mark_text_in_range(None, &text, None)
+                });
+            }
+            Typing::EndPreview => {
+                self.with_input_handler(|handler| handler.unmark_text());
+            }
+            Typing::Key(key) => {
+                let keystroke = Keystroke {
+                    modifiers: Modifiers::default(),
+                    key: key.to_owned(),
+                    key_char: None,
+                };
+                let _ = self.callbacks.input.call(|cb| {
+                    cb(PlatformInput::KeyDown(KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }))
+                });
+                let _ = self
+                    .callbacks
+                    .input
+                    .call(|cb| cb(PlatformInput::KeyUp(KeyUpEvent { keystroke })));
+            }
+        }
+    }
+
     pub(crate) fn set_cursor(&self, cursor: &str) {
         if let Some(attached) = self.view.borrow().as_ref() {
             attached.view.set_cursor(cursor);
@@ -339,6 +424,7 @@ impl WindowShared {
                 ..Default::default()
             })
         });
+        self.sync_text_input();
     }
 
     fn resized(&self, metrics: &Metrics) {
@@ -468,7 +554,9 @@ impl PlatformWindow for WasdkWindow {
         self.shared.state.borrow_mut().input_handler.take()
     }
 
-    fn set_text_input_configuration(&mut self, _configuration: TextInputConfiguration) {}
+    fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
+        self.shared.state.borrow_mut().text_input_configuration = configuration;
+    }
 
     fn prompt(
         &self,
@@ -639,7 +727,13 @@ impl PlatformWindow for WasdkWindow {
             .and_then(|attached| attached.renderer.borrow().gpu_specs())
     }
 
-    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
+    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+        let scale = self.shared.state.borrow().scale;
+        let view = self.shared.view.borrow();
+        if let Some(bridge) = view.as_ref().and_then(|a| a.text_input.as_ref()) {
+            bridge.borrow_mut().update_caret_bounds(bounds, scale);
+        }
+    }
 
     fn start_window_move(&self) {
         if let Some(attached) = self.shared.view.borrow().as_ref()

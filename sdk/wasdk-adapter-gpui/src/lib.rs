@@ -7,6 +7,7 @@ mod input;
 mod keys;
 mod platform;
 mod slot;
+mod text_input;
 mod text_system;
 mod window;
 

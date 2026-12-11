@@ -1,7 +1,9 @@
 //! Type conversions between `waos-cap-views` domain types and `wasdk:views` WIT types.
 
 use waos_cap_views::{
-    Insets, KeyEvent, KeyKind, Point, PointerEvent, PointerPhase, Rect, Size, ViewError, ViewEvent,
+    Insets, KeyEvent, KeyKind, NumberFormat, PixelRect, Point, PointerEvent, PointerPhase, Rect,
+    Size, TextAffinity, TextCapitalization, TextEditingValue, TextInputAction,
+    TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewError, ViewEvent,
     ViewMetrics,
 };
 
@@ -123,6 +125,123 @@ fn to_wit_key(k: KeyEvent) -> views::KeyEvent {
     }
 }
 
+pub fn from_wit_pixel_rect(r: views::PixelRect) -> PixelRect {
+    PixelRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+
+pub fn from_wit_text_input_config(c: views::TextInputConfiguration) -> TextInputConfiguration {
+    TextInputConfiguration {
+        input_type: match c.input_type {
+            views::TextInputType::Text => TextInputType::Text,
+            views::TextInputType::Multiline => TextInputType::Multiline,
+            views::TextInputType::Number(n) => TextInputType::Number(NumberFormat {
+                signed: n.signed,
+                decimal: n.decimal,
+            }),
+            views::TextInputType::Phone => TextInputType::Phone,
+            views::TextInputType::Datetime => TextInputType::Datetime,
+            views::TextInputType::EmailAddress => TextInputType::EmailAddress,
+            views::TextInputType::Url => TextInputType::Url,
+            views::TextInputType::VisiblePassword => TextInputType::VisiblePassword,
+            views::TextInputType::Name => TextInputType::Name,
+            views::TextInputType::StreetAddress => TextInputType::StreetAddress,
+            views::TextInputType::None => TextInputType::None,
+            views::TextInputType::WebSearch => TextInputType::WebSearch,
+            views::TextInputType::Twitter => TextInputType::Twitter,
+        },
+        input_action: from_wit_text_input_action(c.input_action),
+        obscure_text: c.obscure_text,
+        autocorrect: c.autocorrect,
+        enable_suggestions: c.enable_suggestions,
+        text_capitalization: match c.text_capitalization {
+            views::TextCapitalization::Words => TextCapitalization::Words,
+            views::TextCapitalization::Sentences => TextCapitalization::Sentences,
+            views::TextCapitalization::Characters => TextCapitalization::Characters,
+            views::TextCapitalization::None => TextCapitalization::None,
+        },
+        read_only: c.read_only,
+    }
+}
+
+pub fn from_wit_editing_value(v: views::TextEditingValue) -> TextEditingValue {
+    TextEditingValue {
+        text: v.text,
+        selection: v.selection.map(|s| TextSelection {
+            base_offset: s.base_offset,
+            extent_offset: s.extent_offset,
+            affinity: match s.affinity {
+                views::TextAffinity::Upstream => TextAffinity::Upstream,
+                views::TextAffinity::Downstream => TextAffinity::Downstream,
+            },
+            is_directional: s.is_directional,
+        }),
+        composing: v.composing.map(|r| TextRange {
+            start: r.start,
+            end: r.end,
+        }),
+    }
+}
+
+fn to_wit_editing_value(v: TextEditingValue) -> views::TextEditingValue {
+    views::TextEditingValue {
+        text: v.text,
+        selection: v.selection.map(|s| views::TextSelection {
+            base_offset: s.base_offset,
+            extent_offset: s.extent_offset,
+            affinity: match s.affinity {
+                TextAffinity::Upstream => views::TextAffinity::Upstream,
+                TextAffinity::Downstream => views::TextAffinity::Downstream,
+            },
+            is_directional: s.is_directional,
+        }),
+        composing: v.composing.map(|r| views::TextRange {
+            start: r.start,
+            end: r.end,
+        }),
+    }
+}
+
+fn from_wit_text_input_action(a: views::TextInputAction) -> TextInputAction {
+    match a {
+        views::TextInputAction::None => TextInputAction::None,
+        views::TextInputAction::Unspecified => TextInputAction::Unspecified,
+        views::TextInputAction::Done => TextInputAction::Done,
+        views::TextInputAction::Go => TextInputAction::Go,
+        views::TextInputAction::Search => TextInputAction::Search,
+        views::TextInputAction::Send => TextInputAction::Send,
+        views::TextInputAction::Next => TextInputAction::Next,
+        views::TextInputAction::Previous => TextInputAction::Previous,
+        views::TextInputAction::ContinueAction => TextInputAction::ContinueAction,
+        views::TextInputAction::Join => TextInputAction::Join,
+        views::TextInputAction::Route => TextInputAction::Route,
+        views::TextInputAction::EmergencyCall => TextInputAction::EmergencyCall,
+        views::TextInputAction::Newline => TextInputAction::Newline,
+    }
+}
+
+fn to_wit_text_input_action(a: TextInputAction) -> views::TextInputAction {
+    match a {
+        TextInputAction::None => views::TextInputAction::None,
+        TextInputAction::Unspecified => views::TextInputAction::Unspecified,
+        TextInputAction::Done => views::TextInputAction::Done,
+        TextInputAction::Go => views::TextInputAction::Go,
+        TextInputAction::Search => views::TextInputAction::Search,
+        TextInputAction::Send => views::TextInputAction::Send,
+        TextInputAction::Next => views::TextInputAction::Next,
+        TextInputAction::Previous => views::TextInputAction::Previous,
+        TextInputAction::ContinueAction => views::TextInputAction::ContinueAction,
+        TextInputAction::Join => views::TextInputAction::Join,
+        TextInputAction::Route => views::TextInputAction::Route,
+        TextInputAction::EmergencyCall => views::TextInputAction::EmergencyCall,
+        TextInputAction::Newline => views::TextInputAction::Newline,
+    }
+}
+
 pub fn to_wit_event(ev: ViewEvent) -> views::ViewEvent {
     match ev {
         ViewEvent::Frame { timestamp_ns } => views::ViewEvent::Frame(timestamp_ns),
@@ -130,6 +249,13 @@ pub fn to_wit_event(ev: ViewEvent) -> views::ViewEvent {
         ViewEvent::Pointer(p) => views::ViewEvent::Pointer(to_wit_pointer(p)),
         ViewEvent::Key(k) => views::ViewEvent::Key(to_wit_key(k)),
         ViewEvent::Focus(focused) => views::ViewEvent::Focus(focused),
+        ViewEvent::TextInputEditingValue(v) => {
+            views::ViewEvent::TextInputEditingValue(to_wit_editing_value(v))
+        }
+        ViewEvent::TextInputAction(a) => {
+            views::ViewEvent::TextInputAction(to_wit_text_input_action(a))
+        }
+        ViewEvent::TextInputClosed => views::ViewEvent::TextInputClosed,
         ViewEvent::CloseRequested => views::ViewEvent::CloseRequested,
         ViewEvent::WindowChanged => views::ViewEvent::WindowChanged,
     }

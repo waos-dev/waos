@@ -18,8 +18,9 @@ use waos_cap_views::{
 use wgpu_core::global::Global;
 
 use crate::host::{
-    CompositionSurfaceTarget, GuestViewCmd, MainThread, WaftDisplayHub, WaftView, WaftWindow,
-    WindowCaches, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_window_config,
+    CompositionSurfaceTarget, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub, WaftView,
+    WaftWindow, WindowCaches, from_waft_metrics, from_waft_rect, snapshot_screens,
+    to_waft_window_config,
 };
 
 /// Snapshot handed to `ui::program_canvas::ProgramCanvas` for one live guest view.
@@ -29,6 +30,8 @@ pub struct GuestViewHandle {
     pub layer: Arc<dyn CompositionLayer>,
     pub cursor: SystemMouseCursor,
     pub events_tx: mpsc::UnboundedSender<ViewEvent>,
+    pub metrics: Arc<Mutex<ViewMetrics>>,
+    pub text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
 }
 
 struct PendingGuestView {
@@ -46,6 +49,8 @@ struct ActiveGuestView {
     layer: Arc<dyn CompositionLayer>,
     cursor: SystemMouseCursor,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
+    text_input_tx: mpsc::UnboundedSender<TextInputCmd>,
+    text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
     metrics: Arc<Mutex<ViewMetrics>>,
     window_caches: WindowCaches,
     frame_scheduled: Arc<AtomicBool>,
@@ -107,6 +112,8 @@ impl GuestViews {
             layer: v.layer.clone(),
             cursor: v.cursor,
             events_tx: v.events_tx.clone(),
+            metrics: v.metrics.clone(),
+            text_input_rx: v.text_input_rx.clone(),
         })
     }
 
@@ -123,6 +130,11 @@ impl GuestViews {
             } => self.request_view(app_id, request_id, config, cx),
             GuestViewCmd::RequestFrame(id) => self.schedule_guest_frame(id, cx),
             GuestViewCmd::SetCursor(id, cursor) => self.set_cursor(id, cursor, cx),
+            GuestViewCmd::TextInput(id, cmd) => {
+                if let Some(tracked) = self.active.get(&id) {
+                    let _ = tracked.text_input_tx.send(cmd);
+                }
+            }
             GuestViewCmd::CloseAppWindows(app_id) => self.close_app_windows(&app_id, cx),
         }
     }
@@ -199,6 +211,7 @@ impl GuestViews {
         let metrics = Arc::new(Mutex::new(from_waft_metrics(waft_view.metrics())));
         let window_caches = snapshot_window_caches(waft_view);
         let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
         let window: Option<Arc<dyn Window>> = waft_view.window().map(|_| {
             Arc::new(WaftWindow::new(
                 id,
@@ -215,6 +228,8 @@ impl GuestViews {
                 layer: pending.layer,
                 cursor: SystemMouseCursors::BASIC,
                 events_tx,
+                text_input_tx,
+                text_input_rx: Arc::new(Mutex::new(Some(text_input_rx))),
                 metrics: metrics.clone(),
                 window_caches,
                 frame_scheduled: Arc::new(AtomicBool::new(false)),

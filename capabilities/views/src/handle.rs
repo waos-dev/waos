@@ -9,8 +9,9 @@ use futures::Stream;
 use waos_kernel::{Object, RevocableReceiver, RevokeToken, WatchStream};
 
 use crate::{
-    Display, Rect, RequestId, ScreenId, ScreenInfo, Size, View, ViewChange, ViewConfig, ViewError,
-    ViewEvent, ViewId, ViewMetrics, Window,
+    Display, PixelRect, Rect, RequestId, ScreenId, ScreenInfo, Size, TextEditingValue, TextInput,
+    TextInputConfiguration, View, ViewChange, ViewConfig, ViewError, ViewEvent, ViewId,
+    ViewMetrics, Window,
 };
 
 /// Capability handle to a `Display`, bound at `/svc/views.display`.
@@ -190,6 +191,14 @@ impl ViewHandle {
         Ok(())
     }
 
+    pub fn text_input(&self) -> Result<Option<TextInputHandle>, ViewError> {
+        self.check_live()?;
+        Ok(self
+            .inner
+            .text_input()
+            .map(|ti| TextInputHandle::new(ti, self.revoke.clone())))
+    }
+
     pub fn take_events(&self) -> Result<Option<ViewEventsStream>, ViewError> {
         self.check_live()?;
         Ok(self.inner.take_events().map(|rx| self.revoke.channel(rx)))
@@ -308,6 +317,75 @@ impl WindowHandle {
     pub fn activate(&self) -> Result<(), ViewError> {
         self.check_live()?;
         self.inner.activate();
+        Ok(())
+    }
+}
+
+/// Live-revocable capability handle to a `View`'s [`TextInput`] / IME connection.
+#[derive(Clone)]
+pub struct TextInputHandle {
+    inner: Arc<dyn TextInput>,
+    revoke: RevokeToken,
+}
+
+impl TextInputHandle {
+    pub fn new(inner: Arc<dyn TextInput>, revoke: RevokeToken) -> Self {
+        Self { inner, revoke }
+    }
+
+    fn check_live(&self) -> Result<(), ViewError> {
+        if self.revoke.is_revoked() {
+            Err(ViewError::Revoked)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn set_client(&self, config: TextInputConfiguration) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.set_client(config);
+        Ok(())
+    }
+
+    pub fn update_config(&self, config: TextInputConfiguration) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.update_config(config);
+        Ok(())
+    }
+
+    pub fn set_editing_state(&self, value: TextEditingValue) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.set_editing_state(value);
+        Ok(())
+    }
+
+    pub fn set_caret_rect(&self, rect: PixelRect) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.set_caret_rect(rect);
+        Ok(())
+    }
+
+    pub fn set_composing_rect(&self, rect: PixelRect) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.set_composing_rect(rect);
+        Ok(())
+    }
+
+    pub fn show(&self) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.show();
+        Ok(())
+    }
+
+    pub fn hide(&self) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.hide();
+        Ok(())
+    }
+
+    pub fn clear_client(&self) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.clear_client();
         Ok(())
     }
 }

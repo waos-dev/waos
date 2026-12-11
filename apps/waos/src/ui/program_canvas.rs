@@ -23,6 +23,7 @@ use waos_cap_views::{KeyEvent, KeyKind, ViewEvent};
 
 use crate::host::{from_gesture_pointer, from_waft_key};
 use crate::state::guest_views::GuestViewHandle;
+use crate::ui::program_text_input::ProgramTextInput;
 
 /// Waft widget displaying one WaOS guest view and forwarding pointer, key, focus, and cursor.
 pub struct ProgramCanvas {
@@ -57,6 +58,7 @@ impl StatefulWidget for ProgramCanvas {
             state: StateData::new(),
             focus: None,
             held_modifiers: BTreeMap::new(),
+            text_input: None,
         }
     }
 }
@@ -66,6 +68,7 @@ pub struct ProgramCanvasState {
     focus: Option<Ref<FocusNode>>,
     /// Modifier keys `(physical_usage -> logical_key_id)` last reported as held to this guest.
     held_modifiers: BTreeMap<u64, u64>,
+    text_input: Option<Ref<ProgramTextInput>>,
 }
 
 impl ProgramCanvasState {
@@ -149,11 +152,36 @@ impl State for ProgramCanvasState {
 
     fn init_state(self: Handle<Self>, app: &mut App) {
         let focus = FocusNode::new(app);
-        app.get_mut(self).focus = Some(focus);
+        let handle = self.widget(app).handle.clone();
+        let text_input = handle
+            .text_input_rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .map(|rx| {
+                ProgramTextInput::open(
+                    app,
+                    handle.view_id,
+                    handle.events_tx,
+                    handle.metrics,
+                    rx,
+                    self.context(app),
+                )
+            });
+        let st = app.get_mut(self);
+        st.focus = Some(focus);
+        st.text_input = text_input;
     }
 
     fn dispose(self: Handle<Self>, app: &mut App) {
-        if let Some(focus) = app.get_mut(self).focus.take() {
+        let (focus, text_input) = {
+            let st = app.get_mut(self);
+            (st.focus.take(), st.text_input.take())
+        };
+        if let Some(text_input) = text_input {
+            text_input.close(app);
+        }
+        if let Some(focus) = focus {
             focus.dispose(app);
         }
     }
@@ -290,6 +318,8 @@ mod tests {
             layer: Arc::new(DummyLayer),
             cursor: SystemMouseCursors::BASIC,
             events_tx: tx,
+            metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
+            text_input_rx: Arc::new(std::sync::Mutex::new(None)),
         };
 
         let mut tester = WidgetTester::with_view(

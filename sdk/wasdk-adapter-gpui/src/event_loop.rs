@@ -149,8 +149,16 @@ impl EventLoop {
             StreamEvent::ViewEvent(id, ev) => {
                 let window = self.platform.windows.borrow().get(&id).cloned();
                 if let Some(window) = window {
-                    if let ViewEvent::Focus(true) = &ev {
-                        self.platform.set_active_window(Some(window.handle()));
+                    match &ev {
+                        ViewEvent::Focus(true) => {
+                            self.platform.set_active_window(Some(window.handle()));
+                        }
+                        ViewEvent::Pointer(p)
+                            if matches!(p.phase.as_str(), "move" | "down" | "enter") =>
+                        {
+                            self.platform.mouse_moved();
+                        }
+                        _ => {}
                     }
                     window.view_event(ev);
                 }

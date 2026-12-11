@@ -12,8 +12,10 @@ use raw_window_handle::{
 };
 
 pub use crate::wasdk::views::views::{
-    Insets, KeyEvent, KeyKind, Metrics, PointerEvent, RequestFailure, RequestId, ViewChange,
-    ViewError, ViewEvent, ViewId, request_view, views as raw_views, watch_views,
+    Insets, KeyEvent, KeyKind, Metrics, NumberFormat, PixelRect, PointerEvent, RequestFailure,
+    RequestId, TextAffinity, TextCapitalization, TextEditingValue, TextInput, TextInputAction,
+    TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewChange, ViewError,
+    ViewEvent, ViewId, request_view, views as raw_views, watch_views,
 };
 
 /// Guest handle to a WaOS `View`, supporting `surface()` via `waos:views/handles` +
@@ -72,6 +74,10 @@ impl View {
 
     pub fn set_cursor(&self, cursor: &str) {
         self.raw.set_cursor(cursor);
+    }
+
+    pub fn text_input(&self) -> Option<TextInput> {
+        self.raw.text_input()
     }
 
     /// Obtains this view's `wasdk:gpu::Surface` via `waos:views/handles.surface-handle`

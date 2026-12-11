@@ -9,6 +9,7 @@
 
 mod handle;
 mod simulated;
+mod text_input;
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,10 +20,14 @@ use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, Permissio
 use waos_kernel::{Namespace, Object, RevokeGate};
 
 pub use handle::{
-    DisplayHandle, ScreenChangesStream, ViewChangeHandle, ViewChangesStream, ViewEventsStream,
-    ViewHandle, WindowHandle,
+    DisplayHandle, ScreenChangesStream, TextInputHandle, ViewChangeHandle, ViewChangesStream,
+    ViewEventsStream, ViewHandle, WindowHandle,
 };
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
+pub use text_input::{
+    NumberFormat, PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput,
+    TextInputAction, TextInputConfiguration, TextInputType, TextRange, TextSelection,
+};
 
 /// Permission capability identifier for opening views and inspecting screens (`/svc/views.display`).
 pub const CAP_VIEWS_DISPLAY: &str = "views.display";
@@ -235,6 +240,12 @@ pub enum ViewEvent {
     Key(KeyEvent),
     /// Input focus gained (`true`) or lost (`false`).
     Focus(bool),
+    /// An input method updated the editing text, selection, or composing range.
+    TextInputEditingValue(TextEditingValue),
+    /// The user triggered a configured text-input action (e.g. Done, Search, Newline).
+    TextInputAction(TextInputAction),
+    /// The host closed the active text-input connection.
+    TextInputClosed,
     /// User asked to close the view/window.
     CloseRequested,
     /// Window chrome state (frame, maximized, fullscreen) changed.
@@ -302,6 +313,11 @@ pub trait View: Send + Sync + 'static {
 
     /// Sets the pointer cursor style using a CSS/W3C cursor name (e.g. `"default"`, `"pointer"`).
     fn set_cursor(&self, cursor: &str);
+
+    /// Platform IME / soft-keyboard controller for this view, if supported by the host.
+    fn text_input(&self) -> Option<Arc<dyn TextInput>> {
+        None
+    }
 
     /// Takes the ordered `ViewEvent` stream (single-reader: returns `None` on subsequent calls).
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>>;

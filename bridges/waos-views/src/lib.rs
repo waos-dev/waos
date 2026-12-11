@@ -6,16 +6,17 @@ use std::sync::Arc;
 
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_views::{
-    CAP_VIEWS_DISPLAY, DisplayHandle, ScreenId, ScreenInfo, ViewChangeHandle, ViewConfig,
-    ViewHandle, WindowConfig, WindowHandle,
+    CAP_VIEWS_DISPLAY, DisplayHandle, ScreenId, ScreenInfo, TextInputHandle, ViewChangeHandle,
+    ViewConfig, ViewHandle, WindowConfig, WindowHandle,
 };
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess, stream_reader};
 use wasmtime::component::{Access, HasData, Linker, Resource, ResourceTable, StreamReader};
 
 use crate::convert::{
-    default_wit_metrics, default_wit_rect, from_wit_point, from_wit_rect, from_wit_size,
-    to_wit_error, to_wit_event, to_wit_metrics, to_wit_rect,
+    default_wit_metrics, default_wit_rect, from_wit_editing_value, from_wit_pixel_rect,
+    from_wit_point, from_wit_rect, from_wit_size, from_wit_text_input_config, to_wit_error,
+    to_wit_event, to_wit_metrics, to_wit_rect,
 };
 
 /// Binds a `DisplayHandle` capability at `/svc/views.display`.
@@ -28,6 +29,7 @@ struct ViewsTable(ResourceTable);
 
 pub type ViewObject = Arc<ViewHandle>;
 pub type WindowObject = Arc<WindowHandle>;
+pub type TextInputObject = Arc<TextInputHandle>;
 
 pub struct ViewsHost;
 
@@ -94,6 +96,7 @@ mod bindings {
             "wasdk:views/windows.window": super::WindowObject,
             "wasdk:views/screens.screen": waos_cap_views::ScreenInfo,
             "wasdk:views/views.view": super::ViewObject,
+            "wasdk:views/views.text-input": super::TextInputObject,
         },
     });
 }
@@ -490,8 +493,95 @@ impl views::HostView for ViewsView<'_> {
         Ok(())
     }
 
+    fn text_input(
+        &mut self,
+        view: Resource<ViewObject>,
+    ) -> wasmtime::Result<Option<Resource<TextInputObject>>> {
+        let view = self.get_handle(&view)?;
+        match view.text_input().ok().flatten() {
+            Some(ti) => Ok(Some(self.add_handle(Arc::new(ti))?)),
+            None => Ok(None),
+        }
+    }
+
     fn drop(&mut self, view: Resource<ViewObject>) -> wasmtime::Result<()> {
         self.close_handle(view)
+    }
+}
+
+impl views::HostTextInput for ViewsView<'_> {
+    fn set_client(
+        &mut self,
+        ti: Resource<TextInputObject>,
+        configuration: views::TextInputConfiguration,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&ti)?
+            .set_client(from_wit_text_input_config(configuration));
+        Ok(())
+    }
+
+    fn update_config(
+        &mut self,
+        ti: Resource<TextInputObject>,
+        configuration: views::TextInputConfiguration,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&ti)?
+            .update_config(from_wit_text_input_config(configuration));
+        Ok(())
+    }
+
+    fn set_editing_state(
+        &mut self,
+        ti: Resource<TextInputObject>,
+        value: views::TextEditingValue,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&ti)?
+            .set_editing_state(from_wit_editing_value(value));
+        Ok(())
+    }
+
+    fn set_caret_rect(
+        &mut self,
+        ti: Resource<TextInputObject>,
+        rect: views::PixelRect,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&ti)?
+            .set_caret_rect(from_wit_pixel_rect(rect));
+        Ok(())
+    }
+
+    fn set_composing_rect(
+        &mut self,
+        ti: Resource<TextInputObject>,
+        rect: views::PixelRect,
+    ) -> wasmtime::Result<()> {
+        let _ = self
+            .get_handle(&ti)?
+            .set_composing_rect(from_wit_pixel_rect(rect));
+        Ok(())
+    }
+
+    fn show(&mut self, ti: Resource<TextInputObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&ti)?.show();
+        Ok(())
+    }
+
+    fn hide(&mut self, ti: Resource<TextInputObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&ti)?.hide();
+        Ok(())
+    }
+
+    fn clear_client(&mut self, ti: Resource<TextInputObject>) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&ti)?.clear_client();
+        Ok(())
+    }
+
+    fn drop(&mut self, ti: Resource<TextInputObject>) -> wasmtime::Result<()> {
+        self.close_handle(ti)
     }
 }
 

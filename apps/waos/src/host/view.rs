@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use waft_embedder::ViewId as WaftViewId;
 use waos_bridge_waos_gpu::surface_target_object;
 use waos_cap_views::{
-    Rect, RequestId, ScreenId, Size, View, ViewEvent, ViewId, ViewMetrics, Window,
+    Rect, RequestId, ScreenId, Size, TextInput, View, ViewEvent, ViewId, ViewMetrics, Window,
 };
 use waos_kernel::Object;
 
@@ -15,6 +15,7 @@ use super::convert::{parse_cursor, to_waft_rect, to_waft_size};
 use super::display::{GuestViewCmd, WaftDisplayHub};
 use super::main_thread::MainThread;
 use super::surface::CompositionSurfaceTarget;
+use super::text_input::WaftTextInput;
 
 /// Shared window-state caches updated by the main thread on metrics/window changes.
 #[derive(Clone)]
@@ -119,6 +120,13 @@ impl View for WaftView {
         let _ = self
             .view_tx
             .send(GuestViewCmd::SetCursor(self.waft_id, parse_cursor(cursor)));
+    }
+
+    fn text_input(&self) -> Option<Arc<dyn TextInput>> {
+        Some(Arc::new(WaftTextInput::new(
+            self.waft_id,
+            self.view_tx.clone(),
+        )))
     }
 
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {

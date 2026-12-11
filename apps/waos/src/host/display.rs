@@ -16,6 +16,7 @@ use waos_cap_views::{
 };
 
 use super::main_thread::MainThread;
+use super::text_input::TextInputCmd;
 
 /// Narrow command channel from `WaftDisplay` / `WaftView` to `state::guest_views::GuestViews`.
 pub enum GuestViewCmd {
@@ -26,6 +27,7 @@ pub enum GuestViewCmd {
     },
     RequestFrame(WaftViewId),
     SetCursor(WaftViewId, SystemMouseCursor),
+    TextInput(WaftViewId, TextInputCmd),
     CloseAppWindows(String),
 }
 

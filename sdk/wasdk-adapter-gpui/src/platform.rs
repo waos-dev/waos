@@ -118,6 +118,12 @@ impl WasdkPlatform {
             .unwrap_or_else(|| Rc::new(WasdkDisplay::assumed()))
     }
 
+    pub(crate) fn mouse_moved(&self) {
+        if self.cursor_hidden.replace(false) {
+            self.apply_cursor(self.cursor.get());
+        }
+    }
+
     fn apply_cursor(&self, cursor: &str) {
         for window in self.windows.borrow().values() {
             window.set_cursor(cursor);

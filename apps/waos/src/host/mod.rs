@@ -12,6 +12,7 @@ mod main_thread;
 mod prompter;
 mod surface;
 mod system;
+mod text_input;
 mod view;
 
 use std::sync::Arc;
@@ -31,6 +32,11 @@ pub use main_thread::MainThread;
 pub use prompter::{PermissionPromptModel, WaftPrompter};
 pub use surface::CompositionSurfaceTarget;
 pub use system::WaftSystem;
+pub use text_input::{TextInputCmd, WaftTextInput};
+pub(crate) use text_input::{
+    from_waft_action, from_waft_editing_value, logical_rect, to_waft_configuration,
+    to_waft_editing_value,
+};
 pub use view::{WaftView, WaftWindow, WindowCaches};
 
 /// Assembled host capabilities backed by a running `waft::Shell`'s `App`.
