@@ -1,6 +1,6 @@
 //! Surfaces: wgpu's way to draw on a window, here on a program's view. The window is the view
 //! itself, or any window over one: `wasdk` gives a view its window handle, a number, and the view
-//! a handle names (`wasdk::view_of_window_handle`), which is how a surface finds its view
+//! a handle names (`wasdk::views::view_of_window_handle`), which is how a surface finds its view
 //! (`instance`), as wgpu's backend for the web finds its canvas. Each call maps to the view's
 //! surface's (`view.surface()`): its capabilities, its configuration, its texture each frame; the
 //! frame's present presents the view, with the layers it holds beneath it (`Queue::present`, in

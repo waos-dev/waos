@@ -52,7 +52,7 @@ impl InstanceInterface for WasdkInstance {
         };
         // SAFETY: wgpu's contract for the target is that its window is alive for the call.
         let handle = unsafe { WindowHandle::borrow_raw(raw_window_handle) };
-        let Some(view) = wasdk::view_of_window_handle(handle) else {
+        let Some(view) = wasdk::views::view_of_window_handle(handle) else {
             left_out(format_args!(
                 "a surface from a window handle other than a view's (a {raw_window_handle:?})"
             ))
