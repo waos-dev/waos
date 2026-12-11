@@ -1,4 +1,4 @@
-//! Standalone WIT bridge for `wasdk:file-watching@0.1.0`.
+//! Standalone WIT bridge for `wasdk:file-watcher@0.1.0`.
 //!
 //! Operates directly on `wasi:filesystem/types` `Descriptor`s (`waos_bridge_wasi_fs::DescriptorObject`)
 //! so directory watching inherits the exact same `DirHandle` permissions (`DirRights::READ`) and
@@ -23,13 +23,13 @@ mod bindings {
         inline: "
             package waos:host;
             world host {
-                import wasdk:file-watching/file-watching@0.1.0;
+                import wasdk:file-watcher/watcher@0.1.0;
             }
         ",
         path: [
             "../wasi-fs/wit/wasi-clocks",
             "../wasi-fs/wit/wasi-filesystem",
-            "wit/wasdk-file-watching",
+            "wit/wasdk-file-watcher",
         ],
         imports: {
             default: trappable,
@@ -40,36 +40,34 @@ mod bindings {
     });
 }
 
-use bindings::wasdk::file_watching::file_watching;
+use bindings::wasdk::file_watcher::watcher;
 use bindings::wasi::filesystem::types::ErrorCode;
 
-struct FileWatchingHost;
+struct FileWatcherHost;
 
-impl HasData for FileWatchingHost {
-    type Data<'a> = FileWatchingView<'a>;
+impl HasData for FileWatcherHost {
+    type Data<'a> = FileWatcherView<'a>;
 }
 
-struct FileWatchingView<'a>(&'a mut ProcessHandle);
+struct FileWatcherView<'a>(&'a mut ProcessHandle);
 
-pub struct FileWatchingBridge;
+pub struct FileWatcherBridge;
 
-impl Interface for FileWatchingBridge {
+impl Interface for FileWatcherBridge {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()> {
-        file_watching::add_to_linker::<_, FileWatchingHost>(linker, |wp| {
-            FileWatchingView(wp.process_mut())
-        })
+        watcher::add_to_linker::<_, FileWatcherHost>(linker, |wp| FileWatcherView(wp.process_mut()))
     }
 }
 
-impl file_watching::Host for FileWatchingView<'_> {}
+impl watcher::Host for FileWatcherView<'_> {}
 
-impl<T: Send + 'static> file_watching::HostWithStore<T> for FileWatchingHost {
+impl<T: Send + 'static> watcher::HostWithStore<T> for FileWatcherHost {
     async fn watch(
         accessor: &Accessor<T, Self>,
         directory: Resource<DescriptorObject>,
         recursive: bool,
         latency_ms: u32,
-    ) -> wasmtime::Result<Result<StreamReader<Vec<file_watching::Change>>, ErrorCode>> {
+    ) -> wasmtime::Result<Result<StreamReader<Vec<watcher::Change>>, ErrorCode>> {
         let id = HandleId::from_raw(directory.rep());
         let node = accessor.with(|mut access| access.get().0.handles().get::<FsHandle>(id))?;
         let dir = match node.as_dir() {
@@ -93,8 +91,8 @@ struct WatchProducer {
 }
 
 impl<D> StreamProducer<D> for WatchProducer {
-    type Item = Vec<file_watching::Change>;
-    type Buffer = Option<Vec<file_watching::Change>>;
+    type Item = Vec<watcher::Change>;
+    type Buffer = Option<Vec<watcher::Change>>;
 
     fn poll_produce<'a>(
         mut self: Pin<&mut Self>,
@@ -119,15 +117,15 @@ impl<D> StreamProducer<D> for WatchProducer {
     }
 }
 
-fn to_wit_change(change: FileChange) -> file_watching::Change {
+fn to_wit_change(change: FileChange) -> watcher::Change {
     match change {
-        FileChange::Created(p) => file_watching::Change::Created(p),
-        FileChange::Modified(p) => file_watching::Change::Modified(p),
-        FileChange::Removed(p) => file_watching::Change::Removed(p),
-        FileChange::Renamed(a, b) => file_watching::Change::Renamed((a, b)),
-        FileChange::Moved(p) => file_watching::Change::Moved(p),
-        FileChange::Other(p) => file_watching::Change::Other(p),
-        FileChange::Rescan(p) => file_watching::Change::Rescan(p),
+        FileChange::Created(p) => watcher::Change::Created(p),
+        FileChange::Modified(p) => watcher::Change::Modified(p),
+        FileChange::Removed(p) => watcher::Change::Removed(p),
+        FileChange::Renamed(a, b) => watcher::Change::Renamed((a, b)),
+        FileChange::Moved(p) => watcher::Change::Moved(p),
+        FileChange::Other(p) => watcher::Change::Other(p),
+        FileChange::Rescan(p) => watcher::Change::Rescan(p),
     }
 }
 

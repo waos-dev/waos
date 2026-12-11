@@ -50,7 +50,7 @@ waos-bridge-waos-audio = { path = "bridges/waos-audio" }
 waos-bridge-waos-clipboard = { path = "bridges/waos-clipboard" }
 waos-bridge-waos-data-transfer = { path = "bridges/waos-data-transfer" }
 waos-bridge-waos-file-picker = { path = "bridges/waos-file-picker" }
-waos-bridge-waos-file-watching = { path = "bridges/waos-file-watching" }
+waos-bridge-waos-file-watcher = { path = "bridges/waos-file-watcher" }
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-waos-fonts = { path = "bridges/waos-fonts" }
 waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }

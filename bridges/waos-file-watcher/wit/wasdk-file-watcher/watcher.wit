@@ -1,6 +1,6 @@
-package wasdk:file-watching@0.1.0;
+package wasdk:file-watcher@0.1.0;
 
-interface file-watching {
+interface watcher {
     use wasi:filesystem/types@0.3.0.{descriptor, error-code};
 
     variant change {

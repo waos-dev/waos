@@ -17,7 +17,7 @@ use waos_bridge_waos_audio::AudioBridge;
 use waos_bridge_waos_clipboard::ClipboardBridge;
 use waos_bridge_waos_data_transfer::DataTransferBridge;
 use waos_bridge_waos_file_picker::FilePickerBridge;
-use waos_bridge_waos_file_watching::FileWatchingBridge;
+use waos_bridge_waos_file_watcher::FileWatcherBridge;
 use waos_bridge_waos_fonts::FontsBridge;
 use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
@@ -51,7 +51,7 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
         .interface(DataTransferBridge)
         .interface(ClipboardBridge)
         .interface(FilePickerBridge)
-        .interface(FileWatchingBridge)
+        .interface(FileWatcherBridge)
         .interface(FontsBridge)
         .interface(GpuBridge)
         .interface(PackagesBridge)

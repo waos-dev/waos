@@ -1,6 +1,6 @@
 [package]
-name = "waos-bridge-waos-file-watching"
-description = "WIT bridge for wasdk:file-watching@0.1.0 over waos-cap-files DirHandle::watch"
+name = "waos-bridge-waos-file-watcher"
+description = "WIT bridge for wasdk:file-watcher@0.1.0 over waos-cap-files DirHandle::watch"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
