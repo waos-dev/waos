@@ -10,3 +10,25 @@ interface control {
     /// Waits for the next interrupt signal (e.g. Ctrl-C). Returns `false` if no terminal is bound.
     wait-interrupt: async func() -> bool;
 }
+
+interface pty {
+    use waos:kernel/handles@0.1.0.{handle};
+
+    /// Parent-side controller for an in-memory virtual terminal passed to a child process at
+    /// `/svc/terminal.control`.
+    resource controller {
+        constructor(cols: u16, rows: u16);
+
+        /// Updates the terminal dimensions reported by `control.get-size`.
+        set-size: func(cols: u16, rows: u16);
+
+        /// Returns whether the child process currently has raw input mode enabled.
+        is-raw-mode: func() -> bool;
+
+        /// Delivers an interrupt signal (Ctrl-C) waking any child awaiting `control.wait-interrupt`.
+        interrupt: func();
+
+        /// Exports the child-side `Terminal` capability handle for binding at `/svc/terminal.control`.
+        to-handle: func() -> handle;
+    }
+}

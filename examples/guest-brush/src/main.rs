@@ -77,6 +77,12 @@ async fn run() -> u8 {
         return 1;
     }
 
+    if let Ok(pwd) = std::env::var("PWD")
+        && !pwd.is_empty()
+    {
+        let _ = std::env::set_current_dir(&pwd);
+    }
+
     let args: Vec<String> = std::env::args().collect();
     let show_prompt = !args.iter().any(|a| a == "--no-prompt");
     let command_arg = args

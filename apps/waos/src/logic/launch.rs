@@ -1,6 +1,14 @@
-//! Launch-mode classification and persistent state-root path rules.
+//! Launch-mode classification, CLI flag parsing, and persistent state-root path rules.
 
 use std::path::{Path, PathBuf};
+
+/// Parsed startup configuration for `waos-app`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchConfig {
+    pub mode: LaunchMode,
+    /// Optional `--packages <dir>` override for the system package store.
+    pub packages_dir: Option<PathBuf>,
+}
 
 /// What a desktop invocation of `waos-app` runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,23 +19,60 @@ pub enum LaunchMode {
     Direct { target: String, app_id: String },
 }
 
-impl LaunchMode {
-    /// Classifies command-line arguments (excluding argv[0]).
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
-        let Some(target) = args.into_iter().next() else {
-            return Self::Launcher;
+impl LaunchConfig {
+    /// Parses command-line arguments (excluding argv[0]).
+    ///
+    /// Supports `--packages <dir>` / `--packages=<dir>` and an optional positional `<target.wasm>`.
+    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut iter = args.into_iter();
+        let mut packages_dir = None;
+        let mut target = None;
+
+        while let Some(arg) = iter.next() {
+            if arg == "--packages" {
+                let dir = iter
+                    .next()
+                    .ok_or_else(|| "missing directory after `--packages`".to_owned())?;
+                packages_dir = Some(PathBuf::from(dir));
+            } else if let Some(dir) = arg.strip_prefix("--packages=") {
+                if dir.is_empty() {
+                    return Err("missing directory after `--packages=`".to_owned());
+                }
+                packages_dir = Some(PathBuf::from(dir));
+            } else if arg.starts_with('-') {
+                return Err(format!("unknown option `{arg}`"));
+            } else if target.is_none() {
+                target = Some(arg);
+            } else {
+                return Err(format!("unexpected argument `{arg}`"));
+            }
+        }
+
+        let mode = match target {
+            None => LaunchMode::Launcher,
+            Some(target) => {
+                let app_id = Path::new(&target)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("guest")
+                    .to_owned();
+                LaunchMode::Direct { target, app_id }
+            }
         };
-        let app_id = Path::new(&target)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("guest")
-            .to_owned();
-        Self::Direct { target, app_id }
+
+        Ok(Self { mode, packages_dir })
+    }
+
+    /// Resolves the package store directory: `--packages` override or `<state_root>/packages`.
+    pub fn resolve_packages_dir(&self, state_root: &Path) -> PathBuf {
+        self.packages_dir
+            .clone()
+            .unwrap_or_else(|| state_root.join("packages"))
     }
 }
 
-/// Resolves WaOS's persistent desktop state directory (`~/.waos-desktop` or temp fallback).
+/// Resolves WaOS's persistent state directory (`~/.waos` or temp fallback).
 pub fn default_state_root() -> PathBuf {
     state_root_from(
         std::env::var_os("HOME").map(PathBuf::from),
@@ -36,8 +81,8 @@ pub fn default_state_root() -> PathBuf {
 }
 
 pub fn state_root_from(home: Option<PathBuf>, temp_dir: PathBuf) -> PathBuf {
-    home.map(|dir| dir.join(".waos-desktop"))
-        .unwrap_or_else(|| temp_dir.join("waos-desktop"))
+    home.map(|dir| dir.join(".waos"))
+        .unwrap_or_else(|| temp_dir.join("waos"))
 }
 
 #[cfg(test)]
@@ -46,32 +91,54 @@ mod tests {
 
     #[test]
     fn no_args_launches_shell() {
-        assert_eq!(
-            LaunchMode::from_args(Vec::<String>::new()),
-            LaunchMode::Launcher
-        );
+        let cfg = LaunchConfig::from_args(Vec::<String>::new()).unwrap();
+        assert_eq!(cfg.mode, LaunchMode::Launcher);
+        assert_eq!(cfg.packages_dir, None);
     }
 
     #[test]
-    fn wasm_arg_derives_direct_mode_and_app_id() {
+    fn wasm_arg_and_packages_flag_parse_in_either_order() {
+        let cfg = LaunchConfig::from_args([
+            "--packages".to_owned(),
+            "dist/packages".to_owned(),
+            "dist/zed.wasm".to_owned(),
+        ])
+        .unwrap();
         assert_eq!(
-            LaunchMode::from_args(["dist/hummingbird.wasm".to_owned()]),
+            cfg.mode,
             LaunchMode::Direct {
-                target: "dist/hummingbird.wasm".to_owned(),
-                app_id: "hummingbird".to_owned(),
+                target: "dist/zed.wasm".to_owned(),
+                app_id: "zed".to_owned(),
             }
         );
+        assert_eq!(cfg.packages_dir, Some(PathBuf::from("dist/packages")));
+
+        let cfg2 = LaunchConfig::from_args([
+            "dist/zed.wasm".to_owned(),
+            "--packages=/opt/waos/pkgs".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(cfg2.packages_dir, Some(PathBuf::from("/opt/waos/pkgs")));
     }
 
     #[test]
-    fn state_root_prefers_home_then_falls_back_to_temp() {
+    fn missing_packages_value_is_an_error() {
+        assert!(LaunchConfig::from_args(["--packages".to_owned()]).is_err());
+        assert!(LaunchConfig::from_args(["--packages=".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn state_root_and_default_packages_dir_follow_home_convention() {
+        let root = state_root_from(Some(PathBuf::from("/Users/alice")), PathBuf::from("/tmp"));
+        assert_eq!(root, PathBuf::from("/Users/alice/.waos"));
+        let cfg = LaunchConfig::from_args(Vec::<String>::new()).unwrap();
         assert_eq!(
-            state_root_from(Some(PathBuf::from("/Users/alice")), PathBuf::from("/tmp")),
-            PathBuf::from("/Users/alice/.waos-desktop")
+            cfg.resolve_packages_dir(&root),
+            PathBuf::from("/Users/alice/.waos/packages")
         );
         assert_eq!(
             state_root_from(None, PathBuf::from("/tmp")),
-            PathBuf::from("/tmp/waos-desktop")
+            PathBuf::from("/tmp/waos")
         );
     }
 }

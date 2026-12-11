@@ -521,7 +521,13 @@ impl System {
 
         let process = spawn_executable(&self.kernel.root_job(), executable.as_ref(), &app_id, env)
             .map_err(|e| format!("failed to launch `{target}`: {e}"))?;
-        Ok(AppSession::new(app_id, process, container.mounts, gates))
+        Ok(AppSession::new(
+            app_id,
+            process,
+            container.mounts,
+            gates,
+            self.default_broker.clone(),
+        ))
     }
 
     async fn resolve_executable(&self, target: &str) -> Result<Arc<dyn Executable>, String> {
@@ -614,6 +620,10 @@ impl System {
             .unwrap_or_else(|| Arc::new(MountTable::in_memory()));
         env = mount_table.restore_into(env);
         env = env.bind(Namespace::service_path(SERVICE_MOUNTS), mount_table);
+        let has_shell = spec.env_vars.iter().any(|(k, _)| k == "SHELL");
+        if self.pkg_resolver.is_some() && !has_shell {
+            env = env.env_var("SHELL", "/bin/brush");
+        }
         for (k, v) in spec.env_vars {
             env = env.env_var(k, v);
         }

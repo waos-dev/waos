@@ -5405,8 +5405,11 @@ dependencies = [
  "waos-cap-clipboard",
  "waos-cap-clocks",
  "waos-cap-file-picker",
+ "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
+ "waos-cap-packages",
+ "waos-cap-permissions",
  "waos-cap-random",
  "waos-cap-system",
  "waos-cap-views",
@@ -5597,6 +5600,7 @@ dependencies = [
 name = "waos-bridge-waos-terminal"
 version = "0.1.0"
 dependencies = [
+ "waos-bridge-waos-kernel",
  "waos-cap-terminal",
  "waos-kernel",
  "waos-runner-wasm",

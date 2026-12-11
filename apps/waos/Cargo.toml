@@ -25,8 +25,11 @@ waos-cap-audio = { workspace = true, features = ["local"] }
 waos-cap-clipboard.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-file-picker.workspace = true
+waos-cap-files.workspace = true
 waos-cap-fonts.workspace = true
 waos-cap-gpu.workspace = true
+waos-cap-packages.workspace = true
+waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
 waos-cap-system.workspace = true
 waos-cap-views.workspace = true

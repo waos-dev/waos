@@ -180,7 +180,7 @@ pub trait PermissionBroker: Send + Sync + 'static {
 pub struct DefaultPermissionBroker {
     prompter: Arc<dyn Prompter>,
     providers: HashMap<String, Arc<dyn CapabilityProvider>>,
-    gates: Mutex<Vec<RevokeGate>>,
+    gates: Mutex<HashMap<(String, String), Vec<RevokeGate>>>,
 }
 
 impl DefaultPermissionBroker {
@@ -188,7 +188,7 @@ impl DefaultPermissionBroker {
         Self {
             prompter,
             providers: HashMap::new(),
-            gates: Mutex::new(Vec::new()),
+            gates: Mutex::new(HashMap::new()),
         }
     }
 
@@ -216,13 +216,28 @@ impl DefaultPermissionBroker {
         provider.grant(requester, request).await
     }
 
+    /// Live-revokes all dynamic grants of `capability` previously issued to `requester`.
+    pub fn revoke_for(&self, requester: &str, capability: &str) -> bool {
+        let mut gates = self
+            .gates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(list) = gates.remove(&(requester.to_owned(), capability.to_owned())) else {
+            return false;
+        };
+        for gate in &list {
+            gate.revoke();
+        }
+        !list.is_empty()
+    }
+
     /// Live-revokes all revocable capabilities previously granted by this broker.
     pub fn revoke_all(&self) {
         let gates = self
             .gates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for gate in gates.iter() {
+        for gate in gates.values().flatten() {
             gate.revoke();
         }
     }
@@ -250,6 +265,8 @@ impl PermissionBroker for DefaultPermissionBroker {
             self.gates
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .entry((requester.to_owned(), request.capability.clone()))
+                .or_default()
                 .push(gate);
         }
         Ok(grant)

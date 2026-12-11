@@ -16,6 +16,7 @@ use waos_cap_files::{
     DirHandle, DirRights, ExternalTarget, HostDirectory, MountRecord, MountStore, MountTable,
     PersistRef, StoredMount,
 };
+use waos_cap_permissions::DefaultPermissionBroker;
 use waos_kernel::{ExitStatus, ProcessHandle, RevokeGate, RevokeToken};
 
 use crate::Stdio;
@@ -183,6 +184,7 @@ pub struct AppSession {
     pub process: ProcessHandle,
     pub mounts: Arc<MountTable>,
     gates: HashMap<String, RevokeGate>,
+    broker: Option<Arc<DefaultPermissionBroker>>,
 }
 
 impl AppSession {
@@ -191,22 +193,30 @@ impl AppSession {
         process: ProcessHandle,
         mounts: Arc<MountTable>,
         gates: HashMap<String, RevokeGate>,
+        broker: Option<Arc<DefaultPermissionBroker>>,
     ) -> Self {
         Self {
             app_id,
             process,
             mounts,
             gates,
+            broker,
         }
     }
 
-    /// Live-revokes a startup capability (e.g. `"audio"`, `"clipboard.read"`).
+    /// Live-revokes a startup or dynamically granted capability (e.g. `"audio"`, `"packages.read"`).
     pub fn revoke_capability(&self, capability: &str) -> bool {
-        let Some(gate) = self.gates.get(capability) else {
-            return false;
-        };
-        gate.revoke();
-        true
+        let mut revoked = false;
+        if let Some(gate) = self.gates.get(capability) {
+            gate.revoke();
+            revoked = true;
+        }
+        if let Some(broker) = &self.broker
+            && broker.revoke_for(&self.app_id, capability)
+        {
+            revoked = true;
+        }
+        revoked
     }
 
     /// Lists all active external mounts granted to this app.

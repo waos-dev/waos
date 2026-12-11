@@ -6,7 +6,8 @@
 //! - `HostTerminal`: controls the host OS TTY (raw input while preserving `OPOST | ONLCR`
 //!   so `\n` translates to `\r\n`, matching `brush-interactive` / readline expectations) and
 //!   automatically restores the saved terminal state on `Drop`.
-//! - `SimulatedTerminal`: deterministic in-memory terminal for E2E tests (zero real TTY / sleep).
+//! - `VirtualTerminal`: in-memory virtual terminal controller (used by guest terminal emulators via
+//!   `waos:terminal/pty` and by deterministic E2E tests).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,14 +119,18 @@ impl Drop for HostTerminal {
     }
 }
 
-/// Deterministic in-memory `Terminal` for tests.
-pub struct SimulatedTerminal {
+/// In-memory virtual [`Terminal`] controlled programmatically by a parent terminal emulator
+/// (e.g. via `waos:terminal/pty`) or by deterministic tests.
+pub struct VirtualTerminal {
     size: Mutex<(u16, u16)>,
     raw_mode: AtomicBool,
     interrupt: Notify,
 }
 
-impl SimulatedTerminal {
+/// Alias retained for deterministic E2E tests.
+pub type SimulatedTerminal = VirtualTerminal;
+
+impl VirtualTerminal {
     pub fn new(cols: u16, rows: u16) -> Self {
         Self {
             size: Mutex::new((cols, rows)),
@@ -148,7 +153,7 @@ impl SimulatedTerminal {
 }
 
 #[async_trait]
-impl Terminal for SimulatedTerminal {
+impl Terminal for VirtualTerminal {
     fn size(&self) -> (u16, u16) {
         *self.size.lock().unwrap_or_else(|p| p.into_inner())
     }

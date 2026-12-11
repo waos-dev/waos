@@ -1,12 +1,13 @@
 [package]
 name = "waos-bridge-waos-terminal"
-description = "WIT bridge for waos:terminal/control@0.1.0"
+description = "WIT bridge for waos:terminal/{control,pty}@0.1.0"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
+waos-bridge-waos-kernel.workspace = true
 waos-cap-terminal.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true

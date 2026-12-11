@@ -2,20 +2,25 @@
 //! inside one unified `MultiViewApp`.
 
 pub mod launcher;
+pub mod permission_dialog;
 pub mod program_canvas;
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use waft::{
     App, Brightness, BuildContext, Directionality, Entity, IntoWidget, Listener, MultiViewApp,
     StatelessWidget, TextDirection, ViewId, WidgetRef, WindowConfig, run_widget,
 };
 use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
+use waos_cap_permissions::Decision;
 
+use crate::host::WaftPrompter;
 use crate::state::guest_views::GuestViews;
 use crate::state::launcher::LauncherState;
 use crate::ui::launcher::LauncherPage;
+use crate::ui::permission_dialog::PermissionDialog;
 use crate::ui::program_canvas::ProgramCanvas;
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
@@ -26,6 +31,7 @@ pub fn mount_shell(
     app: &mut App,
     launcher_state: Option<Entity<LauncherState>>,
     guest_views: Entity<GuestViews>,
+    prompter: Arc<WaftPrompter>,
 ) {
     if launcher_state.is_some() {
         let config = WindowConfig {
@@ -43,6 +49,7 @@ pub fn mount_shell(
 
     let close_launcher = launcher_state.clone();
     let close_guests = guest_views.clone();
+    let close_prompter = prompter.clone();
     let views = MultiViewApp::new(move |app, view| {
         if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
             let state = launcher_state.as_ref()?.clone();
@@ -54,6 +61,33 @@ pub fn mount_shell(
                         LauncherReader {
                             state,
                             view_id: view.id(),
+                        }
+                        .into_widget(),
+                    )
+                    .into_widget(),
+                )
+                .into_widget(),
+            );
+        }
+
+        if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
+            let model = prompter.model(prompt_id)?;
+            let view_id = view.id();
+            let allow_prompter = prompter.clone();
+            let deny_prompter = prompter.clone();
+            return Some(
+                Directionality::new(
+                    TextDirection::Ltr,
+                    CupertinoTheme::new(
+                        CupertinoThemeData::new().with_brightness(Brightness::Dark),
+                        PermissionDialog {
+                            model,
+                            on_allow: Listener::new(move |app| {
+                                allow_prompter.resolve(prompt_id, Decision::Allow, app, view_id);
+                            }),
+                            on_deny: Listener::new(move |app| {
+                                deny_prompter.resolve(prompt_id, Decision::Deny, app, view_id);
+                            }),
                         }
                         .into_widget(),
                     )
@@ -85,6 +119,10 @@ pub fn mount_shell(
             } else {
                 std::process::exit(0);
             }
+            return;
+        }
+        if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
+            close_prompter.resolve(prompt_id, Decision::Deny, app, view.id());
             return;
         }
         // Guest view close requests are already intercepted and forwarded to the guest by

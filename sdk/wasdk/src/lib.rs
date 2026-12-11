@@ -5,6 +5,7 @@
 //! registration for `wasdk-wgpu`.
 
 pub mod keys;
+pub mod process;
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -24,6 +25,12 @@ wit_bindgen::generate!({
             import wasi:filesystem/preopens@0.3.0;
             import wasdk:file-watcher/watcher@0.1.0;
             import waos:kernel/handles@0.1.0;
+            import waos:kernel/namespace@0.1.0;
+            import waos:kernel/pipe@0.1.0;
+            import waos:kernel/process@0.1.0;
+            import waos:permissions/broker@0.1.0;
+            import waos:terminal/control@0.1.0;
+            import waos:terminal/pty@0.1.0;
             import wasdk:views/windows@0.1.0;
             import wasdk:views/screens@0.1.0;
             import wasdk:views/views@0.1.0;
@@ -44,6 +51,8 @@ wit_bindgen::generate!({
         "../../bridges/wasi-fs/wit/wasi-filesystem",
         "../../bridges/waos-file-watcher/wit/wasdk-file-watcher",
         "../../bridges/waos-kernel/wit/waos-kernel",
+        "../../bridges/waos-permissions/wit/waos-permissions",
+        "../../bridges/waos-terminal/wit/waos-terminal",
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
         "../../bridges/waos-fonts/wit/wasdk-fonts",
@@ -63,7 +72,9 @@ wit_bindgen::generate!({
 });
 
 pub use waos::gpu::surface_handles;
-pub use waos::kernel::handles;
+pub use waos::kernel::{handles, namespace, pipe};
+pub use waos::permissions::broker as permissions;
+pub use waos::terminal::{control as terminal_control, pty as terminal_pty};
 pub use waos::views::handles as view_handles;
 pub use wasdk::audio::audio;
 pub use wasdk::clipboard::clipboard;
