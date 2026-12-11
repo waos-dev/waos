@@ -19,7 +19,9 @@ async-trait = "0.1"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tracing = "0.1"
+symphonia = { version = "0.6", default-features = false, features = ["all"] }
 wasmtime = { version = "51.0.0", features = ["component-model-async"] }
+web-audio-api = { version = "1.7.0", default-features = false }
 wgpu-core = "30"
 wgpu-types = "30"
 
@@ -27,6 +29,7 @@ waos-kernel = { path = "crates/kernel" }
 waos-runner-wasm = { path = "crates/runner-wasm" }
 waos-boot = { path = "crates/boot" }
 
+waos-cap-audio = { path = "capabilities/audio" }
 waos-cap-clipboard = { path = "capabilities/clipboard" }
 waos-cap-data-transfer = { path = "capabilities/data-transfer" }
 waos-cap-file-picker = { path = "capabilities/file-picker" }
@@ -42,6 +45,7 @@ waos-cap-system = { path = "capabilities/system" }
 waos-cap-terminal = { path = "capabilities/terminal" }
 waos-cap-views = { path = "capabilities/views" }
 
+waos-bridge-waos-audio = { path = "bridges/waos-audio" }
 waos-bridge-waos-clipboard = { path = "bridges/waos-clipboard" }
 waos-bridge-waos-data-transfer = { path = "bridges/waos-data-transfer" }
 waos-bridge-waos-file-picker = { path = "bridges/waos-file-picker" }

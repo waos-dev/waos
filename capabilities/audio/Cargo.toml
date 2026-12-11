@@ -1,0 +1,20 @@
+[package]
+name = "waos-cap-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic Web Audio device capability with live-revocable playback and microphone gates"
+
+[features]
+default = []
+local = ["web-audio-api/cpal"]
+
+[dependencies]
+async-trait.workspace = true
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+web-audio-api.workspace = true
+
+[lints]
+workspace = true

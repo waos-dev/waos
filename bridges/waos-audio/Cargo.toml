@@ -1,0 +1,20 @@
+[package]
+name = "waos-bridge-waos-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for wasdk:audio/audio@1.0.0, gated by /svc/audio and /svc/microphone"
+
+[dependencies]
+futures.workspace = true
+symphonia.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+waos-cap-audio.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

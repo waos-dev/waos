@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use waft_embedder_default::DefaultEmbedder;
 use waos_boot::{LaunchSpec, System};
+use waos_cap_audio::{AudioHandle, LocalAudio};
 use waos_cap_clipboard::{ClipboardReadHandle, ClipboardWriteHandle};
 use waos_cap_clocks::HostClock;
 use waos_cap_file_picker::FilePickerHandle;
@@ -72,6 +73,7 @@ async fn run_guest(
 
     let clock = Arc::new(HostClock::new());
     let fonts = Arc::new(HostFontStore::platform());
+    let audio = Arc::new(LocalAudio::without_microphone());
     let system = match System::builder(runtime)
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
@@ -81,6 +83,7 @@ async fn run_guest(
         .with_system(host.system.clone())
         .with_clipboard(host.clipboard.clone())
         .with_file_picker(host.file_picker.clone())
+        .with_audio(audio.clone())
         .build()
     {
         Ok(s) => s,
@@ -98,6 +101,7 @@ async fn run_guest(
     let clipboard_read_gate = RevokeGate::new();
     let clipboard_write_gate = RevokeGate::new();
     let file_picker_gate = RevokeGate::new();
+    let audio_gate = RevokeGate::new();
     let spec = LaunchSpec::new(&name)
         .with_display(Arc::new(DisplayHandle::new(
             host.display.clone(),
@@ -120,7 +124,8 @@ async fn run_guest(
         .with_file_picker(Arc::new(FilePickerHandle::new(
             host.file_picker,
             file_picker_gate.token(),
-        )));
+        )))
+        .with_audio(Arc::new(AudioHandle::new(audio, audio_gate.token())));
 
     let code = match system.launch(&target, spec).await {
         Ok(proc) => match proc.wait().await {

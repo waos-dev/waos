@@ -29,6 +29,7 @@ wit_bindgen::generate!({
             import wasdk:data-transfer/transfer@0.1.0;
             import wasdk:clipboard/clipboard@0.1.0;
             import wasdk:file-picker/picker@0.1.0;
+            import wasdk:audio/audio@1.0.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;
             import waos:gpu/surface-handles@0.1.0;
@@ -43,6 +44,7 @@ wit_bindgen::generate!({
         "../../bridges/waos-data-transfer/wit/wasdk-data-transfer",
         "../../bridges/waos-clipboard/wit/wasdk-clipboard",
         "../../bridges/waos-file-picker/wit/wasdk-file-picker",
+        "../../bridges/waos-audio/wit/wasdk-audio",
         "../../bridges/waos-gpu/wit/wasdk-gpu",
         "../../bridges/waos-gpu/wit/waos-gpu-surface",
     ],
@@ -56,6 +58,7 @@ wit_bindgen::generate!({
 pub use waos::gpu::surface_handles;
 pub use waos::kernel::handles;
 pub use waos::views::handles as view_handles;
+pub use wasdk::audio::audio;
 pub use wasdk::clipboard::clipboard;
 pub use wasdk::data_transfer::transfer as data_transfer;
 pub use wasdk::file_picker::picker as file_picker;

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use waos_bridge_waos_audio::AudioBridge;
 use waos_bridge_waos_clipboard::ClipboardBridge;
 use waos_bridge_waos_data_transfer::DataTransferBridge;
 use waos_bridge_waos_file_picker::FilePickerBridge;
@@ -37,6 +38,7 @@ pub use system::{LaunchSpec, Stdio, System, SystemBuilder};
 pub fn wasm_runner() -> wasmtime::Result<Runner> {
     Runner::builder()
         .interface(KernelBridge)
+        .interface(AudioBridge)
         .interface(DataTransferBridge)
         .interface(ClipboardBridge)
         .interface(FilePickerBridge)

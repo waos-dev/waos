@@ -17,6 +17,7 @@ waft-embedder-default = { path = "../../../waft/crates/waft-embedder-default" }
 waos-boot.workspace = true
 waos-bridge-waos-gpu.workspace = true
 waos-bridge-waos-views.workspace = true
+waos-cap-audio = { workspace = true, features = ["local"] }
 waos-cap-clipboard.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-file-picker.workspace = true

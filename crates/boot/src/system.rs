@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use waos_bridge_waos_audio::{with_audio, with_microphone};
 use waos_bridge_waos_clipboard::{with_clipboard_read, with_clipboard_write};
 use waos_bridge_waos_file_picker::with_file_picker;
 use waos_bridge_waos_fonts::with_fonts;
@@ -20,6 +21,9 @@ use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_s
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_random::with_random;
+use waos_cap_audio::{
+    AudioDevices, AudioHandle, AudioProvider, MicrophoneHandle, MicrophoneProvider,
+};
 use waos_cap_clipboard::{
     Clipboard, ClipboardReadHandle, ClipboardReadProvider, ClipboardWriteHandle,
     ClipboardWriteProvider,
@@ -95,6 +99,8 @@ pub struct LaunchSpec {
     pub clipboard_read: Option<Arc<ClipboardReadHandle>>,
     pub clipboard_write: Option<Arc<ClipboardWriteHandle>>,
     pub file_picker: Option<Arc<FilePickerHandle>>,
+    pub audio: Option<Arc<AudioHandle>>,
+    pub microphone: Option<Arc<MicrophoneHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
@@ -114,6 +120,8 @@ impl LaunchSpec {
             clipboard_read: None,
             clipboard_write: None,
             file_picker: None,
+            audio: None,
+            microphone: None,
             mounts: Vec::new(),
             env_vars: Vec::new(),
             args: Vec::new(),
@@ -166,6 +174,16 @@ impl LaunchSpec {
         self
     }
 
+    pub fn with_audio(mut self, audio: Arc<AudioHandle>) -> Self {
+        self.audio = Some(audio);
+        self
+    }
+
+    pub fn with_microphone(mut self, microphone: Arc<MicrophoneHandle>) -> Self {
+        self.microphone = Some(microphone);
+        self
+    }
+
     pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirHandle) -> Self {
         self.mounts.push((guest_path.into(), cap));
         self
@@ -201,6 +219,7 @@ pub struct SystemBuilder {
     system: Option<Arc<dyn SystemInfo>>,
     clipboard: Option<Arc<dyn Clipboard>>,
     file_picker: Option<Arc<dyn FilePicker>>,
+    audio: Option<Arc<dyn AudioDevices>>,
     prompter: Option<Arc<dyn Prompter>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
@@ -218,6 +237,7 @@ impl SystemBuilder {
             system: None,
             clipboard: None,
             file_picker: None,
+            audio: None,
             prompter: None,
             extra_providers: Vec::new(),
         }
@@ -269,6 +289,11 @@ impl SystemBuilder {
 
     pub fn with_file_picker(mut self, picker: Arc<dyn FilePicker>) -> Self {
         self.file_picker = Some(picker);
+        self
+    }
+
+    pub fn with_audio(mut self, audio: Arc<dyn AudioDevices>) -> Self {
+        self.audio = Some(audio);
         self
     }
 
@@ -332,6 +357,11 @@ impl SystemBuilder {
         }
         if let Some(picker) = self.file_picker {
             broker.register(Arc::new(FilePickerProvider::new(picker)));
+            has_providers = true;
+        }
+        if let Some(audio) = self.audio {
+            broker.register(Arc::new(AudioProvider::new(audio.clone())));
+            broker.register(Arc::new(MicrophoneProvider::new(audio)));
             has_providers = true;
         }
 
@@ -437,6 +467,12 @@ impl System {
         }
         if let Some(picker) = spec.file_picker {
             env = with_file_picker(env, picker);
+        }
+        if let Some(audio) = spec.audio {
+            env = with_audio(env, audio);
+        }
+        if let Some(microphone) = spec.microphone {
+            env = with_microphone(env, microphone);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());
