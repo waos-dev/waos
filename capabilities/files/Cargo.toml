@@ -12,6 +12,7 @@ cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
 rustix = { version = "1", features = ["fs", "std"] }
 tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
 waos-kernel.workspace = true
 
 [dev-dependencies]

@@ -2,19 +2,20 @@
 //! `Changed` staleness, file entries, per-representation delayed `Promise` channels (both single
 //! buffer and chunked streaming), and `flush()`.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use tokio::sync::{oneshot, watch};
+use waos_cap_files::ExternalTarget;
 
 use crate::{
-    Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile,
-    TransferError, TransferredEntry,
+    Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile, TransferError,
 };
 
 struct StoredItem {
     representations: Vec<(String, DataContent)>,
-    file: Option<TransferredEntry>,
+    file: Option<PathBuf>,
 }
 
 struct ClipboardState {
@@ -67,14 +68,20 @@ impl SimulatedClipboard {
         self.changes_tx.send_modify(|rev| *rev += 1);
     }
 
-    /// Directly replaces the clipboard with a transferred file/folder entry (plus optional text).
-    pub fn set_file(&self, entry: TransferredEntry) {
-        let name_bytes = entry.display_name.as_bytes().to_vec();
+    /// Directly replaces the clipboard with a host file or directory reference (plus text name).
+    pub fn set_file(&self, host_path: impl Into<PathBuf>) {
+        let host_path = host_path.into();
+        let name = host_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .as_bytes()
+            .to_vec();
         let mut st = self.state.lock().unwrap_or_else(|p| p.into_inner());
         st.generation += 1;
         st.items = vec![StoredItem {
-            representations: vec![("text/plain".to_owned(), DataContent::Data(name_bytes))],
-            file: Some(entry),
+            representations: vec![("text/plain".to_owned(), DataContent::Data(name))],
+            file: Some(host_path),
         }];
         st.options = CopyOptions::default();
         drop(st);
@@ -199,13 +206,21 @@ impl DataItem for SimulatedItem {
         }
     }
 
-    async fn open_file(&self) -> Result<TransferredEntry, TransferError> {
-        let st = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if st.generation != self.generation {
-            return Err(TransferError::Changed);
-        }
-        let item = st.items.get(self.index).ok_or(TransferError::Changed)?;
-        item.file.clone().ok_or(TransferError::NotFound)
+    async fn open_file(&self) -> Result<ExternalTarget, TransferError> {
+        let path = {
+            let st = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if st.generation != self.generation {
+                return Err(TransferError::Changed);
+            }
+            let item = st.items.get(self.index).ok_or(TransferError::Changed)?;
+            item.file.clone().ok_or(TransferError::NotFound)?
+        };
+        let target = if path.is_dir() {
+            ExternalTarget::host_dir(&path, false)
+        } else {
+            ExternalTarget::host_file(&path, false)
+        };
+        target.map_err(|e| TransferError::Failed(e.to_string()))
     }
 }
 
@@ -250,7 +265,7 @@ impl Clipboard for SimulatedClipboard {
                 .into_iter()
                 .map(|d| StoredItem {
                     representations: d.representations,
-                    file: d.file.and_then(draft_file_to_entry),
+                    file: d.file.and_then(draft_file_to_path),
                 })
                 .collect();
             st.options = options;
@@ -292,21 +307,10 @@ impl Clipboard for SimulatedClipboard {
     }
 }
 
-fn draft_file_to_entry(file: DraftFile) -> Option<TransferredEntry> {
+fn draft_file_to_path(file: DraftFile) -> Option<PathBuf> {
     match file {
-        DraftFile::Existing(path) => {
-            let display_name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-            Some(TransferredEntry {
-                path,
-                display_name,
-                is_directory: false,
-            })
-        }
-        DraftFile::Promised { name, .. } => Some(TransferredEntry {
-            path: format!("/tmp/{name}"),
-            display_name: name,
-            is_directory: false,
-        }),
+        DraftFile::Existing(path) => Some(PathBuf::from(path)),
+        DraftFile::Promised { name, .. } => Some(PathBuf::from(format!("/tmp/{name}"))),
     }
 }
 
@@ -353,15 +357,18 @@ mod tests {
             items[0].read("image/png").await,
             Err(TransferError::NotFound)
         );
-        assert_eq!(items[0].open_file().await, Err(TransferError::NotFound));
+        assert!(matches!(
+            items[0].open_file().await,
+            Err(TransferError::NotFound)
+        ));
 
         // Replacing with a file entry exposes both text and `open_file()`, invalidating old items.
-        let file_entry = TransferredEntry {
-            path: "/mounts/a1b2/song.flac".to_owned(),
-            display_name: "song.flac".to_owned(),
-            is_directory: false,
-        };
-        sim.set_file(file_entry.clone());
+        let tmp = std::env::temp_dir().join(format!("waos-cb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let song = tmp.join("song.flac");
+        std::fs::write(&song, b"flac").unwrap();
+        sim.set_file(&song);
         assert_eq!(changes.next().await, Some(()));
         assert_eq!(
             items[0].read("text/plain").await,
@@ -370,11 +377,14 @@ mod tests {
 
         let file_items = reader.items().await.unwrap();
         assert!(file_items[0].has_file());
-        assert_eq!(file_items[0].open_file().await.unwrap(), file_entry);
+        let target = file_items[0].open_file().await.unwrap();
+        assert_eq!(target.display_name, "song.flac");
+        assert!(!target.is_directory());
         assert_eq!(
             file_items[0].read("text/plain").await.unwrap(),
             b"song.flac"
         );
+        let _ = std::fs::remove_dir_all(&tmp);
 
         // Revoking read ends `watch-clipboard` without affecting write.
         let waiter = tokio::spawn(async move { changes.next().await });

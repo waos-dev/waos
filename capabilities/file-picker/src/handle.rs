@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use waos_cap_files::ExternalTarget;
 use waos_cap_views::ViewId;
-use waos_kernel::{Namespace, RevokeToken};
+use waos_kernel::RevokeToken;
 
-use crate::{FilePicker, FolderOptions, OpenOptions, PickedEntry, PickerError, SaveOptions};
+use crate::{FilePicker, FolderOptions, OpenOptions, PickerError, SaveOptions};
 
 /// Capability handle bound at `/svc/file-picker`.
 #[derive(Clone)]
@@ -29,48 +30,44 @@ impl FilePickerHandle {
 
     pub async fn open_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         self.check_live()?;
-        let res = self.inner.open_file(ns, parent, options).await?;
+        let res = self.inner.open_file(parent, options).await?;
         self.check_live()?;
         Ok(res)
     }
 
     pub async fn open_files(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Vec<PickedEntry>, PickerError> {
+    ) -> Result<Vec<ExternalTarget>, PickerError> {
         self.check_live()?;
-        let res = self.inner.open_files(ns, parent, options).await?;
+        let res = self.inner.open_files(parent, options).await?;
         self.check_live()?;
         Ok(res)
     }
 
     pub async fn open_folder(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: FolderOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         self.check_live()?;
-        let res = self.inner.open_folder(ns, parent, options).await?;
+        let res = self.inner.open_folder(parent, options).await?;
         self.check_live()?;
         Ok(res)
     }
 
     pub async fn save_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: SaveOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         self.check_live()?;
-        let res = self.inner.save_file(ns, parent, options).await?;
+        let res = self.inner.save_file(parent, options).await?;
         self.check_live()?;
         Ok(res)
     }

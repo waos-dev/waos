@@ -4,6 +4,7 @@
 //! `System::builder(...)` and launch `.wasm` or `pkg://` targets via `System::launch(...)`,
 //! without directly depending on any `waos-bridge-*` crate or manually assembling `ProcessEnv`.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -30,7 +31,7 @@ use waos_cap_clipboard::{
 };
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_file_picker::{FilePicker, FilePickerHandle, FilePickerProvider};
-use waos_cap_files::DirHandle;
+use waos_cap_files::{DirHandle, MountTable, SERVICE_MOUNTS};
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
@@ -46,10 +47,10 @@ use waos_cap_spawn::{
 use waos_cap_system::{SystemHandle, SystemInfo, SystemProvider};
 use waos_cap_terminal::Terminal;
 use waos_cap_views::{Display, DisplayHandle, DisplayProvider};
-use waos_kernel::{ByteReader, ByteWriter, Kernel, ProcessEnv, ProcessHandle};
+use waos_kernel::{ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::Runner;
 
-use crate::package_resolver;
+use crate::{AppContainer, AppLaunch, AppSession, AppStorage, package_resolver};
 
 /// Standard I/O streams attached to a launched process.
 pub struct Stdio {
@@ -102,6 +103,7 @@ pub struct LaunchSpec {
     pub audio: Option<Arc<AudioHandle>>,
     pub microphone: Option<Arc<MicrophoneHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
+    pub mount_table: Option<Arc<MountTable>>,
     pub env_vars: Vec<(String, String)>,
     pub args: Vec<String>,
     pub pre_grants: Vec<String>,
@@ -123,6 +125,7 @@ impl LaunchSpec {
             audio: None,
             microphone: None,
             mounts: Vec::new(),
+            mount_table: None,
             env_vars: Vec::new(),
             args: Vec::new(),
             pre_grants: Vec::new(),
@@ -189,6 +192,11 @@ impl LaunchSpec {
         self
     }
 
+    pub fn with_mount_table(mut self, table: Arc<MountTable>) -> Self {
+        self.mount_table = Some(table);
+        self
+    }
+
     pub fn with_env_var(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env_vars.push((key.into(), value.into()));
         self
@@ -221,6 +229,7 @@ pub struct SystemBuilder {
     file_picker: Option<Arc<dyn FilePicker>>,
     audio: Option<Arc<dyn AudioDevices>>,
     prompter: Option<Arc<dyn Prompter>>,
+    storage: AppStorage,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
@@ -239,6 +248,7 @@ impl SystemBuilder {
             file_picker: None,
             audio: None,
             prompter: None,
+            storage: AppStorage::Ephemeral,
             extra_providers: Vec::new(),
         }
     }
@@ -299,6 +309,12 @@ impl SystemBuilder {
 
     pub fn with_prompter(mut self, prompter: Arc<dyn Prompter>) -> Self {
         self.prompter = Some(prompter);
+        self
+    }
+
+    /// Configures where managed apps keep `/data`, `/cache`, `/tmp`, and persistent mounts.
+    pub fn with_app_storage(mut self, storage: AppStorage) -> Self {
+        self.storage = storage;
         self
     }
 
@@ -370,11 +386,14 @@ impl SystemBuilder {
             has_providers = true;
         }
 
-        let broker: Option<Arc<dyn PermissionBroker>> = if has_providers {
+        let default_broker: Option<Arc<DefaultPermissionBroker>> = if has_providers {
             Some(Arc::new(broker))
         } else {
             None
         };
+        let broker: Option<Arc<dyn PermissionBroker>> = default_broker
+            .as_ref()
+            .map(|b| b.clone() as Arc<dyn PermissionBroker>);
 
         Ok(System {
             kernel,
@@ -383,6 +402,8 @@ impl SystemBuilder {
             random: self.random,
             pkg_resolver,
             broker,
+            default_broker,
+            storage: self.storage,
         })
     }
 }
@@ -395,6 +416,8 @@ pub struct System {
     random: Option<Arc<dyn RandomSource>>,
     pkg_resolver: Option<Arc<dyn ProgramResolver>>,
     broker: Option<Arc<dyn PermissionBroker>>,
+    default_broker: Option<Arc<DefaultPermissionBroker>>,
+    storage: AppStorage,
 }
 
 impl System {
@@ -413,6 +436,62 @@ impl System {
         let executable = self.resolve_executable(target).await?;
         spawn_executable(&self.kernel.root_job(), executable.as_ref(), &name, env)
             .map_err(|e| format!("failed to launch `{target}`: {e}"))
+    }
+
+    /// Launches a stateful managed app with its own [`AppContainer`] (`/data`, `/cache`, `/tmp`,
+    /// persistent [`MountTable`]) and live-revocable startup capabilities held in [`AppSession`].
+    pub async fn launch_app(
+        &self,
+        app_id: impl Into<String>,
+        target: &str,
+        launch: AppLaunch,
+    ) -> Result<AppSession, String> {
+        let app_id = app_id.into();
+        let executable = self.resolve_executable(target).await?;
+        let container = AppContainer::open(&self.storage, &app_id)?;
+
+        let mut spec = LaunchSpec::new(&app_id)
+            .with_stdio(launch.stdio)
+            .with_mount_table(container.mounts.clone());
+        for (guest_path, dir) in container.storage_mounts {
+            spec = spec.with_mount(guest_path, dir);
+        }
+        for (guest_path, dir) in launch.extra_mounts {
+            spec = spec.with_mount(guest_path, dir);
+        }
+        for (k, v) in launch.env_vars {
+            spec = spec.with_env_var(k, v);
+        }
+        for arg in launch.args {
+            spec = spec.with_arg(arg);
+        }
+
+        let mut env = self.assemble_env(spec).await?;
+        let mut gates = HashMap::new();
+        if !launch.capabilities.is_empty() {
+            let broker = self
+                .default_broker
+                .as_ref()
+                .ok_or("granting app capabilities requires capabilities registered on System")?;
+            for cap in launch.capabilities {
+                let grant = broker
+                    .mint(&PermissionRequest::new(&cap))
+                    .await
+                    .map_err(|e| {
+                        format!("failed to mint capability `{cap}` for `{app_id}`: {e}")
+                    })?;
+                for (path, obj) in grant.bindings {
+                    env = env.bind(path, obj);
+                }
+                if let Some(gate) = grant.revoke {
+                    gates.insert(cap, gate);
+                }
+            }
+        }
+
+        let process = spawn_executable(&self.kernel.root_job(), executable.as_ref(), &app_id, env)
+            .map_err(|e| format!("failed to launch `{target}`: {e}"))?;
+        Ok(AppSession::new(app_id, process, container.mounts, gates))
     }
 
     async fn resolve_executable(&self, target: &str) -> Result<Arc<dyn Executable>, String> {
@@ -497,6 +576,11 @@ impl System {
         for (guest_path, cap) in spec.mounts {
             env = mount_dir(env, &guest_path, cap)?;
         }
+        let mount_table = spec
+            .mount_table
+            .unwrap_or_else(|| Arc::new(MountTable::in_memory()));
+        env = mount_table.restore_into(env);
+        env = env.bind(Namespace::service_path(SERVICE_MOUNTS), mount_table);
         for (k, v) in spec.env_vars {
             env = env.env_var(k, v);
         }

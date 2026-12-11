@@ -8,6 +8,7 @@ description = "WIT bridge for wasdk:data-transfer/transfer@0.1.0, shared by clip
 
 [dependencies]
 waos-cap-data-transfer.workspace = true
+waos-cap-files.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
 wasmtime.workspace = true

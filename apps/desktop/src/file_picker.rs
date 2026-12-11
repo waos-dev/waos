@@ -1,10 +1,7 @@
 //! `WaftFilePicker` (`waos_cap_file_picker::FilePicker`) bridging async guest calls onto
-//! `waft-embedder`'s main-thread `FileDialogs` and dynamically mounting approved targets into the
-//! calling process's `Namespace`.
+//! `waft-embedder`'s main-thread `FileDialogs` and returning [`ExternalTarget`]s.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use tokio::sync::oneshot;
@@ -14,82 +11,20 @@ use waft_embedder::{
     PlatformRef, SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
 };
 use waos_cap_file_picker::{
-    FilePicker, FileType, FolderOptions, OpenOptions, PickedEntry, PickerError, SaveOptions,
+    ExternalTarget, FilePicker, FileType, FolderOptions, OpenOptions, PickerError, SaveOptions,
 };
-use waos_cap_files::{DirHandle, DirRights, FsHandle, HostDirectory, SingleFileDir};
 use waos_cap_views::ViewId;
-use waos_kernel::{Namespace, RevokeToken};
 
 use crate::commands::{MainBridge, MainCmd, MainTasks};
 
 /// Host `FilePicker` capability driven by `DesktopClient`.
 pub struct WaftFilePicker {
     bridge: MainBridge,
-    next_mount_id: AtomicU64,
 }
 
 impl WaftFilePicker {
     pub(crate) fn new(bridge: MainBridge) -> Self {
-        Self {
-            bridge,
-            next_mount_id: AtomicU64::new(1),
-        }
-    }
-
-    fn mount_file(
-        &self,
-        ns: &Namespace,
-        host_path: PathBuf,
-        writable: bool,
-    ) -> Result<PickedEntry, PickerError> {
-        let dir = SingleFileDir::open_host_file(&host_path, None)
-            .map_err(|e| PickerError::Failed(format!("failed to mount file: {e}")))?;
-        let display_name = dir.file_name().to_owned();
-        let id = self.next_mount_id.fetch_add(1, Ordering::Relaxed);
-        let mount_dir = format!("/mounts/{id}");
-        let rights = if writable {
-            DirRights::READ_WRITE
-        } else {
-            DirRights::READ_ONLY
-        };
-        let handle = DirHandle::new(Arc::new(dir), rights, RevokeToken::never());
-        ns.bind(&mount_dir, Arc::new(FsHandle::Dir(handle)))
-            .map_err(|e| PickerError::Failed(format!("failed to bind file mount: {e}")))?;
-        Ok(PickedEntry {
-            path: format!("{mount_dir}/{display_name}"),
-            display_name,
-            is_directory: false,
-        })
-    }
-
-    fn mount_folder(
-        &self,
-        ns: &Namespace,
-        host_path: PathBuf,
-        writable: bool,
-    ) -> Result<PickedEntry, PickerError> {
-        let dir = HostDirectory::open(&host_path)
-            .map_err(|e| PickerError::Failed(format!("failed to mount folder: {e}")))?;
-        let display_name = host_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("folder")
-            .to_owned();
-        let id = self.next_mount_id.fetch_add(1, Ordering::Relaxed);
-        let mount_path = format!("/mounts/{id}/{display_name}");
-        let rights = if writable {
-            DirRights::READ_WRITE
-        } else {
-            DirRights::READ_ONLY
-        };
-        let handle = DirHandle::new(Arc::new(dir), rights, RevokeToken::never());
-        ns.bind(&mount_path, Arc::new(FsHandle::Dir(handle)))
-            .map_err(|e| PickerError::Failed(format!("failed to bind folder mount: {e}")))?;
-        Ok(PickedEntry {
-            path: mount_path,
-            display_name,
-            is_directory: true,
-        })
+        Self { bridge }
     }
 }
 
@@ -97,10 +32,9 @@ impl WaftFilePicker {
 impl FilePicker for WaftFilePicker {
     async fn open_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         let writable = options.writable;
         let (reply, rx) = oneshot::channel();
         if !self.bridge.send(MainCmd::PickOpenFile {
@@ -114,16 +48,18 @@ impl FilePicker for WaftFilePicker {
             .await
             .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
         picked
-            .map(|path| self.mount_file(ns, path, writable))
+            .map(|path| {
+                ExternalTarget::host_file(path, writable)
+                    .map_err(|e| PickerError::Failed(format!("failed to open picked file: {e}")))
+            })
             .transpose()
     }
 
     async fn open_files(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Vec<PickedEntry>, PickerError> {
+    ) -> Result<Vec<ExternalTarget>, PickerError> {
         let writable = options.writable;
         let (reply, rx) = oneshot::channel();
         if !self.bridge.send(MainCmd::PickOpenFiles {
@@ -138,16 +74,18 @@ impl FilePicker for WaftFilePicker {
             .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
         picked
             .into_iter()
-            .map(|path| self.mount_file(ns, path, writable))
+            .map(|path| {
+                ExternalTarget::host_file(path, writable)
+                    .map_err(|e| PickerError::Failed(format!("failed to open picked file: {e}")))
+            })
             .collect()
     }
 
     async fn open_folder(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: FolderOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         let writable = options.writable;
         let (reply, rx) = oneshot::channel();
         if !self.bridge.send(MainCmd::PickOpenFolder {
@@ -161,16 +99,18 @@ impl FilePicker for WaftFilePicker {
             .await
             .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
         picked
-            .map(|path| self.mount_folder(ns, path, writable))
+            .map(|path| {
+                ExternalTarget::host_dir(path, writable)
+                    .map_err(|e| PickerError::Failed(format!("failed to open picked folder: {e}")))
+            })
             .transpose()
     }
 
     async fn save_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: SaveOptions,
-    ) -> Result<Option<PickedEntry>, PickerError> {
+    ) -> Result<Option<ExternalTarget>, PickerError> {
         let (reply, rx) = oneshot::channel();
         if !self.bridge.send(MainCmd::PickSaveFile {
             parent: parent.map(|id| WaftViewId(id.raw())),
@@ -183,7 +123,10 @@ impl FilePicker for WaftFilePicker {
             .await
             .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))?;
         picked
-            .map(|path| self.mount_file(ns, path, true))
+            .map(|path| {
+                ExternalTarget::host_file(path, true)
+                    .map_err(|e| PickerError::Failed(format!("failed to open save target: {e}")))
+            })
             .transpose()
     }
 }

@@ -1,8 +1,8 @@
 //! Runner-agnostic user-mediated file and folder picker capability (`waos-cap-file-picker`).
 //!
-//! Models a capability-OS powerbox: the guest asks the user to choose external files, a folder,
-//! or a save target; the host mounts the approved target into the calling process's `Namespace`
-//! (full `Directory` for folders, `SingleFileDir` for single files) and returns `PickedEntry`.
+//! Produces [`ExternalTarget`]s without touching `Namespace` or `/mounts`; the calling process's
+//! [`MountTable`](waos_cap_files::MountTable) handles path allocation, deduplication, persistence,
+//! and revocation.
 
 mod handle;
 mod simulated;
@@ -11,6 +11,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+pub use waos_cap_files::ExternalTarget;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_cap_views::ViewId;
 use waos_kernel::{Namespace, RevokeGate};
@@ -56,14 +57,6 @@ pub struct SaveOptions {
     pub confirm_label: Option<String>,
 }
 
-/// A user-selected file or folder mounted into the calling process's namespace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PickedEntry {
-    pub path: String,
-    pub display_name: String,
-    pub is_directory: bool,
-}
-
 /// Why a file-picker request failed. User cancellation returns `Ok(None)` / `Ok(vec![])`, not an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PickerError {
@@ -71,7 +64,7 @@ pub enum PickerError {
     Denied,
     /// Host platform has no file picker.
     Unsupported,
-    /// Host picker failed to show or mount the selection.
+    /// Host picker failed to show or open the selection.
     Failed(String),
 }
 
@@ -88,38 +81,31 @@ impl fmt::Display for PickerError {
 impl std::error::Error for PickerError {}
 
 /// Underlying file-picker implementation (host OS or `SimulatedFilePicker`).
-///
-/// Each method receives the calling process's `Namespace` so the host mounts approved files or
-/// directories directly into that process's namespace before returning `PickedEntry`.
 #[async_trait]
 pub trait FilePicker: Send + Sync + 'static {
     async fn open_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Option<PickedEntry>, PickerError>;
+    ) -> Result<Option<ExternalTarget>, PickerError>;
 
     async fn open_files(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: OpenOptions,
-    ) -> Result<Vec<PickedEntry>, PickerError>;
+    ) -> Result<Vec<ExternalTarget>, PickerError>;
 
     async fn open_folder(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: FolderOptions,
-    ) -> Result<Option<PickedEntry>, PickerError>;
+    ) -> Result<Option<ExternalTarget>, PickerError>;
 
     async fn save_file(
         &self,
-        ns: &Namespace,
         parent: Option<ViewId>,
         options: SaveOptions,
-    ) -> Result<Option<PickedEntry>, PickerError>;
+    ) -> Result<Option<ExternalTarget>, PickerError>;
 }
 
 /// `CapabilityProvider` granting file-picker access at `/svc/file-picker`.

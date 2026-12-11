@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio.workspace = true
 waos-bridge-waos-audio.workspace = true
 waos-bridge-waos-clipboard.workspace = true
@@ -42,6 +44,10 @@ waos-cap-views.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true
 wasmtime.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

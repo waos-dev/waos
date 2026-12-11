@@ -17,7 +17,7 @@ use waft_embedder::{
 };
 use waos_cap_clipboard::{
     Clipboard, CopyOptions, DataContent, DataDraft, DataItem, DataRequest, DraftFile,
-    TransferError, TransferredEntry,
+    ExternalTarget, TransferError,
 };
 
 use crate::commands::{MainBridge, MainCmd, MainTasks};
@@ -104,13 +104,25 @@ impl DataItem for RemoteClipboardItem {
             .unwrap_or_else(|_| Err(TransferError::Failed("desktop host closed".to_owned())))
     }
 
-    async fn open_file(&self) -> Result<TransferredEntry, TransferError> {
+    async fn open_file(&self) -> Result<ExternalTarget, TransferError> {
         if !self.has_file() {
             return Err(TransferError::NotFound);
         }
-        // Mounted dynamically into the process namespace once `DynamicMounter` + `SingleFileDir`
-        // land alongside `wasdk:file-dialogs`.
-        Err(TransferError::Unsupported)
+        let bytes = self.read(URI_LIST).await?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| TransferError::Failed(format!("invalid UTF-8 in text/uri-list: {e}")))?;
+        let uri = text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.starts_with('#'))
+            .ok_or(TransferError::NotFound)?;
+        let path = file_uri_to_path(uri).ok_or(TransferError::Unsupported)?;
+        let opened = if path.is_dir() {
+            ExternalTarget::host_dir(&path, false)
+        } else {
+            ExternalTarget::host_file(&path, false)
+        };
+        opened.map_err(|e| TransferError::Failed(format!("failed to open pasted file: {e}")))
     }
 }
 
@@ -405,5 +417,43 @@ fn from_waft_error(err: WaftClipboardError) -> TransferError {
         WaftClipboardError::Denied => TransferError::Denied,
         WaftClipboardError::Unsupported => TransferError::Unsupported,
         WaftClipboardError::Failed(msg) => TransferError::Failed(msg),
+    }
+}
+
+fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri
+        .strip_prefix("file://localhost")
+        .or_else(|| uri.strip_prefix("file://"))?;
+    let decoded = percent_decode(rest)?;
+    Some(PathBuf::from(decoded))
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_val(bytes[i + 1])?;
+            let lo = hex_val(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }

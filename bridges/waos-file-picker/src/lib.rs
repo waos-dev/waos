@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use waos_bridge_waos_views::ViewObject;
 use waos_cap_file_picker::{
-    CAP_FILE_PICKER, FilePickerHandle, FileType, FolderOptions, OpenOptions, PickedEntry,
-    PickerError, SaveOptions,
+    CAP_FILE_PICKER, FilePickerHandle, FileType, FolderOptions, OpenOptions, PickerError,
+    SaveOptions,
 };
+use waos_cap_files::{ExternalTarget, MountTable, MountedEntry, SERVICE_MOUNTS};
 use waos_cap_views::{ViewHandle, ViewId};
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess};
@@ -45,7 +46,7 @@ mod bindings {
         },
         with: {
             "wasdk:views/views.view": waos_bridge_waos_views::ViewObject,
-            "wasdk:file-picker/picker.picked-entry": waos_cap_file_picker::PickedEntry,
+            "wasdk:file-picker/picker.picked-entry": waos_cap_files::MountedEntry,
             "wasdk:file-picker/picker.open-options": waos_cap_file_picker::OpenOptions,
             "wasdk:file-picker/picker.folder-options": waos_cap_file_picker::FolderOptions,
             "wasdk:file-picker/picker.save-options": waos_cap_file_picker::SaveOptions,
@@ -66,6 +67,40 @@ impl Interface for FilePickerBridge {
 fn get_picker(proc: &ProcessHandle) -> Option<Arc<FilePickerHandle>> {
     proc.namespace()
         .get::<FilePickerHandle>(&Namespace::service_path(CAP_FILE_PICKER))
+}
+
+fn mount_target(
+    proc: &ProcessHandle,
+    target: ExternalTarget,
+) -> Result<MountedEntry, wit::PickerError> {
+    let Some(mounts) = proc
+        .namespace()
+        .get::<MountTable>(&Namespace::service_path(SERVICE_MOUNTS))
+    else {
+        return Err(wit::PickerError::Denied);
+    };
+    mounts
+        .mount(proc.namespace(), target)
+        .map_err(wit::PickerError::Failed)
+}
+
+fn finish_optional(
+    accessor: &Accessor<WasmProcess, PickerHost>,
+    proc: &ProcessHandle,
+    result: Result<Option<ExternalTarget>, PickerError>,
+) -> wasmtime::Result<Result<Option<Resource<MountedEntry>>, wit::PickerError>> {
+    match result {
+        Ok(Some(target)) => match mount_target(proc, target) {
+            Ok(entry) => {
+                let res = accessor
+                    .with(|mut access| access.get().0.state_mut::<PickerTable>().0.push(entry))?;
+                Ok(Ok(Some(res)))
+            }
+            Err(err) => Ok(Err(err)),
+        },
+        Ok(None) => Ok(Ok(None)),
+        Err(err) => Ok(Err(to_wit_error(err))),
+    }
 }
 
 fn resolve_parent(
@@ -102,7 +137,7 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         accessor: &Accessor<WasmProcess, Self>,
         parent: Option<Resource<ViewObject>>,
         options: Resource<OpenOptions>,
-    ) -> wasmtime::Result<Result<Option<Resource<PickedEntry>>, wit::PickerError>> {
+    ) -> wasmtime::Result<Result<Option<Resource<MountedEntry>>, wit::PickerError>> {
         let (proc, picker, parent_id, opts) =
             accessor.with(|mut access| -> wasmtime::Result<_> {
                 let (proc, table) = access.get().0.split_mut::<PickerTable>();
@@ -113,22 +148,15 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         let Some(picker) = picker else {
             return Ok(Err(wit::PickerError::Denied));
         };
-        match picker.open_file(proc.namespace(), parent_id, opts).await {
-            Ok(Some(entry)) => {
-                let res = accessor
-                    .with(|mut access| access.get().0.state_mut::<PickerTable>().0.push(entry))?;
-                Ok(Ok(Some(res)))
-            }
-            Ok(None) => Ok(Ok(None)),
-            Err(err) => Ok(Err(to_wit_error(err))),
-        }
+        let res = picker.open_file(parent_id, opts).await;
+        finish_optional(accessor, &proc, res)
     }
 
     async fn open_files(
         accessor: &Accessor<WasmProcess, Self>,
         parent: Option<Resource<ViewObject>>,
         options: Resource<OpenOptions>,
-    ) -> wasmtime::Result<Result<Vec<Resource<PickedEntry>>, wit::PickerError>> {
+    ) -> wasmtime::Result<Result<Vec<Resource<MountedEntry>>, wit::PickerError>> {
         let (proc, picker, parent_id, opts) =
             accessor.with(|mut access| -> wasmtime::Result<_> {
                 let (proc, table) = access.get().0.split_mut::<PickerTable>();
@@ -139,12 +167,19 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         let Some(picker) = picker else {
             return Ok(Err(wit::PickerError::Denied));
         };
-        match picker.open_files(proc.namespace(), parent_id, opts).await {
-            Ok(entries) => {
+        match picker.open_files(parent_id, opts).await {
+            Ok(targets) => {
+                let mut mounted = Vec::with_capacity(targets.len());
+                for target in targets {
+                    match mount_target(&proc, target) {
+                        Ok(entry) => mounted.push(entry),
+                        Err(err) => return Ok(Err(err)),
+                    }
+                }
                 let out = accessor.with(|mut access| -> wasmtime::Result<_> {
                     let table = &mut access.get().0.state_mut::<PickerTable>().0;
-                    let mut out = Vec::with_capacity(entries.len());
-                    for entry in entries {
+                    let mut out = Vec::with_capacity(mounted.len());
+                    for entry in mounted {
                         out.push(table.push(entry)?);
                     }
                     Ok(out)
@@ -159,7 +194,7 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         accessor: &Accessor<WasmProcess, Self>,
         parent: Option<Resource<ViewObject>>,
         options: Resource<FolderOptions>,
-    ) -> wasmtime::Result<Result<Option<Resource<PickedEntry>>, wit::PickerError>> {
+    ) -> wasmtime::Result<Result<Option<Resource<MountedEntry>>, wit::PickerError>> {
         let (proc, picker, parent_id, opts) =
             accessor.with(|mut access| -> wasmtime::Result<_> {
                 let (proc, table) = access.get().0.split_mut::<PickerTable>();
@@ -170,22 +205,15 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         let Some(picker) = picker else {
             return Ok(Err(wit::PickerError::Denied));
         };
-        match picker.open_folder(proc.namespace(), parent_id, opts).await {
-            Ok(Some(entry)) => {
-                let res = accessor
-                    .with(|mut access| access.get().0.state_mut::<PickerTable>().0.push(entry))?;
-                Ok(Ok(Some(res)))
-            }
-            Ok(None) => Ok(Ok(None)),
-            Err(err) => Ok(Err(to_wit_error(err))),
-        }
+        let res = picker.open_folder(parent_id, opts).await;
+        finish_optional(accessor, &proc, res)
     }
 
     async fn save_file(
         accessor: &Accessor<WasmProcess, Self>,
         parent: Option<Resource<ViewObject>>,
         options: Resource<SaveOptions>,
-    ) -> wasmtime::Result<Result<Option<Resource<PickedEntry>>, wit::PickerError>> {
+    ) -> wasmtime::Result<Result<Option<Resource<MountedEntry>>, wit::PickerError>> {
         let (proc, picker, parent_id, opts) =
             accessor.with(|mut access| -> wasmtime::Result<_> {
                 let (proc, table) = access.get().0.split_mut::<PickerTable>();
@@ -196,20 +224,13 @@ impl wit::HostWithStore<WasmProcess> for PickerHost {
         let Some(picker) = picker else {
             return Ok(Err(wit::PickerError::Denied));
         };
-        match picker.save_file(proc.namespace(), parent_id, opts).await {
-            Ok(Some(entry)) => {
-                let res = accessor
-                    .with(|mut access| access.get().0.state_mut::<PickerTable>().0.push(entry))?;
-                Ok(Ok(Some(res)))
-            }
-            Ok(None) => Ok(Ok(None)),
-            Err(err) => Ok(Err(to_wit_error(err))),
-        }
+        let res = picker.save_file(parent_id, opts).await;
+        finish_optional(accessor, &proc, res)
     }
 }
 
 impl wit::HostPickedEntry for PickerView<'_> {
-    fn path(&mut self, entry: Resource<PickedEntry>) -> wasmtime::Result<String> {
+    fn path(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<String> {
         Ok(self
             .0
             .state_mut::<PickerTable>()
@@ -219,7 +240,7 @@ impl wit::HostPickedEntry for PickerView<'_> {
             .clone())
     }
 
-    fn display_name(&mut self, entry: Resource<PickedEntry>) -> wasmtime::Result<String> {
+    fn display_name(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<String> {
         Ok(self
             .0
             .state_mut::<PickerTable>()
@@ -229,7 +250,7 @@ impl wit::HostPickedEntry for PickerView<'_> {
             .clone())
     }
 
-    fn is_directory(&mut self, entry: Resource<PickedEntry>) -> wasmtime::Result<bool> {
+    fn is_directory(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<bool> {
         Ok(self
             .0
             .state_mut::<PickerTable>()
@@ -238,7 +259,7 @@ impl wit::HostPickedEntry for PickerView<'_> {
             .is_directory)
     }
 
-    fn drop(&mut self, entry: Resource<PickedEntry>) -> wasmtime::Result<()> {
+    fn drop(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<()> {
         self.0.state_mut::<PickerTable>().0.delete(entry)?;
         Ok(())
     }

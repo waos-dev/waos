@@ -10,6 +10,7 @@
 mod cap;
 mod host;
 mod host_file;
+mod mounts;
 mod single_file;
 
 use std::any::Any;
@@ -22,6 +23,10 @@ use async_trait::async_trait;
 
 pub use cap::{DirHandle, DirRights, FileHandle, FileRights, FsHandle};
 pub use host::HostDirectory;
+pub use mounts::{
+    ExternalTarget, MountRecord, MountStore, MountTable, MountedEntry, PersistRef, SERVICE_MOUNTS,
+    StoredMount,
+};
 pub use single_file::SingleFileDir;
 
 /// Underlying implementation of a confined directory.

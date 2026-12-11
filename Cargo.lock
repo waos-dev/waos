@@ -4941,6 +4941,9 @@ name = "waos-boot"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "waos-bridge-waos-audio",
  "waos-bridge-waos-clipboard",
@@ -5008,6 +5011,7 @@ name = "waos-bridge-waos-data-transfer"
 version = "0.1.0"
 dependencies = [
  "waos-cap-data-transfer",
+ "waos-cap-files",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -5019,6 +5023,7 @@ version = "0.1.0"
 dependencies = [
  "waos-bridge-waos-views",
  "waos-cap-file-picker",
+ "waos-cap-files",
  "waos-cap-views",
  "waos-kernel",
  "waos-runner-wasm",
@@ -5176,6 +5181,7 @@ dependencies = [
  "futures",
  "tokio",
  "waos-cap-data-transfer",
+ "waos-cap-files",
  "waos-cap-permissions",
  "waos-kernel",
 ]
@@ -5194,6 +5200,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-cap-files",
  "waos-kernel",
 ]
 
@@ -5219,6 +5226,7 @@ dependencies = [
  "rustix",
  "tempfile",
  "tokio",
+ "tracing",
  "waos-kernel",
 ]
 
@@ -5347,7 +5355,6 @@ dependencies = [
  "waos-cap-clipboard",
  "waos-cap-clocks",
  "waos-cap-file-picker",
- "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
  "waos-cap-random",

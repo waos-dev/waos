@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use waos_cap_data_transfer::{
-    DataDraft, DataItemHandle, DataRequestHandle, PromiseReceiver, TransferError, TransferredEntry,
+    DataDraft, DataItemHandle, DataRequestHandle, PromiseReceiver, TransferError,
 };
-use waos_kernel::RevokeToken;
+use waos_cap_files::{MountTable, MountedEntry, SERVICE_MOUNTS};
+use waos_kernel::{Namespace, RevokeToken};
 use waos_runner_wasm::{Interface, WasmProcess, stream_reader};
 use wasmtime::StoreContextMut;
 use wasmtime::component::{
@@ -67,7 +68,7 @@ mod bindings {
             default: trappable,
         },
         with: {
-            "wasdk:data-transfer/transfer.transferred-entry": waos_cap_data_transfer::TransferredEntry,
+            "wasdk:data-transfer/transfer.transferred-entry": waos_cap_files::MountedEntry,
             "wasdk:data-transfer/transfer.data-request": waos_cap_data_transfer::DataRequestHandle,
             "wasdk:data-transfer/transfer.data-draft": waos_cap_data_transfer::DataDraft,
             "wasdk:data-transfer/transfer.data-item": waos_cap_data_transfer::DataItemHandle,
@@ -116,7 +117,7 @@ fn promise_stream(
 impl wit::Host for DataTransferView<'_> {}
 
 impl wit::HostTransferredEntry for DataTransferView<'_> {
-    fn path(&mut self, entry: Resource<TransferredEntry>) -> wasmtime::Result<String> {
+    fn path(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<String> {
         Ok(self
             .0
             .state_mut::<DataTransferTable>()
@@ -126,7 +127,7 @@ impl wit::HostTransferredEntry for DataTransferView<'_> {
             .clone())
     }
 
-    fn display_name(&mut self, entry: Resource<TransferredEntry>) -> wasmtime::Result<String> {
+    fn display_name(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<String> {
         Ok(self
             .0
             .state_mut::<DataTransferTable>()
@@ -136,7 +137,7 @@ impl wit::HostTransferredEntry for DataTransferView<'_> {
             .clone())
     }
 
-    fn is_directory(&mut self, entry: Resource<TransferredEntry>) -> wasmtime::Result<bool> {
+    fn is_directory(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<bool> {
         Ok(self
             .0
             .state_mut::<DataTransferTable>()
@@ -145,7 +146,7 @@ impl wit::HostTransferredEntry for DataTransferView<'_> {
             .is_directory)
     }
 
-    fn drop(&mut self, entry: Resource<TransferredEntry>) -> wasmtime::Result<()> {
+    fn drop(&mut self, entry: Resource<MountedEntry>) -> wasmtime::Result<()> {
         self.0.state_mut::<DataTransferTable>().0.delete(entry)?;
         Ok(())
     }
@@ -273,27 +274,33 @@ impl wit::HostDataItemWithStore<WasmProcess> for DataTransferHost {
     async fn open_file(
         accessor: &Accessor<WasmProcess, Self>,
         item: Resource<DataItemHandle>,
-    ) -> wasmtime::Result<Result<Resource<TransferredEntry>, wit::TransferError>> {
-        let item = accessor.with(|mut access| -> wasmtime::Result<_> {
-            Ok(access
-                .get()
-                .0
-                .state_mut::<DataTransferTable>()
-                .0
-                .get(&item)?
-                .clone())
+    ) -> wasmtime::Result<Result<Resource<MountedEntry>, wit::TransferError>> {
+        let (proc, item) = accessor.with(|mut access| -> wasmtime::Result<_> {
+            let (proc, table) = access.get().0.split_mut::<DataTransferTable>();
+            Ok((proc.clone(), table.0.get(&item)?.clone()))
         })?;
         match item.open_file().await {
-            Ok(entry) => {
-                let res = accessor.with(|mut access| {
-                    access
-                        .get()
-                        .0
-                        .state_mut::<DataTransferTable>()
-                        .0
-                        .push(entry)
-                })?;
-                Ok(Ok(res))
+            Ok(target) => {
+                let Some(mounts) = proc
+                    .namespace()
+                    .get::<MountTable>(&Namespace::service_path(SERVICE_MOUNTS))
+                else {
+                    return Ok(Err(wit::TransferError::Denied));
+                };
+                match mounts.mount(proc.namespace(), target) {
+                    Ok(entry) => {
+                        let res = accessor.with(|mut access| {
+                            access
+                                .get()
+                                .0
+                                .state_mut::<DataTransferTable>()
+                                .0
+                                .push(entry)
+                        })?;
+                        Ok(Ok(res))
+                    }
+                    Err(msg) => Ok(Err(wit::TransferError::Failed(msg))),
+                }
             }
             Err(err) => Ok(Err(to_wit_error(err))),
         }

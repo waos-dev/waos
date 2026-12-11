@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 pub use waos_cap_data_transfer::{
     DataContent, DataDraft, DataItem, DataItemHandle, DataRequest, DataRequestHandle, DraftFile,
-    PromiseReceiver, PromiseSender, TransferError, TransferredEntry,
+    ExternalTarget, MountedEntry, PromiseReceiver, PromiseSender, TransferError,
 };
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, RevokeGate};

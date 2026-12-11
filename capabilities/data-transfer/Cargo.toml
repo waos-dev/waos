@@ -9,6 +9,7 @@ description = "Runner-agnostic data-transfer primitives (items, drafts, promises
 [dependencies]
 async-trait.workspace = true
 tokio.workspace = true
+waos-cap-files.workspace = true
 waos-kernel.workspace = true
 
 [lints]

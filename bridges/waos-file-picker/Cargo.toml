@@ -9,6 +9,7 @@ description = "WIT bridge for wasdk:file-picker/picker@0.1.0, gated by /svc/file
 [dependencies]
 waos-bridge-waos-views.workspace = true
 waos-cap-file-picker.workspace = true
+waos-cap-files.workspace = true
 waos-cap-views.workspace = true
 waos-kernel.workspace = true
 waos-runner-wasm.workspace = true

@@ -198,6 +198,16 @@ impl DefaultPermissionBroker {
             .insert(provider.capability().to_owned(), provider);
     }
 
+    /// Mints a `Grant` directly from the registered `CapabilityProvider` without prompting,
+    /// returning its `RevokeGate` to the caller (e.g. `AppSession` for per-app revocation).
+    pub async fn mint(&self, request: &PermissionRequest) -> Result<Grant, PermissionError> {
+        let provider = self
+            .providers
+            .get(&request.capability)
+            .ok_or_else(|| PermissionError::Unsupported(request.capability.clone()))?;
+        provider.grant(request).await
+    }
+
     /// Live-revokes all revocable capabilities previously granted by this broker.
     pub fn revoke_all(&self) {
         let gates = self

@@ -14,16 +14,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::mpsc;
+pub use waos_cap_files::{ExternalTarget, MountedEntry};
 use waos_kernel::RevokeToken;
-
-/// A file or directory received via clipboard or drag-and-drop, mounted read-only into the
-/// process namespace when `DataItem::open_file` is called.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TransferredEntry {
-    pub path: String,
-    pub display_name: String,
-    pub is_directory: bool,
-}
 
 /// Sender delivering delayed-rendering paste/drop/flush requests for one promised representation.
 pub type PromiseSender = mpsc::UnboundedSender<Arc<dyn DataRequest>>;
@@ -155,7 +147,7 @@ pub trait DataItem: Send + Sync + 'static {
         false
     }
     async fn read(&self, mime: &str) -> Result<Vec<u8>, TransferError>;
-    async fn open_file(&self) -> Result<TransferredEntry, TransferError> {
+    async fn open_file(&self) -> Result<ExternalTarget, TransferError> {
         Err(TransferError::NotFound)
     }
 }
@@ -207,15 +199,15 @@ impl DataItemHandle {
         Ok(data)
     }
 
-    pub async fn open_file(&self) -> Result<TransferredEntry, TransferError> {
+    pub async fn open_file(&self) -> Result<ExternalTarget, TransferError> {
         if self.revoke.is_revoked() {
             return Err(TransferError::Denied);
         }
-        let entry = self.inner.open_file().await?;
+        let target = self.inner.open_file().await?;
         if self.revoke.is_revoked() {
             return Err(TransferError::Denied);
         }
-        Ok(entry)
+        Ok(target)
     }
 }
 
