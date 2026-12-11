@@ -1,6 +1,7 @@
 //! Waft shell UI assembly mounting both the Launcher window and guest `ProgramCanvas` windows
 //! inside one unified `MultiViewApp`.
 
+pub mod app_grid;
 pub mod deck;
 pub mod launcher;
 pub mod permission_dialog;
@@ -13,10 +14,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    App, Brightness, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, StatelessWidget,
-    ViewId, WidgetRef, WindowConfig, run_widget,
+    App, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, StatelessWidget, ViewId,
+    WidgetRef, WindowConfig, run_widget,
 };
-use waft_cupertino::{CupertinoApp, CupertinoThemeData};
+use waft_cupertino::{CupertinoApp, install_cupertino_icon_font};
+use waft_embedder::{MacosTitleBar, MacosWindowConfig, WindowBackground, WindowRef};
 use waos_cap_permissions::Decision;
 
 use crate::host::{PromptOverlay, WaftPrompter};
@@ -25,7 +27,7 @@ use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews};
 use crate::state::launcher::LauncherState;
 use crate::ui::deck::DeckReader;
-use crate::ui::launcher::LauncherPage;
+use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
 use crate::ui::permission_dialog::PermissionDialog;
 use crate::ui::program_canvas::ProgramCanvas;
 
@@ -52,12 +54,25 @@ pub fn mount_shell(
     guest_views: Entity<GuestViews>,
     prompter: Arc<WaftPrompter>,
 ) {
+    install_cupertino_icon_font(app);
+
+    let is_macos = cfg!(target_os = "macos");
     let launcher_for_close = match &surface {
         ShellSurface::Direct => None,
         ShellSurface::Desktop { launcher } => {
             let config = WindowConfig {
                 title: "WaOS".to_owned(),
-                size: [640.0, 480.0],
+                size: [720.0, 480.0],
+                background: if is_macos {
+                    WindowBackground::Blurred
+                } else {
+                    WindowBackground::Solid
+                },
+                macos: MacosWindowConfig {
+                    title_bar: MacosTitleBar::Hidden {
+                        height: UNIFIED_TOOLBAR_HEIGHT,
+                    },
+                },
                 ..WindowConfig::default()
             };
             if let Err(err) = app
@@ -103,6 +118,9 @@ pub fn mount_shell(
                 LauncherReader {
                     state,
                     view_id: view.id(),
+                    window: view.window(),
+                    has_vibrancy: is_macos,
+                    inset_traffic_lights: is_macos,
                 }
                 .into_widget(),
             ));
@@ -181,7 +199,7 @@ pub fn mount_shell(
 
 fn themed_root(child: WidgetRef) -> WidgetRef {
     CupertinoApp::new()
-        .theme(CupertinoThemeData::new().with_brightness(Brightness::Dark))
+        .debug_show_checked_mode_banner(false)
         .home(child)
         .into_widget()
 }
@@ -191,6 +209,9 @@ fn themed_root(child: WidgetRef) -> WidgetRef {
 struct LauncherReader {
     state: Entity<LauncherState>,
     view_id: ViewId,
+    window: Option<WindowRef>,
+    has_vibrancy: bool,
+    inset_traffic_lights: bool,
 }
 
 impl fmt::Debug for LauncherReader {
@@ -211,6 +232,9 @@ impl StatelessWidget for LauncherReader {
 
         LauncherPage {
             model,
+            window: self.window.clone(),
+            has_vibrancy: self.has_vibrancy,
+            inset_traffic_lights: self.inset_traffic_lights,
             on_add_wasm: Listener::new(move |app| {
                 add_state.update(app, |s, cx| s.pick_and_add_wasm(Some(view_id), cx));
             }),

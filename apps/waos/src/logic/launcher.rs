@@ -12,6 +12,80 @@ pub enum AppRowState {
     Running,
 }
 
+/// Filter segment applied to the Launcher grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LauncherFilter {
+    #[default]
+    All,
+    Running,
+}
+
+/// Arrow-key movement step inside the Launcher icon grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridStep {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Filters `rows` by run-state segment and case-insensitive substring query.
+pub fn filter_launcher_rows(
+    rows: &[AppRowModel],
+    query: &str,
+    filter: LauncherFilter,
+) -> Vec<AppRowModel> {
+    let needle = query.trim().to_ascii_lowercase();
+    rows.iter()
+        .filter(|row| match filter {
+            LauncherFilter::All => true,
+            LauncherFilter::Running => row.state == AppRowState::Running,
+        })
+        .filter(|row| {
+            needle.is_empty()
+                || row.name.to_ascii_lowercase().contains(&needle)
+                || row.id.to_ascii_lowercase().contains(&needle)
+                || row.source_label.to_ascii_lowercase().contains(&needle)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Responsive column count for the shared icon grid.
+///
+/// Phone/compact uses a fixed 4-column iOS home grid; desktop and tablet scale smoothly from 3 to
+/// 7 columns with ~112pt minimum cell width.
+pub fn grid_columns(available_width: f64, compact: bool) -> usize {
+    if compact {
+        return 4;
+    }
+    const MIN_CELL_WIDTH: f64 = 112.0;
+    ((available_width / MIN_CELL_WIDTH).floor() as usize).clamp(3, 7)
+}
+
+/// Advances keyboard selection inside a `cols`-wide icon grid of `len` items.
+///
+/// Pressing `Up` from the first row returns `None` so focus can return to the search bar.
+pub fn step_grid_selection(
+    current: Option<usize>,
+    len: usize,
+    cols: usize,
+    step: GridStep,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let cols = cols.max(1);
+    match (current, step) {
+        (None, GridStep::Up) => None,
+        (None, _) => Some(0),
+        (Some(idx), GridStep::Left) => Some(idx.saturating_sub(1)),
+        (Some(idx), GridStep::Right) => Some((idx + 1).min(len - 1)),
+        (Some(idx), GridStep::Up) => idx.checked_sub(cols),
+        (Some(idx), GridStep::Down) => Some((idx + cols).min(len - 1)),
+    }
+}
+
 /// Projected data for a single row in the Launcher list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppRowModel {
@@ -117,5 +191,46 @@ mod tests {
         let model = project_launcher(&apps, &launching, None);
         assert_eq!(model.rows[0].state, AppRowState::Running);
         assert_eq!(model.running_count, 1);
+    }
+
+    #[test]
+    fn filters_rows_by_query_and_running_segment() {
+        let rows = vec![
+            AppRowModel {
+                id: "zed".to_owned(),
+                name: "Zed".to_owned(),
+                source_label: "/dist/zed.wasm".to_owned(),
+                state: AppRowState::Running,
+            },
+            AppRowModel {
+                id: "hummingbird".to_owned(),
+                name: "Hummingbird".to_owned(),
+                source_label: "/dist/hummingbird.wasm".to_owned(),
+                state: AppRowState::Stopped,
+            },
+        ];
+
+        assert_eq!(filter_launcher_rows(&rows, "", LauncherFilter::All).len(), 2);
+        let running = filter_launcher_rows(&rows, "", LauncherFilter::Running);
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].id, "zed");
+
+        let searched = filter_launcher_rows(&rows, "HUM", LauncherFilter::All);
+        assert_eq!(searched.len(), 1);
+        assert_eq!(searched[0].id, "hummingbird");
+    }
+
+    #[test]
+    fn steps_grid_selection_across_rows_and_returns_to_search_from_top() {
+        assert_eq!(grid_columns(390.0, true), 4);
+        assert_eq!(grid_columns(712.0, false), 6);
+        assert_eq!(grid_columns(280.0, false), 3);
+
+        assert_eq!(step_grid_selection(None, 5, 3, GridStep::Down), Some(0));
+        assert_eq!(step_grid_selection(Some(0), 5, 3, GridStep::Right), Some(1));
+        assert_eq!(step_grid_selection(Some(1), 5, 3, GridStep::Down), Some(4));
+        assert_eq!(step_grid_selection(Some(4), 5, 3, GridStep::Up), Some(1));
+        assert_eq!(step_grid_selection(Some(1), 5, 3, GridStep::Up), None);
+        assert_eq!(step_grid_selection(None, 0, 3, GridStep::Down), None);
     }
 }

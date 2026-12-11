@@ -1,22 +1,23 @@
-//! Pure stateless Waft permission confirmation dialog rendered for runtime capability requests.
+//! Native Cupertino permission confirmation dialog for runtime capability requests.
+//!
+//! Renders as a standard [`CupertinoAlertDialog`] following the ambient Light/Dark `CupertinoTheme`,
+//! so it feels native both in a standalone desktop permission window and inside the mobile/tablet
+//! modal scrim overlay. Supports `Enter` (Allow) and `Escape` (Deny).
 
 use std::fmt;
+use std::rc::Rc;
 
 use waft::{
-    App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext, Color, Column,
-    CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, FontWeight, IntoWidget,
-    Listener, MainAxisAlignment, Padding, Row, SizedBox, StatelessWidget, Text, TextStyle,
+    App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext, Center,
+    Column, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Focus, FontWeight, IntoWidget,
+    KeyEventResult, Listener, MainAxisSize, Padding, StatelessWidget, Text, TextAlign, TextStyle,
     WidgetRef,
 };
-use waft_cupertino::{CupertinoButton, CupertinoButtonSize};
+use waft_cupertino::{CupertinoAlertDialog, CupertinoDialogAction};
+use waft_services::{KeyEvent, LogicalKeyboardKey};
 
 use crate::host::PermissionPromptModel;
-
-const BG_COLOR: Color = Color::from_argb(255, 24, 24, 27);
-const BADGE_BG: Color = Color::from_argb(255, 36, 36, 40);
-const BORDER_COLOR: Color = Color::from_argb(255, 58, 58, 64);
-const TEXT_PRIMARY: Color = Color::from_argb(255, 244, 244, 246);
-const TEXT_MUTED: Color = Color::from_argb(255, 161, 161, 170);
+use crate::ui::theme::WaosTheme;
 
 /// Pure stateless permission prompt view driven by [`PermissionPromptModel`] and two callbacks.
 pub struct PermissionDialog {
@@ -34,92 +35,82 @@ impl fmt::Debug for PermissionDialog {
 }
 
 impl StatelessWidget for PermissionDialog {
-    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
-        let title = Text::new(format!("Allow \"{}\" access?", self.model.requester))
-            .style(
-                TextStyle::new()
-                    .font_size(16.0)
-                    .font_weight(FontWeight::W600)
-                    .color(TEXT_PRIMARY),
-            )
-            .into_widget();
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let theme = WaosTheme::from_context(app, context);
+        let title = Text::new(format!("Allow \"{}\" access?", self.model.requester));
 
         let cap_badge = DecoratedBox::new(
             BoxDecoration::new()
-                .color(BADGE_BG)
+                .color(theme.surface_elevated)
                 .border_radius(BorderRadius::circular(6.0))
                 .border(Border::all(
-                    BORDER_COLOR,
+                    theme.border,
                     1.0,
                     BorderStyle::Solid,
                     BorderSide::STROKE_ALIGN_INSIDE,
                 )),
         )
         .child(
-            Padding::new(EdgeInsetsGeometry::symmetric(6.0, 10.0)).child(
+            Padding::new(EdgeInsetsGeometry::symmetric(4.0, 10.0)).child(
                 Text::new(self.model.capability.clone())
                     .style(
                         TextStyle::new()
-                            .font_size(13.0)
-                            .font_weight(FontWeight::W500)
-                            .color(TEXT_PRIMARY),
+                            .font_size(12.0)
+                            .font_weight(FontWeight::W600)
+                            .color(theme.text_primary),
                     )
-                    .into_widget(),
+                    .text_align(TextAlign::Center),
             ),
         )
         .into_widget();
 
-        let reason_text =
-            self.model.reason.clone().unwrap_or_else(|| {
-                "This app is requesting additional system capability.".to_owned()
-            });
-        let reason = Text::new(reason_text)
-            .style(TextStyle::new().font_size(13.0).color(TEXT_MUTED))
-            .into_widget();
-
-        let deny_btn = CupertinoButton::new(
-            Text::new("Deny")
-                .style(TextStyle::new().font_size(13.0).color(TEXT_PRIMARY))
-                .into_widget(),
-            Some(self.on_deny.clone()),
-        )
-        .size_style(CupertinoButtonSize::Small)
-        .into_widget();
-
-        let allow_btn = CupertinoButton::filled(
-            Text::new("Allow")
-                .style(
-                    TextStyle::new()
-                        .font_size(13.0)
-                        .font_weight(FontWeight::W600),
-                )
-                .into_widget(),
-            Some(self.on_allow.clone()),
-        )
-        .size_style(CupertinoButtonSize::Small)
-        .into_widget();
-
-        let actions = Row::new()
-            .main_axis_alignment(MainAxisAlignment::End)
-            .spacing(10.0)
-            .children(vec![deny_btn, allow_btn])
-            .into_widget();
-
-        DecoratedBox::new(BoxDecoration::new().color(BG_COLOR))
+        let reason_text = self.model.reason.clone().unwrap_or_else(|| {
+            "This app is requesting additional system capability.".to_owned()
+        });
+        let content = Padding::new(EdgeInsetsGeometry::only(8.0, 0.0, 0.0, 0.0))
             .child(
-                Padding::new(EdgeInsetsGeometry::all(20.0)).child(
-                    Column::new()
-                        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                        .spacing(12.0)
-                        .children(vec![
-                            title,
-                            cap_badge,
-                            reason,
-                            Expanded::new(SizedBox::new().into_widget()).into_widget(),
-                            actions,
-                        ]),
-                ),
+                Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Center)
+                    .spacing(8.0)
+                    .children(vec![
+                        cap_badge,
+                        Text::new(reason_text)
+                            .style(TextStyle::new().font_size(13.0).color(theme.text_secondary))
+                            .text_align(TextAlign::Center)
+                            .into_widget(),
+                    ]),
             )
+            .into_widget();
+
+        let deny_action = CupertinoDialogAction::new(Text::new("Deny"))
+            .on_pressed(self.on_deny.clone())
+            .into_widget();
+        let allow_action = CupertinoDialogAction::new(Text::new("Allow"))
+            .is_default_action(true)
+            .on_pressed(self.on_allow.clone())
+            .into_widget();
+
+        let dialog = CupertinoAlertDialog::new()
+            .title(title)
+            .content(content)
+            .actions(vec![deny_action, allow_action]);
+
+        let key_allow = self.on_allow.clone();
+        let key_deny = self.on_deny.clone();
+        Focus::new(Center::new().child(dialog))
+            .autofocus(true)
+            .on_key_event(Rc::new(move |app, _node, event| match event {
+                KeyEvent::Down(_) if event.logical_key() == LogicalKeyboardKey::ENTER => {
+                    key_allow.call(app);
+                    KeyEventResult::Handled
+                }
+                KeyEvent::Down(_) if event.logical_key() == LogicalKeyboardKey::ESCAPE => {
+                    key_deny.call(app);
+                    KeyEventResult::Handled
+                }
+                _ => KeyEventResult::Ignored,
+            }))
             .into_widget()
     }
 }
@@ -130,8 +121,7 @@ mod tests {
     use std::rc::Rc;
 
     use waft::testing::{WidgetTester, find};
-    use waft::{Brightness, Directionality, TextDirection};
-    use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
+    use waft_cupertino::CupertinoApp;
 
     use super::*;
 
@@ -143,24 +133,17 @@ mod tests {
 
         let a = allowed.clone();
         let d = denied.clone();
-        let widget = Directionality::new(
-            TextDirection::Ltr,
-            CupertinoTheme::new(
-                CupertinoThemeData::new().with_brightness(Brightness::Dark),
-                PermissionDialog {
-                    model: PermissionPromptModel {
-                        requester: "zed".to_owned(),
-                        capability: "process.spawn".to_owned(),
-                        reason: Some("launch shell commands".to_owned()),
-                    },
-                    on_allow: Listener::new(move |_| a.set(a.get() + 1)),
-                    on_deny: Listener::new(move |_| d.set(d.get() + 1)),
-                }
-                .into_widget(),
-            )
-            .into_widget(),
-        )
-        .into_widget();
+        let widget = CupertinoApp::new()
+            .home(PermissionDialog {
+                model: PermissionPromptModel {
+                    requester: "zed".to_owned(),
+                    capability: "process.spawn".to_owned(),
+                    reason: Some("launch shell commands".to_owned()),
+                },
+                on_allow: Listener::new(move |_| a.set(a.get() + 1)),
+                on_deny: Listener::new(move |_| d.set(d.get() + 1)),
+            })
+            .into_widget();
 
         tester.pump_widget(widget);
         assert!(!find::text("process.spawn").evaluate(&tester).is_empty());

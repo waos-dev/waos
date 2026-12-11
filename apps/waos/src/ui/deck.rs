@@ -169,8 +169,8 @@ impl fmt::Debug for DeckView {
 }
 
 impl StatelessWidget for DeckView {
-    fn build(&self, _app: &mut App, _context: BuildContext) -> WidgetRef {
-        let theme = WaosTheme::dark();
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let theme = WaosTheme::from_context(app, context);
         let in_overview = self.deck.mode == DeckMode::Overview;
 
         let mut layers: Vec<WidgetRef> = Vec::new();
@@ -741,7 +741,7 @@ mod tests {
 
     use waft::testing::{WidgetTester, find};
     use waft::ui::{TargetPlatform, ViewId};
-    use waft_cupertino::{CupertinoTheme, CupertinoThemeData};
+    use waft_cupertino::CupertinoApp;
     use waft_test::{TestPlatform, TestView};
 
     use super::*;
@@ -778,11 +778,9 @@ mod tests {
             TestPlatform::new().on(TargetPlatform::MacOS),
             TestView::new(393.0, 852.0),
         );
-        tester.pump_widget(waft::Directionality::new(
-            waft::TextDirection::Ltr,
-            CupertinoTheme::new(
-                CupertinoThemeData::new().with_brightness(waft::Brightness::Dark),
-                DeckView {
+        tester.pump_widget(
+            CupertinoApp::new()
+                .home(DeckView {
                     launcher: sample_launcher(),
                     deck,
                     search_query: String::new(),
@@ -814,11 +812,9 @@ mod tests {
                     on_resolve_prompt: Rc::new(move |_, id, d| {
                         *resolved_cb.borrow_mut() = Some((id, d));
                     }),
-                }
+                })
                 .into_widget(),
-            )
-            .into_widget(),
-        ));
+        );
         tester.pump();
 
         assert!(

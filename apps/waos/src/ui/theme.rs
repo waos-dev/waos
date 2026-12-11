@@ -1,28 +1,42 @@
 //! WaOS unified Cupertino-based design tokens and shared shell primitives.
 //!
-//! Neutral, restrained OS chrome that feels native both as a desktop floating launcher and inside
-//! the mobile Safari-style Deck, following the host's light/dark `Brightness`.
+//! Neutral, restrained OS chrome that feels native both as a macOS/desktop window with unified
+//! toolbar vibrancy and inside the mobile/tablet Safari-style Deck, automatically following the
+//! host's Light/Dark `Brightness` via `CupertinoTheme`.
 
 use waft::{
-    Alignment, Border, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
-    Brightness, Clip, ClipRRect, Color, DecoratedBox, EdgeInsets, FontWeight, IntoWidget, Padding,
-    Positioned, SizedBox, Stack, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
+    Alignment, AlignmentGeometry, App, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
+    BorderSide, BorderStyle, BoxDecoration, BoxShadow, Brightness, BuildContext, Center, Clip,
+    ClipRRect, ClipRSuperellipse, Color, DecoratedBox, DecorationPosition, EdgeInsets, FontWeight,
+    IntoWidget, LinearGradient, Offset, Padding, Positioned, RoundedSuperellipseBorder,
+    ShapeDecoration, SizedBox, Stack, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
+use waft_cupertino::{CupertinoActivityIndicator, CupertinoTheme};
 
 pub const RADIUS_CARD: f64 = 18.0;
 pub const RADIUS_PILL: f64 = 22.0;
-pub const RADIUS_ICON: f64 = 15.0;
-pub const RADIUS_BUTTON: f64 = 10.0;
+pub const RADIUS_BUTTON: f64 = 8.0;
+pub const RADIUS_TILE: f64 = 12.0;
+
+/// Apple continuous squircle corner ratio (`13.5 / 60` on iOS/macOS app icons).
+const ICON_CORNER_SHARE: f64 = 0.225;
 
 /// Semantic color tokens for WaOS shell chrome.
 #[derive(Clone, Copy, Debug)]
 pub struct WaosTheme {
     pub brightness: Brightness,
     pub canvas_bg: Color,
+    /// Translucent surface tint layered over native macOS vibrancy (`WindowBackground::Blurred`).
+    pub canvas_tint: Color,
+    /// Slightly lifted unified toolbar tint over vibrancy.
+    pub toolbar_tint: Color,
     pub overview_bg: Color,
     pub surface: Color,
     pub surface_elevated: Color,
     pub pill_bg: Color,
+    pub hover_fill: Color,
+    pub selection_fill: Color,
+    pub divider: Color,
     pub border: Color,
     pub border_subtle: Color,
     pub text_primary: Color,
@@ -40,59 +54,107 @@ impl WaosTheme {
         match brightness {
             Brightness::Dark => Self {
                 brightness,
-                canvas_bg: Color::from_argb(255, 20, 21, 24),
+                canvas_bg: Color::from_argb(255, 28, 29, 33),
+                canvas_tint: Color::from_argb(148, 30, 31, 36),
+                toolbar_tint: Color::from_argb(56, 255, 255, 255),
                 overview_bg: Color::from_argb(255, 14, 15, 18),
-                surface: Color::from_argb(255, 30, 32, 37),
-                surface_elevated: Color::from_argb(255, 42, 44, 51),
-                pill_bg: Color::from_argb(235, 38, 40, 46),
-                border: Color::from_argb(255, 62, 65, 74),
+                surface: Color::from_argb(255, 38, 40, 46),
+                surface_elevated: Color::from_argb(255, 48, 50, 58),
+                pill_bg: Color::from_argb(230, 42, 44, 52),
+                hover_fill: Color::from_argb(22, 255, 255, 255),
+                selection_fill: Color::from_argb(46, 10, 132, 255),
+                divider: Color::from_argb(28, 255, 255, 255),
+                border: Color::from_argb(48, 255, 255, 255),
                 border_subtle: Color::from_argb(120, 255, 255, 255),
-                text_primary: Color::from_argb(255, 244, 246, 250),
-                text_secondary: Color::from_argb(255, 160, 166, 178),
-                text_tertiary: Color::from_argb(255, 114, 120, 132),
+                text_primary: Color::from_argb(255, 245, 246, 250),
+                text_secondary: Color::from_argb(255, 162, 168, 180),
+                text_tertiary: Color::from_argb(255, 118, 124, 136),
                 accent: Color::from_argb(255, 10, 132, 255),
                 success: Color::from_argb(255, 48, 209, 88),
                 danger: Color::from_argb(255, 255, 69, 58),
-                danger_bg: Color::from_argb(255, 64, 26, 28),
-                scrim: Color::from_argb(160, 0, 0, 0),
+                danger_bg: Color::from_argb(220, 74, 28, 30),
+                scrim: Color::from_argb(150, 0, 0, 0),
             },
             Brightness::Light => Self {
                 brightness,
-                canvas_bg: Color::from_argb(255, 244, 245, 248),
+                canvas_bg: Color::from_argb(255, 246, 247, 249),
+                canvas_tint: Color::from_argb(156, 250, 251, 253),
+                toolbar_tint: Color::from_argb(84, 255, 255, 255),
                 overview_bg: Color::from_argb(255, 229, 232, 238),
                 surface: Color::from_argb(255, 255, 255, 255),
                 surface_elevated: Color::from_argb(255, 248, 249, 252),
-                pill_bg: Color::from_argb(240, 255, 255, 255),
-                border: Color::from_argb(255, 214, 218, 226),
+                pill_bg: Color::from_argb(235, 255, 255, 255),
+                hover_fill: Color::from_argb(14, 0, 0, 0),
+                selection_fill: Color::from_argb(30, 0, 122, 255),
+                divider: Color::from_argb(22, 0, 0, 0),
+                border: Color::from_argb(32, 0, 0, 0),
                 border_subtle: Color::from_argb(35, 0, 0, 0),
-                text_primary: Color::from_argb(255, 24, 26, 31),
-                text_secondary: Color::from_argb(255, 102, 108, 120),
-                text_tertiary: Color::from_argb(255, 148, 154, 166),
+                text_primary: Color::from_argb(255, 29, 31, 36),
+                text_secondary: Color::from_argb(255, 108, 114, 126),
+                text_tertiary: Color::from_argb(255, 146, 152, 164),
                 accent: Color::from_argb(255, 0, 122, 255),
                 success: Color::from_argb(255, 40, 184, 78),
                 danger: Color::from_argb(255, 229, 57, 53),
-                danger_bg: Color::from_argb(255, 255, 235, 236),
-                scrim: Color::from_argb(120, 0, 0, 0),
+                danger_bg: Color::from_argb(235, 255, 235, 236),
+                scrim: Color::from_argb(110, 0, 0, 0),
             },
         }
+    }
+
+    /// Resolves WaOS tokens from the ambient `CupertinoTheme` / platform brightness.
+    pub fn from_context(app: &mut App, context: BuildContext) -> Self {
+        Self::of(CupertinoTheme::brightness_of(app, context))
     }
 
     pub fn dark() -> Self {
         Self::of(Brightness::Dark)
     }
+
+    /// Surface color for a top-level shell window (translucent tint when OS vibrancy is active).
+    pub fn window_surface(&self, has_vibrancy: bool) -> Color {
+        if has_vibrancy {
+            self.canvas_tint
+        } else {
+            self.canvas_bg
+        }
+    }
 }
 
-/// Deterministic accent color for an app squircle icon based on its `app_id`.
-pub fn app_accent_color(app_id: &str) -> Color {
-    const PALETTE: [Color; 8] = [
-        Color::from_argb(255, 10, 132, 255),  // Blue
-        Color::from_argb(255, 94, 92, 230),   // Indigo
-        Color::from_argb(255, 191, 90, 242),  // Purple
-        Color::from_argb(255, 255, 55, 95),   // Pink
-        Color::from_argb(255, 255, 159, 10),  // Orange
-        Color::from_argb(255, 48, 209, 88),   // Green
-        Color::from_argb(255, 100, 210, 255), // Teal
-        Color::from_argb(255, 48, 176, 199),  // Cyan
+/// Deterministic top/bottom gradient pair for an app icon squircle based on its `app_id`.
+fn app_icon_gradient(app_id: &str) -> (Color, Color) {
+    const PALETTE: [(Color, Color); 8] = [
+        (
+            Color::from_argb(255, 46, 154, 255),
+            Color::from_argb(255, 0, 106, 235),
+        ), // Blue
+        (
+            Color::from_argb(255, 118, 116, 245),
+            Color::from_argb(255, 76, 74, 212),
+        ), // Indigo
+        (
+            Color::from_argb(255, 206, 114, 250),
+            Color::from_argb(255, 162, 64, 224),
+        ), // Purple
+        (
+            Color::from_argb(255, 255, 92, 124),
+            Color::from_argb(255, 224, 36, 76),
+        ), // Pink
+        (
+            Color::from_argb(255, 255, 179, 48),
+            Color::from_argb(255, 236, 130, 0),
+        ), // Orange
+        (
+            Color::from_argb(255, 68, 220, 108),
+            Color::from_argb(255, 34, 176, 72),
+        ), // Green
+        (
+            Color::from_argb(255, 76, 202, 234),
+            Color::from_argb(255, 26, 158, 194),
+        ), // Teal
+        (
+            Color::from_argb(255, 92, 112, 134),
+            Color::from_argb(255, 58, 72, 90),
+        ), // Slate
     ];
     let mut hash: usize = 2166136261;
     for byte in app_id.as_bytes() {
@@ -102,12 +164,25 @@ pub fn app_accent_color(app_id: &str) -> Color {
     PALETTE[hash % PALETTE.len()]
 }
 
-/// Builds a rounded app icon squircle displaying the app's monogram and an optional live status dot.
+/// Builds an Apple-style continuous superellipse app icon with subtle vertical gradient, soft drop
+/// shadow, hairline rim, and optional live running status dot.
 pub fn app_icon_squircle(
     name: &str,
     app_id: &str,
     size: f64,
     running: bool,
+    theme: &WaosTheme,
+) -> WidgetRef {
+    app_icon_squircle_with_status(name, app_id, size, running, false, theme)
+}
+
+/// Full-status app icon superellipse supporting running indicator dot and launching spinner overlay.
+pub fn app_icon_squircle_with_status(
+    name: &str,
+    app_id: &str,
+    size: f64,
+    running: bool,
+    launching: bool,
     theme: &WaosTheme,
 ) -> WidgetRef {
     let initial = name
@@ -116,38 +191,89 @@ pub fn app_icon_squircle(
         .or_else(|| app_id.chars().next())
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_else(|| "A".to_owned());
-    let radius = (size * 0.24).clamp(6.0, RADIUS_ICON);
-    let bg = app_accent_color(app_id);
+    let corners = BorderRadiusGeometry::circular(size * ICON_CORNER_SHARE);
+    let (top_color, bottom_color) = app_icon_gradient(app_id);
 
-    let tile = ClipRRect::new()
-        .border_radius(BorderRadiusGeometry::from(BorderRadius::circular(radius)))
-        .child(
-            DecoratedBox::new(
-                BoxDecoration::new()
-                    .color(bg)
-                    .border_radius(BorderRadius::circular(radius)),
+    let gradient = LinearGradient::new(vec![top_color, bottom_color])
+        .begin(AlignmentGeometry::Alignment(Alignment::TOP_CENTER))
+        .end(AlignmentGeometry::Alignment(Alignment::BOTTOM_CENTER));
+
+    let glyph = Center::new().child(
+        Text::new(initial)
+            .style(
+                TextStyle::new()
+                    .color(Color::from_argb(255, 255, 255, 255))
+                    .font_size((size * 0.44).round())
+                    .font_weight(FontWeight::W600)
+                    .letter_spacing(0.0),
             )
-            .child(
-                SizedBox::new().width(size).height(size).child(
-                    waft::Center::new().child(
-                        Text::new(initial)
-                            .style(
-                                TextStyle::new()
-                                    .color(Color::from_argb(255, 255, 255, 255))
-                                    .font_size((size * 0.44).round())
-                                    .font_weight(FontWeight::BOLD),
-                            )
-                            .text_align(TextAlign::Center),
-                    ),
-                ),
-            ),
-        );
+            .text_align(TextAlign::Center),
+    );
+
+    let fill = DecoratedBox::new(BoxDecoration::new().gradient(gradient))
+        .child(SizedBox::new().width(size).height(size).child(glyph));
+
+    let artwork: WidgetRef = if launching {
+        SizedBox::new()
+            .width(size)
+            .height(size)
+            .child(Stack::new().children(vec![
+                fill.into_widget(),
+                DecoratedBox::new(BoxDecoration::new().color(Color::from_argb(115, 0, 0, 0)))
+                    .child(
+                        Center::new().child(
+                            CupertinoActivityIndicator::new()
+                                .color(Color::from_argb(255, 255, 255, 255)),
+                        ),
+                    )
+                    .into_widget(),
+            ]))
+            .into_widget()
+    } else {
+        fill.into_widget()
+    };
+
+    let rim_color = match theme.brightness {
+        Brightness::Dark => Color::from_argb(46, 255, 255, 255),
+        Brightness::Light => Color::from_argb(28, 0, 0, 0),
+    };
+    let rim_edge = BorderSide::new(
+        rim_color,
+        0.5,
+        BorderStyle::Solid,
+        BorderSide::STROKE_ALIGN_INSIDE,
+    );
+    let clipped = ClipRSuperellipse::new()
+        .border_radius(corners)
+        .child(artwork);
+    let rimmed = DecoratedBox::new(ShapeDecoration::new(RoundedSuperellipseBorder::new(
+        rim_edge,
+        Some(corners),
+    )))
+    .position(DecorationPosition::Foreground)
+    .child(clipped);
+
+    let shadow = BoxShadow::new(
+        Color::from_argb(46, 0, 0, 0),
+        Offset::new(0.0, size * 0.03),
+        size * 0.09,
+        0.0,
+        BlurStyle::Normal,
+    );
+    let shadowed = DecoratedBox::new(
+        ShapeDecoration::new(RoundedSuperellipseBorder::new(
+            BorderSide::NONE,
+            Some(corners),
+        ))
+        .shadows(vec![shadow]),
+    )
+    .child(rimmed);
 
     if !running {
-        return tile.into_widget();
+        return shadowed.into_widget();
     }
 
-    let dot_size = (size * 0.22).clamp(8.0, 12.0);
+    let dot_size = (size * 0.19).clamp(8.0, 11.0);
     let dot = DecoratedBox::new(
         BoxDecoration::new()
             .color(theme.success)
@@ -165,7 +291,7 @@ pub fn app_icon_squircle(
         .width(size)
         .height(size)
         .child(Stack::new().clip_behavior(Clip::None).children(vec![
-            tile.into_widget(),
+            shadowed.into_widget(),
             Positioned::new(dot).right(-1.0).bottom(-1.0).into_widget(),
         ]))
         .into_widget()
@@ -201,7 +327,8 @@ pub fn pill_badge(label: impl Into<String>, active: bool, theme: &WaosTheme) -> 
                     TextStyle::new()
                         .color(fg)
                         .font_size(13.0)
-                        .font_weight(FontWeight::W500),
+                        .font_weight(FontWeight::W500)
+                        .letter_spacing(0.0),
                 )
                 .max_lines(1)
                 .overflow(TextOverflow::Ellipsis),
@@ -242,7 +369,7 @@ pub fn modal_scrim(theme: &WaosTheme, dialog: WidgetRef) -> WidgetRef {
     DecoratedBox::new(BoxDecoration::new().color(theme.scrim))
         .child(
             waft::Align::new()
-                .alignment(waft::AlignmentGeometry::Alignment(Alignment::CENTER))
+                .alignment(AlignmentGeometry::Alignment(Alignment::CENTER))
                 .child(Padding::new(EdgeInsets::all(20.0)).child(dialog)),
         )
         .into_widget()
