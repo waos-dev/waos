@@ -8,6 +8,8 @@
 mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+mod ios_signing;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(not(any(
@@ -42,11 +44,38 @@ use std::path::Path;
 use std::sync::Arc;
 
 use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
+use waos_boot::SignedCodeLoader;
 use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{DeviceId, QueueId, TextureId};
 use wgpu_types::{TextureFormat, TextureUsages};
+
+use crate::logic::ios_signing::{SigningCertInfo, SigningStatus};
+
+/// Platform controller for on-device signed native code execution (physical iOS devices).
+pub trait NativeSigningController: Send + Sync {
+    fn status(&self) -> SigningStatus;
+    fn install_certificate(
+        &self,
+        p12_bytes: &[u8],
+        password: &str,
+    ) -> Result<SigningCertInfo, String>;
+    fn remove_certificate(&self) -> Result<(), String>;
+    fn code_loader(self: Arc<Self>) -> Arc<dyn SignedCodeLoader>;
+}
+
+/// Returns the on-device native signing controller on physical iOS devices, or `None` elsewhere.
+pub fn native_signing_controller() -> Option<Arc<dyn NativeSigningController>> {
+    #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+    {
+        Some(ios_signing::IosSignedCodeLoader::new())
+    }
+    #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
+    {
+        None
+    }
+}
 
 /// Parameters describing the `wgpu-core` texture to import over a [`HardwareBuffer`].
 pub struct SurfaceTextureSpec<'a> {

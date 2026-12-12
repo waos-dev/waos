@@ -6,6 +6,7 @@
 //! `HasData`.
 
 mod cache;
+mod signed_code;
 mod stream;
 
 use std::any::{Any, TypeId};
@@ -17,6 +18,8 @@ use std::thread;
 use std::time::Duration;
 
 use cache::CodeCache;
+pub use signed_code::SignedCodeLoader;
+use signed_code::SignedCodeMemory;
 pub use stream::stream_reader;
 use waos_kernel::{ProcessHandle, StartError};
 use wasmtime::component::{Component, Instance, InstancePre, Linker, TypedFunc};
@@ -76,17 +79,27 @@ pub trait Interface: Send + Sync {
     fn add_to_linker(&self, linker: &mut Linker<WasmProcess>) -> wasmtime::Result<()>;
 }
 
+struct NativeSignedRuntime {
+    engine: Arc<Engine>,
+    linker: Linker<WasmProcess>,
+    memory: Arc<SignedCodeMemory>,
+    loader: Arc<dyn SignedCodeLoader>,
+    engine_key: String,
+}
+
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
     engine: Arc<Engine>,
     linker: Linker<WasmProcess>,
     code_cache: Option<CodeCache>,
+    native_signed: Option<NativeSignedRuntime>,
 }
 
 #[derive(Default)]
 pub struct RunnerBuilder {
     interfaces: Vec<Box<dyn Interface>>,
     code_cache_dir: Option<PathBuf>,
+    signed_code_loader: Option<Arc<dyn SignedCodeLoader>>,
 }
 
 impl RunnerBuilder {
@@ -101,37 +114,90 @@ impl RunnerBuilder {
         self
     }
 
+    /// Enables platform-signed native AOT execution via `loader` (used on physical iOS devices
+    /// to run native AArch64 machine code from signed `.dylib`s while falling back to Pulley
+    /// whenever no signing certificate is configured).
+    pub fn with_signed_code_loader(mut self, loader: Arc<dyn SignedCodeLoader>) -> Self {
+        self.signed_code_loader = Some(loader);
+        self
+    }
+
     pub fn build(self) -> wasmtime::Result<Runner> {
-        let mut config = Config::new();
-        config.wasm_component_model(true);
-        config.wasm_component_model_async(true);
-        config.wasm_component_model_threading(true);
-        config.concurrency_support(true);
-        config.epoch_interruption(true);
-        // Physical iOS devices enforce W^X without signed executable dylibs; use Pulley64 until
-        // on-device signed dylib loading lands.
+        #[cfg_attr(
+            not(all(target_os = "ios", not(target_abi = "sim"))),
+            allow(unused_mut)
+        )]
+        let mut config = base_config();
+        // Physical iOS devices enforce W^X without signed executable dylibs; use Pulley64 as the
+        // always-available fallback engine alongside optional on-device signed native execution.
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-        config.target("pulley64")?;
-        // iOS grants only a few GiB of virtual address space per process, so avoid Wasmtime's
-        // default 4 GiB static reservation per linear memory.
-        #[cfg(target_os = "ios")]
         {
-            config.memory_reservation(0);
-            config.memory_reservation_for_growth(256 << 20);
+            config.target("pulley64")?;
+            config.signals_based_traps(false);
+            config.macos_use_mach_ports(false);
         }
         let engine = Arc::new(Engine::new(&config)?);
-        spawn_epoch_ticker(Arc::downgrade(&engine));
         let mut linker = Linker::new(&engine);
         for interface in &self.interfaces {
             interface.add_to_linker(&mut linker)?;
         }
+
+        let mut ticked_engines = vec![Arc::downgrade(&engine)];
+        let native_signed = match self.signed_code_loader {
+            Some(loader) => {
+                let memory = Arc::new(SignedCodeMemory::new());
+                let mut native_config = base_config();
+                native_config.signals_based_traps(true);
+                #[cfg(target_os = "ios")]
+                native_config.macos_use_mach_ports(false);
+                // Avoid O(N^2) Apple unwinder teardown and OS unwind registration on signed
+                // `__TEXT` code; Windows requires native unwind info for SEH.
+                native_config.native_unwind_info(cfg!(windows));
+                native_config.with_custom_code_memory(Some(memory.clone()));
+                let native_engine = Arc::new(Engine::new(&native_config)?);
+                let mut native_linker = Linker::new(&native_engine);
+                for interface in &self.interfaces {
+                    interface.add_to_linker(&mut native_linker)?;
+                }
+                let engine_key = cache::engine_prefix(&native_engine);
+                ticked_engines.push(Arc::downgrade(&native_engine));
+                Some(NativeSignedRuntime {
+                    engine: native_engine,
+                    linker: native_linker,
+                    memory,
+                    loader,
+                    engine_key,
+                })
+            }
+            None => None,
+        };
+
+        spawn_epoch_ticker(ticked_engines);
         let code_cache = self.code_cache_dir.map(CodeCache::new);
         Ok(Runner {
             engine,
             linker,
             code_cache,
+            native_signed,
         })
     }
+}
+
+fn base_config() -> Config {
+    let mut config = Config::new();
+    config.wasm_component_model(true);
+    config.wasm_component_model_async(true);
+    config.wasm_component_model_threading(true);
+    config.concurrency_support(true);
+    config.epoch_interruption(true);
+    // iOS grants only a few GiB of virtual address space per process, so avoid Wasmtime's
+    // default 4 GiB static reservation per linear memory.
+    #[cfg(target_os = "ios")]
+    {
+        config.memory_reservation(0);
+        config.memory_reservation_for_growth(256 << 20);
+    }
+    config
 }
 
 impl Runner {
@@ -139,7 +205,64 @@ impl Runner {
         RunnerBuilder::default()
     }
 
+    /// Returns a tag identifying the active execution mode (non-zero when signed native execution
+    /// is available, changing whenever signing credentials are added or rotated) so upper-layer
+    /// program caches automatically upgrade from interpreter to native on next launch.
+    pub fn execution_tag(&self) -> u64 {
+        self.native_signed
+            .as_ref()
+            .map_or(0, |native| native.loader.availability_tag())
+    }
+
     pub fn compile(&self, bytes: &[u8]) -> Result<Program, CompileError> {
+        if let Some(native) = &self.native_signed
+            && native.loader.availability_tag() != 0
+        {
+            let content_key = cache::content_key(bytes);
+            match native
+                .loader
+                .load_or_sign(&native.engine_key, &content_key, &mut || {
+                    native
+                        .engine
+                        .precompile_component(bytes)
+                        .map_err(|e| format!("{e:#}"))
+                }) {
+                Ok(code) => {
+                    match signed_code::deserialize_in_place(&native.engine, &native.memory, code) {
+                        Ok(component) => {
+                            let run_interface = run_interface(&native.engine, &component)
+                                .ok_or(CompileError::NoRun)?;
+                            let linked = native
+                                .linker
+                                .instantiate_pre(&component)
+                                .map_err(|e| CompileError::Unlinked(format!("{e:#}")))?;
+                            tracing::info!(
+                                content_key,
+                                bytes = code.len(),
+                                "loaded signed native component"
+                            );
+                            return Ok(Program {
+                                linked,
+                                run_interface: Arc::from(run_interface),
+                            });
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                content_key,
+                                "failed to deserialize signed native code, falling back to default engine: {err:#}"
+                            );
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        content_key,
+                        "signed native code load failed, falling back to default engine: {err}"
+                    );
+                }
+            }
+        }
+
         let component = match &self.code_cache {
             Some(cache) => cache.load_or_compile(&self.engine, bytes),
             None => Component::new(&self.engine, bytes),
@@ -164,16 +287,22 @@ impl Runner {
     }
 }
 
-fn spawn_epoch_ticker(engine: Weak<Engine>) {
+fn spawn_epoch_ticker(engines: Vec<Weak<Engine>>) {
     let spawned = thread::Builder::new()
         .name("waos-wasm-epoch".to_owned())
         .spawn(move || {
             loop {
                 thread::sleep(Duration::from_millis(100));
-                let Some(engine) = engine.upgrade() else {
+                let mut any_alive = false;
+                for weak in &engines {
+                    if let Some(engine) = weak.upgrade() {
+                        engine.increment_epoch();
+                        any_alive = true;
+                    }
+                }
+                if !any_alive {
                     return;
-                };
-                engine.increment_epoch();
+                }
             }
         });
     if let Err(err) = spawned {

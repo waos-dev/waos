@@ -73,13 +73,13 @@ impl CodeCache {
     }
 }
 
-fn engine_prefix(engine: &Engine) -> String {
+pub(crate) fn engine_prefix(engine: &Engine) -> String {
     let mut hasher = DefaultHasher::new();
     engine.precompile_compatibility_hash().hash(&mut hasher);
     format!("{:016x}-", hasher.finish())
 }
 
-fn content_key(bytes: &[u8]) -> String {
+pub(crate) fn content_key(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(32);
     for byte in &digest[..16] {

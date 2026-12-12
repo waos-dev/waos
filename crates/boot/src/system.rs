@@ -60,7 +60,7 @@ use waos_cap_views::{Display, DisplayFactory, DisplayHandle, DisplayProvider};
 use waos_kernel::{
     ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle, RevokeToken,
 };
-use waos_runner_wasm::Runner;
+use waos_runner_wasm::{Runner, SignedCodeLoader};
 
 use crate::{AppContainer, AppLaunch, AppSession, AppStorage, package_resolver};
 
@@ -277,6 +277,7 @@ pub struct SystemBuilder {
     prompter: Option<Arc<dyn Prompter>>,
     storage: AppStorage,
     code_cache_dir: Option<PathBuf>,
+    signed_code_loader: Option<Arc<dyn SignedCodeLoader>>,
     extra_providers: Vec<Arc<dyn CapabilityProvider>>,
 }
 
@@ -303,6 +304,7 @@ impl SystemBuilder {
             prompter: None,
             storage: AppStorage::Ephemeral,
             code_cache_dir: None,
+            signed_code_loader: None,
             extra_providers: Vec::new(),
         }
     }
@@ -408,6 +410,12 @@ impl SystemBuilder {
         self
     }
 
+    /// Configures a platform-signed native code loader (used on physical iOS devices).
+    pub fn with_signed_code_loader(mut self, loader: Arc<dyn SignedCodeLoader>) -> Self {
+        self.signed_code_loader = Some(loader);
+        self
+    }
+
     pub fn with_permission_provider(mut self, provider: Arc<dyn CapabilityProvider>) -> Self {
         self.extra_providers.push(provider);
         self
@@ -416,7 +424,7 @@ impl SystemBuilder {
     pub fn build(self) -> Result<System, String> {
         let kernel = Kernel::new(self.runtime);
         let runner = Arc::new(
-            crate::wasm_runner_with_cache(self.code_cache_dir)
+            crate::wasm_runner_with_options(self.code_cache_dir, self.signed_code_loader)
                 .map_err(|e| format!("failed to initialize Wasm runner: {e:#}"))?,
         );
 

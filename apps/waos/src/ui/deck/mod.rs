@@ -28,13 +28,17 @@ use waos_cap_permissions::Decision;
 
 use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
 use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
+use crate::logic::ios_signing::{IosSigningModel, SigningStatus};
 use crate::logic::launcher::{LauncherModel, filter_launcher_rows};
 use crate::logic::sources::StoreModel;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViewHandle, GuestViews};
+use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
-use crate::ui::components::{AlertPresentation, AppGrid, WaosTheme, error_alert};
+use crate::ui::components::{
+    AlertAction, AlertPresentation, AppGrid, WaosAlert, WaosTheme, error_alert,
+};
 use crate::ui::guest::ProgramCanvas;
 use crate::ui::packages::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
@@ -54,6 +58,7 @@ pub struct DeckReader {
     pub deck: Entity<DeckState>,
     pub guest_views: Entity<GuestViews>,
     pub prompt_overlay: Entity<PromptOverlay>,
+    pub ios_signing: Option<Entity<IosSigningState>>,
     pub prompter: Arc<WaftPrompter>,
     pub host_view_id: WaftViewId,
 }
@@ -112,10 +117,35 @@ impl StatelessWidget for DeckReader {
         let allow_prompter = self.prompter.clone();
         let deny_prompter = self.prompter.clone();
 
+        let ios_signing_model = self.ios_signing.as_ref().map(|s| s.read(app).model());
+        let ios_signing_actions = match &self.ios_signing {
+            Some(entity) => {
+                let s_open = entity.clone();
+                let s_close = entity.clone();
+                let s_import = entity.clone();
+                let s_remove = entity.clone();
+                IosSigningActions {
+                    on_open: Listener::new(move |app| s_open.update(app, |s, cx| s.open_sheet(cx))),
+                    on_close: Listener::new(move |app| {
+                        s_close.update(app, |s, cx| s.close_sheet(cx));
+                    }),
+                    on_import_sidestore: Listener::new(move |app| {
+                        s_import.update(app, |s, cx| s.request_from_sidestore(cx));
+                    }),
+                    on_remove: Listener::new(move |app| {
+                        s_remove.update(app, |s, cx| s.remove_certificate(cx));
+                    }),
+                }
+            }
+            None => IosSigningActions::default(),
+        };
+
         DeckView {
             launcher: launcher_model,
             store: store_model,
             store_actions,
+            ios_signing: ios_signing_model,
+            ios_signing_actions,
             deck: deck_model,
             search_query,
             tabs,
@@ -171,11 +201,33 @@ pub type StepCallback = Rc<dyn Fn(&mut App, isize)>;
 pub type ViewIdCallback = Rc<dyn Fn(&mut App, WaftViewId)>;
 pub type PromptDecisionCallback = Rc<dyn Fn(&mut App, u64, Decision)>;
 
+/// Callbacks driving the optional iOS Native Execution status sheet.
+#[derive(Clone)]
+pub struct IosSigningActions {
+    pub on_open: Listener,
+    pub on_close: Listener,
+    pub on_import_sidestore: Listener,
+    pub on_remove: Listener,
+}
+
+impl Default for IosSigningActions {
+    fn default() -> Self {
+        Self {
+            on_open: Listener::new(|_| {}),
+            on_close: Listener::new(|_| {}),
+            on_import_sidestore: Listener::new(|_| {}),
+            on_remove: Listener::new(|_| {}),
+        }
+    }
+}
+
 /// Safari-style Deck widget taking view-models and host callbacks.
 pub struct DeckView {
     pub launcher: LauncherModel,
     pub store: StoreModel,
     pub store_actions: StoreActions,
+    pub ios_signing: Option<IosSigningModel>,
+    pub ios_signing_actions: IosSigningActions,
     pub deck: DeckModel,
     pub search_query: String,
     pub tabs: Vec<(TabEntry, Option<GuestViewHandle>)>,
@@ -401,6 +453,8 @@ impl State for DeckViewState {
                 }
                 .into_widget(),
             );
+        } else if let Some(signing) = w.ios_signing.as_ref().filter(|s| s.sheet_open) {
+            layers.push(build_ios_signing_dialog(signing, &w.ios_signing_actions));
         } else if let Some(error) = &w.launcher.error {
             layers.push(error_alert(
                 error,
@@ -539,6 +593,22 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         w.store_actions.on_open.clone(),
     );
     let add_btn = bar_icon_button(CupertinoIcons::add(), 22.0, theme, w.on_add_wasm.clone());
+    let mut actions = Vec::with_capacity(3);
+    if let Some(signing) = &w.ios_signing {
+        let (icon, color) = if signing.is_ready() {
+            (CupertinoIcons::bolt_fill(), theme.accent)
+        } else {
+            (CupertinoIcons::bolt(), theme.text_primary)
+        };
+        actions.push(bar_tinted_icon_button(
+            icon,
+            20.0,
+            color,
+            w.ios_signing_actions.on_open.clone(),
+        ));
+    }
+    actions.push(packages_btn);
+    actions.push(add_btn);
 
     Padding::new(EdgeInsets::from_ltrb(20.0, 14.0, 12.0, 4.0))
         .child(
@@ -551,11 +621,96 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
                         .main_axis_size(waft::MainAxisSize::Min)
                         .cross_axis_alignment(CrossAxisAlignment::Center)
                         .spacing(2.0)
-                        .children([packages_btn, add_btn])
+                        .children(actions)
                         .into_widget(),
                 ]),
         )
         .into_widget()
+}
+
+fn build_ios_signing_dialog(signing: &IosSigningModel, actions: &IosSigningActions) -> WidgetRef {
+    let close = actions.on_close.clone();
+    let import = actions.on_import_sidestore.clone();
+    let remove = actions.on_remove.clone();
+    match &signing.status {
+        SigningStatus::NotConfigured => WaosAlert {
+            icon: None,
+            title: "Native Execution".to_owned(),
+            badge: None,
+            message: "Import your Apple signing certificate from SideStore to compile and run apps at native speed on this device without JIT.".to_owned(),
+            detail: None,
+            actions: vec![
+                AlertAction {
+                    label: "Not Now".to_owned(),
+                    primary: false,
+                    on_tap: close.clone(),
+                },
+                AlertAction {
+                    label: "Import from SideStore".to_owned(),
+                    primary: true,
+                    on_tap: import.clone(),
+                },
+            ],
+            presentation: AlertPresentation::MobileModal,
+            on_confirm: Some(import),
+            on_cancel: Some(close),
+        }
+        .into_widget(),
+        SigningStatus::Ready(info) => WaosAlert {
+            icon: None,
+            title: "Native Execution Active".to_owned(),
+            badge: info.team_id.as_ref().map(|team| format!("Team {team}")),
+            message: format!(
+                "Signed with {}. Newly opened apps run natively via signed dylibs.",
+                info.subject
+            ),
+            detail: None,
+            actions: vec![
+                AlertAction {
+                    label: "Remove".to_owned(),
+                    primary: false,
+                    on_tap: remove,
+                },
+                AlertAction {
+                    label: "Re-import".to_owned(),
+                    primary: false,
+                    on_tap: import,
+                },
+                AlertAction {
+                    label: "Done".to_owned(),
+                    primary: true,
+                    on_tap: close.clone(),
+                },
+            ],
+            presentation: AlertPresentation::MobileModal,
+            on_confirm: Some(close.clone()),
+            on_cancel: Some(close),
+        }
+        .into_widget(),
+        SigningStatus::Error(err) => WaosAlert {
+            icon: None,
+            title: "Certificate Import Failed".to_owned(),
+            badge: None,
+            message: err.clone(),
+            detail: None,
+            actions: vec![
+                AlertAction {
+                    label: "Close".to_owned(),
+                    primary: false,
+                    on_tap: close.clone(),
+                },
+                AlertAction {
+                    label: "Try Again".to_owned(),
+                    primary: true,
+                    on_tap: import.clone(),
+                },
+            ],
+            presentation: AlertPresentation::MobileModal,
+            on_confirm: Some(import),
+            on_cancel: Some(close),
+        }
+        .into_widget(),
+    }
 }
 
 pub(super) fn icon_for_app(launcher: &LauncherModel, app_id: &str) -> Option<Arc<[u8]>> {
@@ -572,11 +727,20 @@ pub(super) fn bar_icon_button(
     theme: &WaosTheme,
     on_tap: Listener,
 ) -> WidgetRef {
+    bar_tinted_icon_button(icon, size, theme.text_primary, on_tap)
+}
+
+fn bar_tinted_icon_button(
+    icon: waft::IconData,
+    size: f64,
+    color: waft::Color,
+    on_tap: Listener,
+) -> WidgetRef {
     CupertinoButton::new(
         SizedBox::new()
             .width(36.0)
             .height(36.0)
-            .child(Center::new().child(Icon::new(Some(icon)).size(size).color(theme.text_primary)))
+            .child(Center::new().child(Icon::new(Some(icon)).size(size).color(color)))
             .into_widget(),
         Some(on_tap),
     )
@@ -663,6 +827,8 @@ mod tests {
                     launcher: sample_launcher(),
                     store: StoreModel::default(),
                     store_actions: StoreActions::default(),
+                    ios_signing: None,
+                    ios_signing_actions: IosSigningActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(
@@ -745,6 +911,8 @@ mod tests {
                     launcher: sample_launcher(),
                     store: StoreModel::default(),
                     store_actions: StoreActions::default(),
+                    ios_signing: None,
+                    ios_signing_actions: IosSigningActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(
@@ -806,6 +974,8 @@ mod tests {
                     launcher: sample_launcher(),
                     store: StoreModel::default(),
                     store_actions: StoreActions::default(),
+                    ios_signing: None,
+                    ios_signing_actions: IosSigningActions::default(),
                     deck: DeckModel::default(),
                     search_query: String::new(),
                     tabs: Vec::new(),
@@ -914,6 +1084,8 @@ mod tests {
                     launcher: sample_launcher(),
                     store: StoreModel::default(),
                     store_actions: StoreActions::default(),
+                    ios_signing: None,
+                    ios_signing_actions: IosSigningActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(entry, Some(handle))],
@@ -955,5 +1127,103 @@ mod tests {
             m[0],
             m[5]
         );
+    }
+
+    #[test]
+    fn ios_signing_dialog_shows_status_and_routes_sidestore_import() {
+        use crate::logic::ios_signing::SigningCertInfo;
+
+        let imports = Rc::new(Cell::new(0usize));
+        let imports_cb = imports.clone();
+        let mut tester = WidgetTester::with_view(
+            TestPlatform::new().on(TargetPlatform::IOS),
+            TestView::new(393.0, 852.0),
+        );
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(DeckView {
+                    launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
+                    ios_signing: Some(IosSigningModel {
+                        status: SigningStatus::NotConfigured,
+                        sheet_open: true,
+                    }),
+                    ios_signing_actions: IosSigningActions {
+                        on_import_sidestore: Listener::new(move |_| {
+                            imports_cb.set(imports_cb.get() + 1);
+                        }),
+                        ..IosSigningActions::default()
+                    },
+                    deck: DeckModel::default(),
+                    search_query: String::new(),
+                    tabs: Vec::new(),
+                    active_prompt: None,
+                    on_add_wasm: Listener::new(|_| {}),
+                    on_launch_or_focus: Rc::new(|_, _| {}),
+                    on_stop: Rc::new(|_, _| {}),
+                    on_remove: Rc::new(|_, _| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                    on_search_changed: Rc::new(|_, _| {}),
+                    on_select_page: Rc::new(|_, _| {}),
+                    on_step_strip: Rc::new(|_, _| {}),
+                    on_open_overview: Listener::new(|_| {}),
+                    on_close_overview: Listener::new(|_| {}),
+                    on_close_tab: Rc::new(|_, _| {}),
+                    on_resolve_prompt: Rc::new(|_, _, _| {}),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+
+        assert!(!find::text("Native Execution").evaluate(&tester).is_empty());
+        tester.tap(find::text("Import from SideStore"));
+        tester.pump();
+        assert_eq!(imports.get(), 1);
+
+        // Ready state surfaces team badge and certificate subject.
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(DeckView {
+                    launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
+                    ios_signing: Some(IosSigningModel {
+                        status: SigningStatus::Ready(SigningCertInfo {
+                            subject: "Apple Development: Alice".to_owned(),
+                            team_id: Some("ABCDE12345".to_owned()),
+                            fingerprint: 42,
+                        }),
+                        sheet_open: true,
+                    }),
+                    ios_signing_actions: IosSigningActions::default(),
+                    deck: DeckModel::default(),
+                    search_query: String::new(),
+                    tabs: Vec::new(),
+                    active_prompt: None,
+                    on_add_wasm: Listener::new(|_| {}),
+                    on_launch_or_focus: Rc::new(|_, _| {}),
+                    on_stop: Rc::new(|_, _| {}),
+                    on_remove: Rc::new(|_, _| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                    on_search_changed: Rc::new(|_, _| {}),
+                    on_select_page: Rc::new(|_, _| {}),
+                    on_step_strip: Rc::new(|_, _| {}),
+                    on_open_overview: Listener::new(|_| {}),
+                    on_close_overview: Listener::new(|_| {}),
+                    on_close_tab: Rc::new(|_, _| {}),
+                    on_resolve_prompt: Rc::new(|_, _, _| {}),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+        assert!(
+            !find::text("Native Execution Active")
+                .evaluate(&tester)
+                .is_empty()
+        );
+        assert!(!find::text("Team ABCDE12345").evaluate(&tester).is_empty());
     }
 }

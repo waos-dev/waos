@@ -39,6 +39,7 @@ use waos_bridge_wasi_sockets::SocketsBridge;
 use waos_cap_files::{Node, OpenOptions};
 use waos_cap_packages::{ComponentSpec, Package, PackageResolver, PackageRunner, PackageStore};
 use waos_cap_spawn::{Executable, SpawnError};
+pub use waos_runner_wasm::SignedCodeLoader;
 use waos_runner_wasm::{Program, Runner};
 
 pub use app::{AppContainer, AppLaunch, AppSession, AppStorage, JsonMountStore};
@@ -55,6 +56,14 @@ pub fn wasm_runner() -> wasmtime::Result<Runner> {
 
 /// Builds the standard WaOS Wasm `Runner`, optionally backed by an on-disk mmap AOT code cache.
 pub fn wasm_runner_with_cache(cache_dir: Option<PathBuf>) -> wasmtime::Result<Runner> {
+    wasm_runner_with_options(cache_dir, None)
+}
+
+/// Builds the standard WaOS Wasm `Runner` with optional on-disk AOT cache and signed-code loader.
+pub fn wasm_runner_with_options(
+    cache_dir: Option<PathBuf>,
+    signed_code_loader: Option<Arc<dyn SignedCodeLoader>>,
+) -> wasmtime::Result<Runner> {
     let mut builder = Runner::builder()
         .interface(KernelBridge)
         .interface(AudioBridge)
@@ -80,6 +89,9 @@ pub fn wasm_runner_with_cache(cache_dir: Option<PathBuf>) -> wasmtime::Result<Ru
     if let Some(dir) = cache_dir {
         builder = builder.with_code_cache(dir);
     }
+    if let Some(loader) = signed_code_loader {
+        builder = builder.with_signed_code_loader(loader);
+    }
     builder.build()
 }
 
@@ -94,6 +106,7 @@ struct ProgramFingerprint {
     size: u64,
     modified: Option<SystemTime>,
     file_identity: (u64, u64),
+    execution_tag: u64,
 }
 
 /// `PackageRunner` that loads `.wasm` component entries from a package's root directory and
@@ -130,6 +143,7 @@ impl PackageRunner for WasmPackageRunner {
             size: meta.size,
             modified: meta.modified,
             file_identity: meta.identity,
+            execution_tag: self.runner.execution_tag(),
         };
         let key = (package.manifest.id.clone(), component.entry.clone());
         if let Some((cached_fp, cached_program)) = self

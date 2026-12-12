@@ -25,6 +25,7 @@ use crate::host::{PromptOverlay, WaftPrompter};
 use crate::logic::deck::PHONE_WINDOW_SIZE;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
+use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
 use crate::ui::components::WaosTheme;
@@ -51,6 +52,7 @@ pub enum ShellSurface {
         sources: Entity<SourcesState>,
         deck: Entity<DeckState>,
         prompt_overlay: Entity<PromptOverlay>,
+        ios_signing: Option<Entity<IosSigningState>>,
     },
 }
 
@@ -124,7 +126,11 @@ pub fn mount_shell(
             sources,
             deck,
             prompt_overlay,
-        } => (None, Some((launcher, sources, deck, prompt_overlay))),
+            ios_signing,
+        } => (
+            None,
+            Some((launcher, sources, deck, prompt_overlay, ios_signing)),
+        ),
     };
 
     let close_guests = guest_views.clone();
@@ -150,7 +156,7 @@ pub fn mount_shell(
                 && view.initial_data().is_none()
                 && view.request_id().is_none());
         if is_deck_view {
-            let (launcher, sources, deck, prompt_overlay) = phone_bundle.as_ref()?;
+            let (launcher, sources, deck, prompt_overlay, ios_signing) = phone_bundle.as_ref()?;
             return Some(themed_root(
                 DeckReader {
                     launcher: launcher.clone(),
@@ -158,6 +164,7 @@ pub fn mount_shell(
                     deck: deck.clone(),
                     guest_views: guest_views.clone(),
                     prompt_overlay: prompt_overlay.clone(),
+                    ios_signing: ios_signing.clone(),
                     prompter: prompter.clone(),
                     host_view_id: view.id(),
                 }
@@ -194,7 +201,7 @@ pub fn mount_shell(
             let mobile_overlay = if cfg!(target_os = "android") {
                 phone_bundle
                     .as_ref()
-                    .map(|(launcher, _, _, prompt_overlay)| {
+                    .map(|(launcher, _, _, prompt_overlay, _)| {
                         (launcher.clone(), prompt_overlay.clone(), prompter.clone())
                     })
             } else {

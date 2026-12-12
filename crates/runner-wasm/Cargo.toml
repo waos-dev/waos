@@ -20,6 +20,7 @@ features = ["pulley"]
 [dev-dependencies]
 tempfile = "3"
 
-# Sole unsafe call is `Component::deserialize_file` in `src/cache.rs` for mmap AOT code loading.
+# Sole unsafe calls are `Component::deserialize_file` (`src/cache.rs`) and
+# `Component::deserialize_raw` (`src/signed_code.rs`) for AOT code loading.
 [lints.rust]
 unsafe_code = "deny"

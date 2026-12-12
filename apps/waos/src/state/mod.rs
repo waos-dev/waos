@@ -2,6 +2,7 @@
 
 pub mod deck;
 pub mod guest_views;
+pub mod ios_signing;
 pub mod launcher;
 pub mod lifecycle;
 pub mod sources;

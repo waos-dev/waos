@@ -17,7 +17,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use waos_boot::{AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, System};
+use waos_boot::{
+    AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, SignedCodeLoader, System,
+};
 use waos_cap_audio::LocalAudio;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
@@ -38,6 +40,7 @@ use crate::logic::placement::{LaunchContainer, PlacementPolicy};
 use crate::os;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViews, GuestViewsConfig};
+use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
 use crate::ui::{self, ShellSurface};
@@ -174,6 +177,23 @@ fn start_shell(app: &mut waft::App) {
         &packages_dir,
         http.clone(),
     ));
+    let signing_controller = os::native_signing_controller();
+    let signed_code_loader = signing_controller
+        .as_ref()
+        .map(|controller| controller.clone().code_loader());
+    let ios_signing =
+        signing_controller.map(|controller| app.new_entity(|_| IosSigningState::new(controller)));
+    if let Some(signing_entity) = ios_signing.clone() {
+        app.set_open_requested_handler(Some(std::rc::Rc::new(move |app, request| {
+            for link in &request.links {
+                let handled =
+                    signing_entity.update(app, |state, cx| state.handle_callback_link(link, cx));
+                if !handled {
+                    tracing::info!(%link, "unhandled open-url link");
+                }
+            }
+        })));
+    }
     let system = match build_system(
         rt_handle.clone(),
         host,
@@ -181,6 +201,7 @@ fn start_shell(app: &mut waft::App) {
         lifecycle_registry,
         http,
         package_manager,
+        signed_code_loader,
         &state_root,
         &packages_dir,
     ) {
@@ -225,6 +246,7 @@ fn start_shell(app: &mut waft::App) {
                     sources,
                     deck: deck_state.expect("phone mode initializes DeckState"),
                     prompt_overlay,
+                    ios_signing,
                 },
                 guest_views,
                 prompter,
@@ -277,6 +299,7 @@ fn build_system(
     lifecycle_registry: Arc<LifecycleRegistry>,
     http: Arc<HostHttp>,
     package_manager: Arc<dyn PackageManager>,
+    signed_code_loader: Option<Arc<dyn SignedCodeLoader>>,
     state_root: &Path,
     packages_dir: &Path,
 ) -> Result<System, String> {
@@ -296,7 +319,7 @@ fn build_system(
 
     let fonts = Arc::new(HostFontStore::platform());
     let audio = Arc::new(LocalAudio::without_microphone());
-    System::builder(runtime)
+    let mut builder = System::builder(runtime)
         .with_app_storage(AppStorage::host_root_with_reopener(
             state_root.join("apps"),
             os::reopen_persistent_mount,
@@ -317,8 +340,11 @@ fn build_system(
         .with_clipboard(host.clipboard)
         .with_file_picker(host.file_picker)
         .with_opener(host.opener)
-        .with_audio(audio)
-        .build()
+        .with_audio(audio);
+    if let Some(loader) = signed_code_loader {
+        builder = builder.with_signed_code_loader(loader);
+    }
+    builder.build()
 }
 
 async fn run_direct_guest(
