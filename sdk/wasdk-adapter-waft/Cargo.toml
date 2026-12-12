@@ -1,0 +1,23 @@
+[package]
+name = "wasdk-adapter-waft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Waft platform embedder over WaOS4 wasdk: views, windows, screens, fonts, clipboard, file picker, opener, IME, and valo/wgpu rendering"
+
+[dependencies]
+futures.workspace = true
+valo.workspace = true
+valo-codec.workspace = true
+valo-codec-software.workspace = true
+waft-embedder = { workspace = true, features = ["valo-codec"] }
+waft-foundation.workspace = true
+waft-shell.workspace = true
+wasdk.workspace = true
+wasdk-wgpu.workspace = true
+web-time.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

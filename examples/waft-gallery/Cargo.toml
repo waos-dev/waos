@@ -1,0 +1,16 @@
+[package]
+name = "waft-gallery"
+workspace = "../../sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Waft Cupertino Gallery running natively on WaOS4 via wasdk-adapter-waft"
+
+[dependencies]
+cupertino-gallery = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+wasdk.workspace = true
+wasdk-adapter-waft.workspace = true
+
+[lints]
+workspace = true

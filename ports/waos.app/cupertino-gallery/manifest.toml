@@ -1,0 +1,14 @@
+id = "waos.app/cupertino-gallery"
+slug = "cupertino-gallery"
+name = "Cupertino Gallery"
+version = "0.18.2"
+description = "Interactive showcase of native Waft Cupertino widgets, animations, and controls on WaOS."
+homepage = "https://github.com/waos-dev/waft"
+repository = "https://github.com/waos-dev/waos"
+license = "MIT"
+icon = "assets/icon.png"
+default = "main"
+
+[components.main]
+entry = "bin/cupertino-gallery.wasm"
+presentation = "window"

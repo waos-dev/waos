@@ -1,0 +1,18 @@
+[package]
+name = "waft-hello"
+workspace = "../../sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Native Waft Cupertino example app running on WaOS4 via wasdk-adapter-waft"
+
+[dependencies]
+waft.workspace = true
+waft-cupertino.workspace = true
+waft-widgets.workspace = true
+wasdk.workspace = true
+wasdk-adapter-waft.workspace = true
+
+[lints]
+workspace = true

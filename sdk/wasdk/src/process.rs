@@ -385,12 +385,12 @@ impl TerminalControl {
     }
 }
 
-async fn spawn_with_namespace<'a>(
+async fn spawn_with_namespace(
     url: &str,
     program: &str,
     args: &[String],
     env: Vec<(String, String)>,
-    namespace: Vec<(String, &'a Handle)>,
+    namespace: Vec<(String, &Handle)>,
 ) -> io::Result<kernel_process::Child> {
     let name = Path::new(program)
         .file_name()

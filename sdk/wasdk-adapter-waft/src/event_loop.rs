@@ -1,0 +1,278 @@
+//! Single-threaded cooperative event loop multiplexing `wasdk` streams and Waft timers.
+
+use std::ops::ControlFlow;
+use std::pin::pin;
+use std::rc::Rc;
+
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
+use futures::future::{self, Either};
+use waft_embedder::{
+    EmbedderClient, Frame, FrameVsync, RequestId, ViewFocusDirection, ViewFocusEvent,
+    ViewFocusState, ViewId,
+};
+use waft_shell::Shell;
+use wasdk::views::{ViewChange, ViewEvent};
+
+use crate::dispatcher::wait_until;
+use crate::keys::key_data_of;
+use crate::platform::WasdkPlatform;
+use crate::pointer::PointerTracker;
+use crate::system::{elapsed_now, elapsed_of};
+use crate::text_input::{from_wit_action, from_wit_editing_value};
+use crate::typing::ChordModifiers;
+use crate::views::WasdkView;
+use crate::windows::view_error_of;
+
+pub(crate) enum Event {
+    ViewChange(ViewChange),
+    View(ViewId, ViewEvent),
+    ScreensChanged,
+    SystemChanged,
+    ClipboardChanged,
+    WakeNow,
+    TimerChanged,
+    Quit,
+}
+
+pub(crate) struct EventLoop {
+    platform: Rc<WasdkPlatform>,
+    client: Shell,
+    tx: UnboundedSender<Event>,
+    rx: UnboundedReceiver<Event>,
+    pointers: PointerTracker,
+    chord_modifiers: ChordModifiers,
+    had_views: bool,
+}
+
+impl EventLoop {
+    pub(crate) fn new(
+        platform: Rc<WasdkPlatform>,
+        client: Shell,
+        tx: UnboundedSender<Event>,
+        rx: UnboundedReceiver<Event>,
+    ) -> Self {
+        let had_views = platform.has_views();
+        Self {
+            platform,
+            client,
+            tx,
+            rx,
+            pointers: PointerTracker::default(),
+            chord_modifiers: ChordModifiers::default(),
+            had_views,
+        }
+    }
+
+    /// Spawns reader tasks for global `wasdk` watch streams and all initially attached views.
+    pub(crate) fn spawn_global_watchers(&self) {
+        let tx = self.tx.clone();
+        let mut views_stream = wasdk::views::watch_views();
+        wasdk::spawn(async move {
+            while let Some(change) = views_stream.next().await {
+                if tx.unbounded_send(Event::ViewChange(change)).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let tx = self.tx.clone();
+        let mut screens_stream = wasdk::screens::watch_screens();
+        wasdk::spawn(async move {
+            while screens_stream.next().await.is_some() {
+                if tx.unbounded_send(Event::ScreensChanged).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let tx = self.tx.clone();
+        let mut system_stream = wasdk::system::watch_system();
+        wasdk::spawn(async move {
+            while system_stream.next().await.is_some() {
+                if tx.unbounded_send(Event::SystemChanged).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let tx = self.tx.clone();
+        let mut clip_stream = wasdk::clipboard::watch_clipboard();
+        wasdk::spawn(async move {
+            while clip_stream.next().await.is_some() {
+                if tx.unbounded_send(Event::ClipboardChanged).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    pub(crate) fn spawn_view_watcher(&self, view: &WasdkView) {
+        let id = ViewId(view.platform_view().id());
+        let Some(mut stream) = view.platform_view().events() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        wasdk::spawn(async move {
+            while let Some(ev) = stream.next().await {
+                if tx.unbounded_send(Event::View(id, ev)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    pub(crate) async fn run(&mut self) {
+        loop {
+            let deadline = self.platform.wake().timer_wakeup();
+            let flow = match future::select(pin!(self.rx.next()), pin!(wait_until(deadline))).await
+            {
+                Either::Left((Some(event), _)) => self.handle_event(event),
+                Either::Left((None, _)) => ControlFlow::Break(()),
+                Either::Right(((), _)) => {
+                    self.platform.wake().clear_timer_wakeup();
+                    self.client.wake(elapsed_now());
+                    ControlFlow::Continue(())
+                }
+            };
+            if flow.is_break() {
+                return;
+            }
+            wasdk::yield_async().await;
+        }
+    }
+
+    fn handle_event(&mut self, event: Event) -> ControlFlow<()> {
+        match event {
+            Event::Quit => return ControlFlow::Break(()),
+            Event::TimerChanged => {}
+            Event::WakeNow => {
+                self.platform.wake().clear_wake_pending();
+                self.client.wake(elapsed_now());
+            }
+            Event::ScreensChanged => {
+                self.platform.refresh_screens();
+                self.client.screens_changed();
+            }
+            Event::SystemChanged => {
+                let (brightness_changed, locales_changed) = self.platform.refresh_system();
+                if brightness_changed {
+                    self.client.platform_brightness_changed();
+                }
+                if locales_changed {
+                    self.client.locales_changed();
+                }
+            }
+            Event::ClipboardChanged => {
+                self.client.clipboard_changed();
+            }
+            Event::ViewChange(change) => match change {
+                ViewChange::Added(raw) => {
+                    let view = self.platform.add_view(wasdk::views::View::new(raw));
+                    let id = ViewId(view.platform_view().id());
+                    self.had_views = true;
+                    self.spawn_view_watcher(&view);
+                    self.client.view_added(id);
+                }
+                ViewChange::Removed(raw_id) => {
+                    let id = ViewId(raw_id);
+                    self.pointers.remove_view(id);
+                    if self.platform.remove_view(id) {
+                        self.client.view_removed(id);
+                    }
+                    if self.had_views && !self.platform.has_views() {
+                        return ControlFlow::Break(());
+                    }
+                }
+                ViewChange::RequestFailed(failure) => {
+                    let req = RequestId(failure.request);
+                    self.platform.drop_request(req);
+                    self.client
+                        .view_request_failed(req, view_error_of(failure.error));
+                }
+            },
+            Event::View(id, ev) => self.handle_view_event(id, ev),
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn handle_view_event(&mut self, id: ViewId, ev: ViewEvent) {
+        let Some(view) = self.platform.get_view(id) else {
+            return;
+        };
+        match ev {
+            ViewEvent::Frame(timestamp_ns) => {
+                if !view.take_frame_requested() {
+                    return;
+                }
+                let elapsed = elapsed_now();
+                let start = elapsed_of(timestamp_ns);
+                self.client.frame(
+                    &[id],
+                    Frame {
+                        elapsed,
+                        vsync: Some(FrameVsync {
+                            start,
+                            target: start,
+                        }),
+                    },
+                );
+            }
+            ViewEvent::Metrics(metrics) => {
+                view.set_metrics(metrics, self.platform.primary_screen_id());
+                self.client.view_metrics_changed(id);
+            }
+            ViewEvent::Pointer(pointer) => {
+                let report = self.pointers.convert(id, &pointer, view.scale());
+                self.client.pointer_reports(vec![report]);
+            }
+            ViewEvent::Key(key) => {
+                let data = key_data_of(key);
+                self.chord_modifiers.record(&data);
+                let handled = self.client.key_data(data.clone());
+                if !handled && let Some(ti) = view.wasdk_text_input() {
+                    let typed = ti.type_key(&data, self.chord_modifiers.any_held());
+                    if let Some(edited) = typed.edited {
+                        self.client.text_input_editing_value(id, edited);
+                    }
+                    if let Some(action) = typed.action {
+                        self.client.text_input_action(id, action);
+                    }
+                }
+            }
+            ViewEvent::Focus(focused) => {
+                self.client.view_focus_changed(ViewFocusEvent {
+                    view_id: id,
+                    state: if focused {
+                        ViewFocusState::Focused
+                    } else {
+                        ViewFocusState::Unfocused
+                    },
+                    direction: ViewFocusDirection::Undefined,
+                });
+            }
+            ViewEvent::TextInputEditingValue(value) => {
+                let value = from_wit_editing_value(value);
+                if let Some(ti) = view.wasdk_text_input() {
+                    ti.platform_edited(&value);
+                }
+                self.client.text_input_editing_value(id, value);
+            }
+            ViewEvent::TextInputAction(action) => {
+                self.client.text_input_action(id, from_wit_action(action));
+            }
+            ViewEvent::TextInputClosed => {
+                if let Some(ti) = view.wasdk_text_input() {
+                    ti.platform_ended_editing();
+                }
+                self.client.text_input_closed(id);
+            }
+            ViewEvent::CloseRequested => {
+                self.client.view_close_requested(id);
+            }
+            ViewEvent::WindowChanged => {
+                self.client.window_changed(id);
+            }
+        }
+    }
+}

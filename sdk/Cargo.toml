@@ -5,7 +5,10 @@ members = [
     "wasdk",
     "wasdk-wgpu",
     "wasdk-adapter-gpui",
+    "wasdk-adapter-waft",
     "../examples/gpui-hello",
+    "../examples/waft-hello",
+    "../examples/waft-gallery",
 ]
 
 [workspace.package]
@@ -25,6 +28,16 @@ quote = "1"
 raw-window-handle = "0.6"
 syn = { version = "2", features = ["full"] }
 uuid = "1"
+valo = "0.27.0"
+valo-codec = "0.27.0"
+valo-codec-software = "0.27.0"
+waft = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-shell = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+web-time = "1"
 wgpu = "30"
 wit-bindgen = { version = "=0.63.0", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
@@ -32,6 +45,7 @@ wasdk-macros = { path = "wasdk-macros" }
 wasdk = { path = "wasdk" }
 wasdk-wgpu = { path = "wasdk-wgpu" }
 wasdk-adapter-gpui = { path = "wasdk-adapter-gpui" }
+wasdk-adapter-waft = { path = "wasdk-adapter-waft" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

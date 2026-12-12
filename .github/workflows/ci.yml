@@ -27,8 +27,8 @@ jobs:
         run: cargo clippy --locked --workspace --exclude waos-app --all-targets -- -D warnings
       - name: Tests (workspace excluding GUI shell)
         run: cargo test --locked --workspace --exclude waos-app
-      - name: Check wasdk (wasm32-wasip3)
-        run: cargo check --manifest-path sdk/Cargo.toml -p wasdk --target wasm32-wasip3
+      - name: Check wasdk and wasdk-adapter-waft (wasm32-wasip3)
+        run: cargo check --locked --manifest-path sdk/Cargo.toml -p wasdk -p wasdk-adapter-waft -p waft-hello -p waft-gallery --target wasm32-wasip3
 
   rust-macos:
     name: Rust (macOS GUI shell)

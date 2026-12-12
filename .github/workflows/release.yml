@@ -211,7 +211,7 @@ jobs:
           gh release upload "$TAG" "$named" --clobber
 
   ports:
-    name: Official CLI Ports (.wapk + index.json)
+    name: Official Ports (.wapk + index.json)
     needs: [create-release, linux-cli]
     runs-on: ubuntu-latest
     permissions:
