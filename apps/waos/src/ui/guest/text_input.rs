@@ -189,6 +189,7 @@ impl TextInputClient for ProgramTextInput {
     }
 
     fn update_editing_value(self: Handle<Self>, app: &mut App, value: WaftEditingValue) {
+        app.get_mut(self).editing_value = Some(value.clone());
         let _ = app
             .get(self)
             .events_tx

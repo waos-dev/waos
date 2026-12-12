@@ -207,8 +207,9 @@ impl WindowShared {
                     let _ = self.callbacks.input.call(|cb| cb(input));
                 }
             }
-            ViewEvent::Key(key) => {
+            ViewEvent::Key(wasdk::views::KeyInput { event: key, reply }) => {
                 let meaning = self.state.borrow_mut().keys.meaning(&key);
+                let mut handled = false;
                 match meaning {
                     KeyMeaning::ModifiersChanged(modifiers, capslock) => {
                         let _ = self.callbacks.input.call(|cb| {
@@ -217,6 +218,7 @@ impl WindowShared {
                                 capslock,
                             }))
                         });
+                        handled = true;
                     }
                     KeyMeaning::Keystroke { keystroke, kind } => match kind {
                         KeyKind::Down | KeyKind::Repeat => {
@@ -229,21 +231,28 @@ impl WindowShared {
                                 }))
                             });
                             let consumed = result.is_some_and(|r| !r.propagate);
-                            if !consumed && let Some(text) = key_char {
+                            if consumed {
+                                handled = true;
+                            } else if let Some(text) = key_char {
+                                let mut inserted = false;
                                 self.with_input_handler(|handler| {
                                     handler.replace_text_in_range(None, &text);
+                                    inserted = true;
                                 });
+                                handled = inserted;
                             }
                         }
                         KeyKind::Up => {
-                            let _ = self
+                            let result = self
                                 .callbacks
                                 .input
                                 .call(|cb| cb(PlatformInput::KeyUp(KeyUpEvent { keystroke })));
+                            handled = result.is_some_and(|r| !r.propagate);
                         }
                     },
                     KeyMeaning::Unnamed => {}
                 }
+                reply.handled(handled);
             }
             ViewEvent::Focus(focused) => {
                 let cleared = {

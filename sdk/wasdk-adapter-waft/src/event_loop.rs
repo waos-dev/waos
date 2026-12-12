@@ -12,7 +12,7 @@ use waft_embedder::{
     ViewFocusState, ViewId,
 };
 use waft_shell::Shell;
-use wasdk::views::{ViewChange, ViewEvent};
+use wasdk::views::{KeyInput, ViewChange, ViewEvent};
 
 use crate::dispatcher::wait_until;
 use crate::keys::key_data_of;
@@ -226,19 +226,22 @@ impl EventLoop {
                 let report = self.pointers.convert(id, &pointer, view.scale());
                 self.client.pointer_reports(vec![report]);
             }
-            ViewEvent::Key(key) => {
-                let data = key_data_of(key);
+            ViewEvent::Key(KeyInput { event, reply }) => {
+                let data = key_data_of(event);
                 self.chord_modifiers.record(&data);
-                let handled = self.client.key_data(data.clone());
+                let mut handled = self.client.key_data(data.clone());
                 if !handled && let Some(ti) = view.wasdk_text_input() {
                     let typed = ti.type_key(&data, self.chord_modifiers.any_held());
                     if let Some(edited) = typed.edited {
                         self.client.text_input_editing_value(id, edited);
+                        handled = true;
                     }
                     if let Some(action) = typed.action {
                         self.client.text_input_action(id, action);
+                        handled = true;
                     }
                 }
+                reply.handled(handled);
             }
             ViewEvent::Focus(focused) => {
                 self.client.view_focus_changed(ViewFocusEvent {

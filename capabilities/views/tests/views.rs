@@ -86,11 +86,11 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     ctrl.send_event(ViewEvent::Pointer(ptr));
     ctrl.send_event(ViewEvent::Frame { timestamp_ns: 200 });
 
-    assert_eq!(events.next().await, Some(ViewEvent::Pointer(ptr)));
-    assert_eq!(
+    assert!(matches!(events.next().await, Some(ViewEvent::Pointer(p)) if p == ptr));
+    assert!(matches!(
         events.next().await,
         Some(ViewEvent::Frame { timestamp_ns: 200 })
-    );
+    ));
 
     // Updating screens notifies `ScreenChangesStream` (coalescing multiple rapid updates).
     simulated.set_screens(vec![]);
@@ -104,7 +104,7 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     tokio::task::yield_now().await;
     gate.revoke();
 
-    assert_eq!(events_waiter.await.unwrap(), None);
+    assert!(events_waiter.await.unwrap().is_none());
     assert!(changes_waiter.await.unwrap().is_none());
     assert_eq!(screens_waiter.await.unwrap(), None);
     assert_eq!(view.present(), Err(ViewError::Revoked));

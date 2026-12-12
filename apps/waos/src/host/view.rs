@@ -50,6 +50,7 @@ pub struct WaftView {
     surface: Option<Arc<CompositionSurfaceTarget>>,
     window: Option<Arc<dyn Window>>,
     events: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
+    events_taken: Arc<AtomicBool>,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
 }
 
@@ -63,6 +64,7 @@ impl WaftView {
         surface: Option<Arc<CompositionSurfaceTarget>>,
         window: Option<Arc<dyn Window>>,
         events: mpsc::UnboundedReceiver<ViewEvent>,
+        events_taken: Arc<AtomicBool>,
         view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     ) -> Self {
         Self {
@@ -74,6 +76,7 @@ impl WaftView {
             surface,
             window,
             events: Mutex::new(Some(events)),
+            events_taken,
             view_tx,
         }
     }
@@ -130,7 +133,11 @@ impl View for WaftView {
     }
 
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
-        self.events.lock().unwrap_or_else(|p| p.into_inner()).take()
+        let rx = self.events.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if rx.is_some() {
+            self.events_taken.store(true, Ordering::Release);
+        }
+        rx
     }
 }
 

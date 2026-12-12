@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use waos_bridge_waos_kernel::HandleRep;
 use waos_cap_views::{
-    CAP_VIEWS_DISPLAY, DisplayHandle, ScreenId, ScreenInfo, TextInputHandle, ViewChangeHandle,
-    ViewConfig, ViewHandle, WindowConfig, WindowHandle,
+    CAP_VIEWS_DISPLAY, DisplayHandle, KeyReply, ScreenId, ScreenInfo, TextInputHandle,
+    ViewChangeHandle, ViewConfig, ViewHandle, WindowConfig, WindowHandle,
 };
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess, stream_reader};
@@ -30,6 +30,7 @@ struct ViewsTable(ResourceTable);
 pub type ViewObject = Arc<ViewHandle>;
 pub type WindowObject = Arc<WindowHandle>;
 pub type TextInputObject = Arc<TextInputHandle>;
+pub type KeyReplyObject = Arc<KeyReply>;
 
 pub struct ViewsHost;
 
@@ -97,6 +98,7 @@ mod bindings {
             "wasdk:views/screens.screen": waos_cap_views::ScreenInfo,
             "wasdk:views/views.view": super::ViewObject,
             "wasdk:views/views.text-input": super::TextInputObject,
+            "wasdk:views/views.key-reply": super::KeyReplyObject,
         },
     });
 }
@@ -509,6 +511,17 @@ impl views::HostView for ViewsView<'_> {
     }
 }
 
+impl views::HostKeyReply for ViewsView<'_> {
+    fn handled(&mut self, reply: Resource<KeyReplyObject>, handled: bool) -> wasmtime::Result<()> {
+        self.get_handle(&reply)?.answer(handled);
+        Ok(())
+    }
+
+    fn drop(&mut self, reply: Resource<KeyReplyObject>) -> wasmtime::Result<()> {
+        self.close_handle(reply)
+    }
+}
+
 impl views::HostTextInput for ViewsView<'_> {
     fn set_client(
         &mut self,
@@ -594,8 +607,11 @@ impl views::HostViewWithStore<WasmProcess> for ViewsHost {
         let Some(stream) = view.take_events().ok().flatten() else {
             return Ok(None);
         };
-        Ok(Some(stream_reader(access, Some(stream), |_, ev| {
-            Ok(to_wit_event(ev))
+        Ok(Some(stream_reader(access, Some(stream), |store, ev| {
+            to_wit_event(ev, |reply| {
+                let id = store.data().process().handles().add(Arc::new(reply))?;
+                Ok(Resource::new_own(id.raw()))
+            })
         })?))
     }
 }

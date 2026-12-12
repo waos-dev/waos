@@ -46,12 +46,12 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing.workspace = true
 valo-fontmgr = "0.27"
-waft = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-services = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-services = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 waos-boot.workspace = true
 waos-bridge-waos-gpu.workspace = true
 waos-bridge-waos-views.workspace = true
@@ -77,8 +77,8 @@ wgpu-hal = "30"
 wgpu-types.workspace = true
 
 [dev-dependencies]
-waft-test = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d", features = ["test-support"] }
+waft-test = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5", features = ["test-support"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 waos-cli = { path = "../cli" }
@@ -90,7 +90,7 @@ features = ["wgsl", "spirv", "glsl", "vulkan", "noop"]
 [target.'cfg(target_os = "android")'.dependencies]
 ash = "0.38"
 ndk-sys = "0.6"
-waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 wgpu-hal = { version = "30", features = ["vulkan"] }
 
 [target.'cfg(target_os = "windows")'.dependencies.wgpu-core]
@@ -101,7 +101,7 @@ features = ["wgsl", "spirv", "glsl", "dx12", "noop"]
 objc2 = "0.6"
 objc2-io-surface = "0.3"
 objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
-waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "2c2ae090681b43664689de5ec5e440f9923c1d2d" }
+waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.wgpu-core]
 workspace = true

@@ -11,15 +11,17 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use waft::{
     App, BuildContext, CompositionLayerView, Focus, FocusNode, FocusNodeLeaf, Handle, IntoWidget,
     KeyEventResult, KeyRef, MouseRegion, PointerEvent as WaftPointerEvent, Ref, State, StateData,
     StatefulWidget, ValueKey, WidgetRef, state_accessors,
 };
+use waft_embedder::{KeyData, KeyEventType};
 use waft_services::{HardwareKeyboard, LogicalKeyboardKey};
 use waft_widgets::Listener as PointerListener;
-use waos_cap_views::{KeyEvent, KeyKind, ViewEvent};
+use waos_cap_views::{KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, ViewEvent};
 
 use super::text_input::ProgramTextInput;
 use crate::host::{from_gesture_pointer, from_waft_key};
@@ -92,20 +94,20 @@ impl ProgramCanvasState {
         let tx = self.widget(app).handle.events_tx.clone();
         for (&physical, &logical) in &prev {
             if Some(physical) != skip_physical && !live.contains_key(&physical) {
-                let _ = tx.send(ViewEvent::Key(synthesized_key(
+                let _ = tx.send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
                     KeyKind::Up,
                     physical,
                     logical,
-                )));
+                ))));
             }
         }
         for (&physical, &logical) in &live {
             if Some(physical) != skip_physical && !prev.contains_key(&physical) {
-                let _ = tx.send(ViewEvent::Key(synthesized_key(
+                let _ = tx.send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
                     KeyKind::Down,
                     physical,
                     logical,
-                )));
+                ))));
             }
         }
         app.get_mut(self).held_modifiers = live;
@@ -122,7 +124,11 @@ impl ProgramCanvasState {
         }
     }
 
-    fn send_key(self: Handle<Self>, app: &mut App, key: KeyEvent) {
+    fn deliver_key(self: Handle<Self>, app: &mut App, waft_key: KeyData) -> KeyEventResult {
+        if !self.widget(app).handle.events_taken.load(Ordering::Acquire) {
+            return KeyEventResult::Ignored;
+        }
+        let key = from_waft_key(waft_key.clone());
         let skip = is_modifier_logical(key.logical).then_some(key.physical);
         self.sync_modifiers(app, skip);
         if is_modifier_logical(key.logical) {
@@ -133,7 +139,14 @@ impl ProgramCanvasState {
                 held.insert(key.physical, key.logical);
             }
         }
-        let _ = self.widget(app).handle.events_tx.send(ViewEvent::Key(key));
+        let (reply, handled) = KeyReply::awaited();
+        let _ = self
+            .widget(app)
+            .handle
+            .events_tx
+            .send(ViewEvent::Key(KeyInput::new(key, reply)));
+        offer_to_menu_bar_if_left(app, waft_key, handled);
+        KeyEventResult::Handled
     }
 
     fn send_focus(self: Handle<Self>, app: &mut App, is_focused: bool) {
@@ -245,8 +258,7 @@ impl State for ProgramCanvasState {
                 self.send_focus(app, is_focused);
             })
             .on_key_event(Rc::new(move |app, _node, event| {
-                self.send_key(app, from_waft_key(event.to_key_data()));
-                KeyEventResult::Handled
+                self.deliver_key(app, event.to_key_data())
             }));
 
         MouseRegion::new()
@@ -272,6 +284,24 @@ fn current_hardware_modifiers(app: &mut App) -> BTreeMap<u64, u64> {
             is_modifier_logical(logical.key_id).then_some((physical.usb_hid_usage, logical.key_id))
         })
         .collect()
+}
+
+/// Offers a non-release key the guest did not handle back to the platform menu bar
+/// (e.g. macOS `Cmd+Q`, `Cmd+H`, `Cmd+M`), using the original `NSEvent` kept by Waft.
+fn offer_to_menu_bar_if_left(app: &mut App, key: KeyData, reply: KeyHandledFuture) {
+    if key.event_type == KeyEventType::Up || key.synthesized {
+        return;
+    }
+    app.spawn(async move |cx| {
+        if reply.await {
+            return;
+        }
+        cx.update(|app| {
+            if let Some(menu_bar) = app.platform().menu_bar() {
+                menu_bar.perform_key_equivalent(&key);
+            }
+        });
+    });
 }
 
 fn is_modifier_logical(key_id: u64) -> bool {
@@ -338,6 +368,7 @@ mod tests {
             layer: Arc::new(DummyLayer),
             cursor: SystemMouseCursors::BASIC,
             events_tx: tx,
+            events_taken: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
             text_input_rx: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -374,14 +405,47 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, ViewEvent::Key(k) if k.kind == KeyKind::Down)),
+                .any(|e| matches!(e, ViewEvent::Key(k) if k.event.kind == KeyKind::Down)),
             "expected key down in {events:?}"
         );
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, ViewEvent::Key(k) if k.kind == KeyKind::Up)),
+                .any(|e| matches!(e, ViewEvent::Key(k) if k.event.kind == KeyKind::Up)),
             "expected key up in {events:?}"
         );
+    }
+
+    #[test]
+    fn ignores_keys_when_guest_has_not_subscribed_to_events() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let handle = GuestViewHandle {
+            view_id: ViewId(2),
+            layer: Arc::new(DummyLayer),
+            cursor: SystemMouseCursors::BASIC,
+            events_tx: tx,
+            events_taken: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
+            text_input_rx: Arc::new(std::sync::Mutex::new(None)),
+        };
+
+        let mut tester = WidgetTester::with_view(
+            TestPlatform::new().on(TargetPlatform::MacOS),
+            TestView::new(320.0, 240.0),
+        );
+        tester.pump_widget(ProgramCanvas::new(handle));
+        tester.pump();
+
+        tester.tap(find::by_type::<ProgramCanvas>());
+        tester.send_key_down_event(PhysicalKeyboardKey::KEY_A, LogicalKeyboardKey::KEY_A);
+        tester.pump();
+
+        let mut key_events = 0;
+        while let Ok(ev) = rx.try_recv() {
+            if matches!(ev, ViewEvent::Key(_)) {
+                key_events += 1;
+            }
+        }
+        assert_eq!(key_events, 0, "unsubscribed view should not receive keys");
     }
 }

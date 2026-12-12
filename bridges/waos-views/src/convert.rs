@@ -259,12 +259,21 @@ fn to_wit_text_input_action(a: TextInputAction) -> views::TextInputAction {
     }
 }
 
-pub fn to_wit_event(ev: ViewEvent) -> views::ViewEvent {
-    match ev {
+pub fn to_wit_event(
+    ev: ViewEvent,
+    make_reply: impl FnOnce(
+        waos_cap_views::KeyReply,
+    )
+        -> wasmtime::Result<wasmtime::component::Resource<crate::KeyReplyObject>>,
+) -> wasmtime::Result<views::ViewEvent> {
+    Ok(match ev {
         ViewEvent::Frame { timestamp_ns } => views::ViewEvent::Frame(timestamp_ns),
         ViewEvent::Metrics(m) => views::ViewEvent::Metrics(to_wit_metrics(m)),
         ViewEvent::Pointer(p) => views::ViewEvent::Pointer(to_wit_pointer(p)),
-        ViewEvent::Key(k) => views::ViewEvent::Key(to_wit_key(k)),
+        ViewEvent::Key(k) => views::ViewEvent::Key(views::KeyInput {
+            event: to_wit_key(k.event),
+            reply: make_reply(k.reply)?,
+        }),
         ViewEvent::Focus(focused) => views::ViewEvent::Focus(focused),
         ViewEvent::TextInputEditingValue(v) => {
             views::ViewEvent::TextInputEditingValue(to_wit_editing_value(v))
@@ -275,5 +284,5 @@ pub fn to_wit_event(ev: ViewEvent) -> views::ViewEvent {
         ViewEvent::TextInputClosed => views::ViewEvent::TextInputClosed,
         ViewEvent::CloseRequested => views::ViewEvent::CloseRequested,
         ViewEvent::WindowChanged => views::ViewEvent::WindowChanged,
-    }
+    })
 }

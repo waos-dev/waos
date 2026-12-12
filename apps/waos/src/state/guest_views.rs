@@ -47,6 +47,7 @@ pub struct GuestViewHandle {
     pub layer: Arc<dyn CompositionLayer>,
     pub cursor: SystemMouseCursor,
     pub events_tx: mpsc::UnboundedSender<ViewEvent>,
+    pub events_taken: Arc<AtomicBool>,
     pub metrics: Arc<Mutex<ViewMetrics>>,
     pub text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
 }
@@ -67,6 +68,7 @@ struct ActiveGuestView {
     layer: Arc<dyn CompositionLayer>,
     cursor: SystemMouseCursor,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
+    events_taken: Arc<AtomicBool>,
     text_input_tx: mpsc::UnboundedSender<TextInputCmd>,
     text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
     metrics: Arc<Mutex<ViewMetrics>>,
@@ -178,6 +180,7 @@ impl GuestViews {
             layer: v.layer.clone(),
             cursor: v.cursor,
             events_tx: v.events_tx.clone(),
+            events_taken: v.events_taken.clone(),
             metrics: v.metrics.clone(),
             text_input_rx: v.text_input_rx.clone(),
         })
@@ -376,6 +379,7 @@ impl GuestViews {
         let initial_metrics = deck.read(cx).page_metrics();
         let metrics = Arc::new(Mutex::new(initial_metrics));
         let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let events_taken = Arc::new(AtomicBool::new(false));
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
 
         self.active.insert(
@@ -386,6 +390,7 @@ impl GuestViews {
                 layer,
                 cursor: SystemMouseCursors::BASIC,
                 events_tx,
+                events_taken: events_taken.clone(),
                 text_input_tx,
                 text_input_rx: Arc::new(Mutex::new(Some(text_input_rx))),
                 metrics: metrics.clone(),
@@ -404,6 +409,7 @@ impl GuestViews {
             surface,
             None,
             events_rx,
+            events_taken,
             self.view_tx.clone(),
         ));
         self.hub.state_for(&app_id).add_view(view);
@@ -455,6 +461,7 @@ impl GuestViews {
         let metrics = Arc::new(Mutex::new(guest_window_metrics_from_waft(waft_view)));
         let window_caches = snapshot_window_caches(waft_view);
         let (events_tx, events_rx) = mpsc::unbounded_channel();
+        let events_taken = Arc::new(AtomicBool::new(false));
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
         let window: Option<Arc<dyn Window>> = waft_view.window().map(|_| {
             Arc::new(WaftWindow::new(
@@ -473,6 +480,7 @@ impl GuestViews {
                 layer: pending.layer,
                 cursor: SystemMouseCursors::BASIC,
                 events_tx,
+                events_taken: events_taken.clone(),
                 text_input_tx,
                 text_input_rx: Arc::new(Mutex::new(Some(text_input_rx))),
                 metrics: metrics.clone(),
@@ -491,6 +499,7 @@ impl GuestViews {
             pending.surface,
             window,
             events_rx,
+            events_taken,
             self.view_tx.clone(),
         ));
         self.hub.state_for(&pending.app_id).add_view(view);

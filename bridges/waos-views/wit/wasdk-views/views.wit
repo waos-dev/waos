@@ -101,6 +101,21 @@ interface views {
     synthesized: bool,
   }
 
+  /// One-shot reply telling the host whether the program handled a delivered key event.
+  ///
+  /// The program sees every key first; an unhandled key is passed on to host shortcuts such as
+  /// the macOS menu bar. Only the first `handled` call counts; dropping the reply unanswered
+  /// reports `false` (not handled).
+  resource key-reply {
+    handled: func(handled: bool);
+  }
+
+  /// A keyboard event paired with its one-shot reply.
+  record key-input {
+    event: key-event,
+    reply: key-reply,
+  }
+
   /// A rectangle in a view's physical pixels from its top-left corner.
   record pixel-rect {
     x: f64,
@@ -218,8 +233,8 @@ interface views {
     metrics(metrics),
     /// Pointer movement, click, or scroll.
     pointer(pointer-event),
-    /// Keyboard press, repeat, or release.
-    key(key-event),
+    /// Keyboard press, repeat, or release paired with its one-shot reply.
+    key(key-input),
     /// Input focus gained or lost.
     focus(bool),
     /// An input method edited the text; carries the full updated value (UTF-16 offsets).

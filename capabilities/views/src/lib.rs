@@ -8,6 +8,7 @@
 //! - `SimulatedDisplay`: deterministic in-memory implementation for headless tests.
 
 mod handle;
+mod key_reply;
 mod simulated;
 mod text_input;
 
@@ -23,6 +24,7 @@ pub use handle::{
     DisplayHandle, ScreenChangesStream, TextInputHandle, ViewChangeHandle, ViewChangesStream,
     ViewEventsStream, ViewHandle, WindowHandle,
 };
+pub use key_reply::{KeyHandledFuture, KeyInput, KeyReply};
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
 pub use text_input::{
     NumberFormat, PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput,
@@ -259,7 +261,7 @@ pub struct KeyEvent {
 }
 
 /// Ordered event delivered on a `View`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum ViewEvent {
     /// A screen refresh is ready for the view to render and `present()`.
     Frame { timestamp_ns: u64 },
@@ -267,8 +269,8 @@ pub enum ViewEvent {
     Metrics(ViewMetrics),
     /// Pointer movement, click, or scroll.
     Pointer(PointerEvent),
-    /// Keyboard press, repeat, or release.
-    Key(KeyEvent),
+    /// Keyboard press, repeat, or release paired with its one-shot [`KeyReply`].
+    Key(KeyInput),
     /// Input focus gained (`true`) or lost (`false`).
     Focus(bool),
     /// An input method updated the editing text, selection, or composing range.
