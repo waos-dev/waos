@@ -10,6 +10,7 @@ mod file_picker;
 mod fonts;
 mod main_thread;
 mod opener;
+mod picked_handles;
 mod prompter;
 mod surface;
 mod system;

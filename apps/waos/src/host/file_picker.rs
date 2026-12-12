@@ -1,13 +1,11 @@
 //! `WaftFilePicker` (`waos_cap_file_picker::FilePicker`) dispatching native `waft-embedder`
 //! `FileDialogs` directly onto `waft::App` via [`MainThread`].
 
-use std::path::PathBuf;
-
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 use waft_embedder::{
     FileDialogError as WaftDialogError, FileType as WaftFileType,
-    FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions, PickedFile, PickedFolder,
+    FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions,
     SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
 };
 use waos_cap_file_picker::{
@@ -16,6 +14,7 @@ use waos_cap_file_picker::{
 use waos_cap_views::ViewId;
 
 use super::main_thread::MainThread;
+use super::picked_handles::{picked_file_to_target, picked_folder_to_target};
 
 /// Host `FilePicker` capability backed by Waft's `FileDialogs`.
 pub struct WaftFilePicker {
@@ -38,29 +37,26 @@ impl FilePicker for WaftFilePicker {
         let writable = options.writable;
         let parent = parent.map(|id| WaftViewId(id.raw()));
         let waft_opts = to_waft_open_options(options);
-        let picked = run_dialog(&self.main, move |app, reply| {
+        run_dialog(&self.main, move |app, reply| {
             let platform = app.platform();
             let Some(dialogs) = platform.file_dialogs() else {
                 let _ = reply.send(Err(PickerError::Unsupported));
                 return;
             };
             let fut = dialogs.open_file(parent, waft_opts);
-            app.spawn(async move |_cx| {
+            app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(file)) => file_to_path(file).map(Some),
+                    Ok(Some(file)) => picked_file_to_target(cx, file, writable)
+                        .await
+                        .map(Some)
+                        .map_err(PickerError::Failed),
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
                 let _ = reply.send(res);
             });
         })
-        .await?;
-        picked
-            .map(|path| {
-                ExternalTarget::host_file(path, writable)
-                    .map_err(|e| PickerError::Failed(format!("failed to open picked file: {e}")))
-            })
-            .transpose()
+        .await
     }
 
     async fn open_files(
@@ -71,29 +67,38 @@ impl FilePicker for WaftFilePicker {
         let writable = options.writable;
         let parent = parent.map(|id| WaftViewId(id.raw()));
         let waft_opts = to_waft_open_options(options);
-        let picked: Vec<PathBuf> = run_dialog(&self.main, move |app, reply| {
+        run_dialog(&self.main, move |app, reply| {
             let platform = app.platform();
             let Some(dialogs) = platform.file_dialogs() else {
                 let _ = reply.send(Err(PickerError::Unsupported));
                 return;
             };
             let fut = dialogs.open_files(parent, waft_opts);
-            app.spawn(async move |_cx| {
+            app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(files) => files.into_iter().map(file_to_path).collect(),
+                    Ok(files) => {
+                        let mut targets = Vec::with_capacity(files.len());
+                        let mut failed = None;
+                        for file in files {
+                            match picked_file_to_target(cx, file, writable).await {
+                                Ok(target) => targets.push(target),
+                                Err(msg) => {
+                                    failed = Some(PickerError::Failed(msg));
+                                    break;
+                                }
+                            }
+                        }
+                        match failed {
+                            Some(err) => Err(err),
+                            None => Ok(targets),
+                        }
+                    }
                     Err(err) => Err(from_waft_error(err)),
                 };
                 let _ = reply.send(res);
             });
         })
-        .await?;
-        picked
-            .into_iter()
-            .map(|path| {
-                ExternalTarget::host_file(path, writable)
-                    .map_err(|e| PickerError::Failed(format!("failed to open picked file: {e}")))
-            })
-            .collect()
+        .await
     }
 
     async fn open_folder(
@@ -104,29 +109,25 @@ impl FilePicker for WaftFilePicker {
         let writable = options.writable;
         let parent = parent.map(|id| WaftViewId(id.raw()));
         let waft_opts = to_waft_folder_options(options);
-        let picked = run_dialog(&self.main, move |app, reply| {
+        run_dialog(&self.main, move |app, reply| {
             let platform = app.platform();
             let Some(dialogs) = platform.file_dialogs() else {
                 let _ = reply.send(Err(PickerError::Unsupported));
                 return;
             };
             let fut = dialogs.open_folder(parent, waft_opts);
-            app.spawn(async move |_cx| {
+            app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(folder)) => folder_to_path(folder).map(Some),
+                    Ok(Some(folder)) => picked_folder_to_target(cx, folder, writable)
+                        .map(Some)
+                        .map_err(PickerError::Failed),
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
                 let _ = reply.send(res);
             });
         })
-        .await?;
-        picked
-            .map(|path| {
-                ExternalTarget::host_dir(path, writable)
-                    .map_err(|e| PickerError::Failed(format!("failed to open picked folder: {e}")))
-            })
-            .transpose()
+        .await
     }
 
     async fn save_file(
@@ -136,29 +137,26 @@ impl FilePicker for WaftFilePicker {
     ) -> Result<Option<ExternalTarget>, PickerError> {
         let parent = parent.map(|id| WaftViewId(id.raw()));
         let waft_opts = to_waft_save_options(options);
-        let picked = run_dialog(&self.main, move |app, reply| {
+        run_dialog(&self.main, move |app, reply| {
             let platform = app.platform();
             let Some(dialogs) = platform.file_dialogs() else {
                 let _ = reply.send(Err(PickerError::Unsupported));
                 return;
             };
             let fut = dialogs.save_file(parent, waft_opts);
-            app.spawn(async move |_cx| {
+            app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(file)) => file_to_path(file).map(Some),
+                    Ok(Some(file)) => picked_file_to_target(cx, file, true)
+                        .await
+                        .map(Some)
+                        .map_err(PickerError::Failed),
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
                 let _ = reply.send(res);
             });
         })
-        .await?;
-        picked
-            .map(|path| {
-                ExternalTarget::host_file(path, true)
-                    .map_err(|e| PickerError::Failed(format!("failed to open save target: {e}")))
-            })
-            .transpose()
+        .await
     }
 }
 
@@ -172,20 +170,6 @@ async fn run_dialog<T: Send + 'static>(
     }
     rx.await
         .unwrap_or_else(|_| Err(PickerError::Failed("desktop host closed".to_owned())))
-}
-
-fn file_to_path(file: PickedFile) -> Result<PathBuf, PickerError> {
-    match file {
-        PickedFile::Path(path) => Ok(path),
-        PickedFile::Handle(_) | PickedFile::Stream(_) => Err(PickerError::Unsupported),
-    }
-}
-
-fn folder_to_path(folder: PickedFolder) -> Result<PathBuf, PickerError> {
-    match folder {
-        PickedFolder::Path(path) => Ok(path),
-        PickedFolder::Handle(_) => Err(PickerError::Unsupported),
-    }
 }
 
 fn to_waft_file_type(ft: FileType) -> WaftFileType {
