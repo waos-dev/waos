@@ -108,11 +108,7 @@ impl ProcessLauncher for Launcher {
         Ok(Some(pipes::pipe()))
     }
 
-    fn open_file(
-        &self,
-        path: &Path,
-        options: OpenOptions,
-    ) -> io::Result<Option<Box<dyn Stream>>> {
+    fn open_file(&self, path: &Path, options: OpenOptions) -> io::Result<Option<Box<dyn Stream>>> {
         Ok(Some(Box::new(RedirectedFile::open(path, options)?)))
     }
 }
@@ -134,7 +130,11 @@ fn should_forward(path: &str) -> bool {
     }
     matches!(
         path,
-        "/svc/clocks.monotonic" | "/svc/clocks.system" | "/svc/random.source"
+        "/svc/clocks.monotonic"
+            | "/svc/clocks.system"
+            | "/svc/random.source"
+            | "/svc/http"
+            | "/svc/sockets"
     )
 }
 

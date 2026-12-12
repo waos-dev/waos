@@ -5,9 +5,14 @@
 //! `waos:permissions/broker`, and forwards only safe sandboxed capabilities (mounted directories,
 //! `/bin`, clocks, random, and package/spawn handles) to child processes.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::path::Path;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::{Poll, Waker};
 
 use crate::waos::kernel::handles::Handle;
 use crate::waos::kernel::namespace;
@@ -21,6 +26,9 @@ pub use crate::waos::kernel::process::ExitStatus;
 const CAP_PACKAGES_READ: &str = "packages.read";
 const CAP_PROCESS_SPAWN: &str = "process.spawn";
 const CTRL_C: u8 = 0x03;
+const CTRL_D: u8 = 0x04;
+const BACKSPACE: u8 = 0x08;
+const DEL: u8 = 0x7f;
 
 /// Resolves a POSIX program name or WaOS URL into a `waos:kernel/process.spawn` URL.
 ///
@@ -212,14 +220,19 @@ impl Command {
         drop(stdin_r);
         drop(out_w);
 
+        let echo = Rc::new(RefCell::new(EchoQueue::default()));
         Ok(TerminalChild {
             process: child,
             input: TerminalInput {
                 writer: stdin_w,
                 pty: controller.clone(),
+                cooked: RefCell::new(CookedLine::default()),
+                echo: echo.clone(),
             },
             output: TerminalOutput {
-                reader: out_r,
+                reader: Rc::new(out_r),
+                pending_read: None,
+                echo,
                 prev_was_cr: false,
             },
             control: TerminalControl { pty: controller },
@@ -301,45 +314,183 @@ impl TerminalChild {
     }
 }
 
-/// Write half of a [`TerminalChild`] that translates `Ctrl-C` into a PTY interrupt when the child
-/// is not in raw mode.
+/// Write half of a [`TerminalChild`].
+///
+/// When the child has enabled raw mode (`pty.is_raw_mode()`), bytes pass through verbatim.
+/// Otherwise this implements a standard POSIX cooked-mode line discipline: local echo,
+/// Backspace editing, `ICRNL` (`\r` -> `\n`) line buffering, `Ctrl-D` flush, and `Ctrl-C`
+/// interrupt delivery so plain `stdin`/`fgets` programs (like `lua`, `cat`, `read`) work
+/// interactively inside virtual terminals.
 pub struct TerminalInput {
     writer: PipeWriter,
     pty: Rc<pty::Controller>,
+    cooked: RefCell<CookedLine>,
+    echo: Rc<RefCell<EchoQueue>>,
 }
 
 impl TerminalInput {
     pub async fn write(&self, bytes: Vec<u8>) -> io::Result<()> {
-        if !self.pty.is_raw_mode() && bytes.contains(&CTRL_C) {
-            self.pty.interrupt();
-            let filtered: Vec<u8> = bytes.into_iter().filter(|&b| b != CTRL_C).collect();
-            if filtered.is_empty() {
-                return Ok(());
-            }
-            return self.writer.write(filtered).await.map_err(io::Error::other);
+        if self.pty.is_raw_mode() {
+            self.cooked.borrow_mut().clear();
+            return self.writer.write(bytes).await.map_err(io::Error::other);
         }
-        self.writer.write(bytes).await.map_err(io::Error::other)
+
+        let (to_child, to_echo, interrupted) = self.cooked.borrow_mut().feed(&bytes);
+        if !to_echo.is_empty() {
+            self.echo.borrow_mut().push(&to_echo);
+        }
+        if interrupted {
+            self.pty.interrupt();
+        }
+        if to_child.is_empty() {
+            return Ok(());
+        }
+        self.writer.write(to_child).await.map_err(io::Error::other)
     }
 }
 
-/// Read half of a [`TerminalChild`] applying `ONLCR` (`\n` -> `\r\n`) across chunk boundaries.
+type PendingPipeRead = Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
+
+/// Read half of a [`TerminalChild`] merging cooked-mode local echo with child output and
+/// applying `ONLCR` (`\n` -> `\r\n`) across chunk boundaries.
 pub struct TerminalOutput {
-    reader: PipeReader,
+    reader: Rc<PipeReader>,
+    pending_read: Option<PendingPipeRead>,
+    echo: Rc<RefCell<EchoQueue>>,
     prev_was_cr: bool,
 }
 
 impl TerminalOutput {
     pub async fn read(&mut self, max_bytes: u64) -> io::Result<Vec<u8>> {
-        let raw = self
-            .reader
-            .read(max_bytes)
-            .await
-            .map_err(io::Error::other)?;
-        if raw.is_empty() {
-            return Ok(raw);
-        }
-        Ok(translate_onlcr(&raw, &mut self.prev_was_cr))
+        let cap = usize::try_from(max_bytes).unwrap_or(64 * 1024).max(1);
+        poll_fn(|cx| {
+            // Serve cooked-mode echo bytes promptly without cancelling any in-flight pipe read.
+            if let Some(echo_bytes) = self.echo.borrow_mut().pop(cap) {
+                return Poll::Ready(Ok(echo_bytes));
+            }
+            self.echo.borrow_mut().register_waker(cx.waker());
+
+            let pending = self.pending_read.get_or_insert_with(|| {
+                let reader = self.reader.clone();
+                Box::pin(async move { reader.read(max_bytes).await })
+            });
+            match pending.as_mut().poll(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(res) => {
+                    self.pending_read = None;
+                    let raw = match res {
+                        Ok(bytes) => bytes,
+                        Err(err) => return Poll::Ready(Err(io::Error::other(err))),
+                    };
+                    if raw.is_empty() {
+                        return Poll::Ready(Ok(raw));
+                    }
+                    Poll::Ready(Ok(translate_onlcr(&raw, &mut self.prev_was_cr)))
+                }
+            }
+        })
+        .await
     }
+}
+
+#[derive(Default)]
+struct EchoQueue {
+    buf: VecDeque<u8>,
+    waker: Option<Waker>,
+}
+
+impl EchoQueue {
+    fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend(bytes);
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    fn pop(&mut self, max_bytes: usize) -> Option<Vec<u8>> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        let n = self.buf.len().min(max_bytes);
+        Some(self.buf.drain(..n).collect())
+    }
+
+    fn register_waker(&mut self, waker: &Waker) {
+        self.waker = Some(waker.clone());
+    }
+}
+
+#[derive(Default)]
+struct CookedLine {
+    line: Vec<u8>,
+    prev_was_cr: bool,
+}
+
+impl CookedLine {
+    fn clear(&mut self) {
+        self.line.clear();
+        self.prev_was_cr = false;
+    }
+
+    /// Processes incoming keyboard bytes in canonical/cooked mode, returning
+    /// `(bytes_to_child_stdin, bytes_to_echo, interrupted)`.
+    fn feed(&mut self, input: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
+        let mut to_child = Vec::new();
+        let mut to_echo = Vec::new();
+        let mut interrupted = false;
+
+        for &byte in input {
+            // Collapse CRLF into a single newline.
+            if byte == b'\n' && self.prev_was_cr {
+                self.prev_was_cr = false;
+                continue;
+            }
+            self.prev_was_cr = byte == b'\r';
+
+            match byte {
+                CTRL_C => {
+                    self.line.clear();
+                    to_echo.extend_from_slice(b"^C\r\n");
+                    interrupted = true;
+                }
+                CTRL_D => {
+                    if !self.line.is_empty() {
+                        to_child.append(&mut self.line);
+                    }
+                }
+                b'\r' | b'\n' => {
+                    self.line.push(b'\n');
+                    to_child.append(&mut self.line);
+                    to_echo.extend_from_slice(b"\r\n");
+                }
+                BACKSPACE | DEL => {
+                    if pop_last_utf8_char(&mut self.line) {
+                        to_echo.extend_from_slice(b"\x08 \x08");
+                    }
+                }
+                b => {
+                    self.line.push(b);
+                    if b >= 0x20 || b == b'\t' {
+                        to_echo.push(b);
+                    }
+                }
+            }
+        }
+        (to_child, to_echo, interrupted)
+    }
+}
+
+fn pop_last_utf8_char(buf: &mut Vec<u8>) -> bool {
+    if buf.is_empty() {
+        return false;
+    }
+    while let Some(last) = buf.pop() {
+        // Stop once we have removed the leading byte of a UTF-8 sequence (not 0b10xx_xxxx).
+        if (last & 0b1100_0000) != 0b1000_0000 {
+            break;
+        }
+    }
+    true
 }
 
 /// Control handle for resizing or interrupting a [`TerminalChild`].
@@ -425,6 +576,8 @@ fn should_forward(path: &str) -> bool {
             | "/svc/random.source"
             | "/svc/packages.read"
             | "/svc/process.spawn"
+            | "/svc/http"
+            | "/svc/sockets"
     )
 }
 
