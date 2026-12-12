@@ -1,0 +1,13 @@
+id = "waos.app/xh"
+slug = "xh"
+name = "xh"
+version = "0.26.3"
+description = "Friendly and fast HTTP/HTTPS CLI tool (HTTPie clone in Rust)"
+homepage = "https://github.com/ducaale/xh"
+repository = "https://github.com/ducaale/xh"
+license = "MIT"
+default = "xh"
+
+[components.xh]
+entry = "bin/xh.wasm"
+presentation = "terminal"

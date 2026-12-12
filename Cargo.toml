@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/*", "crates/*", "capabilities/*", "bridges/*"]
-exclude = ["ports/_work"]
+exclude = ["ports/_work", "sdk"]
 default-members = [
     "apps/cli",
     "crates/*",

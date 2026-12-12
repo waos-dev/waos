@@ -105,6 +105,8 @@ ports/waos.app/<slug>/
 Reference ports in this repository:
 - [ports/waos.app/ripgrep](file:///Users/mac/code/waos4/ports/waos.app/ripgrep/manifest.toml) — zero-patch Rust CLI.
 - [ports/waos.app/jaq](file:///Users/mac/code/waos4/ports/waos.app/jaq/manifest.toml) — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
+- [ports/waos.app/lua](file:///Users/mac/code/waos4/ports/waos.app/lua/manifest.toml) — pure ANSI C (`lua 5.4.7`) compiled via `wasi-sdk 34+` with standard Wasm EH `setjmp`/`longjmp` (`-mllvm -wasm-use-legacy-eh=false`).
+- [ports/waos.app/xh](file:///Users/mac/code/waos4/ports/waos.app/xh/manifest.toml) — synchronous HTTP/HTTPS CLI using the WaOS4 `reqwest` fork (`reqwest::blocking` + `multipart` over `wasi:http@0.3.0`), `ports/_patches/getrandom-0.2`, and pure-Rust `syntect` (`regex-fancy`).
 
 Run the single-command verification harness (builds, packs `.wapk`, indexes `index.json`, installs with SHA-256 verification into an isolated temp store, and executes `test.sh`):
 
@@ -113,6 +115,8 @@ cargo build -p waos-app --bin waos
 
 ./ports/verify.sh waos.app/ripgrep
 ./ports/verify.sh waos.app/jaq
+./ports/verify.sh waos.app/lua
+./ports/verify.sh waos.app/xh
 ```
 
 ### Direct `.wasm` Smoke Test
@@ -124,13 +128,16 @@ waos run target/wasm32-wasip3/release/my-tool.wasm \
   -- --version
 ```
 
-## 4. Common Rust Porting Fixes (`wasm32-wasip3`)
+## 4. Common Rust & C Porting Fixes (`wasm32-wasip3`)
 
 | Symptom | Cause | Standard Fix |
 | --- | --- | --- |
-| `libmimalloc-sys` / `tikv-jemalloc-sys` fails with missing C headers (`wchar.h`, etc.) | Default features enable a C global allocator | Build with `--no-default-features` (re-enabling only pure-Rust features) |
-| `getrandom 0.3.x`: `Unknown version of WASI (only previews 1 and 2 are supported)` | `getrandom < 0.4` lacks `wasm32-wasip3` support | Run `cargo update -p getrandom` (upgrades to `0.4.x` which supports WASI 0.3) |
-| `openssl-sys` / `native-tls` fails to compile | C OpenSSL dependency | Switch crate features to `rustls` or patch `reqwest` to the WaOS4 fork (`wasi:http@0.3.0`) |
+| `libmimalloc-sys` / `tikv-jemalloc-sys` / `onig_sys` fails with C build errors | Default features enable a C dependency | Pass `--no-default-features` and switch to pure-Rust features (e.g. `syntect` `regex-onig` → `regex-fancy`) |
+| `getrandom 0.3.x`: `Unknown version of WASI` | `getrandom < 0.4` lacks `wasm32-wasip3` support | Run `cargo update -p getrandom` (upgrades to `0.4.x`) |
+| Component imports `wasi:io/error@0.2.12` or `wasi:random/random@0.2.12` | A transitive crate pulls `getrandom 0.2.x` (`wasi_snapshot_preview1`), causing `wasm-component-ld` to inject the WASI P1→P2 adapter | Patch `[patch.crates-io]` with `getrandom = { path = "<repo>/ports/_patches/getrandom-0.2" }` (delegates to `getrandom 0.4` → `wasi:random@0.3.0`) |
+| `openssl-sys` / `native-tls` or HTTP client needs host TLS | Guest cannot use native OpenSSL directly | Patch `reqwest` to the WaOS4 fork (`waos4` branch — supports both async and `reqwest::blocking` + `multipart` over `wasi:http@0.3.0` with host TLS & proxy). Reject native-only flags (`--proxy`, `--verify=no`, `--cert`) explicitly rather than silently ignoring them |
+| `WaOS refuses the header connection: HeaderError::Forbidden` | `wasi:http` rejects hop-by-hop headers (`connection`, `keep-alive`, `transfer-encoding`, `host`) | Do not inject default `Connection: keep-alive` headers on `target_os = "wasi"` |
+| C port fails with `legacy_exceptions feature required for try instruction` | `clang -fwasm-exceptions` defaults to legacy Wasm EH | Compile C with `wasi-sdk 34+` (`--target=wasm32-wasip3 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`) and link `-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks` |
 | `std::thread::spawn` panics at runtime | Single-threaded WASI component | Configure single-threaded mode (e.g. `--threads 1` / disable `rayon`) |
 | `rg: I/O error (os error 29)` when piped into `grep -q` | Downstream reader closed pipe early (`EPIPE`) | Capture output first (`OUT="$(waos run ...)"`) before piping to `grep -q` |
 | GUI / HTTP / Clipboard / File Dialog crates need WaOS4 backends | Standard crates lack `target_os = "wasi"` backends | Patch `[patch.crates-io]` to the WaOS4 forks (`waos4` branch): `winit`, `egui`, `reqwest`, `rfd`, `arboard`, `fontdb`, `dirs-rs`, `sys-locale`, `webbrowser-rs`, plus `wasdk` and `wasdk-wgpu` |

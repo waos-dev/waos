@@ -1,0 +1,185 @@
+diff -ruN --exclude=target --exclude=Cargo.lock xh-orig/Cargo.toml xh-0.26.3/Cargo.toml
+--- xh-orig/Cargo.toml	2006-07-24 09:21:28
++++ xh-0.26.3/Cargo.toml	2026-12-12 14:20:44
+@@ -196,6 +196,7 @@
+ 
+ [dependencies.hyper]
+ version = "1.2"
++features = ["http1"]
+ default-features = false
+ 
+ [dependencies.indicatif]
+@@ -298,7 +299,7 @@
+ features = [
+     "parsing",
+     "dump-load",
+-    "regex-onig",
++    "regex-fancy",
+ ]
+ default-features = false
+ 
+@@ -358,7 +359,7 @@
+ features = [
+     "dump-create",
+     "plist-load",
+-    "regex-onig",
++    "regex-fancy",
+     "yaml-load",
+ ]
+ default-features = false
+@@ -366,3 +367,4 @@
+ [target.'cfg(not(any(target_os = "android", target_os = "fuchsia", target_os = "illumos", target_os = "ios", target_os = "linux", target_os = "macos", target_os = "solaris", target_os = "tvos", target_os = "visionos", target_os = "watchos")))'.dependencies.network-interface]
+ version = "1.0.0"
+ optional = true
++
+diff -ruN --exclude=target --exclude=Cargo.lock xh-orig/src/cli.rs xh-0.26.3/src/cli.rs
+--- xh-orig/src/cli.rs	2006-07-24 09:21:28
++++ xh-0.26.3/src/cli.rs	2026-12-12 14:15:31
+@@ -16,7 +16,9 @@
+ use clap::{self, ArgAction, FromArgMatches, ValueEnum};
+ use encoding_rs::Encoding;
+ use regex_lite::Regex;
+-use reqwest::{Method, Url, tls};
++use reqwest::{Method, Url};
++#[cfg(not(target_os = "wasi"))]
++use reqwest::tls;
+ use serde::Deserialize;
+ 
+ use crate::buffer::Buffer;
+@@ -957,6 +959,7 @@
+     Tls1_3,
+ }
+ 
++#[cfg(not(target_os = "wasi"))]
+ impl From<TlsVersion> for Option<tls::Version> {
+     fn from(version: TlsVersion) -> Self {
+         match version {
+diff -ruN --exclude=target --exclude=Cargo.lock xh-orig/src/main.rs xh-0.26.3/src/main.rs
+--- xh-orig/src/main.rs	2006-07-24 09:21:28
++++ xh-0.26.3/src/main.rs	2026-12-12 14:20:16
+@@ -39,6 +39,7 @@
+ use reqwest::header::{
+     ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_TYPE, COOKIE, HeaderValue, RANGE, USER_AGENT,
+ };
++#[cfg(not(target_os = "wasi"))]
+ use reqwest::tls;
+ use url::Host;
+ use utils::reason_phrase;
+@@ -53,7 +54,7 @@
+ use crate::session::Session;
+ use crate::utils::{test_mode, test_pretend_term, url_with_query};
+ 
+-#[cfg(not(any(feature = "native-tls", feature = "rustls")))]
++#[cfg(not(any(feature = "native-tls", feature = "rustls", target_os = "wasi")))]
+ compile_error!("Either native-tls or rustls feature must be enabled!");
+ 
+ fn get_user_agent() -> &'static str {
+@@ -143,6 +144,38 @@
+     let method = args.method.unwrap_or_else(|| body.pick_method());
+     log::debug!("HTTP method: {method}");
+ 
++    #[cfg(target_os = "wasi")]
++    let (client, cookie_jar, mut failure_code, mut resume, mut auth, mut save_auth_in_session) = {
++        if let Some(ssl) = args.ssl {
++            if !matches!(ssl, cli::TlsVersion::Auto) {
++                return Err(anyhow!("--ssl is managed by the WaOS host"));
++            }
++        }
++        if matches!(args.verify, Some(Verify::No | Verify::CustomCaBundle(_))) {
++            return Err(anyhow!("custom TLS verification is managed by the WaOS host"));
++        }
++        if args.cert.is_some() {
++            return Err(anyhow!("client certificates are not supported under WASI HTTP"));
++        }
++        if !args.proxy.is_empty() {
++            return Err(anyhow!("--proxy is managed by the WaOS host"));
++        }
++        if args.http_version.is_some() {
++            return Err(anyhow!("--http-version is managed by the WaOS host"));
++        }
++        if args.ipv4 || args.ipv6 || args.interface.is_some() || args.unix_socket.is_some() || !args.resolve.is_empty() {
++            return Err(anyhow!("low-level socket/DNS binding flags are not supported under WASI HTTP"));
++        }
++        let cookie_jar = Arc::new(reqwest_cookie_store::CookieStoreMutex::default());
++        let client = Client::builder()
++            .redirect(reqwest::redirect::Policy::none())
++            .timeout(args.timeout.and_then(|t| t.as_duration()))
++            .cookie_provider(cookie_jar.clone())
++            .build()?;
++        (client, cookie_jar, None, None, None, true)
++    };
++    #[cfg(not(target_os = "wasi"))]
++    let (client, cookie_jar, mut failure_code, mut resume, mut auth, mut save_auth_in_session) = {
+     let mut client = Client::builder()
+         .http1_title_case_headers()
+         .http2_adaptive_window(true)
+@@ -392,6 +425,8 @@
+     log::trace!("Finalizing reqwest client");
+     log::trace!("{client:#?}");
+     let client = client.build()?;
++        (client, cookie_jar, failure_code, resume, auth, save_auth_in_session)
++    };
+ 
+     let mut session = match &args.session {
+         Some(name_or_path) => Some(
+@@ -437,8 +472,11 @@
+             args.http_version,
+             Some(HttpVersion::Http10) | Some(HttpVersion::Http11) | None
+         ) {
+-            request_builder =
+-                request_builder.header(CONNECTION, HeaderValue::from_static("keep-alive"));
++            #[cfg(not(target_os = "wasi"))]
++            {
++                request_builder =
++                    request_builder.header(CONNECTION, HeaderValue::from_static("keep-alive"));
++            }
+         }
+ 
+         request_builder = match args.http_version {
+diff -ruN --exclude=target --exclude=Cargo.lock xh-orig/src/to_curl.rs xh-0.26.3/src/to_curl.rs
+--- xh-orig/src/to_curl.rs	2006-07-24 09:21:28
++++ xh-0.26.3/src/to_curl.rs	2026-12-12 14:15:31
+@@ -2,10 +2,10 @@
+ 
+ use anyhow::{Context, Result, anyhow};
+ use os_display::Quotable;
+-use reqwest::{Method, tls};
++use reqwest::Method;
+ use std::ffi::OsString;
+ 
+-use crate::cli::{AuthType, Cli, HttpVersion, Verify};
++use crate::cli::{AuthType, Cli, HttpVersion, TlsVersion, Verify};
+ use crate::request_items::{Body, FORM_CONTENT_TYPE, JSON_ACCEPT, JSON_CONTENT_TYPE, RequestItem};
+ use crate::utils::{HeaderValueExt, url_with_query};
+ 
+@@ -201,24 +201,25 @@
+         cmd.arg("--key");
+         cmd.arg(keyfile);
+     }
+-    if let Some(tls_version) = args.ssl.and_then(Into::into) {
++    if let Some(tls_version) = args.ssl {
+         match tls_version {
+-            tls::Version::TLS_1_0 => {
++            TlsVersion::Auto => {}
++            TlsVersion::Tls1_0 => {
+                 cmd.arg("--tlsv1.0");
+                 cmd.arg("--tls-max");
+                 cmd.arg("1.0");
+             }
+-            tls::Version::TLS_1_1 => {
++            TlsVersion::Tls1_1 => {
+                 cmd.arg("--tlsv1.1");
+                 cmd.arg("--tls-max");
+                 cmd.arg("1.1");
+             }
+-            tls::Version::TLS_1_2 => {
++            TlsVersion::Tls1_2 => {
+                 cmd.arg("--tlsv1.2");
+                 cmd.arg("--tls-max");
+                 cmd.arg("1.2");
+             }
+-            tls::Version::TLS_1_3 => {
++            TlsVersion::Tls1_3 => {
+                 cmd.arg("--tlsv1.3");
+                 cmd.arg("--tls-max");
+                 cmd.arg("1.3");

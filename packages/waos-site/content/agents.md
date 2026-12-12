@@ -46,11 +46,13 @@ Run the 5-stage verification harness:
 
 It builds, packs `.wapk`, writes `index.json`, installs with SHA-256 verification into a clean temporary store, and runs `test.sh`.
 
-### Common Rust fixes on `wasm32-wasip3`
+### Common Rust & C fixes on `wasm32-wasip3`
 
-- **C allocator failures (`libmimalloc-sys`, `jemalloc`)**: build with `--no-default-features` and enable only pure-Rust features.
+- **C allocator or C regex failures (`libmimalloc-sys`, `jemalloc`, `onig_sys`)**: build with `--no-default-features` and enable pure-Rust alternatives (e.g. `syntect` `regex-fancy`).
 - **`getrandom 0.3.x` WASI error**: run `cargo update -p getrandom` (upgrades to `0.4.x`, which supports `wasm32-wasip3`).
-- **`openssl-sys` / `native-tls`**: switch to `rustls` or patch `reqwest` to the WaOS4 fork (`wasi:http@0.3.0`).
+- **Component imports `wasi:io/error@0.2.12` / `wasi:random/random@0.2.12`**: a transitive crate pulled `getrandom 0.2.x` (`wasi_snapshot_preview1`); patch `[patch.crates-io]` with `getrandom = { path = "<repo>/ports/_patches/getrandom-0.2" }` to delegate cleanly to `getrandom 0.4` (`wasi:random@0.3.0`).
+- **HTTP / HTTPS clients (`reqwest`, `openssl-sys`, `native-tls`)**: patch `reqwest` to the WaOS4 fork (`waos4` branch — supports both async and `reqwest::blocking` + `multipart` over `wasi:http@0.3.0` using host TLS and system proxy). Skip default hop-by-hop `Connection` headers (`wasi:http` forbids them) and return an explicit error on unsupported native TLS/proxy flags.
+- **Pure C / ANSI C tools (e.g. `ports/waos.app/lua`)**: compile with `wasi-sdk 34+` using `--target=wasm32-wasip3 -O2 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false` and link `-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks`.
 - **Threads**: WASI 0.3 components are single-threaded; configure single-threaded execution where needed.
 - **Pipe `EPIPE` in shell tests**: capture output before `grep -q` (`OUT="$(waos run ...)" && printf '%s\n' "$OUT" | grep -q ...`).
 

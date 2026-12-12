@@ -1,0 +1,19 @@
+[package]
+name = "getrandom"
+version = "0.2.17"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "WaOS4 wasm32-wasip3 shim delegating getrandom 0.2 calls to getrandom 0.4 (wasi:random@0.3.0)"
+
+[features]
+default = []
+std = []
+js = []
+js-sys = []
+wasm-bindgen = []
+rdrand = []
+custom = []
+test-in-browser = []
+
+[dependencies]
+getrandom_04 = { package = "getrandom", version = "0.4" }

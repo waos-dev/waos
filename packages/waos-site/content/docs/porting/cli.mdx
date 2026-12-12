@@ -84,16 +84,20 @@ OUT="$(printf '{"os":"WaOS4","items":[1,2,3]}\n' | \
 ```sh
 ./ports/verify.sh waos.app/jaq
 ./ports/verify.sh waos.app/ripgrep
+./ports/verify.sh waos.app/lua
+./ports/verify.sh waos.app/xh
 ```
 
 The harness runs all five stages automatically: build → `waos pack` → `waos repo index` → SHA-256 verified `waos install` into a clean temp store → `test.sh`.
 
-## Common Rust Fixes on `wasm32-wasip3`
+## Common Rust & C Fixes on `wasm32-wasip3`
 
 | Issue | Fix |
 | --- | --- |
-| `libmimalloc-sys` / `jemalloc` C header failure | Pass `--no-default-features` and enable only pure-Rust features |
+| `libmimalloc-sys` / `jemalloc` / `onig_sys` C failure | Pass `--no-default-features` and use pure-Rust features (e.g. `regex-fancy`) |
 | `getrandom 0.3.x` rejects `wasm32-wasip3` | Run `cargo update -p getrandom` (upgrades to `0.4.x`) |
-| `openssl-sys` / `native-tls` | Use `rustls` or patch `reqwest` to the WaOS4 fork (`wasi:http@0.3.0`) |
+| Component imports `wasi:io/error@0.2.12` (`getrandom 0.2.x`) | Patch `getrandom` to `ports/_patches/getrandom-0.2` (delegates to `getrandom 0.4` → `wasi:random@0.3.0`) |
+| HTTP/HTTPS CLI (`reqwest`, `openssl-sys`) | Patch `reqwest` to the WaOS4 fork (`waos4` branch, includes `reqwest::blocking` + `multipart` over `wasi:http@0.3.0`); omit hop-by-hop `Connection` headers |
+| C port (`lua`, `sqlite3`, …) fails on legacy Wasm EH | Compile with `wasi-sdk 34+` (`--target=wasm32-wasip3 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`) |
 | `std::thread::spawn` panics | Run single-threaded (`--threads 1` or disable `rayon`) |
 | `os error 29` (`EPIPE`) when piped to `grep -q` | Capture stdout into a variable before `grep -q` |
