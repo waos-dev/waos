@@ -36,6 +36,7 @@ waos-cap-file-picker = { path = "capabilities/file-picker" }
 waos-cap-files = { path = "capabilities/files" }
 waos-cap-fonts = { path = "capabilities/fonts" }
 waos-cap-gpu = { path = "capabilities/gpu" }
+waos-cap-http = { path = "capabilities/http" }
 waos-cap-opener = { path = "capabilities/opener" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
@@ -64,6 +65,7 @@ waos-bridge-waos-views = { path = "bridges/waos-views" }
 waos-bridge-wasi-cli = { path = "bridges/wasi-cli" }
 waos-bridge-wasi-clocks = { path = "bridges/wasi-clocks" }
 waos-bridge-wasi-fs = { path = "bridges/wasi-fs" }
+waos-bridge-wasi-http = { path = "bridges/wasi-http" }
 waos-bridge-wasi-random = { path = "bridges/wasi-random" }
 waos-bridge-wasi-sockets = { path = "bridges/wasi-sockets" }
 

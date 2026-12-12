@@ -9,6 +9,7 @@ use std::time::Duration;
 use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirHandle, HostDirectory};
+use waos_cap_http::HostHttp;
 use waos_cap_packages::DirPackageStore;
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
@@ -64,6 +65,7 @@ fn boot_system(config: &RunConfig) -> Result<System, String> {
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_sockets(Arc::new(HostSockets::new()))
+        .with_http(Arc::new(HostHttp::new()))
         .with_prompter(Arc::new(AllowListPrompter::new(
             config.allow.clone(),
             Arc::new(TerminalPrompter),

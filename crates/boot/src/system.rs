@@ -22,6 +22,7 @@ use waos_bridge_waos_views::with_display;
 use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
+use waos_bridge_wasi_http::with_http;
 use waos_bridge_wasi_random::with_random;
 use waos_bridge_wasi_sockets::with_sockets;
 use waos_cap_audio::{
@@ -36,6 +37,7 @@ use waos_cap_file_picker::{FilePicker, FilePickerHandle, FilePickerProvider};
 use waos_cap_files::{DirHandle, MountTable, SERVICE_MOUNTS};
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
+use waos_cap_http::{HttpClient, HttpHandle, HttpProvider};
 use waos_cap_opener::{Opener, OpenerHandle, OpenerProvider};
 use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
 use waos_cap_permissions::{
@@ -108,6 +110,7 @@ pub struct LaunchSpec {
     pub audio: Option<Arc<AudioHandle>>,
     pub microphone: Option<Arc<MicrophoneHandle>>,
     pub sockets: Option<Arc<SocketsHandle>>,
+    pub http: Option<Arc<HttpHandle>>,
     pub mounts: Vec<(String, DirHandle)>,
     pub mount_table: Option<Arc<MountTable>>,
     pub env_vars: Vec<(String, String)>,
@@ -132,6 +135,7 @@ impl LaunchSpec {
             audio: None,
             microphone: None,
             sockets: None,
+            http: None,
             mounts: Vec::new(),
             mount_table: None,
             env_vars: Vec::new(),
@@ -205,6 +209,11 @@ impl LaunchSpec {
         self
     }
 
+    pub fn with_http(mut self, http: Arc<HttpHandle>) -> Self {
+        self.http = Some(http);
+        self
+    }
+
     pub fn with_mount(mut self, guest_path: impl Into<String>, cap: DirHandle) -> Self {
         self.mounts.push((guest_path.into(), cap));
         self
@@ -249,6 +258,7 @@ pub struct SystemBuilder {
     opener: Option<Arc<dyn Opener>>,
     audio: Option<Arc<dyn AudioDevices>>,
     sockets: Option<Arc<dyn Sockets>>,
+    http: Option<Arc<dyn HttpClient>>,
     prompter: Option<Arc<dyn Prompter>>,
     storage: AppStorage,
     code_cache_dir: Option<PathBuf>,
@@ -272,6 +282,7 @@ impl SystemBuilder {
             opener: None,
             audio: None,
             sockets: None,
+            http: None,
             prompter: None,
             storage: AppStorage::Ephemeral,
             code_cache_dir: None,
@@ -345,6 +356,11 @@ impl SystemBuilder {
 
     pub fn with_sockets(mut self, sockets: Arc<dyn Sockets>) -> Self {
         self.sockets = Some(sockets);
+        self
+    }
+
+    pub fn with_http(mut self, http: Arc<dyn HttpClient>) -> Self {
+        self.http = Some(http);
         self
     }
 
@@ -438,6 +454,10 @@ impl SystemBuilder {
         }
         if let Some(sockets) = self.sockets {
             broker.register(Arc::new(SocketsProvider::new(sockets)));
+            has_providers = true;
+        }
+        if let Some(http) = self.http {
+            broker.register(Arc::new(HttpProvider::new(http)));
             has_providers = true;
         }
 
@@ -633,6 +653,9 @@ impl System {
         }
         if let Some(sockets) = spec.sockets {
             env = with_sockets(env, sockets);
+        }
+        if let Some(http) = spec.http {
+            env = with_http(env, http);
         }
         if let Some((monotonic, wall)) = &self.clocks {
             env = with_clocks(env, monotonic.clone(), wall.clone());

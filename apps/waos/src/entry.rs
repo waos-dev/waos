@@ -22,6 +22,7 @@ use waos_cap_audio::LocalAudio;
 use waos_cap_clocks::HostClock;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
+use waos_cap_http::HostHttp;
 use waos_cap_packages::DirPackageStore;
 use waos_cap_random::HostRandom;
 use waos_cap_sockets::HostSockets;
@@ -277,6 +278,7 @@ fn build_system(
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_sockets(Arc::new(HostSockets::new()))
+        .with_http(Arc::new(HostHttp::new()))
         .with_display_factory(host.display_hub)
         .with_fonts(fonts)
         .with_gpu(gpu)

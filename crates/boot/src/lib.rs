@@ -31,6 +31,7 @@ use waos_bridge_waos_views::ViewsBridge;
 use waos_bridge_wasi_cli::CliBridge;
 use waos_bridge_wasi_clocks::ClocksBridge;
 use waos_bridge_wasi_fs::FilesystemBridge;
+use waos_bridge_wasi_http::HttpBridge;
 use waos_bridge_wasi_random::RandomBridge;
 use waos_bridge_wasi_sockets::SocketsBridge;
 use waos_cap_files::{Node, OpenOptions};
@@ -68,6 +69,7 @@ pub fn wasm_runner_with_cache(cache_dir: Option<PathBuf>) -> wasmtime::Result<Ru
         .interface(TerminalBridge)
         .interface(ViewsBridge)
         .interface(FilesystemBridge)
+        .interface(HttpBridge)
         .interface(CliBridge)
         .interface(ClocksBridge)
         .interface(RandomBridge)

@@ -3874,6 +3874,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -3893,12 +3894,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
  "webpki-roots",
 ]
@@ -5129,6 +5132,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
 name = "toml"
 version = "0.9.12+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6027,6 +6043,7 @@ dependencies = [
  "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
+ "waos-cap-http",
  "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
@@ -6068,6 +6085,7 @@ dependencies = [
  "waos-bridge-wasi-cli",
  "waos-bridge-wasi-clocks",
  "waos-bridge-wasi-fs",
+ "waos-bridge-wasi-http",
  "waos-bridge-wasi-random",
  "waos-bridge-wasi-sockets",
  "waos-cap-audio",
@@ -6077,6 +6095,7 @@ dependencies = [
  "waos-cap-files",
  "waos-cap-fonts",
  "waos-cap-gpu",
+ "waos-cap-http",
  "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
@@ -6290,6 +6309,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-bridge-wasi-http"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "waos-cap-http",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
 name = "waos-bridge-wasi-random"
 version = "0.1.0"
 dependencies = [
@@ -6400,6 +6430,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "waos-cap-http"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "reqwest",
+ "tokio",
+ "waos-cap-permissions",
+ "waos-kernel",
+]
+
+[[package]]
 name = "waos-cap-opener"
 version = "0.1.0"
 dependencies = [
@@ -6507,6 +6549,7 @@ dependencies = [
  "waos-boot",
  "waos-cap-clocks",
  "waos-cap-files",
+ "waos-cap-http",
  "waos-cap-packages",
  "waos-cap-permissions",
  "waos-cap-random",
@@ -6554,6 +6597,7 @@ dependencies = [
  "waos-cap-clocks",
  "waos-cap-files",
  "waos-cap-gpu",
+ "waos-cap-http",
  "waos-cap-packages",
  "waos-cap-permissions",
  "waos-cap-random",
@@ -6680,6 +6724,19 @@ dependencies = [
  "indexmap",
  "wasm-encoder 0.263.0",
  "wasmparser 0.263.0",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-mu
 waos-boot.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
+waos-cap-http.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true

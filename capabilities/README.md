@@ -31,6 +31,7 @@ Runner-agnostic host capability crates (`waos-cap-*`). Together with [sdk/wasdk/
 | `waos-cap-clocks` (`clocks`) | Granted on boot → `/svc/clocks.monotonic`, `/svc/clocks.system` | `MonotonicClock`, `SystemClock` | `HostClock`, `SimulatedClock` | `waos-bridge-wasi-clocks` |
 | `waos-cap-random` (`random`) | Granted on boot → `/svc/random.source` | `RandomSource` | `HostRandom`, `SeededRandom` | `waos-bridge-wasi-random` |
 | `waos-cap-sockets` (`sockets`) | `sockets` → `/svc/sockets` | `Sockets`, `SocketsHandle`, `TcpConnection`, `TcpListener`, `UdpEndpoint` | `HostSockets` | `waos-bridge-wasi-sockets` |
+| `waos-cap-http` (`http`) | `http` → `/svc/http` | `HttpClient`, `HttpHandle`, `HttpRequest`, `HttpResponse`, `HttpFields`, `HttpBody` | `HostHttp` (`reqwest` + `rustls`), `SimulatedHttp` | `waos-bridge-wasi-http` |
 
 ### 3. GUI, Graphics & Audio
 

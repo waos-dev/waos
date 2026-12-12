@@ -18,12 +18,12 @@ WaOS4 runs **WebAssembly Components** targeting **WASI 0.3.0** (`wasm32-wasip3`)
 | Clocks & Random | `wasi:clocks/*@0.3.0`, `wasi:random/*@0.3.0` | Granted by default |
 | Filesystem | `wasi:filesystem/*@0.3.0` | Mounted via `--ro` / `--rw` or app `/data` storage |
 | Networking (TCP/UDP/DNS) | `wasi:sockets/*@0.3.0` | `sockets` |
+| HTTP / HTTPS Client | `wasi:http/{types,client}@0.3.0` | `http` |
 | Terminal / PTY | `wasdk:terminal/*` (size, raw mode, child PTY) | `terminal.control` (automatic in interactive TTY) |
 | Packages & Spawning | `wasdk:packages/*`, `wasdk:kernel/*` | `packages.read`, `process.spawn` |
 | GUI & Desktop | `wasdk:views/*`, `wasdk:gpu/*`, `wasdk:fonts/*`, `wasdk:clipboard/*`, `wasdk:file-picker/*`, `wasdk:opener/*`, `wasdk:audio/*`, `wasdk:system/*` | `views.display`, `gpu`, `fonts`, `clipboard.read`, `clipboard.write`, `file-picker`, `opener`, `audio`, `microphone`, `system` |
 
 > **Current platform boundaries (planned next):**
-> - **`wasi:http@0.3.0`** is next on the roadmap; today, HTTP clients can either use raw `wasi:sockets@0.3.0` + in-guest TLS (e.g. `rustls`) or wait for `wasi:http@0.3.0` support.
 > - **Host process inspection** (for tools like `htop` or a Task Manager) is not yet exposed as a capability; WaOS will provide a dedicated read-only process-list capability rather than emulating Linux `/proc`.
 
 ## 2. Package Layout (`.wapk`)

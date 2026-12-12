@@ -10,7 +10,7 @@ use std::process::Command;
 const TARGET_RAW: &str = "wasm32-unknown-unknown";
 const TARGET_WASIP3: &str = "wasm32-wasip3";
 
-const RAW_GUESTS: [(&str, &str, &str); 8] = [
+const RAW_GUESTS: [(&str, &str, &str); 9] = [
     ("DEMO_GUEST", "guest-demo", "guest_demo.wasm"),
     ("SPAWNER_GUEST", "guest-spawner", "guest_spawner.wasm"),
     (
@@ -27,6 +27,7 @@ const RAW_GUESTS: [(&str, &str, &str); 8] = [
     ("SH_GUEST", "guest-sh", "guest_sh.wasm"),
     ("VIEWS_GUEST", "guest-views", "guest_views.wasm"),
     ("GPU_GUEST", "guest-gpu", "guest_gpu.wasm"),
+    ("HTTP_GUEST", "guest-http", "guest_http.wasm"),
 ];
 
 const WASIP3_GUESTS: [(&str, &str, &str); 1] = [("STD_GUEST", "guest-std", "guest-std.wasm")];

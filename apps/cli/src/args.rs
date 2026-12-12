@@ -113,7 +113,7 @@ Usage:
 
 Options (run):
   --packages <dir>                Override installed packages directory (default: ~/.waos/packages)
-  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (e.g. sockets,packages.read)
+  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (e.g. http,sockets,packages.read)
   --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
   --rw <guest_path>=<host_path>   Mount host directory read-write (repeatable)
   --env <KEY=VALUE>               Pass environment variable (repeatable)

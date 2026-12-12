@@ -1,0 +1,21 @@
+[package]
+name = "waos-cap-http"
+description = "Runner-agnostic HTTP client capability (HttpHandle, HttpProvider, HostHttp, SimulatedHttp)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream"] }
+tokio = { workspace = true, features = ["sync", "time"] }
+waos-cap-permissions.workspace = true
+waos-kernel.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true
