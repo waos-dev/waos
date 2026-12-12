@@ -20,9 +20,9 @@ use waos_cap_views::{
 };
 
 use crate::host::{
-    CompositionSurfaceTarget, EventClock, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub,
-    WaftView, WaftWindow, WindowCaches, decode_icon_image, from_waft_metrics, from_waft_rect,
-    snapshot_screens, to_waft_window_config,
+    CompositionSurfaceTarget, EventClock, GuestViewCmd, TextInputCmd, WaftDisplayHub, WaftView,
+    WaftWindow, WindowCaches, WindowCmd, decode_icon_image, from_waft_metrics, from_waft_rect,
+    snapshot_screens, to_waft_rect, to_waft_size, to_waft_window_config,
 };
 
 use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_padding};
@@ -36,6 +36,9 @@ pub const DECK_VIEW_TAG: &str = "waos:deck";
 
 /// Non-colliding base ID for embedded guest views that do not own an OS window.
 const EMBEDDED_VIEW_ID_BASE: u64 = 1 << 62;
+
+/// Grace window given to a mobile app to exit cleanly after the user dismisses its last tab/card.
+const MOBILE_CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ViewHost {
@@ -75,8 +78,6 @@ struct ActiveGuestView {
     cursor: SystemMouseCursor,
     handles_back: bool,
     focused: bool,
-    minimized: bool,
-    occluded: bool,
     frame_pending_while_hidden: bool,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
     events_taken: Arc<AtomicBool>,
@@ -94,7 +95,6 @@ pub struct GuestViews {
     clock: Arc<HostClock>,
     pointer_clock: Arc<EventClock>,
     key_clock: Arc<EventClock>,
-    main: MainThread,
     hub: Arc<WaftDisplayHub>,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     policy: PlacementPolicy,
@@ -113,8 +113,8 @@ pub struct GuestViews {
 pub struct GuestViewsConfig {
     pub gpu: Arc<Gpu>,
     pub lifecycle_registry: Arc<LifecycleRegistry>,
+    pub runtime: tokio::runtime::Handle,
     pub clock: Arc<HostClock>,
-    pub main: MainThread,
     pub hub: Arc<WaftDisplayHub>,
     pub view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     pub view_rx: mpsc::UnboundedReceiver<GuestViewCmd>,
@@ -129,8 +129,8 @@ impl GuestViews {
         let GuestViewsConfig {
             gpu,
             lifecycle_registry,
+            runtime,
             clock,
-            main,
             hub,
             view_tx,
             mut view_rx,
@@ -146,11 +146,10 @@ impl GuestViews {
             }
             Self {
                 gpu: gpu.clone(),
-                lifecycle: AppLifecycleCoordinator::new(gpu, lifecycle_registry),
+                lifecycle: AppLifecycleCoordinator::new(gpu, lifecycle_registry, runtime),
                 clock,
                 pointer_clock: Arc::new(EventClock::new()),
                 key_clock: Arc::new(EventClock::new()),
-                main,
                 hub: hub.clone(),
                 view_tx,
                 policy,
@@ -248,9 +247,58 @@ impl GuestViews {
                     let _ = tracked.text_input_tx.send(cmd);
                 }
             }
+            GuestViewCmd::Window(id, cmd) => self.handle_window_cmd(id, cmd, cx),
             GuestViewCmd::FocusView(id) => self.focus_view(id, cx),
             GuestViewCmd::CloseView(id) => self.close_view(id, cx),
             GuestViewCmd::CloseAppWindows(app_id) => self.close_app_windows(&app_id, cx),
+        }
+    }
+
+    fn handle_window_cmd(&mut self, id: WaftViewId, cmd: WindowCmd, cx: &mut Context<Self>) {
+        let Some(w) = cx.platform().view(id).and_then(|v| v.window()) else {
+            return;
+        };
+        let mut refresh = false;
+        match cmd {
+            WindowCmd::SetFrame(frame) => w.set_frame(to_waft_rect(frame), None),
+            WindowCmd::SetTitle(title) => w.set_title(&title),
+            WindowCmd::SetMinSize(size) => {
+                if let Some(limits) = w.size_limits() {
+                    limits.set_min_size(size.map(to_waft_size));
+                }
+            }
+            WindowCmd::SetMaxSize(size) => {
+                if let Some(limits) = w.size_limits() {
+                    limits.set_max_size(size.map(to_waft_size));
+                }
+            }
+            WindowCmd::Show => {
+                w.show();
+                refresh = true;
+            }
+            WindowCmd::Hide => {
+                w.hide();
+                refresh = true;
+            }
+            WindowCmd::Close => w.close(),
+            WindowCmd::Drag => w.drag(),
+            WindowCmd::SetMaximized(maximized) => w.set_maximized(maximized),
+            WindowCmd::SetMinimized(minimized) => {
+                w.set_minimized(minimized);
+                refresh = true;
+            }
+            WindowCmd::SetFullscreen { fullscreen, screen } => {
+                w.set_fullscreen(fullscreen, screen.map(|s| waft_embedder::ScreenId(s.raw())));
+                refresh = true;
+            }
+            WindowCmd::Activate => {
+                w.show();
+                w.activate();
+                refresh = true;
+            }
+        }
+        if refresh {
+            self.refresh_all_lifecycles(cx);
         }
     }
 
@@ -425,8 +473,6 @@ impl GuestViews {
                 cursor: SystemMouseCursors::BASIC,
                 handles_back: false,
                 focused: true,
-                minimized: false,
-                occluded: false,
                 frame_pending_while_hidden: false,
                 events_tx,
                 events_taken: events_taken.clone(),
@@ -506,16 +552,12 @@ impl GuestViews {
         let window: Option<Arc<dyn Window>> = waft_view.window().map(|_| {
             Arc::new(WaftWindow::new(
                 id,
-                self.main.clone(),
                 self.hub.clone(),
                 window_caches.clone(),
+                self.view_tx.clone(),
             )) as Arc<dyn Window>
         });
 
-        let (minimized, occluded) = waft_view
-            .window()
-            .map(|w| (w.is_minimized(), w.is_occluded()))
-            .unwrap_or((false, false));
         self.active.insert(
             id,
             ActiveGuestView {
@@ -525,8 +567,6 @@ impl GuestViews {
                 cursor: SystemMouseCursors::BASIC,
                 handles_back: false,
                 focused: true,
-                minimized,
-                occluded,
                 frame_pending_while_hidden: false,
                 events_tx,
                 events_taken: events_taken.clone(),
@@ -567,12 +607,21 @@ impl GuestViews {
     fn on_view_removed(&mut self, id: WaftViewId, cx: &mut Context<Self>) {
         self.restored_views.retain(|_, view| view.id() != id);
         if let Some(removed) = self.active.remove(&id) {
+            self.lifecycle.pulse_request_lease(&removed.app_id);
             self.hub.unregister_window(id);
             self.hub
                 .state_for(&removed.app_id)
                 .remove_view(ViewId::new(id.0));
             if !self.has_views_for(&removed.app_id) {
                 self.policy.release_app(&removed.app_id);
+                self.lifecycle.notify_views_cleared(&removed.app_id);
+                if cfg!(target_os = "android")
+                    && let Some(launcher) = &self.launcher
+                {
+                    launcher
+                        .read(cx)
+                        .stop_if_unresponsive(&removed.app_id, MOBILE_CLOSE_GRACE);
+                }
             }
             self.refresh_all_lifecycles(cx);
             cx.notify();
@@ -612,10 +661,6 @@ impl GuestViews {
             };
             if metrics_changed {
                 let _ = tracked.events_tx.send(ViewEvent::Metrics(next_metrics));
-            }
-            if let Some(w) = waft_view.window() {
-                tracked.minimized = w.is_minimized();
-                tracked.occluded = w.is_occluded();
             }
             if refresh_window_caches(&waft_view, &tracked.window_caches) {
                 let _ = tracked.events_tx.send(ViewEvent::WindowChanged);
@@ -687,11 +732,19 @@ impl GuestViews {
                     focused: on_screen && self.deck_host_focused,
                 }
             }
-            ViewHost::Window => Presence {
-                on_screen: !tracked.minimized,
-                occluded: tracked.occluded,
-                focused: tracked.focused,
-            },
+            ViewHost::Window => {
+                let (minimized, occluded) = cx
+                    .platform()
+                    .view(id)
+                    .and_then(|v| v.window())
+                    .map(|w| (w.is_minimized(), w.is_occluded()))
+                    .unwrap_or((false, false));
+                Presence {
+                    on_screen: !minimized,
+                    occluded,
+                    focused: tracked.focused,
+                }
+            }
         }
     }
 
@@ -827,16 +880,17 @@ impl GuestViews {
         false
     }
 
-    fn focus_view(&self, id: WaftViewId, cx: &mut Context<Self>) {
-        let Some(tracked) = self.active.get(&id) else {
+    fn focus_view(&mut self, id: WaftViewId, cx: &mut Context<Self>) {
+        let Some(host) = self.active.get(&id).map(|v| v.host) else {
             return;
         };
-        match tracked.host {
+        match host {
             ViewHost::Window => {
                 if let Some(w) = cx.platform().view(id).and_then(|v| v.window()) {
                     w.show();
                     w.activate();
                 }
+                self.refresh_all_lifecycles(cx);
             }
             ViewHost::Embedded => {
                 if let Some(deck) = self.deck.clone() {
@@ -880,6 +934,12 @@ impl GuestViews {
         }
         if !self.has_views_for(&removed.app_id) {
             self.policy.release_app(&removed.app_id);
+            self.lifecycle.notify_views_cleared(&removed.app_id);
+            if let Some(launcher) = &self.launcher {
+                launcher
+                    .read(cx)
+                    .stop_if_unresponsive(&removed.app_id, MOBILE_CLOSE_GRACE);
+            }
         }
         self.refresh_all_lifecycles(cx);
         cx.notify();
@@ -961,27 +1021,11 @@ impl WidgetsBindingObserver for GuestViewsObserver {
 
 /// Physical metrics for a standalone native guest window.
 ///
-/// On Android, standalone guest activities render inside `SafeArea`, so physical dimensions are
-/// inset by the system bar `padding` to keep the guest's `AHardwareBuffer` 1:1 with its canvas.
+/// Standalone mobile activities (Android) and desktop windows alike render edge-to-edge and
+/// forward real system-bar `padding` and keyboard `view_insets` so guest frameworks handle safe
+/// areas uniformly across iOS and Android.
 fn guest_window_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
-    let raw = from_waft_metrics(waft_view.metrics());
-    if cfg!(target_os = "android") {
-        let width = (f64::from(raw.width) - raw.padding.left - raw.padding.right)
-            .round()
-            .max(1.0) as u32;
-        let height = (f64::from(raw.height) - raw.padding.top - raw.padding.bottom)
-            .round()
-            .max(1.0) as u32;
-        ViewMetrics {
-            width,
-            height,
-            scale: raw.scale,
-            padding: Insets::default(),
-            view_insets: raw.view_insets,
-        }
-    } else {
-        raw
-    }
+    from_waft_metrics(waft_view.metrics())
 }
 
 pub(crate) fn deck_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
@@ -995,7 +1039,15 @@ pub(crate) fn deck_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
         bottom: raw.padding.bottom / scale,
         left: raw.padding.left / scale,
     };
-    tab_page_metrics_with_padding(logical_w, logical_h, scale, logical_padding)
+    let mut metrics = tab_page_metrics_with_padding(logical_w, logical_h, scale, logical_padding);
+    let bottom_bar_px = (crate::logic::deck::DECK_BAR_HEIGHT + logical_padding.bottom) * scale;
+    metrics.view_insets = Insets {
+        top: raw.view_insets.top,
+        right: raw.view_insets.right,
+        bottom: (raw.view_insets.bottom - bottom_bar_px).max(0.0),
+        left: raw.view_insets.left,
+    };
+    metrics
 }
 
 fn snapshot_window_caches(waft_view: &ViewRef) -> WindowCaches {

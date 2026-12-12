@@ -4,19 +4,19 @@
 use std::rc::Rc;
 
 use waft::{
-    BorderRadius, Center, Column, CrossAxisAlignment, CustomScrollView, EdgeInsetsGeometry,
-    Expanded, FontWeight, IntoWidget, Listener, MainAxisSize, Padding, Row, SizedBox,
-    SliverChildListDelegate, SliverList, SliverPadding, Text, TextAlign, TextEditingControllerRef,
-    TextOverflow, TextStyle, ValueChanged, WidgetRef,
+    BorderRadius, Center, Column, CrossAxisAlignment, EdgeInsetsGeometry, Expanded, FontWeight,
+    IntoWidget, Listener, MainAxisSize, Padding, Row, SizedBox, SliverChildListDelegate,
+    SliverList, SliverPadding, Text, TextAlign, TextEditingControllerRef, TextOverflow, TextStyle,
+    ValueChanged, WidgetRef,
 };
-use waft_cupertino::{CupertinoIcons, CupertinoScrollbar, CupertinoSearchTextField};
+use waft_cupertino::{CupertinoIcons, CupertinoSearchTextField};
 use waos_cap_packages::Presentation;
 
 use crate::logic::sources::{
     PackageInstallState, StoreModel, StorePackageModel, filter_store_packages, package_subtitle,
     split_by_presentation,
 };
-use crate::ui::components::{WaosTheme, app_icon_squircle};
+use crate::ui::components::{WaosScrollView, WaosTheme, app_icon_squircle};
 
 use super::controls::{
     PillStyle, action_pill_button, glyph_tile, grouped_card, install_progress_pill, pill_button,
@@ -113,15 +113,13 @@ pub(super) fn build_packages_tab(
             items.push(grouped_card(rows, 66.0, theme));
         }
 
-        CupertinoScrollbar::new(
-            CustomScrollView::new().slivers([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-                0.0, 0.0, 0.0, 16.0,
-            ))
-            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
-                items,
-            ))))
-            .into_widget()]),
-        )
+        WaosScrollView::new([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
+            0.0, 0.0, 0.0, 16.0,
+        ))
+        .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
+            items,
+        ))))
+        .into_widget()])
         .into_widget()
     };
 

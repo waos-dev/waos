@@ -161,8 +161,8 @@ fn start_shell(app: &mut waft::App) {
         GuestViewsConfig {
             gpu: gpu.clone(),
             lifecycle_registry: lifecycle_registry.clone(),
+            runtime: rt_handle.clone(),
             clock: host.clock.clone(),
-            main: host.main.clone(),
             hub: display_hub.clone(),
             view_tx,
             view_rx,

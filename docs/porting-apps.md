@@ -207,6 +207,19 @@ waos repo serve ./repo --port 8080
 
 Every `.wapk` fetched from a source is SHA-256 verified against `index.json` before extraction.
 
+### Publishing to GitHub Releases & `list.waos.app`
+
+1. **Direct GitHub Release source (zero gatekeeping)**:
+   - Pack with `waos pack`, copy the optional icon PNG, and run `waos repo index <dir>` to emit `index.json`.
+   - Upload `index.json`, `*.wapk`, and icon PNG to a GitHub Release marked **Latest** (`github.com/<owner>/<repo>` resolves automatically to `.../releases/latest/download/index.json`).
+   - Always bump SemVer `version` in `manifest.toml` on every release (published `.wapk` URLs on `list.waos.app` are immutable).
+2. **Official catalog (`list.waos.app`)**:
+   - Open a PR to [`waos-dev/apps`](https://github.com/waos-dev/apps) adding a `[[package]]` entry (`id` + `source`) to `catalog.toml`.
+   - **Namespace rules**: `waos.app/*` is reserved for `github.com/waos-dev/*`; community packages must match their publisher authority (`github.com/<owner>/<name>` or `<domain>/<name>`).
+   - Once merged, `waos-dev/apps` mirrors verified immutable `.wapk` archives and icons into `https://list.waos.app/.well-known/waos/index.json` automatically on its hourly sync (or on manual workflow dispatch).
+3. **Local maintainer layout**:
+   - Keep all `waos-dev` repositories side by side under `~/code/waos-dev/<repo>` (`waos`, `apps`, `zed`, `hummingbird`, `ruffle`, and the Rust ecosystem forks) matching `github.com/waos-dev/<repo>` 1:1.
+
 ## 6. Checklist for Porting Agents
 
 Before finishing a port, verify:

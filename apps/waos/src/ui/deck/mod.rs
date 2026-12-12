@@ -489,7 +489,7 @@ fn build_page_layer(
         KeyedSubtree::new(
             Offstage::new()
                 .offstage(!home_active)
-                .child(build_home_body(w, theme)),
+                .child(SafeArea::new(build_home_body(w, theme)).bottom(false)),
         )
         .key(ValueKey::new("waos:deck:home").into())
         .into_widget(),
@@ -513,10 +513,7 @@ fn build_page_layer(
     Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .children(vec![
-            Expanded::new(
-                SafeArea::new(Stack::new().fit(StackFit::Expand).children(pages)).bottom(false),
-            )
-            .into_widget(),
+            Expanded::new(Stack::new().fit(StackFit::Expand).children(pages)).into_widget(),
             build_bottom_bar(
                 w,
                 theme,

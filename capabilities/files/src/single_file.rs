@@ -24,6 +24,10 @@ enum Backing {
         host_name: String,
         host_path: PathBuf,
     },
+    /// Direct host file path used on sandboxed platforms (e.g. iOS `UIDocumentPicker`, macOS App
+    /// Sandbox) where the OS grants access to the picked file itself but denies opening its parent
+    /// directory. `SingleFileDir` only ever accepts operations on its exact single `name`.
+    DirectPath(PathBuf),
     /// Backed directly by an already-open `File` trait object (in-memory, Android SAF, Web).
     Handle(Arc<dyn File>),
 }
@@ -50,17 +54,50 @@ impl SingleFileDir {
         let parent_path = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let parent = Dir::open_ambient_dir(parent_path, ambient_authority())?;
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         let host_path = std::fs::canonicalize(&path).unwrap_or(path);
         let name = display_name.unwrap_or_else(|| host_name.clone());
+        match Dir::open_ambient_dir(&parent_path, ambient_authority()) {
+            Ok(parent) => Ok(Self {
+                name,
+                backing: Backing::Host {
+                    parent: Arc::new(parent),
+                    host_name,
+                    host_path,
+                },
+            }),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                // Verify the file itself is reachable before accepting the direct-path fallback.
+                if let Err(meta_err) = std::fs::metadata(&host_path) {
+                    let _ = std::fs::File::open(&host_path).map_err(|_| meta_err)?;
+                }
+                Ok(Self {
+                    name,
+                    backing: Backing::DirectPath(host_path),
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Exposes a single host file via direct path without opening its parent directory.
+    #[cfg(test)]
+    fn from_direct_path(
+        host_path: impl AsRef<Path>,
+        display_name: Option<String>,
+    ) -> io::Result<Self> {
+        let path = host_path.as_ref().to_path_buf();
+        let host_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?
+            .to_owned();
+        let host_path = std::fs::canonicalize(&path).unwrap_or(path);
+        let name = display_name.unwrap_or(host_name);
         Ok(Self {
             name,
-            backing: Backing::Host {
-                parent: Arc::new(parent),
-                host_name,
-                host_path,
-            },
+            backing: Backing::DirectPath(host_path),
         })
     }
 
@@ -77,8 +114,9 @@ impl SingleFileDir {
     }
 
     pub(crate) fn resolve_host_path(&self, rel: &str) -> Result<Option<PathBuf>, FileError> {
-        let Backing::Host { host_path, .. } = &self.backing else {
-            return Ok(None);
+        let host_path = match &self.backing {
+            Backing::Host { host_path, .. } | Backing::DirectPath(host_path) => host_path,
+            Backing::Handle(_) => return Ok(None),
         };
         let clean = rel.trim_start_matches("./").trim_end_matches('/');
         if clean.is_empty() || clean == "." || self.matches(clean) {
@@ -92,6 +130,58 @@ impl SingleFileDir {
         let trimmed = path.trim_start_matches("./").trim_end_matches('/');
         trimmed == self.name
     }
+}
+
+fn open_direct_file(path: &Path, options: OpenOptions) -> io::Result<cap_std::fs::File> {
+    if options.create && options.directory {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let writes = options.write || options.create || options.truncate;
+    let mut std_opts = std::fs::OpenOptions::new();
+    std_opts
+        .read(options.read || !writes)
+        .write(writes)
+        .truncate(options.truncate)
+        .create(options.create && !options.exclusive)
+        .create_new(options.create && options.exclusive);
+    let file = std_opts.open(path)?;
+    if file.metadata()?.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    Ok(cap_std::fs::File::from_std(file))
+}
+
+fn stat_direct_file(path: &Path, follow_links: bool) -> io::Result<Metadata> {
+    let meta = if follow_links {
+        std::fs::metadata(path)?
+    } else {
+        std::fs::symlink_metadata(path)?
+    };
+    let ft = meta.file_type();
+    let kind = if ft.is_dir() {
+        Kind::Directory
+    } else if ft.is_file() {
+        Kind::File
+    } else if ft.is_symlink() {
+        Kind::Link
+    } else {
+        Kind::Other
+    };
+    #[cfg(unix)]
+    let (links, identity) = {
+        use std::os::unix::fs::MetadataExt as _;
+        (meta.nlink(), (meta.dev(), meta.ino()))
+    };
+    #[cfg(not(unix))]
+    let (links, identity) = (1, (0, 0));
+    Ok(Metadata {
+        kind,
+        size: meta.len(),
+        links,
+        accessed: meta.accessed().ok(),
+        modified: meta.modified().ok(),
+        identity,
+    })
 }
 
 fn virtual_dir_metadata() -> Metadata {
@@ -129,6 +219,7 @@ impl Directory for SingleFileDir {
                         host_name: host_name.clone(),
                         host_path: host_path.clone(),
                     },
+                    Backing::DirectPath(host_path) => Backing::DirectPath(host_path.clone()),
                     Backing::Handle(file) => Backing::Handle(file.clone()),
                 },
             })));
@@ -160,6 +251,12 @@ impl Directory for SingleFileDir {
                     .await?;
                 Ok(Node::File(Arc::new(HostFile::new(file))))
             }
+            Backing::DirectPath(host_path) => {
+                let host_path = host_path.clone();
+                let file =
+                    on_blocking_thread(move || open_direct_file(&host_path, options)).await?;
+                Ok(Node::File(Arc::new(HostFile::new(file))))
+            }
             Backing::Handle(file) => {
                 if options.create && options.exclusive {
                     return Err(FileError::Exists);
@@ -181,6 +278,18 @@ impl Directory for SingleFileDir {
                 let host_name = host_name.clone();
                 let name = self.name.clone();
                 on_blocking_thread(move || match parent.metadata(&host_name) {
+                    Ok(meta) if meta.is_file() => Ok(vec![Entry {
+                        name,
+                        kind: Kind::File,
+                    }]),
+                    Ok(_) | Err(_) => Ok(Vec::new()),
+                })
+                .await
+            }
+            Backing::DirectPath(host_path) => {
+                let host_path = host_path.clone();
+                let name = self.name.clone();
+                on_blocking_thread(move || match std::fs::metadata(&host_path) {
                     Ok(meta) if meta.is_file() => Ok(vec![Entry {
                         name,
                         kind: Kind::File,
@@ -211,6 +320,10 @@ impl Directory for SingleFileDir {
                 let parent = parent.clone();
                 let host_name = host_name.clone();
                 on_blocking_thread(move || stat_in_dir(&parent, &host_name, follow_links)).await
+            }
+            Backing::DirectPath(host_path) => {
+                let host_path = host_path.clone();
+                on_blocking_thread(move || stat_direct_file(&host_path, follow_links)).await
             }
             Backing::Handle(file) => file.stat().await,
         }
@@ -322,6 +435,46 @@ mod tests {
         };
         created.write(0, b"saved!".to_vec()).await.unwrap();
         assert_eq!(std::fs::read(&save_target).unwrap(), b"saved!");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn direct_path_backing_serves_single_file_without_opening_parent() {
+        let tmp = std::env::temp_dir().join(format!("waos-sfd-direct-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let target = tmp.join("movie.swf");
+        std::fs::write(&target, b"FWS-direct").unwrap();
+
+        let dir = SingleFileDir::from_direct_path(&target, None).unwrap();
+        assert_eq!(dir.file_name(), "movie.swf");
+        let entries = dir.entries().await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "movie.swf");
+
+        let meta = dir.stat("movie.swf", true).await.unwrap();
+        assert_eq!(meta.kind, Kind::File);
+        assert_eq!(meta.size, 10);
+
+        let Node::File(file) = dir
+            .open(
+                "movie.swf",
+                OpenOptions {
+                    read: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected file");
+        };
+        assert_eq!(file.read(0, 64).await.unwrap(), b"FWS-direct");
+        assert_eq!(
+            dir.stat("sibling.swf", true).await,
+            Err(FileError::NotFound)
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

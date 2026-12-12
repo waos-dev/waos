@@ -756,6 +756,49 @@ impl AppManager {
         true
     }
 
+    /// Waits up to `grace` for `app_id`'s current session to exit on its own (e.g. after the user
+    /// swipes away its last mobile card/tab), terminating it if it is still running with zero open
+    /// windows. Never terminates a relaunched session or an app that opened a new window.
+    pub fn stop_if_unresponsive(&self, app_id: &str, grace: std::time::Duration) {
+        let Some(target) = self.session(app_id) else {
+            return;
+        };
+        let app_id = app_id.to_owned();
+        let sessions = self.sessions.clone();
+        let windows = self.windows.clone();
+        let lifecycle_registry = self.system.lifecycle_registry().clone();
+        let changes_tx = self.changes_tx.clone();
+        self.system.runtime().spawn(async move {
+            tokio::select! {
+                _ = target.wait() => return,
+                _ = tokio::time::sleep(grace) => {}
+            }
+            if windows
+                .as_ref()
+                .is_some_and(|wm| wm.windows().iter().any(|w| w.app_id == app_id))
+            {
+                return;
+            }
+            let removed = {
+                let mut map = sessions.lock().unwrap_or_else(|p| p.into_inner());
+                let is_same = map
+                    .get(&app_id)
+                    .is_some_and(|curr| Arc::ptr_eq(curr, &target));
+                if is_same {
+                    map.remove(&app_id);
+                    true
+                } else {
+                    false
+                }
+            };
+            if removed {
+                let _ = target.process.job().kill();
+                lifecycle_registry.remove(&target.app_id);
+                changes_tx.send_modify(|rev| *rev += 1);
+            }
+        });
+    }
+
     /// Terminates all currently running apps and closes their windows.
     pub fn stop_all(&self) {
         let drained: Vec<(String, Arc<AppSession>)> = self

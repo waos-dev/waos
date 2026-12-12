@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use waft::{
     App, BoxDecoration, BuildContext, DecoratedBox, Entity, IntoWidget, Listener, MultiViewApp,
-    RouteSettingsRef, SafeArea, Stack, StackFit, StatelessWidget, ViewId, WidgetRef, WindowConfig,
+    RouteSettingsRef, Stack, StackFit, StatelessWidget, ViewId, WidgetRef, WindowConfig,
     run_widget,
 };
 use waft_cupertino::{CupertinoApp, CupertinoPageRoute, install_cupertino_icon_font};
@@ -353,7 +353,8 @@ impl StatelessWidget for LauncherReader {
 
 /// Thin reactive bridge reading `Entity<GuestViews>` so cursor updates rebuild `ProgramCanvas`.
 ///
-/// On Android multi-task activities, also wraps the canvas in `SafeArea` and overlays any active
+/// On Android multi-task activities, renders the guest canvas edge-to-edge (forwarding real
+/// `padding`/`view_insets` in `ViewMetrics`, matching iOS Deck tabs) and overlays any active
 /// mobile permission prompt directly above the requesting app's Activity.
 struct GuestCanvasReader {
     guest_views: Entity<GuestViews>,
@@ -390,7 +391,7 @@ impl StatelessWidget for GuestCanvasReader {
             .app_id_for(self.view_id)
             .map(str::to_owned);
         let theme = WaosTheme::from_context(app, context);
-        let mut layers = vec![SafeArea::new(canvas).into_widget()];
+        let mut layers = vec![canvas];
         if let Some((prompt_id, model)) = prompt_overlay
             .read(app)
             .current()

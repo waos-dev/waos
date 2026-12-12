@@ -197,6 +197,10 @@ impl LauncherState {
         }
     }
 
+    pub fn stop_if_unresponsive(&self, app_id: &str, grace: std::time::Duration) {
+        self.manager.stop_if_unresponsive(app_id, grace);
+    }
+
     pub fn remove(&mut self, app_id: &str, cx: &mut Context<Self>) {
         let manager = self.manager.clone();
         let id = app_id.to_owned();

@@ -213,8 +213,10 @@ pub fn tab_page_metrics(deck_width: f64, deck_height: f64, scale: f64) -> ViewMe
 }
 
 /// Converts a Deck view's logical size, DPI scale, and logical safe-area `padding` into exact
-/// physical `ViewMetrics` for embedded guest tabs rendered inside `SafeArea(bottom: false)` above
-/// the `SafeArea(top: false)` bottom bar.
+/// physical `ViewMetrics` for embedded guest tabs rendered edge-to-edge above the bottom bar
+/// (`SafeArea(top: false)`). Top/left/right safe-area insets are forwarded in `metrics.padding`
+/// (in physical pixels) so guest apps can extend backgrounds behind the status bar / notch while
+/// insetting their interactive chrome.
 pub fn tab_page_metrics_with_padding(
     deck_width: f64,
     deck_height: f64,
@@ -222,14 +224,18 @@ pub fn tab_page_metrics_with_padding(
     padding: Insets,
 ) -> ViewMetrics {
     let scale = scale.max(1.0);
-    let logical_w = (deck_width - padding.left - padding.right).max(MIN_PAGE_DIM);
-    let logical_h =
-        (deck_height - padding.top - padding.bottom - DECK_BAR_HEIGHT).max(MIN_PAGE_DIM);
+    let logical_w = deck_width.max(MIN_PAGE_DIM);
+    let logical_h = (deck_height - padding.bottom - DECK_BAR_HEIGHT).max(MIN_PAGE_DIM);
     ViewMetrics {
         width: (logical_w * scale).round().max(1.0) as u32,
         height: (logical_h * scale).round().max(1.0) as u32,
         scale,
-        padding: Insets::default(),
+        padding: Insets {
+            top: padding.top * scale,
+            right: padding.right * scale,
+            bottom: 0.0,
+            left: padding.left * scale,
+        },
         view_insets: Insets::default(),
     }
 }
@@ -335,11 +341,10 @@ mod tests {
             },
         );
         assert_eq!(ios.width, 1179);
-        assert_eq!(
-            ios.height,
-            ((852.0 - 59.0 - 34.0 - DECK_BAR_HEIGHT) * 3.0) as u32
-        );
+        assert_eq!(ios.height, ((852.0 - 34.0 - DECK_BAR_HEIGHT) * 3.0) as u32);
         assert_eq!(ios.scale, 3.0);
+        assert_eq!(ios.padding.top, 59.0 * 3.0);
+        assert_eq!(ios.padding.bottom, 0.0);
     }
 
     #[test]

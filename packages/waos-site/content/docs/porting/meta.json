@@ -4,6 +4,7 @@
     "cli",
     "ruffle",
     "zed",
-    "hummingbird"
+    "hummingbird",
+    "publishing"
   ]
 }

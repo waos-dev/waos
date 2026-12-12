@@ -26,9 +26,10 @@ use waos_cap_clocks::HostClock;
 pub use clipboard::WaftClipboard;
 pub use convert::{EventClock, from_gesture_pointer, from_waft_key};
 pub(crate) use convert::{
-    decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_window_config,
+    decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_rect,
+    to_waft_size, to_waft_window_config,
 };
-pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub};
+pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub, WindowCmd};
 pub use file_picker::WaftFilePicker;
 pub use fonts::HostFontStore;
 pub use main_thread::MainThread;

@@ -422,6 +422,7 @@ impl SystemBuilder {
     }
 
     pub fn build(self) -> Result<System, String> {
+        let runtime = self.runtime.clone();
         let kernel = Kernel::new(self.runtime);
         let runner = Arc::new(
             crate::wasm_runner_with_options(self.code_cache_dir, self.signed_code_loader)
@@ -524,6 +525,7 @@ impl SystemBuilder {
             .map(|b| b.clone() as Arc<dyn PermissionBroker>);
 
         Ok(System {
+            runtime,
             kernel,
             runner,
             clocks: self.clocks,
@@ -541,6 +543,7 @@ impl SystemBuilder {
 
 /// An assembled WaOS runtime instance ready to launch `.wasm` files and `pkg://` components.
 pub struct System {
+    runtime: tokio::runtime::Handle,
     kernel: Kernel,
     runner: Arc<Runner>,
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
@@ -574,6 +577,10 @@ impl System {
 impl System {
     pub fn builder(runtime: tokio::runtime::Handle) -> SystemBuilder {
         SystemBuilder::new(runtime)
+    }
+
+    pub fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
     }
 
     pub fn kernel(&self) -> &Kernel {

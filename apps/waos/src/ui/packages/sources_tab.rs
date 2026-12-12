@@ -4,18 +4,17 @@ use std::rc::Rc;
 
 use waft::{
     Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, Center, Column,
-    CrossAxisAlignment, CustomScrollView, EdgeInsets, EdgeInsetsGeometry, Expanded, FontWeight,
-    Icon, IntoWidget, Listener, MainAxisSize, Padding, Row, SizedBox, SliverChildListDelegate,
-    SliverList, SliverPadding, Text, TextAlign, TextEditingControllerRef, TextOverflow, TextStyle,
+    CrossAxisAlignment, EdgeInsets, EdgeInsetsGeometry, Expanded, FontWeight, Icon, IntoWidget,
+    Listener, MainAxisSize, Padding, Row, SizedBox, SliverChildListDelegate, SliverList,
+    SliverPadding, Text, TextAlign, TextEditingControllerRef, TextOverflow, TextStyle,
     ValueChanged, WidgetRef,
 };
 use waft_cupertino::{
-    CupertinoActivityIndicator, CupertinoButton, CupertinoIcons, CupertinoScrollbar,
-    CupertinoTextField,
+    CupertinoActivityIndicator, CupertinoButton, CupertinoIcons, CupertinoTextField,
 };
 
 use crate::logic::sources::{SourceEntryModel, SourceKind, SourceStatus, describe_source};
-use crate::ui::components::{RADIUS_BUTTON, WaosTheme};
+use crate::ui::components::{RADIUS_BUTTON, WaosScrollView, WaosTheme};
 
 use super::controls::{PillStyle, glyph_tile, grouped_card, pill_button, section_header};
 
@@ -72,15 +71,13 @@ pub(super) fn build_sources_tab(
             grouped_card(rows, 62.0, theme),
         ];
 
-        CupertinoScrollbar::new(
-            CustomScrollView::new().slivers([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-                0.0, 0.0, 0.0, 16.0,
-            ))
-            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
-                items,
-            ))))
-            .into_widget()]),
-        )
+        WaosScrollView::new([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
+            0.0, 0.0, 0.0, 16.0,
+        ))
+        .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
+            items,
+        ))))
+        .into_widget()])
         .into_widget()
     };
 

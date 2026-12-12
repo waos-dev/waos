@@ -1,17 +1,24 @@
 //! Single-threaded cooperative event loop multiplexing `wasdk` streams and Waft timers.
+//!
+//! All WIT streams (`watch-views`, `watch-screens`, `watch-system`, `watch-lifecycle`,
+//! `watch-clipboard`, and per-view `events`) are owned inside a single [`SelectAll`] with zero
+//! detached `wasdk::spawn` tasks, so returning from `EventLoop::run(mut self)` cancels and drops
+//! every host stream waitable cleanly.
 
 use std::ops::ControlFlow;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 
-use futures::StreamExt;
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
+use futures::channel::mpsc::UnboundedReceiver;
 use futures::future::{self, Either};
+use futures::stream::{self, SelectAll, Stream};
+use futures::{FutureExt, StreamExt};
 use waft_embedder::{
     EmbedderClient, Frame, FrameVsync, PointerReport, RequestId, ViewFocusDirection,
     ViewFocusEvent, ViewFocusState, ViewId,
 };
 use waft_shell::Shell;
+use wasdk::StreamReader;
 use wasdk::views::{KeyInput, ViewChange, ViewEvent};
 
 use crate::dispatcher::wait_until;
@@ -36,11 +43,19 @@ pub(crate) enum Event {
     Quit,
 }
 
+type EventStream = Pin<Box<dyn Stream<Item = Event>>>;
+
+fn into_stream<T: 'static>(reader: StreamReader<T>) -> impl Stream<Item = T> {
+    stream::unfold(reader, |mut reader| async move {
+        reader.next().await.map(|item| (item, reader))
+    })
+}
+
 pub(crate) struct EventLoop {
     platform: Rc<WasdkPlatform>,
     client: Shell,
-    tx: UnboundedSender<Event>,
     rx: UnboundedReceiver<Event>,
+    streams: SelectAll<EventStream>,
     pointers: PointerTracker,
     chord_modifiers: ChordModifiers,
     had_views: bool,
@@ -70,116 +85,70 @@ impl EventLoop {
     pub(crate) fn new(
         platform: Rc<WasdkPlatform>,
         client: Shell,
-        tx: UnboundedSender<Event>,
         rx: UnboundedReceiver<Event>,
     ) -> Self {
         let had_views = platform.has_views();
         Self {
             platform,
             client,
-            tx,
             rx,
+            streams: SelectAll::new(),
             pointers: PointerTracker::default(),
             chord_modifiers: ChordModifiers::default(),
             had_views,
         }
     }
 
-    /// Spawns reader tasks for global `wasdk` watch streams opened prior to `Shell::new`.
-    pub(crate) fn spawn_global_watchers(&self, streams: GlobalStreams) {
-        let GlobalStreams {
-            views: mut views_stream,
-            screens: mut screens_stream,
-            system: mut system_stream,
-            lifecycle: mut lifecycle_stream,
-            clipboard: mut clip_stream,
-        } = streams;
-
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while let Some(change) = views_stream.next().await {
-                if tx.unbounded_send(Event::ViewChange(change)).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while screens_stream.next().await.is_some() {
-                if tx.unbounded_send(Event::ScreensChanged).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while system_stream.next().await.is_some() {
-                if tx.unbounded_send(Event::SystemChanged).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while lifecycle_stream.next().await.is_some() {
-                if tx.unbounded_send(Event::LifecycleChanged).is_err() {
-                    break;
-                }
-            }
-        });
-
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while clip_stream.next().await.is_some() {
-                if tx.unbounded_send(Event::ClipboardChanged).is_err() {
-                    break;
-                }
-            }
-        });
+    /// Registers global `wasdk` watch streams opened prior to `Shell::new` into this loop's owned
+    /// [`SelectAll`], avoiding detached `wasdk::spawn` tasks.
+    pub(crate) fn attach_global_watchers(&mut self, streams: GlobalStreams) {
+        self.push_stream(streams.views, Event::ViewChange);
+        self.push_stream(streams.screens, |()| Event::ScreensChanged);
+        self.push_stream(streams.system, |()| Event::SystemChanged);
+        self.push_stream(streams.lifecycle, |()| Event::LifecycleChanged);
+        self.push_stream(streams.clipboard, |()| Event::ClipboardChanged);
     }
 
-    pub(crate) fn spawn_view_watcher(&self, view: &WasdkView) {
+    pub(crate) fn attach_view_watcher(&mut self, view: &WasdkView) {
         let id = ViewId(view.platform_view().id());
-        let Some(mut stream) = view.platform_view().events() else {
+        let Some(stream) = view.platform_view().events() else {
             return;
         };
-        let tx = self.tx.clone();
-        wasdk::spawn(async move {
-            while let Some(ev) = stream.next().await {
-                if tx.unbounded_send(Event::View(id, ev)).is_err() {
-                    break;
-                }
-            }
-        });
+        self.push_stream(stream, move |ev| Event::View(id, ev));
     }
 
-    pub(crate) async fn run(&mut self) {
+    fn push_stream<T: 'static>(
+        &mut self,
+        reader: StreamReader<T>,
+        map: impl Fn(T) -> Event + 'static,
+    ) {
+        self.streams.push(Box::pin(into_stream(reader).map(map)));
+    }
+
+    pub(crate) async fn run(mut self) {
         let mut pending_pointers: Vec<PointerReport> = Vec::new();
         loop {
             let deadline = self.platform.wake().timer_wakeup();
-            let flow = match future::select(pin!(self.rx.next()), pin!(wait_until(deadline))).await
-            {
-                Either::Left((Some(first), _)) => {
+            let wakeup =
+                match future::select(pin!(self.next_event()), pin!(wait_until(deadline))).await {
+                    Either::Left((ev, _)) => Either::Left(ev),
+                    Either::Right(((), _)) => Either::Right(()),
+                };
+            let flow = match wakeup {
+                Either::Left(Some(first)) => {
                     let mut flow = self.handle_event_batched(first, &mut pending_pointers);
                     while flow.is_continue() {
-                        match self.rx.try_recv() {
-                            Ok(next) => {
-                                flow = self.handle_event_batched(next, &mut pending_pointers);
-                            }
-                            Err(futures::channel::mpsc::TryRecvError::Empty) => break,
-                            Err(futures::channel::mpsc::TryRecvError::Closed) => {
-                                flow = ControlFlow::Break(());
-                            }
+                        if let Some(next) = self.try_next_event() {
+                            flow = self.handle_event_batched(next, &mut pending_pointers);
+                        } else {
+                            break;
                         }
                     }
                     self.flush_pointers(&mut pending_pointers);
                     flow
                 }
-                Either::Left((None, _)) => ControlFlow::Break(()),
-                Either::Right(((), _)) => {
+                Either::Left(None) => ControlFlow::Break(()),
+                Either::Right(()) => {
                     self.platform.wake().clear_timer_wakeup();
                     self.client.wake(elapsed_now());
                     ControlFlow::Continue(())
@@ -190,6 +159,27 @@ impl EventLoop {
             }
             wasdk::yield_async().await;
         }
+    }
+
+    async fn next_event(&mut self) -> Option<Event> {
+        if self.streams.is_empty() {
+            return self.rx.next().await;
+        }
+        match future::select(pin!(self.rx.next()), pin!(self.streams.next())).await {
+            Either::Left((ev, _)) => ev,
+            Either::Right((Some(ev), _)) => Some(ev),
+            Either::Right((None, _)) => self.rx.next().await,
+        }
+    }
+
+    fn try_next_event(&mut self) -> Option<Event> {
+        if let Ok(ev) = self.rx.try_recv() {
+            return Some(ev);
+        }
+        if self.streams.is_empty() {
+            return None;
+        }
+        self.streams.next().now_or_never().flatten()
     }
 
     fn flush_pointers(&mut self, pending: &mut Vec<PointerReport>) {
@@ -251,7 +241,7 @@ impl EventLoop {
                     let view = self.platform.add_view(wasdk::views::View::new(raw));
                     let id = ViewId(view.platform_view().id());
                     self.had_views = true;
-                    self.spawn_view_watcher(&view);
+                    self.attach_view_watcher(&view);
                     self.client.view_added(id);
                 }
                 ViewChange::Removed(raw_id) => {

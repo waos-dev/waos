@@ -62,10 +62,10 @@ pub async fn run(setup: impl FnOnce(&mut App)) {
         .collect();
 
     let client = Shell::new(Rc::clone(&platform) as PlatformRef, setup);
-    let mut event_loop = EventLoop::new(Rc::clone(&platform), client, tx, rx);
-    event_loop.spawn_global_watchers(streams);
+    let mut event_loop = EventLoop::new(Rc::clone(&platform), client, rx);
+    event_loop.attach_global_watchers(streams);
     for view in &initial_views {
-        event_loop.spawn_view_watcher(view);
+        event_loop.attach_view_watcher(view);
     }
 
     event_loop.run().await;

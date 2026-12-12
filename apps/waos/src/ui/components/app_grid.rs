@@ -9,20 +9,22 @@ use std::rc::Rc;
 
 use waft::{
     App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext, Center,
-    Column, CrossAxisAlignment, CustomScrollView, DecoratedBox, EdgeInsetsGeometry, Expanded,
-    FontWeight, GestureDetector, GlobalKey, Handle, IntoWidget, KeyRef, KeyedSubtree,
-    LayoutBuilder, Listener, MainAxisSize, MouseRegion, Navigator, Padding, Row, SizedBox,
-    SliverChildListDelegate, SliverList, SliverPadding, State, StateData, StatefulWidget,
-    StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
+    Column, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, FontWeight,
+    GestureDetector, GlobalKey, Handle, IntoWidget, KeyRef, KeyedSubtree, LayoutBuilder, Listener,
+    MainAxisSize, MouseRegion, Navigator, Padding, Row, SizedBox, SliverChildListDelegate,
+    SliverList, SliverPadding, State, StateData, StatefulWidget, StatelessWidget, Text, TextAlign,
+    TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoActionSheet, CupertinoActionSheetAction, CupertinoButton, CupertinoButtonSize,
-    CupertinoScrollbar, K_CUPERTINO_MODAL_BARRIER_COLOR, ShowCupertinoModalPopup,
+    K_CUPERTINO_MODAL_BARRIER_COLOR, ShowCupertinoModalPopup,
 };
 use waft_services::SystemMouseCursors;
 
 use crate::logic::launcher::{AppRowModel, AppRowState, grid_columns};
-use crate::ui::components::{RADIUS_TILE, WaosTheme, app_icon_squircle_with_status};
+use crate::ui::components::{
+    RADIUS_TILE, WaosScrollView, WaosTheme, app_icon_squircle_with_status,
+};
 
 /// Callback reporting the responsive column count computed during layout.
 pub type ColumnsCallback = Rc<dyn Fn(usize)>;
@@ -127,20 +129,17 @@ impl StatelessWidget for AppGrid {
                 );
             }
 
-            let scroll_view = CustomScrollView::new().slivers(vec![
-                SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-                    side_padding,
-                    16.0,
-                    side_padding,
-                    24.0,
-                ))
-                .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
-                    sliver_rows,
-                ))))
-                .into_widget(),
-            ]);
-
-            CupertinoScrollbar::new(scroll_view).into_widget()
+            WaosScrollView::new([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
+                side_padding,
+                16.0,
+                side_padding,
+                24.0,
+            ))
+            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
+                sliver_rows,
+            ))))
+            .into_widget()])
+            .into_widget()
         })
         .into_widget()
     }

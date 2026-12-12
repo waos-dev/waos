@@ -1,0 +1,81 @@
+---
+title: Publishing & Official Catalog
+description: Publish a WaOS package source on GitHub Releases or your own domain, and submit packages to list.waos.app.
+---
+
+WaOS package distribution is decentralized by default and curated via [`waos-dev/apps`](https://github.com/waos-dev/apps) for the default `list.waos.app` catalog.
+
+## 1. Choose How to Publish
+
+- **Independent repository (recommended for GUI apps and third-party developers)** — Publish a standard GitHub Release (or static HTTPS endpoint) containing `.wapk`, optional icon PNG, and `index.json`. Users can install immediately with zero approval via `waos install github.com/<owner>/<repo>` or `waos source add github.com/<owner>/<repo>`.
+- **In-tree recipe (`ports/waos.app/<slug>/`)** — For small, reproducible CLI/TUI ports maintained by the WaOS project, add a 3-file recipe (`manifest.toml`, `build.sh`, `test.sh`) under `ports/waos.app/<slug>/` in `waos-dev/waos`.
+- **Official catalog listing (`list.waos.app`)** — Once your repository publishes valid releases, open a PR to [`waos-dev/apps`](https://github.com/waos-dev/apps) so users can install your package by short name (`waos install <slug>`) directly from the default catalog.
+
+## 2. Package Identity & Namespace Rules
+
+Canonical package IDs follow a Go-style publisher path (`<authority>/<name>`):
+
+| Publisher | Canonical `id` | Matching `source` |
+| --- | --- | --- |
+| Official WaOS packages | `waos.app/<slug>` | `github.com/waos-dev/<repo>` |
+| GitHub community packages | `github.com/<owner>/<name>` | `github.com/<owner>/<repo>` |
+| Custom domain publishers | `<domain>/<name>` | `<domain>` (serves `https://<domain>/.well-known/waos/index.json`) |
+
+Rules:
+- `waos.app/*` is reserved for packages published under `github.com/waos-dev/*`.
+- Third-party packages must match their publisher authority (`github.com/<owner>/...` or a domain they control) so no package can impersonate another publisher.
+- The `id` and `version` inside `manifest.toml`, `index.json`, and `catalog.toml` must match.
+
+## 3. Build & Publish a GitHub Release Source
+
+1. Pin `wasdk` (and adapters like `wasdk-wgpu` / `wasdk-adapter-waft` / `wasdk-adapter-gpui`) to a released WaOS version tag (for example `tag = "v0.1.2"`).
+2. Pack your app directory (containing `manifest.toml`, `bin/*.wasm`, and optional `assets/icon.png`) and generate `index.json`:
+
+```sh
+mkdir -p release
+waos pack ./pkg-stage -o release/my-app-0.1.0.wapk
+cp ./pkg-stage/assets/icon.png release/my-app.png   # optional
+waos repo index ./release
+```
+
+3. Upload **all** generated files in `release/` (`index.json`, `*.wapk`, and icon `.png`) to a GitHub Release marked **Latest**:
+
+```sh
+gh release create v0.1.0 release/* --title "My App 0.1.0"
+```
+
+WaOS automatically resolves `github.com/<owner>/<repo>` to:
+
+```text
+https://github.com/<owner>/<repo>/releases/latest/download/index.json
+```
+
+Users can test or install directly right away:
+
+```sh
+waos install github.com/<owner>/<repo>
+```
+
+## 4. Submit to the Official Catalog (`list.waos.app`)
+
+[`waos-dev/apps`](https://github.com/waos-dev/apps) maintains `catalog.toml` and mirrors immutable `.wapk` archives + icons into `https://list.waos.app/.well-known/waos/`.
+
+Open a pull request adding one `[[package]]` entry to `catalog.toml`:
+
+```toml
+[[package]]
+id = "github.com/alice/notes"
+source = "github.com/alice/notes"
+```
+
+After merge, `collect.py` automatically:
+1. Fetches your source's `index.json` and verifies the `.wapk` SHA-256 digest and internal `manifest.toml`.
+2. Copies the immutable `.wapk` and PNG icon into `list.waos.app` storage.
+3. Publishes the updated `https://list.waos.app/.well-known/waos/index.json`.
+
+## 5. Shipping Updates
+
+To release a new version:
+1. Bump `version` in `manifest.toml` (SemVer — never reuse a published version number, since cached `.wapk` URLs on `list.waos.app` are immutable).
+2. Rebuild against the current `wasdk` release tag, run `waos pack` + `waos repo index`, and publish a new GitHub Release as **Latest**.
+3. `waos-dev/apps` picks up the new version automatically on its hourly sync (or immediately on manual workflow dispatch).

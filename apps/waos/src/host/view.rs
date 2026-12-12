@@ -11,9 +11,8 @@ use waos_cap_views::{
 };
 use waos_kernel::Object;
 
-use super::convert::{parse_cursor, to_waft_rect, to_waft_size};
-use super::display::{GuestViewCmd, WaftDisplayHub};
-use super::main_thread::MainThread;
+use super::convert::parse_cursor;
+use super::display::{GuestViewCmd, WaftDisplayHub, WindowCmd};
 use super::surface::CompositionSurfaceTarget;
 use super::text_input::WaftTextInput;
 
@@ -149,33 +148,28 @@ impl View for WaftView {
 
 pub struct WaftWindow {
     waft_id: WaftViewId,
-    main: MainThread,
     hub: Arc<WaftDisplayHub>,
     caches: WindowCaches,
+    view_tx: mpsc::UnboundedSender<GuestViewCmd>,
 }
 
 impl WaftWindow {
     pub fn new(
         waft_id: WaftViewId,
-        main: MainThread,
         hub: Arc<WaftDisplayHub>,
         caches: WindowCaches,
+        view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     ) -> Self {
         Self {
             waft_id,
-            main,
             hub,
             caches,
+            view_tx,
         }
     }
 
-    fn with_window(&self, act: impl FnOnce(&waft_embedder::WindowRef) + Send + 'static) {
-        let id = self.waft_id;
-        let _ = self.main.dispatch(move |app| {
-            if let Some(w) = app.platform().view(id).and_then(|v| v.window()) {
-                act(&w);
-            }
-        });
+    fn send(&self, cmd: WindowCmd) {
+        let _ = self.view_tx.send(GuestViewCmd::Window(self.waft_id, cmd));
     }
 }
 
@@ -186,45 +180,37 @@ impl Window for WaftWindow {
 
     fn set_frame(&self, frame: Rect) {
         *self.caches.frame.lock().unwrap_or_else(|p| p.into_inner()) = frame;
-        self.with_window(move |w| w.set_frame(to_waft_rect(frame), None));
+        self.send(WindowCmd::SetFrame(frame));
     }
 
     fn set_title(&self, title: &str) {
         let title = title.to_owned();
         self.hub.set_window_title(self.waft_id, title.clone());
-        self.with_window(move |w| w.set_title(&title));
+        self.send(WindowCmd::SetTitle(title));
     }
 
     fn set_min_size(&self, size: Option<Size>) {
-        self.with_window(move |w| {
-            if let Some(limits) = w.size_limits() {
-                limits.set_min_size(size.map(to_waft_size));
-            }
-        });
+        self.send(WindowCmd::SetMinSize(size));
     }
 
     fn set_max_size(&self, size: Option<Size>) {
-        self.with_window(move |w| {
-            if let Some(limits) = w.size_limits() {
-                limits.set_max_size(size.map(to_waft_size));
-            }
-        });
+        self.send(WindowCmd::SetMaxSize(size));
     }
 
     fn show(&self) {
-        self.with_window(|w| w.show());
+        self.send(WindowCmd::Show);
     }
 
     fn hide(&self) {
-        self.with_window(|w| w.hide());
+        self.send(WindowCmd::Hide);
     }
 
     fn close(&self) {
-        self.with_window(|w| w.close());
+        self.send(WindowCmd::Close);
     }
 
     fn drag(&self) {
-        self.with_window(|w| w.drag());
+        self.send(WindowCmd::Drag);
     }
 
     fn is_maximized(&self) -> bool {
@@ -232,11 +218,11 @@ impl Window for WaftWindow {
     }
 
     fn set_maximized(&self, maximized: bool) {
-        self.with_window(move |w| w.set_maximized(maximized));
+        self.send(WindowCmd::SetMaximized(maximized));
     }
 
     fn set_minimized(&self, minimized: bool) {
-        self.with_window(move |w| w.set_minimized(minimized));
+        self.send(WindowCmd::SetMinimized(minimized));
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -244,15 +230,10 @@ impl Window for WaftWindow {
     }
 
     fn set_fullscreen(&self, fullscreen: bool, screen: Option<ScreenId>) {
-        self.with_window(move |w| {
-            w.set_fullscreen(fullscreen, screen.map(|s| waft_embedder::ScreenId(s.raw())));
-        });
+        self.send(WindowCmd::SetFullscreen { fullscreen, screen });
     }
 
     fn activate(&self) {
-        self.with_window(|w| {
-            w.show();
-            w.activate();
-        });
+        self.send(WindowCmd::Activate);
     }
 }

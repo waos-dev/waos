@@ -11,14 +11,34 @@ use tokio::sync::{mpsc, watch};
 use waft_embedder::ViewId as WaftViewId;
 use waft_services::SystemMouseCursor;
 use waos_cap_views::{
-    Display, DisplayFactory, ManagedWindow, RequestId, ScreenInfo, View, ViewChange, ViewConfig,
-    ViewError, ViewId, WindowManager,
+    Display, DisplayFactory, ManagedWindow, Rect, RequestId, ScreenId, ScreenInfo, Size, View,
+    ViewChange, ViewConfig, ViewError, ViewId, WindowManager,
 };
 
 use super::main_thread::MainThread;
 use super::text_input::TextInputCmd;
 
-/// Narrow command channel from `WaftDisplay` / `WaftView` to `state::guest_views::GuestViews`.
+/// Window mutation routed through `GuestViews`'s single FIFO command queue.
+pub enum WindowCmd {
+    SetFrame(Rect),
+    SetTitle(String),
+    SetMinSize(Option<Size>),
+    SetMaxSize(Option<Size>),
+    Show,
+    Hide,
+    Close,
+    Drag,
+    SetMaximized(bool),
+    SetMinimized(bool),
+    SetFullscreen {
+        fullscreen: bool,
+        screen: Option<ScreenId>,
+    },
+    Activate,
+}
+
+/// Narrow command channel from `WaftDisplay` / `WaftView` / `WaftWindow` to
+/// `state::guest_views::GuestViews`.
 pub enum GuestViewCmd {
     RequestView {
         app_id: String,
@@ -29,6 +49,7 @@ pub enum GuestViewCmd {
     SetCursor(WaftViewId, SystemMouseCursor),
     SetHandlesBack(WaftViewId, bool),
     TextInput(WaftViewId, TextInputCmd),
+    Window(WaftViewId, WindowCmd),
     FocusView(WaftViewId),
     CloseView(WaftViewId),
     CloseAppWindows(String),

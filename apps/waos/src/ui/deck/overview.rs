@@ -6,19 +6,19 @@ use std::sync::Arc;
 use waft::{
     AlignmentGeometry, BlurStyle, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
     BoxFit, BoxShadow, Center, Clip, ClipRSuperellipse, Color, Column, CompositionLayerView,
-    CrossAxisAlignment, CustomScrollView, DecoratedBox, DecorationPosition, DismissDirection,
-    Dismissible, EdgeInsets, EdgeInsetsGeometry, Expanded, FittedBox, FontWeight, GestureDetector,
+    CrossAxisAlignment, DecoratedBox, DecorationPosition, DismissDirection, Dismissible,
+    EdgeInsets, EdgeInsetsGeometry, Expanded, FittedBox, FontWeight, GestureDetector,
     HitTestBehavior, Icon, IgnorePointer, IntoWidget, LayoutBuilder, Listener, MainAxisAlignment,
     MouseRegion, Offset, Padding, RoundedSuperellipseBorder, Row, SafeArea, ShapeDecoration,
     SizedBox, SliverChildListDelegate, SliverList, SliverPadding, Text, TextOverflow, TextStyle,
     ValueKey, WidgetRef,
 };
-use waft_cupertino::{CupertinoButton, CupertinoIcons, CupertinoScrollbar};
+use waft_cupertino::{CupertinoButton, CupertinoIcons};
 use waft_services::SystemMouseCursors;
 
 use crate::logic::deck::{DECK_BAR_HEIGHT, DeckPage, TabEntry, overview_columns};
 use crate::state::guest_views::GuestViewHandle;
-use crate::ui::components::{RADIUS_CARD, WaosTheme, app_icon_squircle};
+use crate::ui::components::{RADIUS_CARD, WaosScrollView, WaosTheme, app_icon_squircle};
 
 use super::{DeckView, PageCallback, ViewIdCallback, bar_icon_button, icon_for_app, top_hairline};
 
@@ -80,16 +80,13 @@ pub(super) fn build_overview_layer(w: &DeckView, theme: &WaosTheme) -> WidgetRef
             );
         }
 
-        let scroll = CustomScrollView::new().slivers(vec![
-            SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-                SIDE_PAD, 18.0, SIDE_PAD, 18.0,
-            ))
-            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(rows))))
-            .into_widget(),
-        ]);
-        SafeArea::new(CupertinoScrollbar::new(scroll))
-            .bottom(false)
-            .into_widget()
+        SafeArea::new(WaosScrollView::new([SliverPadding::new(
+            EdgeInsetsGeometry::from_ltrb(SIDE_PAD, 18.0, SIDE_PAD, 18.0),
+        )
+        .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(rows))))
+        .into_widget()]))
+        .bottom(false)
+        .into_widget()
     });
 
     let on_home = w.on_select_page.clone();

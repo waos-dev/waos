@@ -169,6 +169,7 @@ impl ActivityTracker {
 }
 
 struct Tracking {
+    has_views: bool,
     view_state: LifecycleState,
     host_suspended: bool,
     state: LifecycleState,
@@ -197,6 +198,7 @@ impl Lifecycle {
         Self(Arc::new(Parts {
             clock,
             tracking: Mutex::new(Tracking {
+                has_views: false,
                 view_state: LifecycleState::Resumed,
                 host_suspended: false,
                 state: LifecycleState::Resumed,
@@ -266,13 +268,24 @@ impl Lifecycle {
 
     /// Updates this app's lifecycle from all of its active views; returning to sight immediately
     /// resumes the kernel job without waiting for a policy tick.
+    ///
+    /// When an app that previously owned views drops to zero views, its view state transitions to
+    /// [`LifecycleState::Hidden`] so freeze policies can reclaim idle windowless processes. Apps
+    /// that never opened views (e.g. CLI tools) remain unaffected.
     pub fn follow_views(&self, views: impl IntoIterator<Item = Presence>) {
-        let Some(derived) = state_of_views(views) else {
-            return;
-        };
         let now_ns = self.0.clock.now_nanos();
         let mut t = self.0.tracking.lock().unwrap_or_else(|p| p.into_inner());
-        t.view_state = derived;
+        match state_of_views(views) {
+            Some(derived) => {
+                t.has_views = true;
+                t.view_state = derived;
+            }
+            None if t.has_views => {
+                t.has_views = false;
+                t.view_state = LifecycleState::Hidden;
+            }
+            None => return,
+        }
         self.recompute_locked(&mut t, now_ns);
     }
 
@@ -595,5 +608,20 @@ mod tests {
         clock.advance(Duration::from_secs(3600));
         lc.apply_policy(&FreezePolicy::desktop());
         assert!(!lc.is_suspended());
+    }
+
+    #[test]
+    fn closing_last_view_transitions_to_hidden_without_affecting_headless_apps() {
+        let clock = Arc::new(SimulatedClock::new(UNIX_EPOCH));
+        let lc = Lifecycle::new(clock.clone());
+        // Headless CLI apps that never owned a view stay Resumed when given an empty view list.
+        lc.follow_views([]);
+        assert_eq!(lc.state(), LifecycleState::Resumed);
+
+        // Once an app opens a view and later closes its last view, it becomes Hidden.
+        lc.follow_views([FOCUSED]);
+        assert_eq!(lc.state(), LifecycleState::Resumed);
+        lc.follow_views([]);
+        assert_eq!(lc.state(), LifecycleState::Hidden);
     }
 }

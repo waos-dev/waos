@@ -17,11 +17,20 @@ const REQUEST_LEASE_GRACE: Duration = Duration::from_secs(2);
 pub struct AppLifecycleCoordinator {
     gpu: Arc<Gpu>,
     registry: Arc<LifecycleRegistry>,
+    runtime: tokio::runtime::Handle,
 }
 
 impl AppLifecycleCoordinator {
-    pub fn new(gpu: Arc<Gpu>, registry: Arc<LifecycleRegistry>) -> Self {
-        Self { gpu, registry }
+    pub fn new(
+        gpu: Arc<Gpu>,
+        registry: Arc<LifecycleRegistry>,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            gpu,
+            registry,
+            runtime,
+        }
     }
 
     pub fn is_host_suspended(&self) -> bool {
@@ -57,6 +66,13 @@ impl AppLifecycleCoordinator {
         }
     }
 
+    /// Notifies `app_id`'s [`Lifecycle`] that all of its views have been closed.
+    pub fn notify_views_cleared(&self, app_id: &str) {
+        if let Some(lc) = self.registry.get(app_id) {
+            lc.follow_views([]);
+        }
+    }
+
     /// Holds a brief [`ActivityLease`](waos_cap_lifecycle::ActivityLease) so a suspended app wakes
     /// immediately to handle an incoming host request (e.g. `CloseRequested` or `PopRoute`).
     pub fn pulse_request_lease(&self, app_id: &str) {
@@ -64,11 +80,9 @@ impl AppLifecycleCoordinator {
             return;
         };
         let lease = lc.acquire_lease();
-        if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move {
-                tokio::time::sleep(REQUEST_LEASE_GRACE).await;
-                drop(lease);
-            });
-        }
+        self.runtime.spawn(async move {
+            tokio::time::sleep(REQUEST_LEASE_GRACE).await;
+            drop(lease);
+        });
     }
 }
