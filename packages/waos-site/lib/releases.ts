@@ -5,6 +5,7 @@ export const platforms = {
   macos: /^WaOS-.+-macos-arm64\.dmg$/,
   windows: /^WaOS-.+-windows-x64-setup\.exe$/,
   linux: /^WaOS-.+-linux-x86_64\.tar\.gz$/,
+  ios: /^WaOS-.+-ios-arm64\.ipa$/,
   android: /^WaOS-.+-android-arm64\.apk$/,
 } as const;
 
@@ -53,9 +54,40 @@ export const releaseCacheHeaders = {
 interface GitHubRelease {
   tag_name: string;
   published_at: string;
+  body?: string | null;
   draft: boolean;
   prerelease: boolean;
   assets: { name: string; size: number; browser_download_url: string }[];
+}
+
+/** One published iOS `.ipa` release entry, used to populate `/altstore.json`. */
+export interface IosReleaseEntry {
+  version: string;
+  tag: string;
+  publishedAt: string;
+  notes: string;
+  download: Download;
+}
+
+async function fetchPublishedReleases(perPage = 10): Promise<GitHubRelease[]> {
+  const repository = new URL(repositoryUrl).pathname.slice(1);
+  const token = process.env.GITHUB_TOKEN;
+  const response = await fetch(
+    `https://api.github.com/repos/${repository}/releases?per_page=${perPage}`,
+    {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      cache: 'no-store',
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`GitHub answered ${response.status} for the latest releases`);
+  }
+  return ((await response.json()) as GitHubRelease[]).filter(
+    (release) => !release.draft && !release.prerelease,
+  );
 }
 
 /**
@@ -64,24 +96,10 @@ interface GitHubRelease {
  * each platform resolves to the newest release that has its file rather than returning 404.
  */
 export async function latestRelease(): Promise<Latest> {
-  const repository = new URL(repositoryUrl).pathname.slice(1);
-  const token = process.env.GITHUB_TOKEN;
-  const response = await fetch(`https://api.github.com/repos/${repository}/releases?per_page=5`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error(`GitHub answered ${response.status} for the latest releases`);
-  }
-  const releases = ((await response.json()) as GitHubRelease[]).filter(
-    (release) => !release.draft && !release.prerelease,
-  );
+  const releases = await fetchPublishedReleases(5);
   const newest = releases[0];
   if (!newest) {
-    throw new Error(`No published release found for ${repository}`);
+    throw new Error(`No published release found for ${repositoryUrl}`);
   }
 
   const downloads: Partial<Record<Platform, Download>> = {};
@@ -103,6 +121,38 @@ export async function latestRelease(): Promise<Latest> {
     publishedAt: newest.published_at,
     downloads,
   };
+}
+
+/**
+ * Published releases that include an iOS `.ipa` asset, newest first, for `/altstore.json`.
+ */
+export async function iosReleases(): Promise<IosReleaseEntry[]> {
+  const releases = await fetchPublishedReleases(15);
+  const matched = releases
+    .map((release) => {
+      const asset = release.assets.find((item) => platforms.ios.test(item.name));
+      return asset ? { release, asset } : null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  return Promise.all(
+    matched.map(async ({ release, asset }) => {
+      const mirrored = `${mirrorOrigin}/${release.tag_name}/${asset.name}`;
+      const url = (await isMirrored(mirrored)) ? mirrored : asset.browser_download_url;
+      return {
+        version: release.tag_name.replace(/^v/, ''),
+        tag: release.tag_name,
+        publishedAt: release.published_at,
+        notes: (release.body ?? '').trim(),
+        download: {
+          name: asset.name,
+          size: asset.size,
+          url,
+          github: asset.browser_download_url,
+        },
+      };
+    }),
+  );
 }
 
 /** Whether the mirror has the file at `url`, checked live without Next.js's stale fetch cache. */

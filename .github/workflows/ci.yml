@@ -35,8 +35,10 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Activate pinned Rust toolchain
-        run: rustup show active-toolchain
+      - name: Activate pinned Rust toolchain + iOS target
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           key: macos-app
@@ -44,6 +46,8 @@ jobs:
         run: cargo clippy --locked -p waos-app --all-targets -- -D warnings
       - name: Tests (waos-app)
         run: cargo test --locked -p waos-app
+      - name: Check iOS target (waos-app)
+        run: cargo check --locked -p waos-app --target aarch64-apple-ios
 
   site:
     name: Website & Docs

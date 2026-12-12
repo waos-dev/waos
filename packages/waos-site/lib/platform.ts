@@ -1,6 +1,6 @@
 import { downloadPath, type Platform } from '@/lib/releases';
 
-/** The visitor's operating system, or `'other'` when no WaOS build targets it (such as iOS). */
+/** The visitor's operating system, or `'other'` when no WaOS build targets it. */
 export type VisitorPlatform = Platform | 'other';
 
 /** Everything the site shows for one supported platform. */
@@ -51,6 +51,12 @@ const byId: Record<Platform, PlatformInfo> = {
     href: downloadPath('linux'),
     installCommand: shInstall,
   },
+  ios: {
+    id: 'ios',
+    name: 'iOS',
+    detail: 'IPA · SideStore / AltStore',
+    href: downloadPath('ios'),
+  },
   android: {
     id: 'android',
     name: 'Android',
@@ -63,8 +69,18 @@ export const platformList: readonly PlatformInfo[] = [
   byId.macos,
   byId.windows,
   byId.linux,
+  byId.ios,
   byId.android,
 ];
+
+/** Public URL of WaOS's AltStore / SideStore source JSON. */
+export const altStoreSourceUrl = 'https://waos.app/altstore.json';
+
+/** One-tap deep link to add WaOS's source into SideStore. */
+export const sideStoreSourceHref = `sidestore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
+
+/** One-tap deep link to add WaOS's source into AltStore. */
+export const altStoreSourceHref = `altstore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
 
 export function platformInfo(platform: Platform): PlatformInfo {
   return byId[platform];
@@ -73,8 +89,8 @@ export function platformInfo(platform: Platform): PlatformInfo {
 /**
  * Pure detection from browser navigator values. Checks `userAgent` first (so DevTools and test
  * emulation match too) and falls back to `userAgentData.platform` / `navigator.platform`.
- * Checks Android before Linux (Android UAs contain "Linux") and rejects iOS/iPadOS (including
- * desktop-mode iPad Safari, which reports Mac with touch points) so unsupported systems return `'other'`.
+ * Checks Android before Linux (Android UAs contain "Linux") and recognizes iOS/iPadOS (including
+ * desktop-mode iPad Safari, which reports Mac with touch points).
  */
 export function detectClientPlatform(
   userAgent: string,
@@ -83,18 +99,19 @@ export function detectClientPlatform(
 ): VisitorPlatform {
   const ua = userAgent.toLowerCase();
   if (ua.includes('android')) return 'android';
-  if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) return 'other';
+  if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) return 'ios';
   if (ua.includes('cros')) return 'other';
   if (ua.includes('windows') || ua.includes('win64') || ua.includes('win32')) return 'windows';
   if (ua.includes('macintosh') || ua.includes('mac os x')) {
-    return maxTouchPoints > 1 ? 'other' : 'macos';
+    return maxTouchPoints > 1 ? 'ios' : 'macos';
   }
   if (ua.includes('linux') || ua.includes('x11')) return 'linux';
 
   const hint = platform.toLowerCase();
   if (hint === 'android') return 'android';
+  if (hint === 'ios' || hint === 'iphone' || hint === 'ipad') return 'ios';
   if (hint === 'windows' || hint.startsWith('win')) return 'windows';
-  if (hint === 'macos' || hint.startsWith('mac')) return maxTouchPoints > 1 ? 'other' : 'macos';
+  if (hint === 'macos' || hint.startsWith('mac')) return maxTouchPoints > 1 ? 'ios' : 'macos';
   if (hint === 'linux') return 'linux';
   return 'other';
 }

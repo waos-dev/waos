@@ -4,7 +4,13 @@ import { Fragment } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Download } from 'lucide-react';
 import { buttonVariants } from 'fumadocs-ui/components/ui/button';
-import { platformInfo, platformList, type PlatformInfo } from '@/lib/platform';
+import {
+  altStoreSourceHref,
+  platformInfo,
+  platformList,
+  sideStoreSourceHref,
+  type PlatformInfo,
+} from '@/lib/platform';
 import { useVisitorPlatform } from '@/lib/use-visitor-platform';
 
 /**
@@ -52,6 +58,32 @@ export function HeroDownload({ startUrl }: { startUrl: string }) {
           </>
         )}
       </p>
+
+      {current?.id === 'ios' && (
+        <p className="text-xs text-fd-muted-foreground">
+          Install via{' '}
+          <a
+            href={sideStoreSourceHref}
+            className="font-medium text-fd-primary underline decoration-fd-primary/40 underline-offset-4 hover:decoration-fd-primary"
+          >
+            Add to SideStore
+          </a>
+          {' · '}
+          <a
+            href={altStoreSourceHref}
+            className="font-medium text-fd-primary underline decoration-fd-primary/40 underline-offset-4 hover:decoration-fd-primary"
+          >
+            Add to AltStore
+          </a>
+          {' · '}
+          <a
+            href="/altstore.json"
+            className="text-fd-foreground/85 underline decoration-fd-border underline-offset-4 hover:text-fd-primary hover:decoration-fd-primary"
+          >
+            altstore.json
+          </a>
+        </p>
+      )}
     </div>
   );
 }

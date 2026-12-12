@@ -1,5 +1,6 @@
-# Builds and publishes WaOS 4 release binaries (Linux headless CLI, macOS app + CLI, Android APK)
-# and verified official CLI `.wapk` ports (`ports/waos.app/*`) + `index.json` on a `v*` tag.
+# Builds and publishes WaOS 4 release binaries (Linux headless CLI, macOS app + CLI, iOS IPA,
+# Android APK) and verified official CLI `.wapk` ports (`ports/waos.app/*`) + `index.json` on a
+# `v*` tag.
 #
 # Optional secrets (gracefully falls back when absent):
 # - macOS signing & notarization: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
@@ -155,6 +156,44 @@ jobs:
           cp "$built" "$named"
           gh release upload "$TAG" "$named" --clobber
 
+  ios-app:
+    name: iOS arm64 IPA (AltStore / SideStore)
+    needs: [create-release]
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Activate pinned Rust toolchain + iOS target
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-ios-app
+      - name: Restore or install waft-cli
+        id: waft-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-waft
+          key: waft-cli-0.18.2-${{ runner.os }}-${{ runner.arch }}
+      - name: Install waft-cli
+        if: steps.waft-cli.outputs.cache-hit != 'true'
+        run: cargo install --locked waft-cli --version 0.18.2
+      - name: Build and upload unsigned iOS arm64 .ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          set -o pipefail
+          built=$(cargo waft build ipa --no-codesign -p waos-app | tail -1)
+          test -f "$built" || { echo "no ipa produced"; exit 1; }
+          named="$RUNNER_TEMP/WaOS-${VERSION}-ios-arm64.ipa"
+          cp "$built" "$named"
+          gh release upload "$TAG" "$named" --clobber
+
   android-app:
     name: Android arm64 APK
     needs: [create-release]
@@ -262,7 +301,7 @@ jobs:
 
   mirror:
     name: Mirror release to download.waos.app
-    needs: [linux-cli, macos-app, android-app, ports]
+    needs: [linux-cli, macos-app, ios-app, android-app, ports]
     uses: ./.github/workflows/mirror-release.yml
     with:
       tag: ${{ inputs.tag || github.ref_name }}

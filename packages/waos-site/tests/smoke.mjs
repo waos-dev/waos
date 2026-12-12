@@ -22,6 +22,8 @@ const ROUTES = [
   ['/images/icons/zed.png', null],
   ['/images/icons/ruffle.png', null],
   ['/images/icons/hummingbird.png', null],
+  ['/images/icon.png', null],
+  ['/altstore.json', 'dev.waos.app'],
   ['/docs', 'WaOS'],
   ['/docs/start', 'wasm32-wasip3'],
   ['/docs/concepts', 'Publisher-Path IDs'],
