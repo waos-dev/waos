@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use futures::stream::BoxStream;
+use waos_cap_audio::TrackedAudioContext;
 use waos_cap_audio::web_audio_api::context::{AudioContext, AudioContextState, BaseAudioContext};
 
 use crate::base_context::StateChanges;
@@ -15,23 +16,24 @@ use crate::mistakes::failing_async;
 pub struct Context(Arc<ContextParts>);
 
 struct ContextParts {
-    context: Arc<AudioContext>,
+    tracked: TrackedAudioContext,
     sink_id: Mutex<String>,
     state_changes: StateChanges,
 }
 
 impl Context {
-    pub(crate) fn new(context: Arc<AudioContext>, sink_id: String) -> Self {
-        let state_changes = StateChanges::of(context.base());
+    pub(crate) fn new(tracked: TrackedAudioContext, sink_id: String) -> Self {
+        let state_changes =
+            StateChanges::from_watch(tracked.subscribe_state_changes(), tracked.base());
         Self(Arc::new(ContextParts {
-            context,
+            tracked,
             sink_id: Mutex::new(sink_id),
             state_changes,
         }))
     }
 
     pub(crate) fn context(&self) -> &AudioContext {
-        &self.0.context
+        &self.0.tracked
     }
 
     pub(crate) fn sink_id(&self) -> String {
@@ -51,7 +53,7 @@ impl Context {
     }
 
     pub(crate) fn shared(&self) -> Arc<AudioContext> {
-        Arc::clone(&self.0.context)
+        self.0.tracked.shared()
     }
 
     pub(crate) async fn suspend(&self) -> Result<(), AudioError> {
@@ -62,6 +64,7 @@ impl Context {
         failing_async(async move { shared.suspend().await })
             .await
             .map_err(AudioError::InvalidState)?;
+        self.0.tracked.refresh_work_guard();
         Ok(())
     }
 
@@ -73,6 +76,7 @@ impl Context {
         failing_async(async move { shared.resume().await })
             .await
             .map_err(AudioError::InvalidState)?;
+        self.0.tracked.refresh_work_guard();
         Ok(())
     }
 
@@ -81,12 +85,13 @@ impl Context {
         if let Err(failure) = failing_async(async move { shared.close().await }).await {
             tracing::debug!("audio context device failed while closing: {failure}");
         }
+        self.0.tracked.refresh_work_guard();
     }
 }
 
 impl Drop for ContextParts {
     fn drop(&mut self) {
-        let context = Arc::clone(&self.context);
+        let context = self.tracked.shared();
         let closing = thread::Builder::new()
             .name("waos-audio-close".into())
             .spawn(move || context.close_sync());

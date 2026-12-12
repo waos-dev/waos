@@ -8,19 +8,41 @@
 mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "windows"
+)))]
 mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "android")]
 use android as current;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use apple as current;
-#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+#[cfg(target_os = "linux")]
+use linux as current;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "android",
+    target_os = "linux",
+    target_os = "windows"
+)))]
 use unsupported as current;
+#[cfg(target_os = "windows")]
+use windows as current;
 
+use std::path::Path;
 use std::sync::Arc;
 
-use waft_embedder::{HardwareBuffer, HardwareBufferFormat, PlatformRef};
+use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
+use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{DeviceId, QueueId, TextureId};
@@ -53,6 +75,28 @@ pub fn surface_texture_formats() -> &'static [TextureFormat] {
 /// Optional platform [`DeviceOpener`] adding OS-specific backend extensions to guest GPU devices.
 pub fn gpu_device_opener() -> Option<Arc<dyn DeviceOpener>> {
     current::gpu_device_opener()
+}
+
+/// Returns the [`HardwareBufferAllocator`] used for guest composition swapchains on this OS.
+pub fn hardware_buffer_allocator(
+    platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    current::hardware_buffer_allocator(platform)
+}
+
+/// Attaches platform-specific persistent authorization (e.g. an iOS security-scoped bookmark) to
+/// a picked host-path [`ExternalTarget`] so it can be reopened across app restarts.
+pub fn attach_persistent_mount(
+    target: ExternalTarget,
+    path: &Path,
+    is_directory: bool,
+) -> ExternalTarget {
+    current::attach_persistent_mount(target, path, is_directory)
+}
+
+/// Reopens a persisted [`waos_cap_files::PersistRef::Opaque`] mount created by this OS.
+pub fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
+    current::reopen_persistent_mount(stored)
 }
 
 /// Removes stale non-primary task cards left over from an earlier process run (Android Recents).

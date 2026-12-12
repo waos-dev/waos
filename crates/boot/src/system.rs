@@ -14,6 +14,7 @@ use waos_bridge_waos_file_picker::with_file_picker;
 use waos_bridge_waos_fonts::with_fonts;
 use waos_bridge_waos_gpu::with_gpu;
 use waos_bridge_waos_kernel::WasmExecutable;
+use waos_bridge_waos_lifecycle::with_lifecycle;
 use waos_bridge_waos_opener::with_opener;
 use waos_bridge_waos_permissions::with_permission_broker;
 use waos_bridge_waos_system::with_system;
@@ -38,6 +39,7 @@ use waos_cap_files::{DirHandle, MountTable, SERVICE_MOUNTS};
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_http::{HttpClient, HttpHandle, HttpProvider};
+use waos_cap_lifecycle::{LifecycleHandle, LifecycleRegistry};
 use waos_cap_opener::{Opener, OpenerHandle, OpenerProvider};
 use waos_cap_packages::{
     PackageBinResolver, PackageManageProvider, PackageManager, PackageReadProvider, PackageStore,
@@ -55,7 +57,9 @@ use waos_cap_spawn::{
 use waos_cap_system::{SystemHandle, SystemInfo, SystemProvider};
 use waos_cap_terminal::Terminal;
 use waos_cap_views::{Display, DisplayFactory, DisplayHandle, DisplayProvider};
-use waos_kernel::{ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle};
+use waos_kernel::{
+    ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle, RevokeToken,
+};
 use waos_runner_wasm::Runner;
 
 use crate::{AppContainer, AppLaunch, AppSession, AppStorage, package_resolver};
@@ -104,6 +108,7 @@ pub struct LaunchSpec {
     pub display: Option<Arc<DisplayHandle>>,
     pub fonts: Option<Arc<FontsHandle>>,
     pub gpu: Option<Arc<GpuHandle>>,
+    pub lifecycle: Option<Arc<LifecycleHandle>>,
     pub system: Option<Arc<SystemHandle>>,
     pub clipboard_read: Option<Arc<ClipboardReadHandle>>,
     pub clipboard_write: Option<Arc<ClipboardWriteHandle>>,
@@ -129,6 +134,7 @@ impl LaunchSpec {
             display: None,
             fonts: None,
             gpu: None,
+            lifecycle: None,
             system: None,
             clipboard_read: None,
             clipboard_write: None,
@@ -168,6 +174,11 @@ impl LaunchSpec {
 
     pub fn with_gpu(mut self, gpu: Arc<GpuHandle>) -> Self {
         self.gpu = Some(gpu);
+        self
+    }
+
+    pub fn with_lifecycle(mut self, lifecycle: Arc<LifecycleHandle>) -> Self {
+        self.lifecycle = Some(lifecycle);
         self
     }
 
@@ -255,6 +266,7 @@ pub struct SystemBuilder {
     display_factory: Option<Arc<dyn DisplayFactory>>,
     fonts: Option<Arc<dyn FontStore>>,
     gpu: Option<Arc<Gpu>>,
+    lifecycle_registry: Option<Arc<LifecycleRegistry>>,
     system: Option<Arc<dyn SystemInfo>>,
     clipboard: Option<Arc<dyn Clipboard>>,
     file_picker: Option<Arc<dyn FilePicker>>,
@@ -280,6 +292,7 @@ impl SystemBuilder {
             display_factory: None,
             fonts: None,
             gpu: None,
+            lifecycle_registry: None,
             system: None,
             clipboard: None,
             file_picker: None,
@@ -335,6 +348,11 @@ impl SystemBuilder {
 
     pub fn with_gpu(mut self, gpu: Arc<Gpu>) -> Self {
         self.gpu = Some(gpu);
+        self
+    }
+
+    pub fn with_lifecycle_registry(mut self, registry: Arc<LifecycleRegistry>) -> Self {
+        self.lifecycle_registry = Some(registry);
         self
     }
 
@@ -461,9 +479,17 @@ impl SystemBuilder {
             broker.register(Arc::new(OpenerProvider::new(opener)));
             has_providers = true;
         }
+        let lifecycle_registry = self
+            .lifecycle_registry
+            .unwrap_or_else(|| Arc::new(LifecycleRegistry::host()));
         if let Some(audio) = self.audio {
-            broker.register(Arc::new(AudioProvider::new(audio.clone())));
-            broker.register(Arc::new(MicrophoneProvider::new(audio)));
+            broker.register(Arc::new(
+                AudioProvider::new(audio.clone())
+                    .with_lifecycle_registry(lifecycle_registry.clone()),
+            ));
+            broker.register(Arc::new(
+                MicrophoneProvider::new(audio).with_lifecycle_registry(lifecycle_registry.clone()),
+            ));
             has_providers = true;
         }
         if let Some(sockets) = self.sockets {
@@ -499,6 +525,7 @@ impl SystemBuilder {
             pkg_resolver,
             broker,
             default_broker,
+            lifecycle_registry,
             storage: self.storage,
         })
     }
@@ -515,6 +542,7 @@ pub struct System {
     pkg_resolver: Option<Arc<dyn ProgramResolver>>,
     broker: Option<Arc<dyn PermissionBroker>>,
     default_broker: Option<Arc<DefaultPermissionBroker>>,
+    lifecycle_registry: Arc<LifecycleRegistry>,
     storage: AppStorage,
 }
 
@@ -527,6 +555,11 @@ impl System {
     /// Returns the configured [`PackageManager`], if any.
     pub fn package_manager(&self) -> Option<&Arc<dyn PackageManager>> {
         self.package_manager.as_ref()
+    }
+
+    /// Returns the shared [`LifecycleRegistry`] tracking running apps.
+    pub fn lifecycle_registry(&self) -> &Arc<LifecycleRegistry> {
+        &self.lifecycle_registry
     }
 }
 
@@ -584,6 +617,12 @@ impl System {
             .identity()
             .map(str::to_owned)
             .unwrap_or_else(|| app_id.clone());
+        let lifecycle = self.lifecycle_registry.get_or_create(&identity);
+        let lifecycle_handle = Arc::new(LifecycleHandle::new(
+            lifecycle.clone(),
+            RevokeToken::never(),
+        ));
+        spec = spec.with_lifecycle(lifecycle_handle);
         let mut env = self.assemble_env(spec, &identity).await?;
         let mut gates = HashMap::new();
         if !launch.capabilities.is_empty() {
@@ -609,10 +648,12 @@ impl System {
 
         let process = spawn_executable(&self.kernel.root_job(), executable.as_ref(), &app_id, env)
             .map_err(|e| format!("failed to launch `{target}`: {e}"))?;
+        lifecycle.attach_job(process.job().clone());
         Ok(AppSession::new(
             identity,
             process,
             container.mounts,
+            lifecycle,
             gates,
             self.default_broker.clone(),
         ))
@@ -658,6 +699,9 @@ impl System {
         }
         if let Some(gpu) = spec.gpu {
             env = with_gpu(env, gpu);
+        }
+        if let Some(lifecycle) = spec.lifecycle {
+            env = with_lifecycle(env, lifecycle);
         }
         if let Some(system) = spec.system {
             env = with_system(env, system);

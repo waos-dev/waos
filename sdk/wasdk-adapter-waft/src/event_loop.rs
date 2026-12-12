@@ -16,7 +16,7 @@ use wasdk::views::{KeyInput, ViewChange, ViewEvent};
 
 use crate::dispatcher::wait_until;
 use crate::keys::key_data_of;
-use crate::platform::WasdkPlatform;
+use crate::platform::{WasdkPlatform, app_lifecycle_state_of};
 use crate::pointer::PointerTracker;
 use crate::system::{elapsed_now, elapsed_of};
 use crate::text_input::{from_wit_action, from_wit_editing_value};
@@ -29,6 +29,7 @@ pub(crate) enum Event {
     View(ViewId, ViewEvent),
     ScreensChanged,
     SystemChanged,
+    LifecycleChanged,
     ClipboardChanged,
     WakeNow,
     TimerChanged,
@@ -49,6 +50,7 @@ pub(crate) struct GlobalStreams {
     views: wasdk::StreamReader<ViewChange>,
     screens: wasdk::StreamReader<()>,
     system: wasdk::StreamReader<()>,
+    lifecycle: wasdk::StreamReader<()>,
     clipboard: wasdk::StreamReader<()>,
 }
 
@@ -58,6 +60,7 @@ impl GlobalStreams {
             views: wasdk::views::watch_views(),
             screens: wasdk::screens::watch_screens(),
             system: wasdk::system::watch_system(),
+            lifecycle: wasdk::lifecycle::watch_lifecycle(),
             clipboard: wasdk::clipboard::watch_clipboard(),
         }
     }
@@ -88,6 +91,7 @@ impl EventLoop {
             views: mut views_stream,
             screens: mut screens_stream,
             system: mut system_stream,
+            lifecycle: mut lifecycle_stream,
             clipboard: mut clip_stream,
         } = streams;
 
@@ -113,6 +117,15 @@ impl EventLoop {
         wasdk::spawn(async move {
             while system_stream.next().await.is_some() {
                 if tx.unbounded_send(Event::SystemChanged).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let tx = self.tx.clone();
+        wasdk::spawn(async move {
+            while lifecycle_stream.next().await.is_some() {
+                if tx.unbounded_send(Event::LifecycleChanged).is_err() {
                     break;
                 }
             }
@@ -221,6 +234,10 @@ impl EventLoop {
                 if locales_changed {
                     self.client.locales_changed();
                 }
+            }
+            Event::LifecycleChanged => {
+                self.client
+                    .app_lifecycle_state_changed(app_lifecycle_state_of(wasdk::lifecycle::state()));
             }
             Event::ClipboardChanged => {
                 self.client.clipboard_changed();

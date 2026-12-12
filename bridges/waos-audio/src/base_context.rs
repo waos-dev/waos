@@ -45,15 +45,25 @@ impl BaseContext {
 }
 
 pub(crate) struct StateChanges {
-    changes: watch::Sender<u64>,
+    changes: watch::Receiver<u64>,
     base: ConcreteBaseAudioContext,
 }
 
 impl StateChanges {
     pub(crate) fn of(base: &ConcreteBaseAudioContext) -> Self {
         let changes = watch::Sender::new(0);
-        let counted = changes.clone();
-        base.set_onstatechange(move |_| counted.send_modify(|changes| *changes += 1));
+        let rx = changes.subscribe();
+        base.set_onstatechange(move |_| changes.send_modify(|rev| *rev += 1));
+        Self {
+            changes: rx,
+            base: base.clone(),
+        }
+    }
+
+    pub(crate) fn from_watch(
+        changes: watch::Receiver<u64>,
+        base: &ConcreteBaseAudioContext,
+    ) -> Self {
         Self {
             changes,
             base: base.clone(),
@@ -62,7 +72,7 @@ impl StateChanges {
 
     pub(crate) fn stream(&self) -> BoxStream<'static, AudioContextState> {
         let watch = StateWatch {
-            changes: self.changes.subscribe(),
+            changes: self.changes.clone(),
             last: self.base.state(),
             base: self.base.clone(),
         };

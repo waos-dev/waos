@@ -14,6 +14,7 @@ use crate::KernelState;
 use crate::env::ProcessEnv;
 use crate::process::{Process, ProcessHandle, ProcessRights};
 use crate::revoke::{RevokeGate, RevokeToken};
+use crate::suspend::{SuspendGate, SuspendToken};
 
 /// Unique identifier for a `Job` within its `Kernel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -83,6 +84,7 @@ pub(crate) struct Job {
     id: JobId,
     kernel: Arc<KernelState>,
     _parent: Option<Arc<Job>>,
+    suspend: SuspendGate,
     children: Mutex<Children>,
     revision: watch::Sender<u64>,
 }
@@ -102,6 +104,7 @@ impl JobHandle {
                 id,
                 kernel,
                 _parent: None,
+                suspend: SuspendGate::new(),
                 children: Mutex::default(),
                 revision: watch::Sender::new(0),
             }),
@@ -159,6 +162,24 @@ impl JobHandle {
         self.inner.is_killed()
     }
 
+    /// Returns a read-only [`SuspendToken`] reflecting this job's (and its ancestors') suspension
+    /// state, used by runners to pause execution at 0% CPU.
+    pub fn suspend_token(&self) -> SuspendToken {
+        self.inner.suspend.token()
+    }
+
+    /// Returns whether this job (or any ancestor job) is currently suspended.
+    pub fn is_suspended(&self) -> bool {
+        self.inner.suspend.is_suspended()
+    }
+
+    /// Reversibly suspends or resumes this job and every descendant job beneath it.
+    pub fn set_suspended(&self, suspended: bool) -> Result<(), JobError> {
+        self.check(self.rights.manage)?;
+        self.inner.suspend.set_suspended(suspended);
+        Ok(())
+    }
+
     fn check(&self, allowed: bool) -> Result<(), JobError> {
         if self.revoke.is_revoked() {
             return Err(JobError::Revoked);
@@ -196,6 +217,7 @@ impl JobHandle {
             id: self.inner.kernel.alloc_job_id(),
             kernel: self.inner.kernel.clone(),
             _parent: Some(self.inner.clone()),
+            suspend: self.inner.suspend.child(),
             children: Mutex::default(),
             revision: watch::Sender::new(0),
         });

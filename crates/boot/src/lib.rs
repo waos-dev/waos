@@ -23,6 +23,7 @@ use waos_bridge_waos_file_watcher::FileWatcherBridge;
 use waos_bridge_waos_fonts::FontsBridge;
 use waos_bridge_waos_gpu::GpuBridge;
 use waos_bridge_waos_kernel::{KernelBridge, WasmExecutable};
+use waos_bridge_waos_lifecycle::LifecycleBridge;
 use waos_bridge_waos_opener::OpenerBridge;
 use waos_bridge_waos_packages::PackagesBridge;
 use waos_bridge_waos_permissions::PermissionsBridge;
@@ -63,6 +64,7 @@ pub fn wasm_runner_with_cache(cache_dir: Option<PathBuf>) -> wasmtime::Result<Ru
         .interface(FileWatcherBridge)
         .interface(FontsBridge)
         .interface(GpuBridge)
+        .interface(LifecycleBridge)
         .interface(OpenerBridge)
         .interface(PackagesBridge)
         .interface(PermissionsBridge)

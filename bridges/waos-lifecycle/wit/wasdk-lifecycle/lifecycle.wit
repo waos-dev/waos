@@ -1,0 +1,23 @@
+package wasdk:lifecycle@0.1.0;
+
+/// Application visibility and host suspension lifecycle (`AppLifecycleState`).
+interface lifecycle {
+  /// How visible and active the application currently is.
+  enum lifecycle-state {
+    /// Visible on screen and focused for user input.
+    resumed,
+    /// Visible on screen, not currently focused for input.
+    inactive,
+    /// Not currently visible (minimized, occluded, or background tab).
+    hidden,
+    /// Host itself is suspended in the background (mobile); save state promptly.
+    paused,
+  }
+
+  /// Returns the application's current lifecycle state.
+  state: func() -> lifecycle-state;
+
+  /// Coalescing change notifications whenever the lifecycle state transitions.
+  /// Call `state()` to read the latest state. Ends on revocation or shutdown.
+  watch-lifecycle: func() -> stream;
+}

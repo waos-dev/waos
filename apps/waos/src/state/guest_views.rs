@@ -7,16 +7,17 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use waft::{
-    App, CompositionLayer, Context, Entity, FrameCallback, SchedulerBinding, ViewFocusEvent,
-    ViewId as WaftViewId, ViewRef, WidgetsBinding, WidgetsBindingObserver,
+    App, AppLifecycleState, CompositionLayer, Context, Entity, FrameCallback, SchedulerBinding,
+    ViewFocusEvent, ViewId as WaftViewId, ViewRef, WidgetsBinding, WidgetsBindingObserver,
 };
 use waft_embedder::{RequestId as WaftRequestId, ViewError as WaftViewError, ViewFocusState};
 use waft_services::{SystemMouseCursor, SystemMouseCursors};
 use waos_cap_clocks::{HostClock, MonotonicClock};
+use waos_cap_gpu::Gpu;
+use waos_cap_lifecycle::{LifecycleRegistry, Presence};
 use waos_cap_views::{
     Insets, RequestId, View, ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
 };
-use wgpu_core::global::Global;
 
 use crate::host::{
     CompositionSurfaceTarget, EventClock, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub,
@@ -28,6 +29,7 @@ use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_pad
 use crate::logic::placement::{LaunchContainer, PlacementPolicy, WindowRestoration};
 use crate::state::deck::DeckState;
 use crate::state::launcher::LauncherState;
+use crate::state::lifecycle::AppLifecycleCoordinator;
 
 /// View tag identifying the single Safari-style Deck window in `--phone` / iOS mode.
 pub const DECK_VIEW_TAG: &str = "waos:deck";
@@ -72,6 +74,10 @@ struct ActiveGuestView {
     layer: Arc<dyn CompositionLayer>,
     cursor: SystemMouseCursor,
     handles_back: bool,
+    focused: bool,
+    minimized: bool,
+    occluded: bool,
+    frame_pending_while_hidden: bool,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
     events_taken: Arc<AtomicBool>,
     text_input_tx: mpsc::UnboundedSender<TextInputCmd>,
@@ -83,7 +89,8 @@ struct ActiveGuestView {
 
 /// Waft entity tracking all pending and active guest views and driving `ProgramCanvas` rebuilds.
 pub struct GuestViews {
-    gpu_instance: Arc<Global>,
+    gpu: Arc<Gpu>,
+    lifecycle: AppLifecycleCoordinator,
     clock: Arc<HostClock>,
     pointer_clock: Arc<EventClock>,
     key_clock: Arc<EventClock>,
@@ -92,6 +99,7 @@ pub struct GuestViews {
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     policy: PlacementPolicy,
     deck: Option<Entity<DeckState>>,
+    deck_host_focused: bool,
     launcher: Option<Entity<LauncherState>>,
     next_embedded_id: u64,
     pending: HashMap<WaftRequestId, PendingGuestView>,
@@ -103,7 +111,8 @@ pub struct GuestViews {
 
 /// Startup inputs for [`GuestViews::start`].
 pub struct GuestViewsConfig {
-    pub gpu_instance: Arc<Global>,
+    pub gpu: Arc<Gpu>,
+    pub lifecycle_registry: Arc<LifecycleRegistry>,
     pub clock: Arc<HostClock>,
     pub main: MainThread,
     pub hub: Arc<WaftDisplayHub>,
@@ -118,7 +127,8 @@ impl GuestViews {
     /// `app.spawn` loop consuming [`GuestViewCmd`].
     pub fn start(app: &mut App, config: GuestViewsConfig) -> Entity<Self> {
         let GuestViewsConfig {
-            gpu_instance,
+            gpu,
+            lifecycle_registry,
             clock,
             main,
             hub,
@@ -127,21 +137,31 @@ impl GuestViews {
             policy,
             deck,
         } = config;
-        let entity = app.new_entity(|_cx| Self {
-            gpu_instance,
-            clock,
-            pointer_clock: Arc::new(EventClock::new()),
-            key_clock: Arc::new(EventClock::new()),
-            main,
-            hub: hub.clone(),
-            view_tx,
-            policy,
-            deck,
-            launcher: None,
-            next_embedded_id: EMBEDDED_VIEW_ID_BASE,
-            pending: HashMap::new(),
-            active: HashMap::new(),
-            restored_views: HashMap::new(),
+        let entity = app.new_entity(|cx| {
+            if let Some(deck_entity) = &deck {
+                cx.observe(deck_entity, |views: &mut Self, _deck, cx| {
+                    views.refresh_all_lifecycles(cx);
+                })
+                .detach();
+            }
+            Self {
+                gpu: gpu.clone(),
+                lifecycle: AppLifecycleCoordinator::new(gpu, lifecycle_registry),
+                clock,
+                pointer_clock: Arc::new(EventClock::new()),
+                key_clock: Arc::new(EventClock::new()),
+                main,
+                hub: hub.clone(),
+                view_tx,
+                policy,
+                deck,
+                deck_host_focused: true,
+                launcher: None,
+                next_embedded_id: EMBEDDED_VIEW_ID_BASE,
+                pending: HashMap::new(),
+                active: HashMap::new(),
+                restored_views: HashMap::new(),
+            }
         });
 
         let observer = Rc::new(GuestViewsObserver {
@@ -251,16 +271,13 @@ impl GuestViews {
         };
 
         let layer = compositor.make_layer(false);
-        let surface = platform
-            .gpu(None)
-            .and_then(|gpu| gpu.hardware_buffer_allocator())
-            .map(|allocator| {
-                Arc::new(CompositionSurfaceTarget::new(
-                    self.gpu_instance.clone(),
-                    layer.clone(),
-                    allocator,
-                ))
-            });
+        let surface = crate::os::hardware_buffer_allocator(&platform).map(|allocator| {
+            Arc::new(CompositionSurfaceTarget::new(
+                self.gpu.clone(),
+                layer.clone(),
+                allocator,
+            ))
+        });
 
         let visible = config.window.as_ref().is_none_or(|w| w.visible);
         let title = config
@@ -407,6 +424,10 @@ impl GuestViews {
                 layer,
                 cursor: SystemMouseCursors::BASIC,
                 handles_back: false,
+                focused: true,
+                minimized: false,
+                occluded: false,
+                frame_pending_while_hidden: false,
                 events_tx,
                 events_taken: events_taken.clone(),
                 text_input_tx,
@@ -441,6 +462,7 @@ impl GuestViews {
                 cx,
             );
         });
+        self.refresh_all_lifecycles(cx);
         cx.notify();
     }
 
@@ -490,6 +512,10 @@ impl GuestViews {
             )) as Arc<dyn Window>
         });
 
+        let (minimized, occluded) = waft_view
+            .window()
+            .map(|w| (w.is_minimized(), w.is_occluded()))
+            .unwrap_or((false, false));
         self.active.insert(
             id,
             ActiveGuestView {
@@ -498,6 +524,10 @@ impl GuestViews {
                 layer: pending.layer,
                 cursor: SystemMouseCursors::BASIC,
                 handles_back: false,
+                focused: true,
+                minimized,
+                occluded,
+                frame_pending_while_hidden: false,
                 events_tx,
                 events_taken: events_taken.clone(),
                 text_input_tx,
@@ -522,6 +552,7 @@ impl GuestViews {
             self.view_tx.clone(),
         ));
         self.hub.state_for(&pending.app_id).add_view(view);
+        self.refresh_all_lifecycles(cx);
         cx.notify();
     }
 
@@ -543,6 +574,7 @@ impl GuestViews {
             if !self.has_views_for(&removed.app_id) {
                 self.policy.release_app(&removed.app_id);
             }
+            self.refresh_all_lifecycles(cx);
             cx.notify();
         }
     }
@@ -564,7 +596,7 @@ impl GuestViews {
             self.push_embedded_metrics(metrics);
         }
 
-        for (&id, tracked) in &self.active {
+        for (&id, tracked) in &mut self.active {
             if tracked.host != ViewHost::Window {
                 continue;
             }
@@ -581,10 +613,15 @@ impl GuestViews {
             if metrics_changed {
                 let _ = tracked.events_tx.send(ViewEvent::Metrics(next_metrics));
             }
+            if let Some(w) = waft_view.window() {
+                tracked.minimized = w.is_minimized();
+                tracked.occluded = w.is_occluded();
+            }
             if refresh_window_caches(&waft_view, &tracked.window_caches) {
                 let _ = tracked.events_tx.send(ViewEvent::WindowChanged);
             }
         }
+        self.refresh_all_lifecycles(cx);
     }
 
     fn push_embedded_metrics(&self, next_metrics: ViewMetrics) {
@@ -608,14 +645,104 @@ impl GuestViews {
         let Some(tracked) = self.active.get(&id) else {
             return false;
         };
+        self.lifecycle.pulse_request_lease(&tracked.app_id);
         let _ = tracked.events_tx.send(ViewEvent::CloseRequested);
         true
     }
 
-    fn schedule_guest_frame(&self, id: WaftViewId, cx: &mut Context<Self>) {
-        let Some(tracked) = self.active.get(&id) else {
+    fn on_view_focus_changed(&mut self, event: ViewFocusEvent, cx: &mut Context<Self>) {
+        let focused = event.state == ViewFocusState::Focused;
+        if let Some(deck) = &self.deck
+            && deck.read(cx).host_view_id() == Some(event.view_id)
+        {
+            self.deck_host_focused = focused;
+        }
+        if let Some(tracked) = self.active.get_mut(&event.view_id) {
+            tracked.focused = focused;
+        }
+        self.refresh_all_lifecycles(cx);
+    }
+
+    fn on_app_lifecycle_changed(&mut self, state: AppLifecycleState, cx: &mut Context<Self>) {
+        if self.lifecycle.on_host_lifecycle_changed(state) {
+            self.refresh_all_lifecycles(cx);
+        }
+    }
+
+    fn view_presence(
+        &self,
+        id: WaftViewId,
+        tracked: &ActiveGuestView,
+        cx: &Context<Self>,
+    ) -> Presence {
+        match tracked.host {
+            ViewHost::Embedded => {
+                let on_screen = self.deck.as_ref().is_some_and(|deck| {
+                    let model = deck.read(cx).model();
+                    model.mode == DeckMode::Page && model.active == DeckPage::Tab(id)
+                });
+                Presence {
+                    on_screen,
+                    occluded: false,
+                    focused: on_screen && self.deck_host_focused,
+                }
+            }
+            ViewHost::Window => Presence {
+                on_screen: !tracked.minimized,
+                occluded: tracked.occluded,
+                focused: tracked.focused,
+            },
+        }
+    }
+
+    fn is_view_visible(
+        &self,
+        id: WaftViewId,
+        tracked: &ActiveGuestView,
+        cx: &Context<Self>,
+    ) -> bool {
+        !self.lifecycle.is_host_suspended() && self.view_presence(id, tracked, cx).in_sight()
+    }
+
+    fn refresh_all_lifecycles(&mut self, cx: &mut Context<Self>) {
+        let mut by_app: HashMap<String, Vec<Presence>> = HashMap::new();
+        let mut wake_frames: Vec<WaftViewId> = Vec::new();
+        let host_suspended = self.lifecycle.is_host_suspended();
+
+        for (&id, tracked) in &self.active {
+            let presence = self.view_presence(id, tracked, cx);
+            by_app
+                .entry(tracked.app_id.clone())
+                .or_default()
+                .push(presence);
+            if !host_suspended && presence.in_sight() && tracked.frame_pending_while_hidden {
+                wake_frames.push(id);
+            }
+        }
+
+        self.lifecycle.sync_app_presences(by_app);
+
+        for id in wake_frames {
+            if let Some(tracked) = self.active.get_mut(&id) {
+                tracked.frame_pending_while_hidden = false;
+            }
+            self.schedule_guest_frame(id, cx);
+        }
+    }
+
+    fn schedule_guest_frame(&mut self, id: WaftViewId, cx: &mut Context<Self>) {
+        let visible = match self.active.get(&id) {
+            Some(tracked) => self.is_view_visible(id, tracked, cx),
+            None => return,
+        };
+        let Some(tracked) = self.active.get_mut(&id) else {
             return;
         };
+        if !visible {
+            tracked.frame_pending_while_hidden = true;
+            return;
+        }
+        tracked.frame_pending_while_hidden = false;
         if tracked
             .frame_scheduled
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -666,6 +793,7 @@ impl GuestViews {
             // `CloseRequested` on Android multi-task activities so the guest closes via
             // `TaskWindow::close()` (`finishAndRemoveTask`) rather than leaving a dead task card
             // behind in Recents via bare `Activity.finish()`.
+            self.lifecycle.pulse_request_lease(&tracked.app_id);
             let event = if tracked.handles_back {
                 ViewEvent::PopRoute
             } else {
@@ -687,6 +815,7 @@ impl GuestViews {
                 if let Some(tab) = self.active.get(&tab_id)
                     && tab.handles_back
                 {
+                    self.lifecycle.pulse_request_lease(&tab.app_id);
                     let _ = tab.events_tx.send(ViewEvent::PopRoute);
                     return true;
                 }
@@ -740,6 +869,7 @@ impl GuestViews {
         let Some(removed) = self.active.remove(&id) else {
             return;
         };
+        self.lifecycle.pulse_request_lease(&removed.app_id);
         let _ = removed.events_tx.send(ViewEvent::CloseRequested);
         self.hub.unregister_window(id);
         self.hub
@@ -751,6 +881,7 @@ impl GuestViews {
         if !self.has_views_for(&removed.app_id) {
             self.policy.release_app(&removed.app_id);
         }
+        self.refresh_all_lifecycles(cx);
         cx.notify();
     }
 
@@ -806,9 +937,16 @@ impl WidgetsBindingObserver for GuestViewsObserver {
             .update(app, |views, cx| views.on_metrics_changed(cx));
     }
 
-    fn did_change_view_focus(&self, _app: &mut App, event: ViewFocusEvent) {
+    fn did_change_view_focus(&self, app: &mut App, event: ViewFocusEvent) {
         self.hub
             .set_window_focus(event.view_id, event.state == ViewFocusState::Focused);
+        self.guest_views
+            .update(app, |views, cx| views.on_view_focus_changed(event, cx));
+    }
+
+    fn did_change_app_lifecycle_state(&self, app: &mut App, state: AppLifecycleState) {
+        self.guest_views
+            .update(app, |views, cx| views.on_app_lifecycle_changed(state, cx));
     }
 
     fn did_request_view_close(&self, app: &mut App, view: WaftViewId) -> bool {

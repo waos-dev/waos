@@ -38,6 +38,7 @@ waos-cap-files = { path = "capabilities/files" }
 waos-cap-fonts = { path = "capabilities/fonts" }
 waos-cap-gpu = { path = "capabilities/gpu" }
 waos-cap-http = { path = "capabilities/http" }
+waos-cap-lifecycle = { path = "capabilities/lifecycle" }
 waos-cap-opener = { path = "capabilities/opener" }
 waos-cap-clocks = { path = "capabilities/clocks" }
 waos-cap-random = { path = "capabilities/random" }
@@ -57,6 +58,7 @@ waos-bridge-waos-file-watcher = { path = "bridges/waos-file-watcher" }
 waos-bridge-waos-kernel = { path = "bridges/waos-kernel" }
 waos-bridge-waos-fonts = { path = "bridges/waos-fonts" }
 waos-bridge-waos-gpu = { path = "bridges/waos-gpu" }
+waos-bridge-waos-lifecycle = { path = "bridges/waos-lifecycle" }
 waos-bridge-waos-opener = { path = "bridges/waos-opener" }
 waos-bridge-waos-packages = { path = "bridges/waos-packages" }
 waos-bridge-waos-permissions = { path = "bridges/waos-permissions" }

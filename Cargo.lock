@@ -6040,8 +6040,10 @@ dependencies = [
  "ash",
  "async-trait",
  "image",
+ "libc",
  "ndk-sys",
  "objc2",
+ "objc2-foundation",
  "objc2-io-surface",
  "objc2-metal",
  "tokio",
@@ -6052,6 +6054,7 @@ dependencies = [
  "waft-embedder",
  "waft-embedder-android",
  "waft-embedder-apple",
+ "waft-embedder-winit",
  "waft-scheduler",
  "waft-services",
  "waft-test",
@@ -6065,6 +6068,7 @@ dependencies = [
  "waos-cap-fonts",
  "waos-cap-gpu",
  "waos-cap-http",
+ "waos-cap-lifecycle",
  "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
@@ -6077,6 +6081,7 @@ dependencies = [
  "wgpu-core",
  "wgpu-hal",
  "wgpu-types",
+ "windows",
 ]
 
 [[package]]
@@ -6096,6 +6101,7 @@ dependencies = [
  "waos-bridge-waos-fonts",
  "waos-bridge-waos-gpu",
  "waos-bridge-waos-kernel",
+ "waos-bridge-waos-lifecycle",
  "waos-bridge-waos-opener",
  "waos-bridge-waos-packages",
  "waos-bridge-waos-permissions",
@@ -6116,6 +6122,7 @@ dependencies = [
  "waos-cap-fonts",
  "waos-cap-gpu",
  "waos-cap-http",
+ "waos-cap-lifecycle",
  "waos-cap-opener",
  "waos-cap-packages",
  "waos-cap-permissions",
@@ -6224,6 +6231,16 @@ name = "waos-bridge-waos-kernel"
 version = "0.1.0"
 dependencies = [
  "waos-cap-spawn",
+ "waos-kernel",
+ "waos-runner-wasm",
+ "wasmtime",
+]
+
+[[package]]
+name = "waos-bridge-waos-lifecycle"
+version = "0.1.0"
+dependencies = [
+ "waos-cap-lifecycle",
  "waos-kernel",
  "waos-runner-wasm",
  "wasmtime",
@@ -6366,6 +6383,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "tokio",
+ "waos-cap-clocks",
+ "waos-cap-lifecycle",
  "waos-cap-permissions",
  "waos-kernel",
  "web-audio-api",
@@ -6460,6 +6479,15 @@ dependencies = [
  "reqwest",
  "tokio",
  "waos-cap-permissions",
+ "waos-kernel",
+]
+
+[[package]]
+name = "waos-cap-lifecycle"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "waos-cap-clocks",
  "waos-kernel",
 ]
 

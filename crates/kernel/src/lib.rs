@@ -9,6 +9,7 @@ mod job;
 mod pipe;
 mod process;
 mod revoke;
+mod suspend;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +20,7 @@ pub use job::{JobError, JobHandle, JobId, JobRights};
 pub use pipe::{ByteReader, ByteWriter, PipeReader, PipeWriter, pipe};
 pub use process::{ExitStatus, ProcessHandle, ProcessId, ProcessRights, StartError};
 pub use revoke::{RevocableReceiver, RevokeGate, RevokeToken, WatchStream};
+pub use suspend::{SuspendGate, SuspendToken, WatchedFuture};
 
 /// Shared per-kernel state (executor handle and monotonic ID allocators).
 pub(crate) struct KernelState {

@@ -12,7 +12,7 @@ use std::time::Duration;
 use waft_embedder::{
     CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferUsage,
 };
-use waos_cap_gpu::{GpuObject, SurfaceFrame, SurfaceTarget};
+use waos_cap_gpu::{Gpu, GpuObject, SurfaceFrame, SurfaceTarget};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
 use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
@@ -63,7 +63,7 @@ struct PresentJob {
 
 /// GPU swapchain target backed by a Waft [`CompositionLayer`] and [`HardwareBufferAllocator`].
 pub struct CompositionSurfaceTarget {
-    instance: Arc<Global>,
+    gpu: Arc<Gpu>,
     layer: Arc<dyn CompositionLayer>,
     allocator: Arc<dyn HardwareBufferAllocator>,
     state: Mutex<SwapchainState>,
@@ -72,12 +72,12 @@ pub struct CompositionSurfaceTarget {
 
 impl CompositionSurfaceTarget {
     pub fn new(
-        instance: Arc<Global>,
+        gpu: Arc<Gpu>,
         layer: Arc<dyn CompositionLayer>,
         allocator: Arc<dyn HardwareBufferAllocator>,
     ) -> Self {
         Self {
-            instance,
+            gpu,
             layer,
             allocator,
             state: Mutex::new(SwapchainState::default()),
@@ -100,27 +100,33 @@ impl CompositionSurfaceTarget {
             (frame, cfg.device_id, cfg.queue_id)
         };
 
-        let submission_index = match os::release_surface_texture(
-            &self.instance,
-            device_id,
-            queue_id,
-            frame.texture.id(),
-            frame.usage,
-        ) {
-            Ok(Some(idx)) => Some(idx),
-            Ok(None) => self.instance.queue_submit(queue_id, &[]).ok(),
-            Err(err) => {
-                tracing::warn!("surface texture handover release failed: {err}");
-                self.instance.queue_submit(queue_id, &[]).ok()
-            }
-        };
+        let instance = self.gpu.instance();
+        let mut submission_index = None;
+        let allowed = self.gpu.while_allowed(&mut || {
+            submission_index = match os::release_surface_texture(
+                instance,
+                device_id,
+                queue_id,
+                frame.texture.id(),
+                frame.usage,
+            ) {
+                Ok(Some(idx)) => Some(idx),
+                Ok(None) => instance.queue_submit(queue_id, &[]).ok(),
+                Err(err) => {
+                    tracing::warn!("surface texture handover release failed: {err}");
+                    instance.queue_submit(queue_id, &[]).ok()
+                }
+            };
+        });
+        if !allowed {
+            frame.in_use.store(false, Ordering::Release);
+            return;
+        }
 
         let tx = {
             let mut guard = self.presenter.lock().unwrap_or_else(|p| p.into_inner());
             guard
-                .get_or_insert_with(|| {
-                    spawn_presenter_thread(self.instance.clone(), self.layer.clone())
-                })
+                .get_or_insert_with(|| spawn_presenter_thread(self.gpu.clone(), self.layer.clone()))
                 .clone()
         };
 
@@ -137,7 +143,7 @@ impl CompositionSurfaceTarget {
 }
 
 fn spawn_presenter_thread(
-    instance: Arc<Global>,
+    gpu: Arc<Gpu>,
     layer: Arc<dyn CompositionLayer>,
 ) -> mpsc::Sender<PresentJob> {
     let (tx, rx) = mpsc::channel::<PresentJob>();
@@ -145,7 +151,7 @@ fn spawn_presenter_thread(
         .name("waos-surface-present".to_owned())
         .spawn(move || {
             for job in rx {
-                let poll = instance.device_poll(
+                let poll = gpu.instance().device_poll(
                     job.device_id,
                     PollType::Wait {
                         submission_index: job.submission_index,
@@ -153,6 +159,10 @@ fn spawn_presenter_thread(
                     },
                 );
                 drop(job.frame.texture);
+                if gpu.is_suspended() {
+                    job.frame.in_use.store(false, Ordering::Release);
+                    continue;
+                }
                 match poll {
                     Ok(_) => {
                         let release_flag = job.frame.in_use;
@@ -224,6 +234,12 @@ impl SurfaceTarget for CompositionSurfaceTarget {
     }
 
     fn current_texture(&self) -> Result<Result<SurfaceFrame, SurfaceError>, String> {
+        if self.gpu.is_suspended() {
+            return Ok(Ok(SurfaceFrame {
+                status: SurfaceStatus::Timeout,
+                texture: None,
+            }));
+        }
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(prev) = state.current.take() {
             prev.in_use.store(false, Ordering::Release);
@@ -258,8 +274,9 @@ impl SurfaceTarget for CompositionSurfaceTarget {
             usage,
             view_formats: &view_formats,
         };
+        let instance = self.gpu.instance();
         let texture_id =
-            match os::import_hardware_buffer_texture(&self.instance, device_id, &buffer, &spec) {
+            match os::import_hardware_buffer_texture(instance, device_id, &buffer, &spec) {
                 Ok(id) => id,
                 Err(err) => {
                     in_use.store(false, Ordering::Release);
@@ -267,10 +284,20 @@ impl SurfaceTarget for CompositionSurfaceTarget {
                     return Ok(Err(SurfaceError::Invalid));
                 }
             };
-        let texture = Arc::new(GpuObject::new(texture_id, &self.instance));
-        if let Err(err) =
-            os::acquire_surface_texture(&self.instance, device_id, queue_id, texture_id, usage)
-        {
+        let texture = Arc::new(GpuObject::new(texture_id, instance));
+        let mut acquire_res = Ok(());
+        let allowed = self.gpu.while_allowed(&mut || {
+            acquire_res =
+                os::acquire_surface_texture(instance, device_id, queue_id, texture_id, usage);
+        });
+        if !allowed {
+            in_use.store(false, Ordering::Release);
+            return Ok(Ok(SurfaceFrame {
+                status: SurfaceStatus::Timeout,
+                texture: None,
+            }));
+        }
+        if let Err(err) = acquire_res {
             in_use.store(false, Ordering::Release);
             tracing::warn!("surface texture handover acquire failed: {err}");
             return Ok(Err(SurfaceError::Invalid));

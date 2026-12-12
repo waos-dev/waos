@@ -1,0 +1,15 @@
+[package]
+name = "waos-cap-lifecycle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runner-agnostic application lifecycle, work guards, and background freeze policy capability"
+
+[dependencies]
+tokio.workspace = true
+waos-cap-clocks.workspace = true
+waos-kernel.workspace = true
+
+[lints]
+workspace = true

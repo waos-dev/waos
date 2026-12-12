@@ -1,6 +1,8 @@
 //! WaOS `Interface` adapter connecting `wasdk:gpu@1.0.0` and `waos:gpu/surface-handles@0.1.0`
 //! to `Store<WasmProcess>` and `/svc/gpu`, with zero dependency on `waos-cap-views`.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use waos_bridge_waos_kernel::HandleRep;
@@ -12,7 +14,8 @@ use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, SurfaceId};
 
 use crate::{
-    AdapterChooser, Device, DeviceListener, DeviceOpener, GpuCtx, HasGpuCtx, Surface, wasdk,
+    AdapterChooser, Device, DeviceListener, DeviceOpener, GpuCtx, HasGpuCtx, SubmissionGate,
+    Surface, wasdk,
 };
 
 struct HandleDeviceTracker(Arc<GpuHandle>);
@@ -20,6 +23,18 @@ struct HandleDeviceTracker(Arc<GpuHandle>);
 impl DeviceListener for HandleDeviceTracker {
     fn opened(&self, device: &Device) {
         let _ = self.0.track_device(device.raw_device());
+    }
+}
+
+struct HandleSubmissionGate(Arc<GpuHandle>);
+
+impl SubmissionGate for HandleSubmissionGate {
+    fn until_allowed(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.0.until_allowed()
+    }
+
+    fn while_allowed(&self, submit: &mut dyn FnMut()) -> bool {
+        self.0.while_allowed(submit)
     }
 }
 
@@ -31,6 +46,7 @@ struct GpuSession {
     instance: Option<Arc<Global>>,
     device_opener: Option<Arc<dyn DeviceOpener>>,
     device_tracker: Option<HandleDeviceTracker>,
+    submission_gate: Option<HandleSubmissionGate>,
 }
 
 /// Binds a `GpuHandle` capability at `/svc/gpu`.
@@ -76,13 +92,16 @@ fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
         Some((handle, inst, opener)) => {
             let instance = session.instance.insert(inst);
             session.device_opener = opener;
-            let tracker = session.device_tracker.insert(HandleDeviceTracker(handle));
+            let tracker = session
+                .device_tracker
+                .insert(HandleDeviceTracker(handle.clone()));
+            let gate = session.submission_gate.insert(HandleSubmissionGate(handle));
             GpuCtx {
                 instance,
                 table: &mut session.table,
                 adapters: None,
                 device_opener: session.device_opener.as_deref(),
-                submissions: None,
+                submissions: Some(gate),
                 devices: Some(tracker),
             }
         }

@@ -1,0 +1,16 @@
+[package]
+name = "waos-bridge-waos-lifecycle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WIT bridge for wasdk:lifecycle/lifecycle@0.1.0, gated by /svc/lifecycle"
+
+[dependencies]
+waos-cap-lifecycle.workspace = true
+waos-kernel.workspace = true
+waos-runner-wasm.workspace = true
+wasmtime.workspace = true
+
+[lints]
+workspace = true

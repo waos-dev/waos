@@ -3,14 +3,16 @@
 // Wrapping an `IOSurface` in a Metal texture and importing it into `wgpu-core` requires `unsafe`.
 #![allow(unsafe_code)]
 
+use std::path::Path;
 use std::sync::Arc;
 
 use objc2_metal::{
     MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType,
     MTLTextureUsage,
 };
-use waft_embedder::{HardwareBuffer, HardwareBufferFormat, PlatformRef};
+use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
 use waft_embedder_apple::hardware_buffers::SurfaceBuffer;
+use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{DeviceId, QueueId, TextureId};
@@ -33,6 +35,149 @@ pub(super) fn surface_texture_formats() -> &'static [TextureFormat] {
 
 pub(super) fn gpu_device_opener() -> Option<Arc<dyn DeviceOpener>> {
     None
+}
+
+pub(super) fn hardware_buffer_allocator(
+    platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    platform
+        .gpu(None)
+        .and_then(|gpu| gpu.hardware_buffer_allocator())
+}
+
+#[cfg(target_os = "ios")]
+const IOS_BOOKMARK_SCHEME: &str = "ios-bookmark";
+
+#[cfg(target_os = "ios")]
+struct SecurityScopedGuard {
+    url: objc2::rc::Retained<objc2_foundation::NSURL>,
+    active: bool,
+}
+
+#[cfg(target_os = "ios")]
+// SAFETY: `NSURL` is thread-safe for `stopAccessingSecurityScopedResource` teardown.
+unsafe impl Send for SecurityScopedGuard {}
+#[cfg(target_os = "ios")]
+unsafe impl Sync for SecurityScopedGuard {}
+
+#[cfg(target_os = "ios")]
+impl Drop for SecurityScopedGuard {
+    fn drop(&mut self) {
+        if self.active {
+            unsafe {
+                self.url.stopAccessingSecurityScopedResource();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub(super) fn attach_persistent_mount(
+    target: ExternalTarget,
+    path: &Path,
+    is_directory: bool,
+) -> ExternalTarget {
+    use objc2_foundation::{NSURL, NSURLBookmarkCreationOptions};
+    use waos_cap_files::PersistRef;
+
+    let Some(url) = NSURL::from_file_path(path) else {
+        return target;
+    };
+    let bookmark = url.bookmarkDataWithOptions_includingResourceValuesForKeys_relativeToURL_error(
+        NSURLBookmarkCreationOptions::empty(),
+        None,
+        None,
+    );
+    match bookmark {
+        Ok(data) => {
+            let bytes = data.to_vec();
+            target.with_persist(PersistRef::Opaque {
+                scheme: IOS_BOOKMARK_SCHEME.to_owned(),
+                id: path.to_string_lossy().into_owned(),
+                data: bytes,
+                is_directory,
+            })
+        }
+        Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                "failed to create iOS security-scoped bookmark: {err}"
+            );
+            target
+        }
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(super) fn attach_persistent_mount(
+    target: ExternalTarget,
+    _path: &Path,
+    _is_directory: bool,
+) -> ExternalTarget {
+    target
+}
+
+#[cfg(target_os = "ios")]
+pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
+    use objc2_foundation::{NSData, NSURL, NSURLBookmarkResolutionOptions};
+    use waos_cap_files::PersistRef;
+
+    let PersistRef::Opaque {
+        scheme,
+        data,
+        is_directory,
+        ..
+    } = &stored.persist
+    else {
+        return Err("expected opaque persist ref for iOS bookmark".to_owned());
+    };
+    if scheme != IOS_BOOKMARK_SCHEME {
+        return Err(format!("unsupported persistent mount scheme `{scheme}`"));
+    }
+
+    let ns_data = NSData::with_bytes(data);
+    let url = unsafe {
+        NSURL::URLByResolvingBookmarkData_options_relativeToURL_bookmarkDataIsStale_error(
+            &ns_data,
+            NSURLBookmarkResolutionOptions::empty(),
+            None,
+            std::ptr::null_mut(),
+        )
+    }
+    .map_err(|err| format!("failed to resolve iOS security-scoped bookmark: {err}"))?;
+
+    let active = unsafe { url.startAccessingSecurityScopedResource() };
+    let guard = SecurityScopedGuard {
+        url: url.clone(),
+        active,
+    };
+    let path = url
+        .to_file_path()
+        .ok_or_else(|| "resolved iOS bookmark URL has no file path".to_owned())?;
+
+    let target = if *is_directory {
+        ExternalTarget::host_dir(&path, stored.rights.write)
+    } else {
+        ExternalTarget::host_file(&path, stored.rights.write)
+    }
+    .map_err(|err| {
+        format!(
+            "failed to open resolved iOS bookmark {}: {err}",
+            path.display()
+        )
+    })?;
+
+    Ok(target
+        .with_persist(stored.persist.clone())
+        .with_guard(guard))
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
+    Err(format!(
+        "persistent mount `{}` is not supported on macOS",
+        stored.id
+    ))
 }
 
 pub(super) fn acquire_surface_texture(

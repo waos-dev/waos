@@ -12,12 +12,15 @@ mod gpu_object;
 mod surface;
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
-use waos_kernel::{Namespace, RevokeGate, RevokeToken};
+use waos_kernel::{Namespace, RevokeGate, RevokeToken, SuspendGate};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId};
 use wgpu_core::instance::RequestDeviceError;
@@ -45,10 +48,15 @@ pub trait DeviceOpener: Send + Sync {
 /// Permission capability identifier for GPU access (`/svc/gpu`).
 pub const CAP_GPU: &str = "gpu";
 
-/// Underlying `wgpu-core` GPU instance.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Underlying `wgpu-core` GPU instance with a kernel [`SuspendGate`] blocking submissions while
+/// the host is backgrounded (e.g. iOS `didEnterBackground`, where Metal kills background GPU work).
 pub struct Gpu {
     instance: Arc<Global>,
     device_opener: Option<Arc<dyn DeviceOpener>>,
+    suspend: SuspendGate,
+    all_devices: Mutex<Vec<Weak<GpuObject<DeviceId>>>>,
 }
 
 impl Gpu {
@@ -56,10 +64,7 @@ impl Gpu {
     pub fn host() -> Self {
         let mut descriptor = wgpu_types::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu_types::Backends::PRIMARY;
-        Self {
-            instance: Arc::new(Global::new("waos-host-gpu", descriptor, None)),
-            device_opener: None,
-        }
+        Self::from_global(Arc::new(Global::new("waos-host-gpu", descriptor, None)))
     }
 
     /// Opens a deterministic headless `noop` GPU instance for tests without physical GPU hardware.
@@ -67,10 +72,11 @@ impl Gpu {
         let mut descriptor = wgpu_types::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu_types::Backends::NOOP;
         descriptor.backend_options.noop.enable = true;
-        Self {
-            instance: Arc::new(Global::new("waos-simulated-gpu", descriptor, None)),
-            device_opener: None,
-        }
+        Self::from_global(Arc::new(Global::new(
+            "waos-simulated-gpu",
+            descriptor,
+            None,
+        )))
     }
 
     /// Wraps an externally constructed `wgpu_core::global::Global` (e.g. shared with `waft`).
@@ -78,6 +84,8 @@ impl Gpu {
         Self {
             instance,
             device_opener: None,
+            suspend: SuspendGate::new(),
+            all_devices: Mutex::new(Vec::new()),
         }
     }
 
@@ -93,6 +101,52 @@ impl Gpu {
 
     pub fn device_opener(&self) -> Option<&Arc<dyn DeviceOpener>> {
         self.device_opener.as_ref()
+    }
+
+    /// Pauses or resumes GPU submissions across all handles bound to this `Gpu`.
+    pub fn set_suspended(&self, suspended: bool) {
+        self.suspend.set_suspended(suspended);
+    }
+
+    /// Returns whether GPU submissions are currently suspended.
+    pub fn is_suspended(&self) -> bool {
+        self.suspend.is_suspended()
+    }
+
+    /// Resolves immediately if GPU submissions are allowed, or waits until resumed.
+    pub fn until_allowed(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.suspend.token().until_active()
+    }
+
+    /// Runs `submit` while holding the non-suspended read lock; returns `false` without running
+    /// `submit` if GPU submissions are currently suspended.
+    pub fn while_allowed(&self, submit: &mut dyn FnMut()) -> bool {
+        self.suspend.token().while_active(submit)
+    }
+
+    /// Waits for all in-flight GPU work on every live tracked device to complete (bounded by
+    /// `DRAIN_TIMEOUT`). Should be run off the UI main thread after `set_suspended(true)`.
+    pub fn drain_all_devices(&self) {
+        let live: Vec<Arc<GpuObject<DeviceId>>> = {
+            let mut list = self.all_devices.lock().unwrap_or_else(|p| p.into_inner());
+            list.retain(|weak| weak.strong_count() > 0);
+            list.iter().filter_map(Weak::upgrade).collect()
+        };
+        for dev in live {
+            let _ = dev.instance().device_poll(
+                dev.id(),
+                wgpu_types::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(DRAIN_TIMEOUT),
+                },
+            );
+        }
+    }
+
+    fn track_global_device(&self, device: &Arc<GpuObject<DeviceId>>) {
+        let mut list = self.all_devices.lock().unwrap_or_else(|p| p.into_inner());
+        list.retain(|weak| weak.strong_count() > 0);
+        list.push(Arc::downgrade(device));
     }
 }
 
@@ -124,6 +178,19 @@ impl GpuHandle {
 
     pub fn is_revoked(&self) -> bool {
         self.revoke.is_revoked()
+    }
+
+    /// Resolves when GPU submissions are allowed on the underlying [`Gpu`].
+    pub fn until_allowed(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.inner.until_allowed()
+    }
+
+    /// Runs `submit` if this handle is live and the underlying [`Gpu`] is not suspended.
+    pub fn while_allowed(&self, submit: &mut dyn FnMut()) -> bool {
+        if self.revoke.is_revoked() {
+            return false;
+        }
+        self.inner.while_allowed(submit)
     }
 
     /// Returns the underlying `wgpu-core` `Global` unless this handle has been revoked.
@@ -159,6 +226,7 @@ impl GpuHandle {
             list.retain(|weak| weak.strong_count() > 0);
             list.push(Arc::downgrade(device));
         }
+        self.inner.track_global_device(device);
         self.ensure_revoke_watcher();
         if self.revoke.is_revoked() {
             destroy_tracked_devices(&self.devices);
@@ -303,5 +371,28 @@ mod tests {
             lost.load(Ordering::SeqCst),
             "revoking GpuHandle should destroy open devices"
         );
+    }
+
+    #[tokio::test]
+    async fn suspending_gpu_gates_submissions_and_wakes_waiters_on_resume() {
+        let gpu = Arc::new(Gpu::simulated());
+        let handle = GpuHandle::new(gpu.clone(), RevokeToken::never());
+
+        let mut ran = false;
+        assert!(handle.while_allowed(&mut || ran = true));
+        assert!(ran);
+
+        gpu.set_suspended(true);
+        let mut ran_while_suspended = false;
+        assert!(!handle.while_allowed(&mut || ran_while_suspended = true));
+        assert!(!ran_while_suspended);
+
+        let waiter = tokio::spawn(handle.until_allowed());
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+
+        gpu.set_suspended(false);
+        waiter.await.unwrap();
+        gpu.drain_all_devices();
     }
 }

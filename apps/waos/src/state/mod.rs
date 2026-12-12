@@ -3,4 +3,5 @@
 pub mod deck;
 pub mod guest_views;
 pub mod launcher;
+pub mod lifecycle;
 pub mod sources;

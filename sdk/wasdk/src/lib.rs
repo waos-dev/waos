@@ -37,6 +37,7 @@ wit_bindgen::generate!({
             import wasdk:views/views@0.1.0;
             import waos:views/handles@0.1.0;
             import wasdk:fonts/fonts@0.1.0;
+            import wasdk:lifecycle/lifecycle@0.1.0;
             import wasdk:system/system@0.1.0;
             import wasdk:data-transfer/transfer@0.1.0;
             import wasdk:clipboard/clipboard@0.1.0;
@@ -60,6 +61,7 @@ wit_bindgen::generate!({
         "../../bridges/waos-views/wit/wasdk-views",
         "../../bridges/waos-views/wit/waos-views-handles",
         "../../bridges/waos-fonts/wit/wasdk-fonts",
+        "../../bridges/waos-lifecycle/wit/wasdk-lifecycle",
         "../../bridges/waos-system/wit/wasdk-system",
         "../../bridges/waos-data-transfer/wit/wasdk-data-transfer",
         "../../bridges/waos-clipboard/wit/wasdk-clipboard",
@@ -85,6 +87,7 @@ pub use wasdk::file_watcher::watcher as file_watcher;
 pub use wasdk::fonts::fonts;
 pub use wasdk::gpu::gpu;
 pub use wasdk::gpu::types as gpu_types;
+pub use wasdk::lifecycle::lifecycle;
 pub use wasdk::opener::opener;
 pub use wasdk::system::system;
 pub use wasdk::views::screens;

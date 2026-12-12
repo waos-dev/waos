@@ -12,7 +12,9 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::thread;
+use std::time::Duration;
 
 use cache::CodeCache;
 pub use stream::stream_reader;
@@ -76,7 +78,7 @@ pub trait Interface: Send + Sync {
 
 /// Compiles Wasm components and runs them as `waos-kernel` processes.
 pub struct Runner {
-    engine: Engine,
+    engine: Arc<Engine>,
     linker: Linker<WasmProcess>,
     code_cache: Option<CodeCache>,
 }
@@ -105,18 +107,20 @@ impl RunnerBuilder {
         config.wasm_component_model_async(true);
         config.wasm_component_model_threading(true);
         config.concurrency_support(true);
-        // Physical iOS devices enforce W^X without JIT entitlements; use Wasmtime's Pulley
-        // bytecode interpreter there until an AltStore/JIT signing path is added.
+        config.epoch_interruption(true);
+        // Physical iOS devices enforce W^X without signed executable dylibs; use Pulley64 until
+        // on-device signed dylib loading lands.
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
         config.target("pulley64")?;
         // iOS grants only a few GiB of virtual address space per process, so avoid Wasmtime's
-        // default 4 GiB static reservation per linear memory (matches waos1).
+        // default 4 GiB static reservation per linear memory.
         #[cfg(target_os = "ios")]
         {
             config.memory_reservation(0);
             config.memory_reservation_for_growth(256 << 20);
         }
-        let engine = Engine::new(&config)?;
+        let engine = Arc::new(Engine::new(&config)?);
+        spawn_epoch_ticker(Arc::downgrade(&engine));
         let mut linker = Linker::new(&engine);
         for interface in &self.interfaces {
             interface.add_to_linker(&mut linker)?;
@@ -152,9 +156,28 @@ impl Runner {
         })
     }
 
-    /// Starts `program` inside `process` (which already owns its handles, namespace, and env).
+    /// Starts `program` inside `process`, pausing execution at 0% CPU whenever its `Job` is
+    /// suspended via [`JobHandle::set_suspended`](waos_kernel::JobHandle::set_suspended).
     pub fn start(&self, process: &ProcessHandle, program: &Program) -> Result<(), StartError> {
-        process.start(run(program.clone(), process.clone()))
+        let suspend = process.job().suspend_token();
+        process.start(suspend.watch_future(run(program.clone(), process.clone())))
+    }
+}
+
+fn spawn_epoch_ticker(engine: Weak<Engine>) {
+    let spawned = thread::Builder::new()
+        .name("waos-wasm-epoch".to_owned())
+        .spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(100));
+                let Some(engine) = engine.upgrade() else {
+                    return;
+                };
+                engine.increment_epoch();
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("failed to spawn Wasm epoch ticker thread: {err}");
     }
 }
 
@@ -178,6 +201,8 @@ impl std::error::Error for ProcessExit {}
 
 async fn run(program: Program, process: ProcessHandle) -> Result<i64, String> {
     let mut store = Store::new(program.linked.engine(), WasmProcess::new(process));
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_async_yield_and_update(1);
     let instance = program
         .linked
         .instantiate_async(&mut store)

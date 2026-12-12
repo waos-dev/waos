@@ -16,6 +16,7 @@ use waos_cap_files::{
     DirHandle, DirRights, ExternalTarget, HostDirectory, MountRecord, MountStore, MountTable,
     PersistRef, StoredMount,
 };
+use waos_cap_lifecycle::Lifecycle;
 use waos_cap_permissions::DefaultPermissionBroker;
 use waos_kernel::{ExitStatus, ProcessHandle, RevokeGate, RevokeToken};
 
@@ -23,6 +24,10 @@ use crate::Stdio;
 
 /// Factory producing a [`MountStore`] for a given `app_id`.
 pub type MountStoreFactory = Arc<dyn Fn(&str) -> Arc<dyn MountStore> + Send + Sync>;
+
+/// Platform hook reopening [`PersistRef::Opaque`] mounts (such as iOS security-scoped bookmarks).
+pub type OpaqueMountReopener =
+    Arc<dyn Fn(&StoredMount) -> Result<ExternalTarget, String> + Send + Sync>;
 
 /// Where [`System::launch_app`](crate::System::launch_app) keeps per-app persistent state.
 #[derive(Clone, Default)]
@@ -34,6 +39,11 @@ pub enum AppStorage {
     CustomStore(MountStoreFactory),
     /// Host filesystem root (`<root>/<app_id>/{data,cache,tmp,mounts.json}`).
     HostRoot(PathBuf),
+    /// Host filesystem root paired with an OS-specific reopener for opaque persistent tokens.
+    HostRootWithReopener {
+        root: PathBuf,
+        reopener: OpaqueMountReopener,
+    },
 }
 
 impl AppStorage {
@@ -42,6 +52,17 @@ impl AppStorage {
         make_store: impl Fn(&str) -> Arc<dyn MountStore> + Send + Sync + 'static,
     ) -> Self {
         Self::CustomStore(Arc::new(make_store))
+    }
+
+    /// Configures a host root with a platform reopener for [`PersistRef::Opaque`] tokens.
+    pub fn host_root_with_reopener(
+        root: impl Into<PathBuf>,
+        reopener: impl Fn(&StoredMount) -> Result<ExternalTarget, String> + Send + Sync + 'static,
+    ) -> Self {
+        Self::HostRootWithReopener {
+            root: root.into(),
+            reopener: Arc::new(reopener),
+        }
     }
 }
 
@@ -70,11 +91,18 @@ impl AppContainer {
                     storage_mounts: Vec::new(),
                 })
             }
-            AppStorage::HostRoot(root) => Self::open_host_root(root, app_id),
+            AppStorage::HostRoot(root) => Self::open_host_root(root, app_id, None),
+            AppStorage::HostRootWithReopener { root, reopener } => {
+                Self::open_host_root(root, app_id, Some(reopener.clone()))
+            }
         }
     }
 
-    fn open_host_root(root: &Path, app_id: String) -> Result<Self, String> {
+    fn open_host_root(
+        root: &Path,
+        app_id: String,
+        reopener: Option<OpaqueMountReopener>,
+    ) -> Result<Self, String> {
         let app_root = root.join(&app_id);
         std::fs::create_dir_all(&app_root)
             .map_err(|e| format!("failed to create app state dir {}: {e}", app_root.display()))?;
@@ -95,8 +123,11 @@ impl AppContainer {
         }
 
         // Stored outside guest-writable `/data` so the guest can never tamper with its mount table.
-        let store = Arc::new(JsonMountStore::new(app_root.join("mounts.json")));
-        let mounts = Arc::new(MountTable::with_store(store));
+        let mut store = JsonMountStore::new(app_root.join("mounts.json"));
+        if let Some(reopener) = reopener {
+            store = store.with_opaque_reopener(reopener);
+        }
+        let mounts = Arc::new(MountTable::with_store(Arc::new(store)));
         Ok(Self {
             app_id,
             mounts,
@@ -186,6 +217,7 @@ pub struct AppSession {
     pub app_id: String,
     pub process: ProcessHandle,
     pub mounts: Arc<MountTable>,
+    pub lifecycle: Lifecycle,
     gates: HashMap<String, RevokeGate>,
     broker: Option<Arc<DefaultPermissionBroker>>,
 }
@@ -195,6 +227,7 @@ impl AppSession {
         app_id: String,
         process: ProcessHandle,
         mounts: Arc<MountTable>,
+        lifecycle: Lifecycle,
         gates: HashMap<String, RevokeGate>,
         broker: Option<Arc<DefaultPermissionBroker>>,
     ) -> Self {
@@ -202,6 +235,7 @@ impl AppSession {
             app_id,
             process,
             mounts,
+            lifecycle,
             gates,
             broker,
         }
@@ -243,11 +277,20 @@ impl AppSession {
 /// (e.g. `<state_root>/<app_id>/mounts.json`).
 pub struct JsonMountStore {
     path: PathBuf,
+    opaque_reopener: Option<OpaqueMountReopener>,
 }
 
 impl JsonMountStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            opaque_reopener: None,
+        }
+    }
+
+    pub fn with_opaque_reopener(mut self, reopener: OpaqueMountReopener) -> Self {
+        self.opaque_reopener = Some(reopener);
+        self
     }
 }
 
@@ -258,28 +301,99 @@ struct SerializedMount {
     read: bool,
     write: bool,
     mutate: bool,
-    host_path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opaque_scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opaque_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opaque_data_hex: Option<String>,
     is_directory: bool,
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    let (chunks, remainder) = hex.as_bytes().as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(chunks.len());
+    for &[hi_b, lo_b] in chunks {
+        let hi = (hi_b as char).to_digit(16)?;
+        let lo = (lo_b as char).to_digit(16)?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Some(out)
 }
 
 impl From<&StoredMount> for SerializedMount {
     fn from(m: &StoredMount) -> Self {
-        let PersistRef::HostPath { path, is_directory } = &m.persist;
-        Self {
-            id: m.id.clone(),
-            display_name: m.display_name.clone(),
-            read: m.rights.read,
-            write: m.rights.write,
-            mutate: m.rights.mutate,
-            host_path: path.clone(),
-            is_directory: *is_directory,
+        match &m.persist {
+            PersistRef::HostPath { path, is_directory } => Self {
+                id: m.id.clone(),
+                display_name: m.display_name.clone(),
+                read: m.rights.read,
+                write: m.rights.write,
+                mutate: m.rights.mutate,
+                host_path: Some(path.clone()),
+                opaque_scheme: None,
+                opaque_id: None,
+                opaque_data_hex: None,
+                is_directory: *is_directory,
+            },
+            PersistRef::Opaque {
+                scheme,
+                id,
+                data,
+                is_directory,
+            } => Self {
+                id: m.id.clone(),
+                display_name: m.display_name.clone(),
+                read: m.rights.read,
+                write: m.rights.write,
+                mutate: m.rights.mutate,
+                host_path: None,
+                opaque_scheme: Some(scheme.clone()),
+                opaque_id: Some(id.clone()),
+                opaque_data_hex: Some(hex_encode(data)),
+                is_directory: *is_directory,
+            },
         }
     }
 }
 
-impl From<SerializedMount> for StoredMount {
-    fn from(m: SerializedMount) -> Self {
-        Self {
+impl TryFrom<SerializedMount> for StoredMount {
+    type Error = &'static str;
+
+    fn try_from(m: SerializedMount) -> Result<Self, Self::Error> {
+        let persist = if let Some(path) = m.host_path {
+            PersistRef::HostPath {
+                path,
+                is_directory: m.is_directory,
+            }
+        } else if let (Some(scheme), Some(id), Some(hex)) =
+            (m.opaque_scheme, m.opaque_id, m.opaque_data_hex)
+        {
+            let data = hex_decode(&hex).ok_or("invalid hex in opaque_data_hex")?;
+            PersistRef::Opaque {
+                scheme,
+                id,
+                data,
+                is_directory: m.is_directory,
+            }
+        } else {
+            return Err("mount record missing host_path and opaque token");
+        };
+        Ok(Self {
             id: m.id,
             display_name: m.display_name,
             rights: DirRights {
@@ -287,11 +401,8 @@ impl From<SerializedMount> for StoredMount {
                 write: m.write,
                 mutate: m.mutate,
             },
-            persist: PersistRef::HostPath {
-                path: m.host_path,
-                is_directory: m.is_directory,
-            },
-        }
+            persist,
+        })
     }
 }
 
@@ -301,7 +412,10 @@ impl MountStore for JsonMountStore {
             return Vec::new();
         };
         match serde_json::from_slice::<Vec<SerializedMount>>(&bytes) {
-            Ok(list) => list.into_iter().map(Into::into).collect(),
+            Ok(list) => list
+                .into_iter()
+                .filter_map(|m| StoredMount::try_from(m).ok())
+                .collect(),
             Err(err) => {
                 eprintln!(
                     "waos-boot: ignoring unreadable mount store {}: {err}",
@@ -329,13 +443,22 @@ impl MountStore for JsonMountStore {
     }
 
     fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String> {
-        let PersistRef::HostPath { path, is_directory } = &stored.persist;
-        let res = if *is_directory {
-            ExternalTarget::host_dir(path, stored.rights.write)
-        } else {
-            ExternalTarget::host_file(path, stored.rights.write)
-        };
-        res.map_err(|e| format!("failed to reopen {}: {e}", path.display()))
+        match &stored.persist {
+            PersistRef::HostPath { path, is_directory } => {
+                let res = if *is_directory {
+                    ExternalTarget::host_dir(path, stored.rights.write)
+                } else {
+                    ExternalTarget::host_file(path, stored.rights.write)
+                };
+                res.map_err(|e| format!("failed to reopen {}: {e}", path.display()))
+            }
+            PersistRef::Opaque { scheme, id, .. } => match &self.opaque_reopener {
+                Some(reopener) => reopener(stored),
+                None => Err(format!(
+                    "no platform reopener configured for opaque mount `{scheme}:{id}`"
+                )),
+            },
+        }
     }
 }
 
@@ -386,6 +509,64 @@ mod tests {
         assert!(proc2.namespace().get::<FsHandle>(&entry.path).is_some());
         assert_eq!(c2.mounts.list().len(), 1);
         assert_eq!(c2.mounts.list()[0].guest_path, entry.path);
+
+        let _ = proc1.kill();
+        let _ = proc2.kill();
+    }
+
+    #[test]
+    fn json_mount_store_persists_and_reopens_opaque_platform_tokens() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = tmp.path().join("state");
+        let docs = tmp.path().join("Docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(docs.join("note.txt"), b"hello").unwrap();
+
+        let docs_for_reopen = docs.clone();
+        let storage = AppStorage::host_root_with_reopener(state_root.clone(), move |stored| {
+            let PersistRef::Opaque {
+                scheme,
+                data,
+                is_directory,
+                ..
+            } = &stored.persist
+            else {
+                return Err("expected opaque token".to_owned());
+            };
+            assert_eq!(scheme, "ios-bookmark");
+            assert_eq!(data, b"\xde\xad\xbe\xef");
+            assert!(*is_directory);
+            ExternalTarget::host_dir(&docs_for_reopen, stored.rights.write)
+                .map(|t| t.with_persist(stored.persist.clone()))
+                .map_err(|e| e.to_string())
+        });
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let kernel = Kernel::new(rt.handle().clone());
+
+        let c1 = AppContainer::open(&storage, "notes").unwrap();
+        let proc1 = kernel
+            .root_job()
+            .create_process("notes", ProcessEnv::new())
+            .unwrap();
+        let target =
+            ExternalTarget::host_dir(&docs, true)
+                .unwrap()
+                .with_persist(PersistRef::Opaque {
+                    scheme: "ios-bookmark".to_owned(),
+                    id: "docs-1".to_owned(),
+                    data: b"\xde\xad\xbe\xef".to_vec(),
+                    is_directory: true,
+                });
+        let entry = c1.mounts.mount(proc1.namespace(), target).unwrap();
+
+        let c2 = AppContainer::open(&storage, "notes").unwrap();
+        let env2 = c2.mounts.restore_into(ProcessEnv::new());
+        let proc2 = kernel.root_job().create_process("notes", env2).unwrap();
+        assert!(proc2.namespace().get::<FsHandle>(&entry.path).is_some());
+        assert_eq!(c2.mounts.list().len(), 1);
 
         let _ = proc1.kill();
         let _ = proc2.kill();

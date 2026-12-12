@@ -12,7 +12,7 @@ use waft_embedder::{
     ImageCodecFuture, Locale, Opener, Picture, Platform, RequestId, Screens, TargetPlatform,
     ViewError, ViewId, ViewRef, WindowBackground, WindowConfig, default_font_families,
 };
-use wasdk::{system, views};
+use wasdk::{lifecycle, system, views};
 use web_time::Instant;
 
 use crate::clipboard::WasdkClipboard;
@@ -211,10 +211,11 @@ impl Platform for WasdkPlatform {
         self.brightness.get()
     }
 
-    /// Report `Resumed` on startup so `WidgetsApp` treats the app as active and forwards
+    /// Reads the current lifecycle state from the host (`wasdk:lifecycle`) on startup so
+    /// `WidgetsApp` initializes `SchedulerBinding::lifecycle_state` accurately and forwards
     /// `NavigationNotification::can_handle_pop` to `ViewHost::set_framework_handles_back`.
     fn initial_lifecycle_state(&self) -> Option<AppLifecycleState> {
-        Some(AppLifecycleState::Resumed)
+        Some(app_lifecycle_state_of(lifecycle::state()))
     }
 
     fn font_source(&self) -> Option<Box<dyn FontSource>> {
@@ -266,5 +267,14 @@ impl Platform for WasdkPlatform {
 impl AppExit for WasdkPlatform {
     fn quit(&self, _exit_code: i32) {
         let _ = self.tx.unbounded_send(Event::Quit);
+    }
+}
+
+pub(crate) fn app_lifecycle_state_of(state: lifecycle::LifecycleState) -> AppLifecycleState {
+    match state {
+        lifecycle::LifecycleState::Resumed => AppLifecycleState::Resumed,
+        lifecycle::LifecycleState::Inactive => AppLifecycleState::Inactive,
+        lifecycle::LifecycleState::Hidden => AppLifecycleState::Hidden,
+        lifecycle::LifecycleState::Paused => AppLifecycleState::Paused,
     }
 }

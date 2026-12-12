@@ -7,14 +7,20 @@
 //! attaching per-mount `RevokeGate`s for inspector revocation, and delegating persistence to an
 //! optional [`MountStore`].
 
+use std::any::Any;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use async_trait::async_trait;
 use waos_kernel::{Namespace, ProcessEnv, RevokeGate};
 
-use crate::{DirHandle, DirRights, Directory, File, FsHandle, HostDirectory, SingleFileDir};
+use crate::{
+    DirHandle, DirRights, DirWatch, Directory, Entry, File, FileError, FsHandle, HostDirectory,
+    Metadata, Node, OpenOptions, SingleFileDir,
+};
 
 /// Internal host service path where a process's [`MountTable`] is bound in its `Namespace`.
 pub const SERVICE_MOUNTS: &str = "fs.mounts";
@@ -22,7 +28,18 @@ pub const SERVICE_MOUNTS: &str = "fs.mounts";
 /// Platform-level locator used to deduplicate and reopen a persisted external mount across runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PersistRef {
-    HostPath { path: PathBuf, is_directory: bool },
+    HostPath {
+        path: PathBuf,
+        is_directory: bool,
+    },
+    /// Platform-specific persistent authorization token (e.g. iOS Security-Scoped Bookmark or
+    /// Android persistable SAF URI), reopened by the host OS's [`MountStore`].
+    Opaque {
+        scheme: String,
+        id: String,
+        data: Vec<u8>,
+        is_directory: bool,
+    },
 }
 
 impl PersistRef {
@@ -33,7 +50,81 @@ impl PersistRef {
                 let kind = if *is_directory { "dir" } else { "file" };
                 format!("host:{kind}:{}", path.to_string_lossy())
             }
+            PersistRef::Opaque {
+                scheme,
+                id,
+                is_directory,
+                ..
+            } => {
+                let kind = if *is_directory { "dir" } else { "file" };
+                format!("{scheme}:{kind}:{id}")
+            }
         }
+    }
+}
+
+/// Wraps any [`Directory`] with an RAII resource guard (e.g. an iOS
+/// `stopAccessingSecurityScopedResource` handle) that drops automatically when the mount is
+/// revoked or the app exits.
+pub struct ScopedDirectory<G: Send + Sync + 'static> {
+    inner: Arc<dyn Directory>,
+    _guard: G,
+}
+
+impl<G: Send + Sync + 'static> ScopedDirectory<G> {
+    pub fn new(inner: Arc<dyn Directory>, guard: G) -> Self {
+        Self {
+            inner,
+            _guard: guard,
+        }
+    }
+}
+
+#[async_trait]
+impl<G: Send + Sync + 'static> Directory for ScopedDirectory<G> {
+    fn as_any(&self) -> &dyn Any {
+        self.inner.as_any()
+    }
+
+    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
+        self.inner.open(path, options).await
+    }
+
+    async fn entries(&self) -> Result<Vec<Entry>, FileError> {
+        self.inner.entries().await
+    }
+
+    async fn stat(&self, path: &str, follow_links: bool) -> Result<Metadata, FileError> {
+        self.inner.stat(path, follow_links).await
+    }
+
+    async fn create_directory(&self, path: &str) -> Result<(), FileError> {
+        self.inner.create_directory(path).await
+    }
+
+    async fn remove_directory(&self, path: &str) -> Result<(), FileError> {
+        self.inner.remove_directory(path).await
+    }
+
+    async fn remove_file(&self, path: &str) -> Result<(), FileError> {
+        self.inner.remove_file(path).await
+    }
+
+    async fn rename_to(
+        &self,
+        from: &str,
+        to_dir: &dyn Directory,
+        to: &str,
+    ) -> Result<(), FileError> {
+        self.inner.rename_to(from, to_dir, to).await
+    }
+
+    async fn read_link(&self, path: &str) -> Result<String, FileError> {
+        self.inner.read_link(path).await
+    }
+
+    async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
+        self.inner.watch(recursive, latency).await
     }
 }
 
@@ -119,6 +210,20 @@ impl ExternalTarget {
 
     pub fn is_directory(&self) -> bool {
         self.file_name.is_none()
+    }
+
+    /// Overrides the persistence locator attached to this target (e.g. attaching an iOS
+    /// security-scoped bookmark while keeping the opened `Directory`).
+    pub fn with_persist(mut self, persist: PersistRef) -> Self {
+        self.persist = Some(persist);
+        self
+    }
+
+    /// Ties an RAII guard's lifetime to this target's [`Directory`] so revoking the mount
+    /// automatically releases platform sandbox resources.
+    pub fn with_guard<G: Send + Sync + 'static>(mut self, guard: G) -> Self {
+        self.dir = Arc::new(ScopedDirectory::new(self.dir, guard));
+        self
     }
 }
 
@@ -482,6 +587,9 @@ mod tests {
                     is_directory: false,
                 } => {
                     ExternalTarget::host_file(path, stored.rights.write).map_err(|e| e.to_string())
+                }
+                PersistRef::Opaque { scheme, id, .. } => {
+                    Err(format!("opaque persist ref `{scheme}:{id}` unsupported"))
                 }
             }
         }

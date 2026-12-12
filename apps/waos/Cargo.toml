@@ -65,6 +65,7 @@ waos-cap-files.workspace = true
 waos-cap-fonts.workspace = true
 waos-cap-gpu.workspace = true
 waos-cap-http.workspace = true
+waos-cap-lifecycle.workspace = true
 waos-cap-opener.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
@@ -94,12 +95,30 @@ ndk-sys = "0.6"
 waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 wgpu-hal = { version = "30", features = ["vulkan"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = "0.38"
+libc = "0.2"
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+wgpu-hal = { version = "30", features = ["vulkan"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+wgpu-hal = { version = "30", features = ["dx12"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Com",
+] }
+
 [target.'cfg(target_os = "windows")'.dependencies.wgpu-core]
 workspace = true
 features = ["wgsl", "spirv", "glsl", "dx12", "noop"]
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData", "NSError", "NSString", "NSURL"] }
 objc2-io-surface = "0.3"
 objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
 waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }

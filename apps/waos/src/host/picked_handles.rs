@@ -48,7 +48,8 @@ pub(crate) async fn picked_file_to_target(
     writable: bool,
 ) -> Result<ExternalTarget, String> {
     match picked {
-        PickedFile::Path(path) => ExternalTarget::host_file(path, writable)
+        PickedFile::Path(path) => ExternalTarget::host_file(&path, writable)
+            .map(|target| crate::os::attach_persistent_mount(target, &path, false))
             .map_err(|e| format!("failed to open picked file: {e}")),
         PickedFile::Handle(handle) => {
             let name = sanitize_display_name(handle.name(), "file");
@@ -82,7 +83,8 @@ pub(crate) fn picked_folder_to_target(
     writable: bool,
 ) -> Result<ExternalTarget, String> {
     match picked {
-        PickedFolder::Path(path) => ExternalTarget::host_dir(path, writable)
+        PickedFolder::Path(path) => ExternalTarget::host_dir(&path, writable)
+            .map(|target| crate::os::attach_persistent_mount(target, &path, true))
             .map_err(|e| format!("failed to open picked folder: {e}")),
         PickedFolder::Handle(handle) => {
             let name = sanitize_display_name(handle.name(), "folder");

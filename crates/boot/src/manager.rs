@@ -687,9 +687,11 @@ impl AppManager {
         self.notify_changed();
 
         let watched_id = entry.id.clone();
+        let watched_identity = session.app_id.clone();
         let watched_session = session.clone();
         let sessions = self.sessions.clone();
         let windows = self.windows.clone();
+        let lifecycle_registry = self.system.lifecycle_registry().clone();
         let changes_tx = self.changes_tx.clone();
         tokio::spawn(async move {
             let _ = watched_session.wait().await;
@@ -706,6 +708,7 @@ impl AppManager {
                 }
             };
             if removed {
+                lifecycle_registry.remove(&watched_identity);
                 if let Some(wm) = windows {
                     wm.close_app_windows(&watched_id);
                 }
@@ -744,7 +747,8 @@ impl AppManager {
         let Some(session) = removed else {
             return false;
         };
-        let _ = session.process.kill();
+        let _ = session.process.job().kill();
+        self.system.lifecycle_registry().remove(&session.app_id);
         if let Some(wm) = &self.windows {
             wm.close_app_windows(app_id);
         }
@@ -764,7 +768,8 @@ impl AppManager {
             return;
         }
         for (app_id, session) in drained {
-            let _ = session.process.kill();
+            let _ = session.process.job().kill();
+            self.system.lifecycle_registry().remove(&session.app_id);
             if let Some(wm) = &self.windows {
                 wm.close_app_windows(&app_id);
             }

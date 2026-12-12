@@ -1,8 +1,10 @@
 //! Fallback OS module for targets whose hardware-buffer GPU import is not yet wired.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use waft_embedder::{HardwareBuffer, HardwareBufferFormat, PlatformRef};
+use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
+use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{DeviceId, QueueId, TextureId};
@@ -25,6 +27,29 @@ pub(super) fn surface_texture_formats() -> &'static [TextureFormat] {
 
 pub(super) fn gpu_device_opener() -> Option<Arc<dyn DeviceOpener>> {
     None
+}
+
+pub(super) fn hardware_buffer_allocator(
+    platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    platform
+        .gpu(None)
+        .and_then(|gpu| gpu.hardware_buffer_allocator())
+}
+
+pub(super) fn attach_persistent_mount(
+    target: ExternalTarget,
+    _path: &Path,
+    _is_directory: bool,
+) -> ExternalTarget {
+    target
+}
+
+pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
+    Err(format!(
+        "opaque persistent mount `{}` is not supported on this OS",
+        stored.id
+    ))
 }
 
 pub(super) fn is_hardware_buffer_busy(_buffer: &Arc<dyn HardwareBuffer>) -> bool {

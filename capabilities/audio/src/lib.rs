@@ -14,13 +14,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use waos_cap_lifecycle::LifecycleRegistry;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, RevokeGate};
 pub use web_audio_api;
 use web_audio_api::context::{AudioContext, AudioContextOptions};
 use web_audio_api::media_streams::MediaStream;
 
-pub use handle::{AudioHandle, MicrophoneHandle};
+pub use handle::{AudioHandle, MicrophoneHandle, TrackedAudioContext, TrackedMediaStream};
 #[cfg(feature = "local")]
 pub use local::LocalAudio;
 pub use simulated::SimulatedAudio;
@@ -77,11 +78,20 @@ pub trait AudioDevices: Send + Sync + 'static {
 /// `CapabilityProvider` granting playback access at `/svc/audio`.
 pub struct AudioProvider {
     devices: Arc<dyn AudioDevices>,
+    lifecycle_registry: Option<Arc<LifecycleRegistry>>,
 }
 
 impl AudioProvider {
     pub fn new(devices: Arc<dyn AudioDevices>) -> Self {
-        Self { devices }
+        Self {
+            devices,
+            lifecycle_registry: None,
+        }
+    }
+
+    pub fn with_lifecycle_registry(mut self, registry: Arc<LifecycleRegistry>) -> Self {
+        self.lifecycle_registry = Some(registry);
+        self
     }
 }
 
@@ -93,13 +103,16 @@ impl CapabilityProvider for AudioProvider {
 
     async fn grant(
         &self,
-        _requester: &str,
+        requester: &str,
         _request: &PermissionRequest,
     ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
-        let handle = Arc::new(AudioHandle::new(self.devices.clone(), gate.token()));
+        let mut handle = AudioHandle::new(self.devices.clone(), gate.token());
+        if let Some(registry) = &self.lifecycle_registry {
+            handle = handle.with_activity(registry.get_or_create(requester).activity());
+        }
         Ok(Grant::new()
-            .bind(Namespace::service_path(CAP_AUDIO), handle)
+            .bind(Namespace::service_path(CAP_AUDIO), Arc::new(handle))
             .with_revoke(gate))
     }
 }
@@ -107,11 +120,20 @@ impl CapabilityProvider for AudioProvider {
 /// `CapabilityProvider` granting microphone capture access at `/svc/microphone`.
 pub struct MicrophoneProvider {
     devices: Arc<dyn AudioDevices>,
+    lifecycle_registry: Option<Arc<LifecycleRegistry>>,
 }
 
 impl MicrophoneProvider {
     pub fn new(devices: Arc<dyn AudioDevices>) -> Self {
-        Self { devices }
+        Self {
+            devices,
+            lifecycle_registry: None,
+        }
+    }
+
+    pub fn with_lifecycle_registry(mut self, registry: Arc<LifecycleRegistry>) -> Self {
+        self.lifecycle_registry = Some(registry);
+        self
     }
 }
 
@@ -123,13 +145,16 @@ impl CapabilityProvider for MicrophoneProvider {
 
     async fn grant(
         &self,
-        _requester: &str,
+        requester: &str,
         _request: &PermissionRequest,
     ) -> Result<Grant, PermissionError> {
         let gate = RevokeGate::new();
-        let handle = Arc::new(MicrophoneHandle::new(self.devices.clone(), gate.token()));
+        let mut handle = MicrophoneHandle::new(self.devices.clone(), gate.token());
+        if let Some(registry) = &self.lifecycle_registry {
+            handle = handle.with_activity(registry.get_or_create(requester).activity());
+        }
         Ok(Grant::new()
-            .bind(Namespace::service_path(CAP_MICROPHONE), handle)
+            .bind(Namespace::service_path(CAP_MICROPHONE), Arc::new(handle))
             .with_revoke(gate))
     }
 }

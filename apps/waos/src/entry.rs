@@ -22,6 +22,7 @@ use waos_cap_audio::LocalAudio;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
 use waos_cap_http::HostHttp;
+use waos_cap_lifecycle::{FreezePolicy, LifecycleRegistry};
 use waos_cap_packages::{
     DEFAULT_OFFICIAL_SOURCE, DirPackageStore, HostPackageManager, PackageManager, SourcesConfig,
 };
@@ -125,10 +126,22 @@ fn start_shell(app: &mut waft::App) {
         host_gpu = host_gpu.with_device_opener(opener);
     }
     let gpu = Arc::new(host_gpu);
-    let gpu_instance = gpu.instance().clone();
     let rt_handle = tokio_handle();
 
     let (host, view_tx, view_rx) = start_host_capabilities(app);
+    let lifecycle_registry = Arc::new(LifecycleRegistry::new(host.clock.clone()));
+    {
+        let registry = lifecycle_registry.clone();
+        let freeze_policy = FreezePolicy::current_platform();
+        rt_handle.spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(500));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                registry.apply_freeze_policy(&freeze_policy);
+            }
+        });
+    }
     let display_hub = host.display_hub.clone();
     let prompter = host.prompter.clone();
     let is_phone = matches!(config.mode, LaunchMode::Phone);
@@ -143,7 +156,8 @@ fn start_shell(app: &mut waft::App) {
     let guest_views = GuestViews::start(
         app,
         GuestViewsConfig {
-            gpu_instance,
+            gpu: gpu.clone(),
+            lifecycle_registry: lifecycle_registry.clone(),
             clock: host.clock.clone(),
             main: host.main.clone(),
             hub: display_hub.clone(),
@@ -164,6 +178,7 @@ fn start_shell(app: &mut waft::App) {
         rt_handle.clone(),
         host,
         gpu,
+        lifecycle_registry,
         http,
         package_manager,
         &state_root,
@@ -254,10 +269,12 @@ fn create_shell_states(
     (launcher, sources)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_system(
     runtime: tokio::runtime::Handle,
     host: WaftHost,
     gpu: Arc<Gpu>,
+    lifecycle_registry: Arc<LifecycleRegistry>,
     http: Arc<HostHttp>,
     package_manager: Arc<dyn PackageManager>,
     state_root: &Path,
@@ -280,7 +297,10 @@ fn build_system(
     let fonts = Arc::new(HostFontStore::platform());
     let audio = Arc::new(LocalAudio::without_microphone());
     System::builder(runtime)
-        .with_app_storage(AppStorage::HostRoot(state_root.join("apps")))
+        .with_app_storage(AppStorage::host_root_with_reopener(
+            state_root.join("apps"),
+            os::reopen_persistent_mount,
+        ))
         .with_code_cache(state_root.join("code-cache"))
         .with_packages(packages)
         .with_package_manager(package_manager)
@@ -292,6 +312,7 @@ fn build_system(
         .with_display_factory(host.display_hub)
         .with_fonts(fonts)
         .with_gpu(gpu)
+        .with_lifecycle_registry(lifecycle_registry)
         .with_system(host.system)
         .with_clipboard(host.clipboard)
         .with_file_picker(host.file_picker)
