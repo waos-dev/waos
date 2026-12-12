@@ -1,7 +1,7 @@
 id = "waos.app/cupertino-gallery"
 slug = "cupertino-gallery"
 name = "Cupertino Gallery"
-version = "0.18.2"
+version = "0.18.3"
 description = "Interactive showcase of native Waft Cupertino widgets, animations, and controls on WaOS."
 homepage = "https://github.com/waos-dev/waft"
 repository = "https://github.com/waos-dev/waos"
