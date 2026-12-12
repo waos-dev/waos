@@ -7,6 +7,12 @@ use waos_cap_files::DirRights;
 pub enum Command {
     Help,
     Run(RunConfig),
+    Pack(PackConfig),
+}
+
+pub struct PackConfig {
+    pub src_dir: PathBuf,
+    pub output: Option<PathBuf>,
 }
 
 pub struct MountArg {
@@ -31,8 +37,9 @@ pub fn print_usage() {
         "\
 Usage:
   waos run <component.wasm | pkg://id[#component]> [OPTIONS] [-- <guest-args>...]
+  waos pack <package-dir> [-o <out.wapk>]
 
-Options:
+Options (run):
   --packages <dir>                Host directory of installed packages
   --allow <cap[,cap...]>          Pre-approve capabilities without prompting (repeatable)
   --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
@@ -52,8 +59,34 @@ pub fn parse() -> Result<Command, String> {
     match subcommand.as_str() {
         "-h" | "--help" => Ok(Command::Help),
         "run" => parse_run(args),
-        other => Err(format!("unknown subcommand `{other}` (expected `run`)")),
+        "pack" => parse_pack(args),
+        other => Err(format!(
+            "unknown subcommand `{other}` (expected `run` or `pack`)"
+        )),
     }
+}
+
+fn parse_pack(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut src_dir: Option<PathBuf> = None;
+    let mut output: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "-o" | "--output" => {
+                let raw = next_value(&arg, &mut args)?;
+                output = Some(PathBuf::from(raw));
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            positional => {
+                if src_dir.is_some() {
+                    return Err(format!("unexpected extra argument `{positional}`"));
+                }
+                src_dir = Some(PathBuf::from(positional));
+            }
+        }
+    }
+    let src_dir = src_dir.ok_or("missing <package-dir> to pack")?;
+    Ok(Command::Pack(PackConfig { src_dir, output }))
 }
 
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {

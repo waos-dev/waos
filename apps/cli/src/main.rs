@@ -10,13 +10,13 @@ use std::time::Duration;
 use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirHandle, HostDirectory};
-use waos_cap_packages::DirPackageStore;
+use waos_cap_packages::{DirPackageStore, WAPK_EXTENSION, pack_directory};
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
 use waos_cap_terminal::HostTerminal;
 use waos_kernel::{ExitStatus, RevokeGate};
 
-use args::{Command, RunConfig};
+use args::{Command, PackConfig, RunConfig};
 use prompter::TerminalPrompter;
 
 #[tokio::main]
@@ -27,10 +27,41 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Command::Run(config)) => execute_or_report(config).await,
+        Ok(Command::Pack(config)) => pack_or_report(config),
         Err(msg) => {
             eprintln!("error: {msg}");
             args::print_usage();
             ExitCode::from(2)
+        }
+    }
+}
+
+fn pack_or_report(config: PackConfig) -> ExitCode {
+    let out_path = match config.output {
+        Some(path) => path,
+        None => {
+            let name = config
+                .src_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("package");
+            PathBuf::from(format!("{name}.{WAPK_EXTENSION}"))
+        }
+    };
+    match pack_directory(&config.src_dir, &out_path) {
+        Ok(manifest) => {
+            eprintln!(
+                "packed `{}` ({}) -> {}",
+                manifest.name,
+                manifest.id,
+                out_path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
         }
     }
 }

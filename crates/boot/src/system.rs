@@ -381,6 +381,7 @@ impl SystemBuilder {
         let mut broker = DefaultPermissionBroker::new(prompter);
         let mut has_providers = false;
 
+        let packages = self.packages.clone();
         let pkg_resolver: Option<Arc<dyn ProgramResolver>> = if let Some(store) = self.packages {
             let pkgs = Arc::new(package_resolver(store.clone(), runner.clone()));
             let bins = Arc::new(PackageBinResolver::new(store.clone(), pkgs.clone()));
@@ -459,6 +460,7 @@ impl SystemBuilder {
             runner,
             clocks: self.clocks,
             random: self.random,
+            packages,
             pkg_resolver,
             broker,
             default_broker,
@@ -473,10 +475,18 @@ pub struct System {
     runner: Arc<Runner>,
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
     random: Option<Arc<dyn RandomSource>>,
+    packages: Option<Arc<dyn PackageStore>>,
     pkg_resolver: Option<Arc<dyn ProgramResolver>>,
     broker: Option<Arc<dyn PermissionBroker>>,
     default_broker: Option<Arc<DefaultPermissionBroker>>,
     storage: AppStorage,
+}
+
+impl System {
+    /// Returns the configured [`PackageStore`], if any.
+    pub fn packages(&self) -> Option<&Arc<dyn PackageStore>> {
+        self.packages.as_ref()
+    }
 }
 
 impl System {

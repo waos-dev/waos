@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use waft::{
     App, Border, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
@@ -38,6 +39,7 @@ pub enum PermissionPresentation {
 /// Pure stateless permission prompt view driven by [`PermissionPromptModel`] and two callbacks.
 pub struct PermissionDialog {
     pub model: PermissionPromptModel,
+    pub icon_bytes: Option<Arc<[u8]>>,
     pub presentation: PermissionPresentation,
     /// Native window handle when rendered as a standalone desktop alert (allows dragging).
     pub window: Option<WindowRef>,
@@ -87,6 +89,7 @@ impl PermissionDialog {
         let icon = app_icon_squircle(
             &self.model.requester,
             &self.model.requester,
+            self.icon_bytes.clone(),
             52.0,
             false,
             theme,
@@ -386,6 +389,7 @@ mod tests {
                     capability: "packages.read".to_owned(),
                     reason: Some("open an interactive terminal shell".to_owned()),
                 },
+                icon_bytes: None,
                 presentation,
                 window: None,
                 on_allow: Listener::new(move |_| a.set(a.get() + 1)),

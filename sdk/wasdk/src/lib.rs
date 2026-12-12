@@ -116,20 +116,28 @@ pub async fn sleep(duration: std::time::Duration) {
 pub mod __entry {
     use std::fmt::Display;
     use std::future::Future;
+    use std::io::Write;
 
     pub trait ProgramOutcome {
-        fn report(self, name: &str);
+        fn exit(self, name: &str) -> !;
     }
 
     impl ProgramOutcome for () {
-        fn report(self, _name: &str) {}
+        fn exit(self, _name: &str) -> ! {
+            let _ = std::io::stdout().flush();
+            std::process::exit(0);
+        }
     }
 
     impl<E: Display> ProgramOutcome for Result<(), E> {
-        fn report(self, name: &str) {
-            if let Err(error) = self {
-                eprintln!("{name}: {error}");
-                std::process::exit(1);
+        fn exit(self, name: &str) -> ! {
+            let _ = std::io::stdout().flush();
+            match self {
+                Ok(()) => std::process::exit(0),
+                Err(error) => {
+                    eprintln!("{name}: {error}");
+                    std::process::exit(1);
+                }
             }
         }
     }
@@ -139,6 +147,11 @@ pub mod __entry {
         F: Future<Output = O>,
         O: ProgramOutcome,
     {
-        crate::block_on(program()).report(name);
+        // Terminate the component inside the main task once `program()` completes so detached
+        // `wasdk::spawn` background tasks (e.g. global file watchers) cannot keep `block_on`
+        // alive forever after `main` returns, matching standard OS process exit semantics.
+        crate::block_on(async move {
+            program().await.exit(name);
+        });
     }
 }

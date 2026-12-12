@@ -95,6 +95,7 @@ pub fn main() {
                         system,
                         display_hub,
                         &state_root,
+                        &packages_dir,
                         rt_handle.clone(),
                     );
                     ui::mount_shell(
@@ -111,6 +112,7 @@ pub fn main() {
                         system,
                         display_hub,
                         &state_root,
+                        &packages_dir,
                         rt_handle.clone(),
                     );
                     ui::mount_shell(
@@ -134,6 +136,7 @@ fn create_launcher_state(
     system: Arc<System>,
     display_hub: Arc<WaftDisplayHub>,
     state_root: &Path,
+    packages_dir: &Path,
     rt_handle: tokio::runtime::Handle,
 ) -> waft::Entity<LauncherState> {
     let store = Arc::new(JsonCatalogStore::new(state_root.join("apps.json")));
@@ -141,7 +144,11 @@ fn create_launcher_state(
         eprintln!("failed to load app catalog ({err}); starting with empty catalog");
         AppCatalog::in_memory()
     });
-    let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
+    let manager = Arc::new(
+        AppManager::new(system, catalog)
+            .with_packages_dir(packages_dir)
+            .with_windows(display_hub),
+    );
     app.new_entity(|cx| LauncherState::new(manager, rt_handle, cx))
 }
 

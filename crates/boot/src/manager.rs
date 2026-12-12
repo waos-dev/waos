@@ -3,12 +3,16 @@
 //! Runs completely in-memory for headless tests or persists entries via [`JsonCatalogStore`]
 //! (e.g. `<state_root>/apps.json`) for desktop and mobile shells.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use waos_cap_packages::{
+    PackageManifest, install_bare_wasm_bytes, install_wapk_bytes, install_wapk_file,
+    uninstall_package,
+};
 use waos_cap_views::WindowManager;
 
 use crate::{AppLaunch, AppSession, System};
@@ -293,21 +297,36 @@ pub enum AppRunState {
     Running,
 }
 
-/// Snapshot pairing a catalog [`AppEntry`] with its live [`AppRunState`].
+/// Snapshot pairing an app [`AppEntry`] with its live [`AppRunState`] and package metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppStatus {
     pub entry: AppEntry,
     pub state: AppRunState,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub icon_bytes: Option<Arc<[u8]>>,
 }
 
-/// Pure-Rust multi-app lifecycle controller built on [`System`] and [`AppCatalog`].
+#[derive(Clone)]
+struct DiscoveredPackage {
+    entry: AppEntry,
+    version: Option<String>,
+    description: Option<String>,
+    icon_bytes: Option<Arc<[u8]>>,
+}
+
+/// Pure-Rust multi-app lifecycle controller built on [`System`], [`PackageStore`], and
+/// [`AppCatalog`].
 ///
-/// Tracks running [`AppSession`]s, cleans up sessions and windows when an app exits,
-/// and publishes change revisions via [`subscribe_changes`](Self::subscribe_changes) so any UI
-/// (native Waft shell, CLI, or future Wasm launcher) can reactively refresh.
+/// Discovers installed `Presentation::Window` packages directly from `System::packages()` (so
+/// `manifest.toml` is the single source of truth for name, version, description, and icon), merges
+/// any desktop dev `LocalWasm` shortcuts from `AppCatalog`, tracks running [`AppSession`]s, cleans
+/// up windows on exit, and publishes change revisions via [`subscribe_changes`](Self::subscribe_changes).
 pub struct AppManager {
     system: Arc<System>,
     catalog: AppCatalog,
+    packages_dir: Option<PathBuf>,
+    installed_packages: Mutex<Vec<DiscoveredPackage>>,
     windows: Option<Arc<dyn WindowManager>>,
     sessions: Arc<Mutex<HashMap<String, Arc<AppSession>>>>,
     changes_tx: watch::Sender<u64>,
@@ -319,10 +338,18 @@ impl AppManager {
         Self {
             system,
             catalog,
+            packages_dir: None,
+            installed_packages: Mutex::new(Vec::new()),
             windows: None,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             changes_tx,
         }
+    }
+
+    /// Configures the writable host directory backing `.wapk` installation and package removal.
+    pub fn with_packages_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.packages_dir = Some(dir.into());
+        self
     }
 
     /// Attaches a host [`WindowManager`] for focus-on-relaunch and window cleanup on stop/exit.
@@ -343,7 +370,8 @@ impl AppManager {
         self.windows.as_ref()
     }
 
-    /// Returns a watch receiver bumped whenever the catalog or running session set changes.
+    /// Returns a watch receiver bumped whenever the catalog, installed packages, or running
+    /// session set changes.
     pub fn subscribe_changes(&self) -> watch::Receiver<u64> {
         self.changes_tx.subscribe()
     }
@@ -352,21 +380,143 @@ impl AppManager {
         self.changes_tx.send_modify(|rev| *rev += 1);
     }
 
-    /// Lists all registered apps along with their current run state.
+    /// Reloads installed `Presentation::Window` packages and their icons from `System::packages()`.
+    pub async fn refresh_packages(&self) -> Result<(), String> {
+        let Some(store) = self.system.packages() else {
+            return Ok(());
+        };
+        let manifests = store
+            .list()
+            .await
+            .map_err(|e| format!("failed to list installed packages: {e}"))?;
+
+        let mut discovered = Vec::new();
+        for manifest in manifests {
+            if !manifest.is_window_app() {
+                continue;
+            }
+            let icon_bytes = match store.get(&manifest.id).await {
+                Ok(pkg) => pkg.read_icon().await.ok().flatten().map(Arc::<[u8]>::from),
+                Err(_) => continue,
+            };
+            discovered.push(DiscoveredPackage {
+                entry: AppEntry::package(&manifest.id, &manifest.name, &manifest.id),
+                version: manifest.version,
+                description: manifest.description,
+                icon_bytes,
+            });
+        }
+
+        *self
+            .installed_packages
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = discovered;
+        self.notify_changed();
+        Ok(())
+    }
+
+    /// Installs a `.wapk` archive file into the configured packages directory and refreshes.
+    pub async fn install_wapk_file(&self, path: &Path) -> Result<PackageManifest, String> {
+        let dir = self.require_packages_dir()?;
+        let manifest =
+            install_wapk_file(path, &dir).map_err(|e| format!("failed to install .wapk: {e}"))?;
+        let _ = self.catalog.remove(&manifest.id);
+        self.refresh_packages().await?;
+        Ok(manifest)
+    }
+
+    /// Installs a `.wapk` archive from in-memory bytes and refreshes.
+    pub async fn install_wapk_bytes(&self, bytes: &[u8]) -> Result<PackageManifest, String> {
+        let dir = self.require_packages_dir()?;
+        let manifest =
+            install_wapk_bytes(bytes, &dir).map_err(|e| format!("failed to install .wapk: {e}"))?;
+        let _ = self.catalog.remove(&manifest.id);
+        self.refresh_packages().await?;
+        Ok(manifest)
+    }
+
+    /// Wraps a bare `.wasm` byte slice into an installed package (for mobile file handles/streams)
+    /// and refreshes.
+    pub async fn install_bare_wasm_bytes(
+        &self,
+        name_hint: &str,
+        bytes: &[u8],
+    ) -> Result<PackageManifest, String> {
+        let dir = self.require_packages_dir()?;
+        let manifest = install_bare_wasm_bytes(name_hint, bytes, &dir)
+            .map_err(|e| format!("failed to install .wasm: {e}"))?;
+        let _ = self.catalog.remove(&manifest.id);
+        self.refresh_packages().await?;
+        Ok(manifest)
+    }
+
+    fn require_packages_dir(&self) -> Result<PathBuf, String> {
+        self.packages_dir
+            .clone()
+            .ok_or_else(|| "no writable packages directory configured".to_owned())
+    }
+
+    /// Lists all discovered Window packages and local catalog apps with their current run state.
     pub fn apps(&self) -> Vec<AppStatus> {
-        let entries = self.catalog.list();
+        let discovered = self
+            .installed_packages
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let catalog_entries = self.catalog.list();
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        entries
-            .into_iter()
-            .map(|entry| {
-                let state = if sessions.contains_key(&entry.id) {
-                    AppRunState::Running
-                } else {
-                    AppRunState::Stopped
-                };
-                AppStatus { entry, state }
-            })
-            .collect()
+
+        let mut seen = HashSet::with_capacity(discovered.len() + catalog_entries.len());
+        let mut out = Vec::with_capacity(discovered.len() + catalog_entries.len());
+
+        for pkg in discovered {
+            let state = if sessions.contains_key(&pkg.entry.id) {
+                AppRunState::Running
+            } else {
+                AppRunState::Stopped
+            };
+            seen.insert(pkg.entry.id.clone());
+            out.push(AppStatus {
+                entry: pkg.entry,
+                state,
+                version: pkg.version,
+                description: pkg.description,
+                icon_bytes: pkg.icon_bytes,
+            });
+        }
+
+        for entry in catalog_entries {
+            if !seen.insert(entry.id.clone()) {
+                continue;
+            }
+            let state = if sessions.contains_key(&entry.id) {
+                AppRunState::Running
+            } else {
+                AppRunState::Stopped
+            };
+            out.push(AppStatus {
+                entry,
+                state,
+                version: None,
+                description: None,
+                icon_bytes: None,
+            });
+        }
+
+        out
+    }
+
+    fn resolve_entry(&self, app_id: &str) -> Option<AppEntry> {
+        if let Some(pkg) = self
+            .installed_packages
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .find(|p| p.entry.id == app_id)
+        {
+            return Some(pkg.entry.clone());
+        }
+        self.catalog.get(app_id)
     }
 
     pub fn session(&self, app_id: &str) -> Option<Arc<AppSession>> {
@@ -391,25 +541,42 @@ impl AppManager {
         Ok(())
     }
 
-    /// Stops `app_id` if running, removes it from the catalog, and notifies observers.
+    /// Stops `app_id` if running, removes it from the catalog and/or uninstalls its package
+    /// directory, and notifies observers.
     pub fn remove(&self, app_id: &str) -> Result<bool, String> {
         self.stop(app_id);
-        let removed = self.catalog.remove(app_id)?;
+        let mut removed = self.catalog.remove(app_id)?;
+        let is_installed = {
+            let mut pkgs = self
+                .installed_packages
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let before = pkgs.len();
+            pkgs.retain(|p| p.entry.id != app_id);
+            pkgs.len() != before
+        };
+        if is_installed {
+            if let Some(dir) = &self.packages_dir {
+                uninstall_package(app_id, dir)
+                    .map_err(|e| format!("failed to uninstall package `{app_id}`: {e}"))?;
+            }
+            removed = true;
+        }
         if removed {
             self.notify_changed();
         }
         Ok(removed)
     }
 
-    /// Launches `app_id` from the catalog, or returns the active [`AppSession`] if already running.
+    /// Launches `app_id` from installed packages or the catalog, or returns the active
+    /// [`AppSession`] if already running.
     pub async fn launch(&self, app_id: &str) -> Result<Arc<AppSession>, String> {
         if let Some(existing) = self.session(app_id) {
             return Ok(existing);
         }
 
         let entry = self
-            .catalog
-            .get(app_id)
+            .resolve_entry(app_id)
             .ok_or_else(|| format!("unknown app `{app_id}`"))?;
         let target = entry.source.target_string();
         let launch = AppLaunch::new().with_capabilities(entry.capabilities);
@@ -622,5 +789,64 @@ mod tests {
         assert!(manager.remove("demo").unwrap());
         assert_eq!(*rx.borrow_and_update(), 2);
         assert!(manager.apps().is_empty());
+    }
+
+    #[tokio::test]
+    async fn app_manager_discovers_window_packages_reads_icons_and_installs_wapk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkgs_dir = tmp.path().join("packages");
+        std::fs::create_dir_all(&pkgs_dir).unwrap();
+
+        // Pre-install one Terminal package (should stay hidden from Launcher apps).
+        let cli_dir = pkgs_dir.join("brush");
+        std::fs::create_dir_all(cli_dir.join("bin")).unwrap();
+        std::fs::write(
+            cli_dir.join("manifest.toml"),
+            "id = \"brush\"\nname = \"Brush\"\ndefault = \"main\"\n[components.main]\nentry = \"bin/brush.wasm\"\npresentation = \"terminal\"\n",
+        )
+        .unwrap();
+        std::fs::write(cli_dir.join("bin/brush.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
+
+        // Pack a Window package with an icon into a `.wapk` archive.
+        let src = tmp.path().join("src-zed");
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        std::fs::create_dir_all(src.join("assets")).unwrap();
+        std::fs::write(
+            src.join("manifest.toml"),
+            "id = \"zed\"\nname = \"Zed\"\nversion = \"0.2.0\"\nicon = \"assets/icon.png\"\ndefault = \"main\"\n[components.main]\nentry = \"bin/zed.wasm\"\npresentation = \"window\"\n",
+        )
+        .unwrap();
+        std::fs::write(src.join("bin/zed.wasm"), b"\0asm\x01\x00\x00\x00").unwrap();
+        std::fs::write(src.join("assets/icon.png"), b"\x89PNG-zed-icon").unwrap();
+        let wapk = tmp.path().join("zed.wapk");
+        waos_cap_packages::pack_directory(&src, &wapk).unwrap();
+
+        let host_dir = Arc::new(waos_cap_files::HostDirectory::open(&pkgs_dir).unwrap());
+        let store = Arc::new(waos_cap_packages::DirPackageStore::new(host_dir));
+        let system = Arc::new(
+            System::builder(tokio::runtime::Handle::current())
+                .with_packages(store)
+                .build()
+                .unwrap(),
+        );
+        let manager = AppManager::new(system, AppCatalog::in_memory()).with_packages_dir(&pkgs_dir);
+
+        manager.refresh_packages().await.unwrap();
+        assert!(manager.apps().is_empty(), "terminal packages stay hidden");
+
+        manager.install_wapk_file(&wapk).await.unwrap();
+        let apps = manager.apps();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].entry.id, "zed");
+        assert_eq!(apps[0].entry.name, "Zed");
+        assert_eq!(apps[0].version.as_deref(), Some("0.2.0"));
+        assert_eq!(
+            apps[0].icon_bytes.as_deref(),
+            Some(&b"\x89PNG-zed-icon"[..])
+        );
+
+        assert!(manager.remove("zed").unwrap());
+        assert!(manager.apps().is_empty());
+        assert!(!pkgs_dir.join("zed").exists());
     }
 }

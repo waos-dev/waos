@@ -6,6 +6,7 @@
 //! - `PackageRunner` trait & `PackageResolver`: resolves `id` / `id#component`, dispatches to the
 //!   configured runner, and automatically mounts the package's own read-only root at `/fs/pkg`.
 
+mod archive;
 mod bin_dir;
 mod manifest;
 mod resolver;
@@ -19,6 +20,10 @@ use waos_cap_files::{DirHandle, DirRights, FsHandle};
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, RevokeGate};
 
+pub use archive::{
+    WAPK_EXTENSION, install_bare_wasm_bytes, install_wapk_bytes, install_wapk_file, pack_directory,
+    uninstall_package,
+};
 pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
 pub use manifest::{ComponentSpec, PackageManifest, Presentation};
 pub use resolver::{PackageResolver, PackageRunner};

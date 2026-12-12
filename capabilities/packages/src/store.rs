@@ -7,16 +7,29 @@ use async_trait::async_trait;
 use waos_cap_files::{Directory, FileError, Kind, Node, OpenOptions};
 use waos_kernel::RevokeToken;
 
-use crate::manifest::MANIFEST_FILE;
+use crate::manifest::{MANIFEST_FILE, validate_package_id};
 use crate::{PackageError, PackageManifest};
 
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 /// A resolved installed package: its manifest and its own read-only root directory.
 #[derive(Clone)]
 pub struct Package {
     pub manifest: PackageManifest,
     pub root: Arc<dyn Directory>,
+}
+
+impl Package {
+    /// Reads the package's declared icon file bytes from `self.root`, if `manifest.icon` is set.
+    pub async fn read_icon(&self) -> Result<Option<Vec<u8>>, PackageError> {
+        let Some(icon_path) = &self.manifest.icon else {
+            return Ok(None);
+        };
+        let bytes = read_package_file(&self.root, icon_path, MAX_ICON_BYTES).await?;
+        Ok(Some(bytes))
+    }
 }
 
 /// Abstract read-only package store (directory-backed today, content-addressed or remote later).
@@ -48,7 +61,7 @@ impl PackageStore for DirPackageStore {
 
         let mut manifests = Vec::new();
         for entry in entries {
-            if entry.kind != Kind::Directory {
+            if entry.kind != Kind::Directory || entry.name.starts_with('.') {
                 continue;
             }
             if let Ok(pkg) = self.get(&entry.name).await {
@@ -60,7 +73,9 @@ impl PackageStore for DirPackageStore {
     }
 
     async fn get(&self, id: &str) -> Result<Package, PackageError> {
-        validate_package_id(id)?;
+        if validate_package_id(id).is_err() {
+            return Err(PackageError::NotFound(id.to_owned()));
+        }
         let dir = open_package_dir(&self.root, id).await?;
         let manifest = read_manifest(&dir).await?;
         if manifest.id != id {
@@ -136,13 +151,6 @@ impl PackageStore for ScopedPackageStore {
     }
 }
 
-fn validate_package_id(id: &str) -> Result<(), PackageError> {
-    if id.is_empty() || id.contains('/') || id == "." || id == ".." {
-        return Err(PackageError::NotFound(id.to_owned()));
-    }
-    Ok(())
-}
-
 async fn open_package_dir(
     root: &Arc<dyn Directory>,
     id: &str,
@@ -162,23 +170,83 @@ async fn open_package_dir(
 }
 
 async fn read_manifest(dir: &Arc<dyn Directory>) -> Result<PackageManifest, PackageError> {
-    let opts = OpenOptions {
-        read: true,
-        ..Default::default()
-    };
-    let Node::File(file) = dir.open(MANIFEST_FILE, opts).await.map_err(|e| {
-        PackageError::InvalidManifest(format!("failed to open {MANIFEST_FILE}: {e}"))
-    })?
-    else {
-        return Err(PackageError::InvalidManifest(format!(
-            "{MANIFEST_FILE} is not a file"
-        )));
-    };
-    let bytes = file
-        .read(0, MAX_MANIFEST_BYTES)
+    let bytes = read_package_file(dir, MANIFEST_FILE, MAX_MANIFEST_BYTES)
         .await
-        .map_err(|e| PackageError::Io(e.to_string()))?;
+        .map_err(|err| match err {
+            PackageError::NotFound(_) => {
+                PackageError::InvalidManifest(format!("missing {MANIFEST_FILE}"))
+            }
+            other => other,
+        })?;
     let text = String::from_utf8(bytes)
         .map_err(|e| PackageError::InvalidManifest(format!("non-UTF8 manifest: {e}")))?;
     PackageManifest::parse(&text)
+}
+
+async fn read_package_file(
+    root: &Arc<dyn Directory>,
+    rel_path: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, PackageError> {
+    let segments: Vec<&str> = rel_path.split('/').collect();
+    let (file_name, dirs) = segments
+        .split_last()
+        .ok_or_else(|| PackageError::InvalidManifest(format!("empty path `{rel_path}`")))?;
+
+    let mut current = root.clone();
+    let dir_opts = OpenOptions {
+        read: true,
+        directory: true,
+        ..Default::default()
+    };
+    for &seg in dirs {
+        match current.open(seg, dir_opts).await {
+            Ok(Node::Directory(sub)) => current = sub,
+            Ok(Node::File(_)) | Err(FileError::NotFound) | Err(FileError::NotDirectory) => {
+                return Err(PackageError::NotFound(rel_path.to_owned()));
+            }
+            Err(err) => return Err(PackageError::Io(err.to_string())),
+        }
+    }
+
+    let file_opts = OpenOptions {
+        read: true,
+        ..Default::default()
+    };
+    let file = match current.open(file_name, file_opts).await {
+        Ok(Node::File(f)) => f,
+        Ok(Node::Directory(_)) | Err(FileError::NotFound) | Err(FileError::IsDirectory) => {
+            return Err(PackageError::NotFound(rel_path.to_owned()));
+        }
+        Err(err) => return Err(PackageError::Io(err.to_string())),
+    };
+
+    let mut out = Vec::new();
+    let mut offset: u64 = 0;
+    loop {
+        let remaining = max_bytes.saturating_sub(out.len());
+        let to_read = remaining.min(READ_CHUNK_BYTES);
+        if to_read == 0 {
+            let probe = file
+                .read(offset, 1)
+                .await
+                .map_err(|e| PackageError::Io(e.to_string()))?;
+            if !probe.is_empty() {
+                return Err(PackageError::Io(format!(
+                    "package file `{rel_path}` exceeds {max_bytes} byte limit"
+                )));
+            }
+            break;
+        }
+        let chunk = file
+            .read(offset, to_read)
+            .await
+            .map_err(|e| PackageError::Io(e.to_string()))?;
+        if chunk.is_empty() {
+            break;
+        }
+        offset += chunk.len() as u64;
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }

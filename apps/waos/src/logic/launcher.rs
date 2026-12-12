@@ -1,6 +1,7 @@
 //! Pure view-model projection for the Launcher screen.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use waos_boot::{AppRunState, AppSource, AppStatus};
 
@@ -75,8 +76,71 @@ pub fn step_grid_selection(
 pub struct AppRowModel {
     pub id: String,
     pub name: String,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub icon_bytes: Option<Arc<[u8]>>,
     pub source_label: String,
     pub state: AppRowState,
+}
+
+/// Structured user-facing error rendered inside a native Cupertino alert dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LauncherError {
+    pub title: String,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+impl LauncherError {
+    /// Builds a calm, human-readable alert model from a raw runtime or I/O error string.
+    pub fn from_raw(title: impl Into<String>, raw: &str) -> Self {
+        let trimmed = raw.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let title = title.into();
+
+        if lower.contains("unlinked imports") || lower.contains("type mismatch") {
+            return Self {
+                title,
+                message: "This app was built for an incompatible WaOS interface version and needs to be rebuilt."
+                    .to_owned(),
+                detail: Some(compact_detail(trimmed)),
+            };
+        }
+        if lower.contains("no such file") || lower.contains("not found") {
+            return Self {
+                title,
+                message: "The app file could not be found.".to_owned(),
+                detail: Some(compact_detail(trimmed)),
+            };
+        }
+
+        Self {
+            title,
+            message: strip_leading_noise(trimmed).to_owned(),
+            detail: None,
+        }
+    }
+}
+
+fn compact_detail(raw: &str) -> String {
+    strip_leading_noise(raw)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_leading_noise(mut raw: &str) -> &str {
+    for prefix in [
+        "failed to compile component: ",
+        "failed to launch guest: ",
+        "failed to install .wapk: ",
+        "failed to install .wasm: ",
+    ] {
+        if let Some(rest) = raw.strip_prefix(prefix) {
+            raw = rest;
+        }
+    }
+    raw
 }
 
 /// Complete, pure value snapshot rendered by `ui::launcher::LauncherPage`.
@@ -84,14 +148,14 @@ pub struct AppRowModel {
 pub struct LauncherModel {
     pub rows: Vec<AppRowModel>,
     pub running_count: usize,
-    pub error: Option<String>,
+    pub error: Option<LauncherError>,
 }
 
 /// Projects `AppManager`'s catalog/run statuses plus transient UI state into a [`LauncherModel`].
 pub fn project_launcher(
     apps: &[AppStatus],
     launching: &HashSet<String>,
-    error: Option<&str>,
+    error: Option<&LauncherError>,
 ) -> LauncherModel {
     let mut running_count = 0;
     let rows = apps
@@ -112,6 +176,9 @@ pub fn project_launcher(
             AppRowModel {
                 id: item.entry.id.clone(),
                 name: item.entry.name.clone(),
+                version: item.version.clone(),
+                description: item.description.clone(),
+                icon_bytes: item.icon_bytes.clone(),
                 source_label,
                 state,
             }
@@ -121,7 +188,7 @@ pub fn project_launcher(
     LauncherModel {
         rows,
         running_count,
-        error: error.map(str::to_owned),
+        error: error.cloned(),
     }
 }
 
@@ -137,25 +204,50 @@ mod tests {
             AppStatus {
                 entry: AppEntry::local_wasm("hummingbird", "Hummingbird", "/apps/hummingbird.wasm"),
                 state: AppRunState::Running,
+                version: None,
+                description: None,
+                icon_bytes: None,
             },
             AppStatus {
                 entry: AppEntry::local_wasm("gpui-hello", "Gpui Hello", "/apps/gpui-hello.wasm"),
                 state: AppRunState::Stopped,
+                version: None,
+                description: None,
+                icon_bytes: None,
             },
             AppStatus {
                 entry: AppEntry::package("notes", "Notes", "dev.waos.notes"),
                 state: AppRunState::Stopped,
+                version: Some("1.0.0".to_owned()),
+                description: Some("Fast notes".to_owned()),
+                icon_bytes: Some(Arc::from(&b"png"[..])),
             },
         ];
         let launching = HashSet::from(["gpui-hello".to_owned()]);
 
-        let model = project_launcher(&apps, &launching, Some("disk full"));
+        let err = LauncherError::from_raw("Unable to Open “Demo”", "disk full");
+        let model = project_launcher(&apps, &launching, Some(&err));
         assert_eq!(model.running_count, 1);
-        assert_eq!(model.error.as_deref(), Some("disk full"));
+        assert_eq!(model.error.as_ref(), Some(&err));
+
+        let incompatible = LauncherError::from_raw(
+            "Unable to Open “Hummingbird”",
+            "failed to compile component: unlinked imports: instance `wasdk:views/views@0.1.0`",
+        );
+        assert!(incompatible.message.contains("incompatible WaOS interface"));
+        assert!(
+            incompatible
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("unlinked imports")
+        );
         assert_eq!(model.rows[0].state, AppRowState::Running);
         assert_eq!(model.rows[1].state, AppRowState::Launching);
         assert_eq!(model.rows[2].state, AppRowState::Stopped);
         assert_eq!(model.rows[2].source_label, "pkg://dev.waos.notes");
+        assert_eq!(model.rows[2].version.as_deref(), Some("1.0.0"));
+        assert_eq!(model.rows[2].icon_bytes.as_deref(), Some(&b"png"[..]));
     }
 
     #[test]
@@ -163,6 +255,9 @@ mod tests {
         let apps = vec![AppStatus {
             entry: AppEntry::local_wasm("demo", "Demo", "/demo.wasm"),
             state: AppRunState::Running,
+            version: None,
+            description: None,
+            icon_bytes: None,
         }];
         let launching = HashSet::from(["demo".to_owned()]);
         let model = project_launcher(&apps, &launching, None);
@@ -176,12 +271,18 @@ mod tests {
             AppRowModel {
                 id: "zed".to_owned(),
                 name: "Zed".to_owned(),
+                version: None,
+                description: None,
+                icon_bytes: None,
                 source_label: "/dist/zed.wasm".to_owned(),
                 state: AppRowState::Running,
             },
             AppRowModel {
                 id: "hummingbird".to_owned(),
                 name: "Hummingbird".to_owned(),
+                version: None,
+                description: None,
+                icon_bytes: None,
                 source_label: "/dist/hummingbird.wasm".to_owned(),
                 state: AppRowState::Stopped,
             },

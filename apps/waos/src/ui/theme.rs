@@ -4,14 +4,23 @@
 //! toolbar vibrancy and inside the mobile/tablet Safari-style Deck, automatically following the
 //! host's Light/Dark `Brightness` via `CupertinoTheme`.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use waft::{
     Alignment, AlignmentGeometry, App, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
-    BorderSide, BorderStyle, BoxDecoration, BoxShadow, Brightness, BuildContext, Center, Clip,
-    ClipRSuperellipse, Color, DecoratedBox, DecorationPosition, EdgeInsets, FontWeight, IntoWidget,
-    LinearGradient, Offset, Padding, Positioned, RoundedSuperellipseBorder, ShapeDecoration,
-    SizedBox, Stack, Text, TextAlign, TextStyle, WidgetRef,
+    BorderSide, BorderStyle, BoxDecoration, BoxFit, BoxShadow, Brightness, BuildContext, Center,
+    Clip, ClipRSuperellipse, Color, Column, CrossAxisAlignment, DecoratedBox, DecorationPosition,
+    EdgeInsets, Focus, FontWeight, Image, IntoWidget, KeyEventResult, LinearGradient, Listener,
+    MainAxisSize, Offset, Padding, Positioned, RoundedSuperellipseBorder, ShapeDecoration,
+    SizedBox, Stack, Text, TextAlign, TextOverflow, TextStyle, WidgetRef,
 };
-use waft_cupertino::{CupertinoActivityIndicator, CupertinoTheme};
+use waft_cupertino::{
+    CupertinoActivityIndicator, CupertinoAlertDialog, CupertinoDialogAction, CupertinoTheme,
+};
+use waft_services::{KeyEvent, LogicalKeyboardKey};
+
+use crate::logic::launcher::LauncherError;
 
 pub const RADIUS_CARD: f64 = 18.0;
 pub const RADIUS_PILL: f64 = 22.0;
@@ -45,7 +54,6 @@ pub struct WaosTheme {
     pub accent: Color,
     pub success: Color,
     pub danger: Color,
-    pub danger_bg: Color,
     pub scrim: Color,
 }
 
@@ -72,7 +80,6 @@ impl WaosTheme {
                 accent: Color::from_argb(255, 10, 132, 255),
                 success: Color::from_argb(255, 48, 209, 88),
                 danger: Color::from_argb(255, 255, 69, 58),
-                danger_bg: Color::from_argb(220, 74, 28, 30),
                 scrim: Color::from_argb(150, 0, 0, 0),
             },
             Brightness::Light => Self {
@@ -95,7 +102,6 @@ impl WaosTheme {
                 accent: Color::from_argb(255, 0, 122, 255),
                 success: Color::from_argb(255, 40, 184, 78),
                 danger: Color::from_argb(255, 229, 57, 53),
-                danger_bg: Color::from_argb(235, 255, 235, 236),
                 scrim: Color::from_argb(110, 0, 0, 0),
             },
         }
@@ -164,61 +170,75 @@ fn app_icon_gradient(app_id: &str) -> (Color, Color) {
     PALETTE[hash % PALETTE.len()]
 }
 
-/// Builds an Apple-style continuous superellipse app icon with subtle vertical gradient, soft drop
+/// Builds an Apple-style continuous superellipse app icon (rendered from package `icon_bytes` when
+/// provided, falling back to a deterministic vertical gradient + initial letter) with soft drop
 /// shadow, hairline rim, and optional live running status dot.
 pub fn app_icon_squircle(
     name: &str,
     app_id: &str,
+    icon_bytes: Option<Arc<[u8]>>,
     size: f64,
     running: bool,
     theme: &WaosTheme,
 ) -> WidgetRef {
-    app_icon_squircle_with_status(name, app_id, size, running, false, theme)
+    app_icon_squircle_with_status(name, app_id, icon_bytes, size, running, false, theme)
 }
 
-/// Full-status app icon superellipse supporting running indicator dot and launching spinner overlay.
+/// Full-status app icon superellipse supporting package image artwork, running indicator dot, and
+/// launching spinner overlay.
 pub fn app_icon_squircle_with_status(
     name: &str,
     app_id: &str,
+    icon_bytes: Option<Arc<[u8]>>,
     size: f64,
     running: bool,
     launching: bool,
     theme: &WaosTheme,
 ) -> WidgetRef {
-    let initial = name
-        .chars()
-        .find(|c| !c.is_whitespace())
-        .or_else(|| app_id.chars().next())
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "A".to_owned());
     let corners = BorderRadiusGeometry::circular(size * ICON_CORNER_SHARE);
-    let (top_color, bottom_color) = app_icon_gradient(app_id);
 
-    let gradient = LinearGradient::new(vec![top_color, bottom_color])
-        .begin(AlignmentGeometry::Alignment(Alignment::TOP_CENTER))
-        .end(AlignmentGeometry::Alignment(Alignment::BOTTOM_CENTER));
-
-    let glyph = Center::new().child(
-        Text::new(initial)
-            .style(
-                TextStyle::new()
-                    .color(Color::from_argb(255, 255, 255, 255))
-                    .font_size((size * 0.44).round())
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(0.0),
+    let fill: WidgetRef = if let Some(bytes) = icon_bytes {
+        DecoratedBox::new(BoxDecoration::new().color(theme.surface))
+            .child(
+                Image::memory(bytes)
+                    .width(size)
+                    .height(size)
+                    .fit(BoxFit::Cover),
             )
-            .text_align(TextAlign::Center),
-    );
-
-    let fill = DecoratedBox::new(BoxDecoration::new().gradient(gradient))
-        .child(SizedBox::new().width(size).height(size).child(glyph));
+            .into_widget()
+    } else {
+        let initial = name
+            .chars()
+            .find(|c| !c.is_whitespace())
+            .or_else(|| app_id.chars().next())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "A".to_owned());
+        let (top_color, bottom_color) = app_icon_gradient(app_id);
+        let gradient = LinearGradient::new(vec![top_color, bottom_color])
+            .begin(AlignmentGeometry::Alignment(Alignment::TOP_CENTER))
+            .end(AlignmentGeometry::Alignment(Alignment::BOTTOM_CENTER));
+        let glyph = Center::new().child(
+            Text::new(initial)
+                .style(
+                    TextStyle::new()
+                        .color(Color::from_argb(255, 255, 255, 255))
+                        .font_size((size * 0.44).round())
+                        .font_weight(FontWeight::W600)
+                        .letter_spacing(0.0),
+                )
+                .text_align(TextAlign::Center),
+        );
+        DecoratedBox::new(BoxDecoration::new().gradient(gradient))
+            .child(SizedBox::new().width(size).height(size).child(glyph))
+            .into_widget()
+    };
 
     let artwork: WidgetRef = if launching {
         SizedBox::new()
             .width(size)
             .height(size)
             .child(Stack::new().children(vec![
-                fill.into_widget(),
+                fill,
                 DecoratedBox::new(BoxDecoration::new().color(Color::from_argb(115, 0, 0, 0)))
                     .child(
                         Center::new().child(
@@ -230,7 +250,7 @@ pub fn app_icon_squircle_with_status(
             ]))
             .into_widget()
     } else {
-        fill.into_widget()
+        fill
     };
 
     let rim_color = match theme.brightness {
@@ -306,4 +326,88 @@ pub fn modal_scrim(theme: &WaosTheme, dialog: WidgetRef) -> WidgetRef {
                 .child(Padding::new(EdgeInsets::all(20.0)).child(dialog)),
         )
         .into_widget()
+}
+
+/// Native Cupertino alert modal used to present launch/install errors calmly without pushing down
+/// the app grid or drawing loud red banners.
+pub fn error_alert_modal(
+    error: &LauncherError,
+    theme: &WaosTheme,
+    on_dismiss: Listener,
+) -> WidgetRef {
+    let mut content_lines: Vec<WidgetRef> = vec![
+        Text::new(error.message.clone())
+            .style(
+                TextStyle::new()
+                    .font_size(13.0)
+                    .letter_spacing(0.0)
+                    .color(theme.text_primary),
+            )
+            .text_align(TextAlign::Center)
+            .into_widget(),
+    ];
+
+    if let Some(detail) = &error.detail {
+        content_lines.push(
+            Padding::new(EdgeInsets::only(6.0, 0.0, 0.0, 0.0))
+                .child(
+                    Text::new(detail.clone())
+                        .style(
+                            TextStyle::new()
+                                .font_size(11.0)
+                                .letter_spacing(0.0)
+                                .color(theme.text_secondary),
+                        )
+                        .text_align(TextAlign::Center)
+                        .max_lines(4)
+                        .overflow(TextOverflow::Ellipsis),
+                )
+                .into_widget(),
+        );
+    }
+
+    let key_dismiss = on_dismiss.clone();
+    let dialog = Focus::new(
+        CupertinoAlertDialog::new()
+            .title(
+                Text::new(error.title.clone()).style(
+                    TextStyle::new()
+                        .font_size(15.0)
+                        .font_weight(FontWeight::W600)
+                        .letter_spacing(-0.1),
+                ),
+            )
+            .content(
+                Padding::new(EdgeInsets::only(4.0, 0.0, 0.0, 0.0)).child(
+                    Column::new()
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .children(content_lines),
+                ),
+            )
+            .actions(vec![
+                CupertinoDialogAction::new(
+                    Text::new("OK").style(TextStyle::new().letter_spacing(0.0)),
+                )
+                .on_pressed(on_dismiss)
+                .is_default_action(true)
+                .into_widget(),
+            ]),
+    )
+    .autofocus(true)
+    .on_key_event(Rc::new(move |app, _node, event| match event {
+        KeyEvent::Down(_)
+            if matches!(
+                event.logical_key(),
+                LogicalKeyboardKey::ENTER | LogicalKeyboardKey::ESCAPE
+            ) =>
+        {
+            key_dismiss.call(app);
+            KeyEventResult::Handled
+        }
+        _ => KeyEventResult::Ignored,
+    }))
+    .into_widget();
+
+    modal_scrim(theme, dialog)
 }

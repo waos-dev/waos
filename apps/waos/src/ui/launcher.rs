@@ -10,23 +10,21 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use waft::{
-    App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext, Center,
-    ColoredBox, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsetsGeometry, Expanded,
-    Focus, FocusNode, FocusNodeLeaf, FontWeight, FrameCallback, GestureDetector, GlobalKey, Handle,
-    HitTestBehavior, Icon, IntoWidget, KeyEventResult, Listenable, Listener, MainAxisAlignment,
-    MouseRegion, Padding, Ref, Row, SchedulerBinding, ScrollPositionAlignmentPolicy, Scrollable,
-    SizedBox, State, StateData, StatefulWidget, Text, TextEditingController,
-    TextEditingControllerLeaf, TextStyle, ValueChanged, WidgetRef,
+    App, BorderRadius, BoxDecoration, BuildContext, Center, ColoredBox, Column, CrossAxisAlignment,
+    Curves, DecoratedBox, EdgeInsetsGeometry, Expanded, Focus, FocusNode, FocusNodeLeaf,
+    FontWeight, FrameCallback, GestureDetector, GlobalKey, Handle, HitTestBehavior, Icon,
+    IntoWidget, KeyEventResult, Listenable, Listener, MainAxisAlignment, MouseRegion, Padding, Ref,
+    Row, SchedulerBinding, ScrollPositionAlignmentPolicy, Scrollable, SizedBox, Stack, StackFit,
+    State, StateData, StatefulWidget, Text, TextEditingController, TextEditingControllerLeaf,
+    TextStyle, ValueChanged, WidgetRef,
 };
-use waft_cupertino::{
-    CupertinoButton, CupertinoButtonSize, CupertinoIcons, CupertinoSearchTextField,
-};
+use waft_cupertino::{CupertinoIcons, CupertinoSearchTextField};
 use waft_embedder::{TitleBarAction, WindowRef};
 use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 
 use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
 use crate::ui::app_grid::AppGrid;
-use crate::ui::theme::{RADIUS_BUTTON, WaosTheme};
+use crate::ui::theme::{RADIUS_BUTTON, WaosTheme, error_alert_modal};
 
 /// Unified macOS titlebar + toolbar height (matches Finder / Safari / System Settings).
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;
@@ -284,21 +282,6 @@ impl State for LauncherPageState {
             on_add_wasm.clone(),
         );
 
-        let mut body: Vec<WidgetRef> = vec![
-            top_bar,
-            ColoredBox::new(theme.divider)
-                .child(SizedBox::new().height(1.0))
-                .into_widget(),
-        ];
-
-        if let Some(msg) = &model.error {
-            body.push(
-                Padding::new(EdgeInsetsGeometry::from_ltrb(20.0, 12.0, 20.0, 0.0))
-                    .child(error_banner(msg, &theme, on_dismiss_error))
-                    .into_widget(),
-            );
-        }
-
         let cols_ref = grid_cols;
         let grid = AppGrid {
             rows: visible_rows,
@@ -312,20 +295,35 @@ impl State for LauncherPageState {
             on_add_wasm: Some(on_add_wasm),
             on_columns_measured: Some(Rc::new(move |cols| cols_ref.set(cols))),
         };
-        body.push(Expanded::new(grid).into_widget());
 
         let surface =
             DecoratedBox::new(BoxDecoration::new().color(theme.window_surface(has_vibrancy)))
                 .child(
                     Column::new()
                         .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                        .children(body),
+                        .children([
+                            top_bar,
+                            ColoredBox::new(theme.divider)
+                                .child(SizedBox::new().height(1.0))
+                                .into_widget(),
+                            Expanded::new(grid).into_widget(),
+                        ]),
                 );
 
-        Focus::new(surface)
-            .on_key_event(Rc::new(move |app, _node, event| {
-                self.handle_key(app, event)
-            }))
+        let mut layers: Vec<WidgetRef> = vec![
+            Focus::new(surface)
+                .on_key_event(Rc::new(move |app, _node, event| {
+                    self.handle_key(app, event)
+                }))
+                .into_widget(),
+        ];
+        if let Some(error) = &model.error {
+            layers.push(error_alert_modal(error, &theme, on_dismiss_error));
+        }
+
+        Stack::new()
+            .fit(StackFit::Expand)
+            .children(layers)
             .into_widget()
     }
 }
@@ -492,57 +490,6 @@ impl State for ToolbarIconButtonState {
     }
 }
 
-fn error_banner(message: &str, theme: &WaosTheme, on_dismiss: Listener) -> WidgetRef {
-    let dismiss = CupertinoButton::new(
-        Text::new("Dismiss")
-            .style(
-                TextStyle::new()
-                    .font_size(12.0)
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(0.0)
-                    .color(theme.danger),
-            )
-            .into_widget(),
-        Some(on_dismiss),
-    )
-    .size_style(CupertinoButtonSize::Small)
-    .into_widget();
-
-    DecoratedBox::new(
-        BoxDecoration::new()
-            .color(theme.danger_bg)
-            .border_radius(BorderRadius::circular(10.0))
-            .border(Border::all(
-                theme.danger,
-                1.0,
-                BorderStyle::Solid,
-                BorderSide::STROKE_ALIGN_INSIDE,
-            )),
-    )
-    .child(
-        Padding::new(EdgeInsetsGeometry::symmetric(8.0, 12.0)).child(
-            Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .spacing(12.0)
-                .children([
-                    Expanded::new(
-                        Text::new(message.to_owned())
-                            .style(
-                                TextStyle::new()
-                                    .font_size(12.5)
-                                    .letter_spacing(0.0)
-                                    .color(theme.text_primary),
-                            )
-                            .into_widget(),
-                    )
-                    .into_widget(),
-                    dismiss,
-                ]),
-        ),
-    )
-    .into_widget()
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -552,7 +499,7 @@ mod tests {
     use waft_cupertino::CupertinoApp;
 
     use super::*;
-    use crate::logic::launcher::{AppRowModel, AppRowState};
+    use crate::logic::launcher::{AppRowModel, AppRowState, LauncherError};
 
     fn test_app(page: LauncherPage) -> WidgetRef {
         CupertinoApp::new()
@@ -584,7 +531,7 @@ mod tests {
                 .evaluate(&tester)
                 .is_empty()
         );
-        tester.tap(find::text("Add .wasm..."));
+        tester.tap(find::text("Add App..."));
         tester.pump();
         assert_eq!(added.get(), 1);
     }
@@ -602,18 +549,27 @@ mod tests {
                 AppRowModel {
                     id: "zed".to_owned(),
                     name: "Zed".to_owned(),
+                    version: None,
+                    description: None,
+                    icon_bytes: None,
                     source_label: "/dist/zed.wasm".to_owned(),
                     state: AppRowState::Running,
                 },
                 AppRowModel {
                     id: "hummingbird".to_owned(),
                     name: "Hummingbird".to_owned(),
+                    version: None,
+                    description: None,
+                    icon_bytes: None,
                     source_label: "/dist/hummingbird.wasm".to_owned(),
                     state: AppRowState::Stopped,
                 },
             ],
             running_count: 1,
-            error: Some("failed to compile".to_owned()),
+            error: Some(LauncherError::from_raw(
+                "Unable to Open “Hummingbird”",
+                "failed to compile component: unlinked imports: type mismatch",
+            )),
         };
 
         tester.pump_widget(test_app(LauncherPage {
@@ -635,14 +591,43 @@ mod tests {
         assert!(find::text("Running").evaluate(&tester).is_empty());
         assert!(find::text("1 running").evaluate(&tester).is_empty());
 
-        // Tapping an icon launches/focuses that app.
+        // Native Cupertino alert renders human-readable title and dismisses via OK.
+        assert!(
+            !find::text("Unable to Open “Hummingbird”")
+                .evaluate(&tester)
+                .is_empty()
+        );
+        tester.tap(find::text("OK"));
+        tester.pump();
+        assert_eq!(dismissed.get(), 1);
+
+        // Re-render without error modal and verify tapping an icon launches/focuses that app.
+        let l2 = launched.clone();
+        tester.pump_widget(test_app(LauncherPage {
+            model: LauncherModel {
+                rows: vec![AppRowModel {
+                    id: "hummingbird".to_owned(),
+                    name: "Hummingbird".to_owned(),
+                    version: None,
+                    description: None,
+                    icon_bytes: None,
+                    source_label: "/dist/hummingbird.wasm".to_owned(),
+                    state: AppRowState::Stopped,
+                }],
+                running_count: 0,
+                error: None,
+            },
+            window: None,
+            has_vibrancy: false,
+            inset_traffic_lights: false,
+            on_add_wasm: Listener::new(|_| {}),
+            on_launch_or_focus: Rc::new(move |_, id| l2.borrow_mut().push(id)),
+            on_stop: Rc::new(|_, _| {}),
+            on_remove: Rc::new(|_, _| {}),
+            on_dismiss_error: Listener::new(|_| {}),
+        }));
         tester.tap(find::text("Hummingbird"));
         tester.pump();
         assert_eq!(*launched.borrow(), vec!["hummingbird".to_owned()]);
-
-        // Dismiss error banner.
-        tester.tap(find::text("Dismiss"));
-        tester.pump();
-        assert_eq!(dismissed.get(), 1);
     }
 }

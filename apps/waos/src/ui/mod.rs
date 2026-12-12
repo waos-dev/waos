@@ -143,12 +143,16 @@ pub fn mount_shell(
 
         if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
             let model = prompter.model(prompt_id)?;
+            let icon_bytes = desktop_launcher
+                .as_ref()
+                .and_then(|l| l.read(app).icon_for(&model.requester));
             let view_id = view.id();
             let allow_prompter = prompter.clone();
             let deny_prompter = prompter.clone();
             return Some(themed_root(
                 PermissionDialog {
                     model,
+                    icon_bytes,
                     presentation: PermissionPresentation::DesktopWindow,
                     window: view.window(),
                     on_allow: Listener::new(move |app| {

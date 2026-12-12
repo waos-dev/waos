@@ -186,11 +186,12 @@ fn empty_grid_state(
             Padding::new(EdgeInsetsGeometry::only(10.0, 0.0, 0.0, 0.0))
                 .child(
                     CupertinoButton::filled(
-                        Text::new("Add .wasm...")
+                        Text::new("Add App...")
                             .style(
                                 TextStyle::new()
                                     .font_size(13.0)
-                                    .font_weight(FontWeight::W600),
+                                    .font_weight(FontWeight::W600)
+                                    .letter_spacing(0.0),
                             )
                             .into_widget(),
                         Some(on_add),
@@ -275,7 +276,13 @@ impl State for AppTileState {
         let running = row.state == AppRowState::Running;
         let launching = row.state == AppRowState::Launching;
         let icon = app_icon_squircle_with_status(
-            &row.name, &row.id, icon_size, running, launching, &theme,
+            &row.name,
+            &row.id,
+            row.icon_bytes.clone(),
+            icon_size,
+            running,
+            launching,
+            &theme,
         );
 
         let name_label = Text::new(row.name.clone())

@@ -17,6 +17,7 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use waft::{
@@ -34,8 +35,7 @@ use waft::{
     WidgetRef,
 };
 use waft_cupertino::{
-    CupertinoButton, CupertinoButtonSize, CupertinoIcons, CupertinoScrollbar,
-    CupertinoSearchTextField,
+    CupertinoButton, CupertinoIcons, CupertinoScrollbar, CupertinoSearchTextField,
 };
 use waft_services::SystemMouseCursors;
 use waos_cap_permissions::Decision;
@@ -52,7 +52,7 @@ use crate::state::launcher::LauncherState;
 use crate::ui::app_grid::AppGrid;
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 use crate::ui::program_canvas::ProgramCanvas;
-use crate::ui::theme::{RADIUS_CARD, WaosTheme, app_icon_squircle, modal_scrim};
+use crate::ui::theme::{RADIUS_CARD, WaosTheme, app_icon_squircle, error_alert_modal, modal_scrim};
 
 const OVERVIEW_ANIM_DURATION: Duration = Duration::from_millis(220);
 const MAX_PILL_PULL_UP: f64 = 52.0;
@@ -382,8 +382,10 @@ impl State for DeckViewState {
             let prompt_id = *prompt_id;
             let on_allow_cb = w.on_resolve_prompt.clone();
             let on_deny_cb = w.on_resolve_prompt.clone();
+            let icon_bytes = icon_for_app(&w.launcher, &model.requester);
             let dialog = PermissionDialog {
                 model: model.clone(),
+                icon_bytes,
                 presentation: PermissionPresentation::ModalOverlay,
                 window: None,
                 on_allow: Listener::new(move |app| {
@@ -395,6 +397,8 @@ impl State for DeckViewState {
             }
             .into_widget();
             layers.push(modal_scrim(&theme, dialog));
+        } else if let Some(error) = &w.launcher.error {
+            layers.push(error_alert_modal(error, &theme, w.on_dismiss_error.clone()));
         }
 
         DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
@@ -461,16 +465,6 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
     let visible_rows = filter_launcher_rows(&w.launcher.rows, &w.search_query);
     let is_filtered = !w.search_query.trim().is_empty();
 
-    let mut children: Vec<WidgetRef> = vec![build_home_header(w, theme)];
-
-    if let Some(error) = &w.launcher.error {
-        children.push(
-            Padding::new(EdgeInsetsGeometry::from_ltrb(18.0, 2.0, 18.0, 6.0))
-                .child(build_error_banner(error, theme, w.on_dismiss_error.clone()))
-                .into_widget(),
-        );
-    }
-
     let on_open = w.on_launch_or_focus.clone();
     let on_stop = w.on_stop.clone();
     let on_remove = w.on_remove.clone();
@@ -492,12 +486,13 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
     });
 
-    children.push(Expanded::new(grid).into_widget());
-
     SafeArea::new(
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .children(children),
+            .children([
+                build_home_header(w, theme),
+                Expanded::new(grid).into_widget(),
+            ]),
     )
     .bottom(false)
     .into_widget()
@@ -524,58 +519,6 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
                 .children([title, add_btn]),
         )
         .into_widget()
-}
-
-fn build_error_banner(error: &str, theme: &WaosTheme, on_dismiss: Listener) -> WidgetRef {
-    let dismiss = CupertinoButton::new(
-        Text::new("Dismiss")
-            .style(
-                TextStyle::new()
-                    .color(theme.danger)
-                    .font_size(12.0)
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(0.0),
-            )
-            .into_widget(),
-        Some(on_dismiss),
-    )
-    .size_style(CupertinoButtonSize::Small)
-    .into_widget();
-
-    DecoratedBox::new(
-        BoxDecoration::new()
-            .color(theme.danger_bg)
-            .border_radius(BorderRadius::circular(10.0))
-            .border(Border::all(
-                theme.danger,
-                1.0,
-                BorderStyle::Solid,
-                BorderSide::STROKE_ALIGN_INSIDE,
-            )),
-    )
-    .child(
-        Padding::new(EdgeInsets::symmetric(8.0, 12.0)).child(
-            Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .spacing(10.0)
-                .children([
-                    Expanded::new(
-                        Text::new(error)
-                            .style(
-                                TextStyle::new()
-                                    .color(theme.text_primary)
-                                    .font_size(12.5)
-                                    .letter_spacing(0.0),
-                            )
-                            .max_lines(2)
-                            .overflow(TextOverflow::Ellipsis),
-                    )
-                    .into_widget(),
-                    dismiss,
-                ]),
-        ),
-    )
-    .into_widget()
 }
 
 fn build_bottom_bar(
@@ -715,7 +658,14 @@ fn build_tab_bar(
                         .cross_axis_alignment(CrossAxisAlignment::Center)
                         .spacing(7.0)
                         .children([
-                            app_icon_squircle(tab.display_title(), &tab.app_id, 18.0, false, theme),
+                            app_icon_squircle(
+                                tab.display_title(),
+                                &tab.app_id,
+                                icon_for_app(&w.launcher, &tab.app_id),
+                                18.0,
+                                false,
+                                theme,
+                            ),
                             waft::Flexible::new(
                                 Text::new(tab.display_title())
                                     .style(
@@ -784,6 +734,7 @@ fn build_tab_bar(
 
 fn build_overview_layer(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
     let tabs = w.tabs.clone();
+    let launcher = w.launcher.clone();
     let active = w.deck.active;
     let on_select = w.on_select_page.clone();
     let on_close = w.on_close_tab.clone();
@@ -803,9 +754,11 @@ fn build_overview_layer(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
             let mut cells: Vec<WidgetRef> = Vec::with_capacity(cols);
             for (entry, handle) in chunk {
                 let is_current = active == DeckPage::Tab(entry.view_id);
+                let icon_bytes = icon_for_app(&launcher, &entry.app_id);
                 cells.push(
                     Expanded::new(build_overview_card(
                         entry,
+                        icon_bytes,
                         handle.as_ref(),
                         is_current,
                         card_height,
@@ -916,8 +869,10 @@ fn build_overview_layer(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_overview_card(
     entry: &TabEntry,
+    icon_bytes: Option<Arc<[u8]>>,
     handle: Option<&GuestViewHandle>,
     is_current: bool,
     height: f64,
@@ -951,7 +906,14 @@ fn build_overview_card(
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .spacing(6.0)
             .children([
-                app_icon_squircle(entry.display_title(), &entry.app_id, 18.0, false, theme),
+                app_icon_squircle(
+                    entry.display_title(),
+                    &entry.app_id,
+                    icon_bytes,
+                    18.0,
+                    false,
+                    theme,
+                ),
                 Expanded::new(
                     Text::new(entry.display_title())
                         .style(
@@ -1058,6 +1020,14 @@ fn build_overview_card(
         .into_widget()
 }
 
+fn icon_for_app(launcher: &LauncherModel, app_id: &str) -> Option<Arc<[u8]>> {
+    launcher
+        .rows
+        .iter()
+        .find(|row| row.id == app_id)
+        .and_then(|row| row.icon_bytes.clone())
+}
+
 fn bar_icon_button(
     icon: waft::IconData,
     size: f64,
@@ -1108,12 +1078,18 @@ mod tests {
                 AppRowModel {
                     id: "zed".to_owned(),
                     name: "Zed".to_owned(),
+                    version: None,
+                    description: None,
+                    icon_bytes: None,
                     source_label: "dist/zed.wasm".to_owned(),
                     state: AppRowState::Running,
                 },
                 AppRowModel {
                     id: "hummingbird".to_owned(),
                     name: "Hummingbird".to_owned(),
+                    version: None,
+                    description: None,
+                    icon_bytes: None,
                     source_label: "dist/hummingbird.wasm".to_owned(),
                     state: AppRowState::Stopped,
                 },
