@@ -8,7 +8,7 @@ use waos_cap_files::{DirHandle, DirRights, Directory, FsHandle};
 use waos_cap_spawn::{Executable, ProgramResolver, SpawnError};
 use waos_kernel::{ProcessEnv, ProcessHandle, RevokeToken, StartError};
 
-use crate::{ComponentSpec, Package, PackageStore};
+use crate::{ComponentSpec, Package, PackageStore, resolve_installed_package};
 
 const PKG_MOUNT_PATH: &str = "/pkg";
 
@@ -49,9 +49,7 @@ impl PackageResolver {
 impl ProgramResolver for PackageResolver {
     async fn resolve(&self, target: &str) -> Result<Arc<dyn Executable>, SpawnError> {
         let (pkg_id, component_name) = split_target(target);
-        let package = self
-            .store
-            .get(pkg_id)
+        let package = resolve_installed_package(&*self.store, pkg_id)
             .await
             .map_err(|e| SpawnError::NotFound(e.to_string()))?;
 

@@ -598,17 +598,52 @@ impl AppManager {
         out
     }
 
-    fn resolve_entry(&self, app_id: &str) -> Option<AppEntry> {
-        if let Some(pkg) = self
+    fn resolve_entry(&self, query: &str) -> Result<AppEntry, String> {
+        let installed = self
             .installed_packages
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .find(|p| p.entry.id == app_id)
-        {
-            return Some(pkg.entry.clone());
+            .clone();
+        if let Some(pkg) = installed.iter().find(|p| p.entry.id == query) {
+            return Ok(pkg.entry.clone());
         }
-        self.catalog.get(app_id)
+        if let Some(entry) = self.catalog.get(query) {
+            return Ok(entry);
+        }
+        if !query.contains('/') && !query.contains('.') {
+            let mut matches: Vec<AppEntry> = installed
+                .iter()
+                .filter(|p| {
+                    let tail = p.entry.id.rsplit('/').next().unwrap_or(&p.entry.id);
+                    tail.eq_ignore_ascii_case(query) || p.entry.name.eq_ignore_ascii_case(query)
+                })
+                .map(|p| p.entry.clone())
+                .collect();
+            for entry in self.catalog.list() {
+                if matches.iter().any(|m| m.id == entry.id) {
+                    continue;
+                }
+                let tail = entry.id.rsplit('/').next().unwrap_or(&entry.id);
+                if tail.eq_ignore_ascii_case(query) || entry.name.eq_ignore_ascii_case(query) {
+                    matches.push(entry);
+                }
+            }
+            match matches.as_slice() {
+                [only] => return Ok(only.clone()),
+                [] => {}
+                many => {
+                    let ids = many
+                        .iter()
+                        .map(|m| m.id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(format!(
+                        "ambiguous app name `{query}` (matches: {ids}; specify full app id)"
+                    ));
+                }
+            }
+        }
+        Err(format!("unknown app `{query}`"))
     }
 
     pub fn session(&self, app_id: &str) -> Option<Arc<AppSession>> {
@@ -667,9 +702,10 @@ impl AppManager {
             return Ok(existing);
         }
 
-        let entry = self
-            .resolve_entry(app_id)
-            .ok_or_else(|| format!("unknown app `{app_id}`"))?;
+        let entry = self.resolve_entry(app_id)?;
+        if let Some(existing) = self.session(&entry.id) {
+            return Ok(existing);
+        }
         let target = entry.source.target_string();
         let launch = AppLaunch::new().with_capabilities(entry.capabilities);
         let session = Arc::new(self.system.launch_app(&entry.id, &target, launch).await?);
@@ -715,17 +751,22 @@ impl AppManager {
         Ok(session)
     }
 
-    /// Focuses an existing window of `app_id` if running, or launches it otherwise.
+    /// Focuses an existing window of `app_id` (canonical ID or unique short name) if running,
+    /// or launches it otherwise.
     pub async fn focus_or_launch(&self, app_id: &str) -> Result<Arc<AppSession>, String> {
-        if let Some(existing) = self.session(app_id) {
+        let resolved_id = self
+            .resolve_entry(app_id)
+            .map(|e| e.id)
+            .unwrap_or_else(|_| app_id.to_owned());
+        if let Some(existing) = self.session(&resolved_id) {
             if let Some(wm) = &self.windows
-                && let Some(win) = wm.windows().into_iter().find(|w| w.app_id == app_id)
+                && let Some(win) = wm.windows().into_iter().find(|w| w.app_id == resolved_id)
             {
                 wm.focus(win.view_id);
             }
             return Ok(existing);
         }
-        self.launch(app_id).await
+        self.launch(&resolved_id).await
     }
 
     /// Terminates a running app and closes any windows belonging to it.

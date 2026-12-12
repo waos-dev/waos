@@ -40,12 +40,23 @@ fn is_default_runner(runner: &str) -> bool {
 /// Parsed `manifest.toml` describing a package, its display metadata, and its components.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageManifest {
+    /// Canonical package identifier: Go-style publisher path (e.g. `waos.app/ripgrep`,
+    /// `github.com/alice/notes`) or a clean local single-segment name.
     pub id: String,
+    /// Optional human-friendly short name for CLI installs (defaults to the final segment of `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homepage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
     /// Optional relative path to an icon image (PNG / WebP / JPEG) inside the package root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -99,6 +110,13 @@ impl PackageManifest {
         Err(PackageError::AmbiguousDefault(self.id.clone()))
     }
 
+    /// Short CLI-friendly package name: explicit `slug` if declared, else the last path segment of `id`.
+    pub fn effective_slug(&self) -> &str {
+        self.slug
+            .as_deref()
+            .unwrap_or_else(|| self.id.rsplit('/').next().unwrap_or(&self.id))
+    }
+
     /// Returns `true` when this package should be surfaced in GUI app launchers.
     ///
     /// Uses the default (or sole) component's `presentation` when resolvable, otherwise falls back
@@ -112,8 +130,50 @@ impl PackageManifest {
             .any(|spec| spec.presentation == Presentation::Window)
     }
 
+    /// Returns `(command_name, pkg_url)` pairs exposed in `/bin` for this package.
+    ///
+    /// Named components (`comp_name != "main"`) always project as `/bin/<comp_name>` so
+    /// namespaced packages (e.g. `waos.app/ripgrep` with `[components.rg]`) expose short
+    /// command names. Legacy short-ID packages without `/` or `.` whose default component is
+    /// `"main"` continue to project as `/bin/<id>`.
+    pub fn command_entries(&self) -> Vec<(String, String)> {
+        let mut entries = Vec::new();
+        let exposes_short_id = !self.id.contains('/')
+            && !self.id.contains('.')
+            && self
+                .select_component(None)
+                .is_ok_and(|(name, _)| name == "main");
+        if exposes_short_id {
+            entries.push((self.id.clone(), format!("pkg://{}", self.id)));
+        }
+        for comp_name in self.components.keys() {
+            if comp_name != "main" {
+                entries.push((
+                    comp_name.clone(),
+                    format!("pkg://{}#{}", self.id, comp_name),
+                ));
+            }
+        }
+        entries
+    }
+
+    /// Sorted CLI command names exposed in `/bin` by this package.
+    pub fn command_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .command_entries()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub fn validate(&self) -> Result<(), PackageError> {
         validate_package_id(&self.id)?;
+        if let Some(slug) = &self.slug {
+            validate_slug(slug)?;
+        }
         if self.name.trim().is_empty() {
             return Err(PackageError::InvalidManifest(
                 "`name` must not be empty".into(),
@@ -141,17 +201,57 @@ impl PackageManifest {
     }
 }
 
+/// Maximum path depth allowed for Go-style package identifiers (e.g. `github.com/owner/repo`).
+pub(crate) const MAX_PACKAGE_ID_SEGMENTS: usize = 6;
+
+/// Flat filesystem-safe filename stem for a package ID (`waos.app/ripgrep` -> `waos.app-ripgrep`).
+pub fn package_file_stem(id: &str) -> String {
+    id.replace('/', "-")
+}
+
 pub(crate) fn validate_package_id(id: &str) -> Result<(), PackageError> {
     if id.is_empty()
-        || id == "."
-        || id == ".."
-        || id.starts_with('.')
-        || id.contains('/')
+        || id.starts_with('/')
+        || id.ends_with('/')
         || id.contains('\\')
         || id.contains('\0')
+        || id.contains('#')
+        || id.contains(':')
+        || id.chars().any(char::is_whitespace)
     {
         return Err(PackageError::InvalidManifest(format!(
             "invalid package id `{id}`"
+        )));
+    }
+    let mut count = 0;
+    for seg in id.split('/') {
+        count += 1;
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+            return Err(PackageError::InvalidManifest(format!(
+                "invalid package id `{id}`"
+            )));
+        }
+    }
+    if count > MAX_PACKAGE_ID_SEGMENTS {
+        return Err(PackageError::InvalidManifest(format!(
+            "package id `{id}` exceeds maximum depth of {MAX_PACKAGE_ID_SEGMENTS}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_slug(slug: &str) -> Result<(), PackageError> {
+    if slug.is_empty()
+        || slug.contains('/')
+        || slug.contains('\\')
+        || slug.contains('.')
+        || slug.contains('#')
+        || slug.contains(':')
+        || slug.contains('\0')
+        || slug.chars().any(char::is_whitespace)
+    {
+        return Err(PackageError::InvalidManifest(format!(
+            "invalid package slug `{slug}`"
         )));
     }
     Ok(())

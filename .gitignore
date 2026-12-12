@@ -2,4 +2,7 @@
 /dist
 /sdk/target
 /examples/*/target
+/ports/_work
+/ports/_out
+/.vercel
 .DS_Store

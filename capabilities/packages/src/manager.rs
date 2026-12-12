@@ -21,10 +21,11 @@ use crate::archive::{
     uninstall_package,
 };
 use crate::source::{
-    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcesConfig, install_verified_wapk_bytes,
-    resolve_relative_url, resolve_source_location,
+    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcesConfig, direct_source_for_package_id,
+    install_verified_wapk_bytes, install_verified_wapk_bytes_for, resolve_relative_url,
+    resolve_source_location,
 };
-use crate::{PackageError, PackageManifest};
+use crate::{PackageError, PackageManifest, resolve_installed_package};
 
 /// Permission capability identifier for mutating package sources and installed packages
 /// (`/svc/packages.manage`).
@@ -255,12 +256,17 @@ impl HostPackageManager {
         pkg_id: &str,
     ) -> Result<PackageManifest, PackageError> {
         let index = self.fetch_source(spec).await?;
-        let entry = index
-            .find(pkg_id)
-            .ok_or_else(|| PackageError::NotFound(pkg_id.to_owned()))?;
+        let entry = index.resolve_query(pkg_id)?;
         let wapk_bytes = self.fetch_source_asset(spec, &entry.package).await?;
-        self.install_verified_wapk_bytes(&wapk_bytes, &entry.sha256)
-            .await
+        self.ensure_packages_dir()?;
+        let manifest = install_verified_wapk_bytes_for(
+            &wapk_bytes,
+            &entry.sha256,
+            &entry.id,
+            &self.packages_dir,
+        )?;
+        self.notify_changed();
+        Ok(manifest)
     }
 }
 
@@ -335,19 +341,26 @@ impl PackageManager for HostPackageManager {
         pkg_id: &str,
         source_override: Option<&str>,
     ) -> Result<PackageManifest, PackageError> {
-        let sources: Vec<String> = match source_override {
+        let mut sources: Vec<String> = match source_override {
             Some(spec) => vec![spec.to_owned()],
             None => SourcesConfig::load(&self.state_root)?.sources,
         };
+        if source_override.is_none()
+            && let Some(direct) = direct_source_for_package_id(pkg_id)
+            && !sources.iter().any(|s| s == &direct)
+        {
+            sources.push(direct);
+        }
         if sources.is_empty() {
             return Err(PackageError::Io(format!(
-                "package `{pkg_id}` cannot be resolved: no package sources configured (add one with `waos source add <url>` or pass `--source`)"
+                "package `{pkg_id}` cannot be resolved: no package sources configured (add one with `waos source add <url>`, pass `--source`, or use a full package id like `github.com/<owner>/<repo>`)"
             )));
         }
         let mut errors = Vec::new();
         for spec in sources {
             match self.install_from_single_source(&spec, pkg_id).await {
                 Ok(manifest) => return Ok(manifest),
+                Err(err @ PackageError::Ambiguous { .. }) => return Err(err),
                 Err(err) => errors.push(format!("{spec}: {err}")),
             }
         }
@@ -409,11 +422,27 @@ impl PackageManager for HostPackageManager {
     }
 
     async fn uninstall(&self, pkg_id: &str) -> Result<bool, PackageError> {
-        let removed = uninstall_package(pkg_id, &self.packages_dir)?;
-        if removed {
+        if uninstall_package(pkg_id, &self.packages_dir)? {
             self.notify_changed();
+            return Ok(true);
         }
-        Ok(removed)
+        if pkg_id.contains('/') || pkg_id.contains('.') || !self.packages_dir.is_dir() {
+            return Ok(false);
+        }
+        let host_dir = waos_cap_files::HostDirectory::open(&self.packages_dir)
+            .map_err(|e| PackageError::Io(e.to_string()))?;
+        let store = crate::DirPackageStore::new(Arc::new(host_dir));
+        match resolve_installed_package(&store, pkg_id).await {
+            Ok(pkg) => {
+                let removed = uninstall_package(&pkg.manifest.id, &self.packages_dir)?;
+                if removed {
+                    self.notify_changed();
+                }
+                Ok(removed)
+            }
+            Err(PackageError::NotFound(_)) => Ok(false),
+            Err(err) => Err(err),
+        }
     }
 
     fn subscribe_changes(&self) -> watch::Receiver<u64> {
@@ -505,12 +534,12 @@ mod tests {
         fs::write(
             pkg_src.join("manifest.toml"),
             r#"
-id = "wget"
+id = "github.com/waos-dev/wget"
 name = "GNU Wget"
 version = "1.25.0"
-default = "main"
+default = "wget"
 
-[components.main]
+[components.wget]
 entry = "bin/wget.wasm"
 presentation = "terminal"
 "#,
@@ -524,13 +553,19 @@ presentation = "terminal"
 
         let index_json = SourceIndex {
             packages: vec![SourcePackage {
-                id: "wget".to_owned(),
+                id: "github.com/waos-dev/wget".to_owned(),
+                slug: Some("wget".to_owned()),
                 name: "GNU Wget".to_owned(),
                 version: Some("1.25.0".to_owned()),
                 description: None,
+                homepage: None,
+                repository: None,
+                license: None,
                 presentation: Presentation::Terminal,
+                commands: vec!["wget".to_owned()],
                 icon: None,
                 package: "wget.wapk".to_owned(),
+                size: Some(wapk_bytes.len() as u64),
                 sha256: wapk_sha,
             }],
         }
@@ -572,17 +607,36 @@ presentation = "terminal"
         let gate = RevokeGate::new();
         let handle = PackageManageHandle::new(mgr.clone(), gate.token());
 
+        // Direct Go-style install works even with zero configured sources.
+        let direct = handle
+            .install_from_source("github.com/waos-dev/wget", None)
+            .await
+            .unwrap();
+        assert_eq!(direct.id, "github.com/waos-dev/wget");
+        assert!(
+            packages_dir
+                .join("github.com/waos-dev/wget/bin/wget.wasm")
+                .is_file()
+        );
+        assert!(handle.uninstall("github.com/waos-dev/wget").await.unwrap());
+        assert!(!packages_dir.join("github.com").exists());
+        changes.borrow_and_update();
+
         assert!(handle.add_source("github.com/waos-dev/wget").await.unwrap());
         assert!(changes.has_changed().unwrap());
         changes.borrow_and_update();
 
         let manifest = handle.install_from_source("wget", None).await.unwrap();
-        assert_eq!(manifest.id, "wget");
-        assert!(packages_dir.join("wget/bin/wget.wasm").is_file());
+        assert_eq!(manifest.id, "github.com/waos-dev/wget");
+        assert!(
+            packages_dir
+                .join("github.com/waos-dev/wget/bin/wget.wasm")
+                .is_file()
+        );
         assert!(changes.has_changed().unwrap());
 
-        assert!(handle.uninstall("wget").await.unwrap());
-        assert!(!packages_dir.join("wget").exists());
+        assert!(handle.uninstall("github.com/waos-dev/wget").await.unwrap());
+        assert!(!packages_dir.join("github.com").exists());
 
         gate.revoke();
         assert_eq!(handle.list_sources().await, Err(PackageError::Revoked));

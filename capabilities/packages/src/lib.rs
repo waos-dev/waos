@@ -24,22 +24,25 @@ use waos_kernel::{Namespace, RevokeGate};
 
 pub use archive::{
     WAPK_EXTENSION, WapkMetadata, inspect_wapk_file, install_bare_wasm_bytes,
-    install_package_directory, install_wapk_bytes, install_wapk_file, pack_directory,
-    uninstall_package,
+    install_package_directory, install_wapk_bytes, install_wapk_bytes_for_id, install_wapk_file,
+    pack_directory, uninstall_package,
 };
 pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
 pub use manager::{
     CAP_PACKAGES_MANAGE, HostPackageManager, PackageManageHandle, PackageManageProvider,
     PackageManager,
 };
-pub use manifest::{ComponentSpec, PackageManifest, Presentation};
+pub use manifest::{ComponentSpec, PackageManifest, Presentation, package_file_stem};
 pub use resolver::{PackageResolver, PackageRunner};
 pub use source::{
-    INDEX_FILE, PackageSourceLocation, SOURCES_FILE, SourceIndex, SourcePackage, SourcesConfig,
-    build_source_index, install_from_local_source, install_verified_wapk_bytes,
+    DEFAULT_OFFICIAL_SOURCE, INDEX_FILE, PackageSourceLocation, SOURCES_FILE, SourceIndex,
+    SourcePackage, SourcesConfig, build_source_index, direct_source_for_package_id,
+    install_from_local_source, install_verified_wapk_bytes, install_verified_wapk_bytes_for,
     resolve_relative_url, resolve_source_location, sha256_hex,
 };
-pub use store::{DirPackageStore, Package, PackageStore, ScopedPackageStore};
+pub use store::{
+    DirPackageStore, Package, PackageStore, ScopedPackageStore, resolve_installed_package,
+};
 
 /// Permission capability identifier for reading/listing installed packages.
 /// Approval binds both `/svc/packages.read` (API) and `/fs/bin` (virtual command directory)
@@ -87,8 +90,15 @@ impl CapabilityProvider for PackageReadProvider {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageError {
     NotFound(String),
-    ComponentNotFound { package: String, component: String },
+    ComponentNotFound {
+        package: String,
+        component: String,
+    },
     AmbiguousDefault(String),
+    Ambiguous {
+        query: String,
+        candidates: Vec<String>,
+    },
     InvalidManifest(String),
     Revoked,
     Io(String),
@@ -106,6 +116,13 @@ impl fmt::Display for PackageError {
             }
             PackageError::AmbiguousDefault(id) => {
                 write!(f, "package `{id}` has multiple components and no `default`")
+            }
+            PackageError::Ambiguous { query, candidates } => {
+                write!(
+                    f,
+                    "ambiguous package name `{query}` (matches: {}; specify full package id)",
+                    candidates.join(", ")
+                )
             }
             PackageError::InvalidManifest(msg) => write!(f, "invalid manifest: {msg}"),
             PackageError::Revoked => f.write_str("package store capability revoked"),

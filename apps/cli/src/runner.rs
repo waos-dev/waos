@@ -21,6 +21,9 @@ use crate::args::RunConfig;
 use crate::prompter::TerminalPrompter;
 use crate::{default_packages_dir, default_state_root};
 
+/// Baseline capabilities pre-approved for CLI runs (matching desktop defaults).
+const DEFAULT_CLI_CAPABILITIES: &[&str] = &[CAP_HTTP, CAP_SOCKETS];
+
 pub async fn run_target(config: RunConfig) -> Result<ExitCode, String> {
     let system = boot_system(&config)?;
     let name = derive_process_name(&config.target);
@@ -34,7 +37,8 @@ pub async fn run_target(config: RunConfig) -> Result<ExitCode, String> {
         schedule_revocation(gate, ms, config.verbose);
     }
 
-    let spawned = system.launch(&config.target, spec).await?;
+    let target = normalize_run_target(&config.target);
+    let spawned = system.launch(&target, spec).await?;
     let status = spawned.wait().await;
     Ok(map_exit_status(&name, status, config.verbose))
 }
@@ -65,6 +69,12 @@ fn boot_system(config: &RunConfig) -> Result<System, String> {
         &packages_dir,
         http.clone(),
     ));
+    let mut allow = config.allow.clone();
+    for &cap in DEFAULT_CLI_CAPABILITIES {
+        if !allow.iter().any(|c| c == cap) {
+            allow.push(cap.to_owned());
+        }
+    }
     System::builder(tokio::runtime::Handle::current())
         .with_code_cache(state_root.join("code-cache"))
         .with_packages(Arc::new(DirPackageStore::new(Arc::new(host_dir))))
@@ -74,7 +84,7 @@ fn boot_system(config: &RunConfig) -> Result<System, String> {
         .with_sockets(Arc::new(HostSockets::new()))
         .with_http(http)
         .with_prompter(Arc::new(AllowListPrompter::new(
-            config.allow.clone(),
+            allow,
             Arc::new(TerminalPrompter),
         )))
         .build()
@@ -102,7 +112,9 @@ fn build_launch_spec(
         spec = spec.with_arg(arg);
     }
     // Baseline network capabilities match desktop apps; finer-grained overrides will layer on top.
-    spec = spec.with_capability(CAP_HTTP).with_capability(CAP_SOCKETS);
+    for &cap in DEFAULT_CLI_CAPABILITIES {
+        spec = spec.with_capability(cap);
+    }
     for cap in &config.allow {
         spec = spec.with_capability(cap);
     }
@@ -162,5 +174,24 @@ fn map_exit_status(name: &str, status: ExitStatus, verbose: bool) -> ExitCode {
             eprintln!("[waos] `{name}` crashed: {reason}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Allows users to invoke installed packages cleanly as `waos run rg` or `waos run ripgrep`
+/// (in addition to `waos run pkg://waos.app/ripgrep` and `waos run ./app.wasm`).
+fn normalize_run_target(target: &str) -> String {
+    if target.contains("://") {
+        return target.to_owned();
+    }
+    let path = Path::new(target);
+    let looks_like_file = target.starts_with('/')
+        || target.starts_with("./")
+        || target.starts_with("../")
+        || target.ends_with(".wasm")
+        || path.is_file();
+    if looks_like_file {
+        target.to_owned()
+    } else {
+        format!("pkg://{target}")
     }
 }

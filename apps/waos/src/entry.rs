@@ -23,7 +23,9 @@ use waos_cap_clocks::HostClock;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
 use waos_cap_http::HostHttp;
-use waos_cap_packages::{DirPackageStore, HostPackageManager, PackageManager};
+use waos_cap_packages::{
+    DEFAULT_OFFICIAL_SOURCE, DirPackageStore, HostPackageManager, PackageManager, SourcesConfig,
+};
 use waos_cap_random::HostRandom;
 use waos_cap_sockets::HostSockets;
 use waos_kernel::ExitStatus;
@@ -152,6 +154,7 @@ fn start_shell(app: &mut waft::App) {
         },
     );
     let http = Arc::new(HostHttp::new());
+    let _ = SourcesConfig::seed_default_if_missing(&state_root, &[DEFAULT_OFFICIAL_SOURCE]);
     let package_manager: Arc<dyn PackageManager> = Arc::new(HostPackageManager::new(
         &state_root,
         &packages_dir,

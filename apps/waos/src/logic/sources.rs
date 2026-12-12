@@ -344,9 +344,13 @@ mod tests {
         );
         PackageManifest {
             id: id.to_owned(),
+            slug: None,
             name: name.to_owned(),
             version: version.map(str::to_owned),
             description: None,
+            homepage: None,
+            repository: None,
+            license: None,
             icon: None,
             default: Some("main".to_owned()),
             components,
@@ -356,16 +360,22 @@ mod tests {
     fn source_pkg(id: &str, name: &str, version: Option<&str>, window: bool) -> SourcePackage {
         SourcePackage {
             id: id.to_owned(),
+            slug: None,
             name: name.to_owned(),
             version: version.map(str::to_owned),
             description: None,
+            homepage: None,
+            repository: None,
+            license: None,
             presentation: if window {
                 Presentation::Window
             } else {
                 Presentation::Terminal
             },
+            commands: Vec::new(),
             icon: None,
             package: format!("{id}.wapk"),
+            size: None,
             sha256: "0".repeat(64),
         }
     }

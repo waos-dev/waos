@@ -14,5 +14,5 @@ Tracked backlog of planned platform improvements and follow-ups.
 - [ ] **Window composition mode**: optional coherent/tabbed desktop window mode switching.
 
 ## App Ecosystem
-- [ ] **Port heavy GUI & multimedia apps**: e.g. Ruffle (Flash player: WebGPU + Audio + input + `.swf` file picker) to stress-test platform stability.
-- [ ] **Batch-port CLI / TUI tools**: `wget`, `jq`, `ripgrep`, `htop`, etc. using `docs/porting-apps.md` and the unified `waos` binary.
+- [x] **Port heavy GUI & multimedia apps**: Ruffle (Flash player: WebGPU + Audio + HTTP/Sockets + input + clipboard + fonts) ported and verified live on WaOS4.
+- [ ] **Batch-port CLI / TUI tools**: expand `ports/` beyond reference ports (`ripgrep`, `jaq`) to `wget`/`xh`, `fd`, `bat`, `htop`, etc. using `docs/porting-apps.md` and `./ports/verify.sh`.

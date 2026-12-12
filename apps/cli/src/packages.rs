@@ -7,9 +7,9 @@ use std::sync::Arc;
 use waos_cap_files::HostDirectory;
 use waos_cap_http::HostHttp;
 use waos_cap_packages::{
-    DirPackageStore, HostPackageManager, INDEX_FILE, PackageManager, PackageSourceLocation,
-    PackageStore, Presentation, SourceIndex, WAPK_EXTENSION, build_source_index, pack_directory,
-    resolve_source_location,
+    DEFAULT_OFFICIAL_SOURCE, DirPackageStore, HostPackageManager, INDEX_FILE, PackageManager,
+    PackageSourceLocation, PackageStore, Presentation, SourceIndex, SourcesConfig, WAPK_EXTENSION,
+    build_source_index, pack_directory, resolve_source_location,
 };
 
 use crate::args::{InstallConfig, ListConfig, PackConfig, SourceCommand, UninstallConfig};
@@ -17,6 +17,7 @@ use crate::{default_packages_dir, default_state_root};
 
 fn make_package_manager(packages_dir: Option<PathBuf>) -> HostPackageManager {
     let state_root = default_state_root();
+    let _ = SourcesConfig::seed_default_if_missing(&state_root, &[DEFAULT_OFFICIAL_SOURCE]);
     let packages_dir = packages_dir.unwrap_or_else(|| default_packages_dir(&state_root));
     HostPackageManager::new(state_root, packages_dir, Arc::new(HostHttp::new()))
 }
@@ -48,17 +49,27 @@ pub async fn install_command(config: InstallConfig) -> Result<(), String> {
     let manager = make_package_manager(config.packages_dir);
     let target_path = Path::new(&config.target);
 
+    let explicit_local = is_explicit_local_path(&config.target);
+    let is_local_wapk = target_path.is_file()
+        && (explicit_local
+            || target_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(WAPK_EXTENSION)));
+    let is_local_pkg_dir =
+        target_path.is_dir() && (explicit_local || target_path.join("manifest.toml").is_file());
+
     let manifest = if config.source.is_none() && is_http_url(&config.target) {
         manager
             .install_wapk_url(&config.target)
             .await
             .map_err(|e| e.to_string())?
-    } else if config.source.is_none() && target_path.is_file() {
+    } else if config.source.is_none() && is_local_wapk {
         manager
             .install_wapk_file(target_path)
             .await
             .map_err(|e| e.to_string())?
-    } else if config.source.is_none() && target_path.is_dir() {
+    } else if config.source.is_none() && is_local_pkg_dir {
         manager
             .install_package_dir(target_path)
             .await
@@ -206,4 +217,13 @@ pub fn repo_index_command(dir: &Path) -> Result<SourceIndex, String> {
 
 fn is_http_url(s: &str) -> bool {
     s.starts_with("http://") || s.starts_with("https://")
+}
+
+fn is_explicit_local_path(s: &str) -> bool {
+    s == "."
+        || s == ".."
+        || s.starts_with('/')
+        || s.starts_with("./")
+        || s.starts_with("../")
+        || s.starts_with('\\')
 }

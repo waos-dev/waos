@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use waos_cap_files::{Directory, FileError, Kind, Node, OpenOptions};
 use waos_kernel::RevokeToken;
 
-use crate::manifest::{MANIFEST_FILE, validate_package_id};
+use crate::manifest::{MANIFEST_FILE, MAX_PACKAGE_ID_SEGMENTS, validate_package_id};
 use crate::{PackageError, PackageManifest};
 
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
@@ -39,7 +39,35 @@ pub trait PackageStore: Send + Sync + 'static {
     async fn get(&self, id: &str) -> Result<Package, PackageError>;
 }
 
-/// Directory-backed package store where each direct subdirectory `<id>/` contains `manifest.toml`.
+/// Resolves an installed package by exact canonical `id`, or (for short names without `/` or `.`)
+/// by unique `effective_slug()` or exposed command name.
+pub async fn resolve_installed_package(
+    store: &dyn PackageStore,
+    query: &str,
+) -> Result<Package, PackageError> {
+    match store.get(query).await {
+        Ok(pkg) => return Ok(pkg),
+        Err(PackageError::NotFound(_)) if !query.contains('/') && !query.contains('.') => {}
+        Err(err) => return Err(err),
+    }
+
+    let installed = store.list().await?;
+    let matches: Vec<&PackageManifest> = installed
+        .iter()
+        .filter(|m| m.effective_slug() == query || m.command_names().iter().any(|c| c == query))
+        .collect();
+    match matches.as_slice() {
+        [only] => store.get(&only.id).await,
+        [] => Err(PackageError::NotFound(query.to_owned())),
+        many => Err(PackageError::Ambiguous {
+            query: query.to_owned(),
+            candidates: many.iter().map(|m| m.id.clone()).collect(),
+        }),
+    }
+}
+
+/// Directory-backed package store where each `<id>/` directory (flat or nested Go-style path such
+/// as `waos.app/ripgrep/` or `github.com/alice/notes/`) contains `manifest.toml`.
 pub struct DirPackageStore {
     root: Arc<dyn Directory>,
 }
@@ -53,21 +81,8 @@ impl DirPackageStore {
 #[async_trait]
 impl PackageStore for DirPackageStore {
     async fn list(&self) -> Result<Vec<PackageManifest>, PackageError> {
-        let entries = self
-            .root
-            .entries()
-            .await
-            .map_err(|e| PackageError::Io(e.to_string()))?;
-
         let mut manifests = Vec::new();
-        for entry in entries {
-            if entry.kind != Kind::Directory || entry.name.starts_with('.') {
-                continue;
-            }
-            if let Ok(pkg) = self.get(&entry.name).await {
-                manifests.push(pkg.manifest);
-            }
-        }
+        collect_installed_manifests(&self.root, "", 0, &mut manifests).await?;
         manifests.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(manifests)
     }
@@ -89,6 +104,55 @@ impl PackageStore for DirPackageStore {
             root: dir,
         })
     }
+}
+
+fn collect_installed_manifests<'a>(
+    dir: &'a Arc<dyn Directory>,
+    prefix: &'a str,
+    depth: usize,
+    out: &'a mut Vec<PackageManifest>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), PackageError>> + Send + 'a>> {
+    Box::pin(async move {
+        if depth >= MAX_PACKAGE_ID_SEGMENTS {
+            return Ok(());
+        }
+        let entries = dir
+            .entries()
+            .await
+            .map_err(|e| PackageError::Io(e.to_string()))?;
+
+        let dir_opts = OpenOptions {
+            read: true,
+            directory: true,
+            ..Default::default()
+        };
+        for entry in entries {
+            if entry.kind != Kind::Directory || entry.name.starts_with('.') {
+                continue;
+            }
+            let rel = if prefix.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{prefix}/{}", entry.name)
+            };
+            let Ok(Node::Directory(sub)) = dir.open(&entry.name, dir_opts).await else {
+                continue;
+            };
+            match read_manifest(&sub).await {
+                Ok(manifest) if manifest.id == rel => {
+                    out.push(manifest);
+                }
+                Ok(_) => {
+                    // Mismatched manifest id: ignore corrupt/stray package folder.
+                }
+                Err(_) => {
+                    // Intermediate namespace directory (e.g. `waos.app/` or `github.com/alice/`).
+                    collect_installed_manifests(&sub, &rel, depth + 1, out).await?;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Scope & live-revocation decorator over any `PackageStore`.
@@ -160,13 +224,17 @@ async fn open_package_dir(
         directory: true,
         ..Default::default()
     };
-    match root.open(id, opts).await {
-        Ok(Node::Directory(dir)) => Ok(dir),
-        Ok(Node::File(_)) | Err(FileError::NotFound) | Err(FileError::NotDirectory) => {
-            Err(PackageError::NotFound(id.to_owned()))
+    let mut current = root.clone();
+    for seg in id.split('/') {
+        match current.open(seg, opts).await {
+            Ok(Node::Directory(dir)) => current = dir,
+            Ok(Node::File(_)) | Err(FileError::NotFound) | Err(FileError::NotDirectory) => {
+                return Err(PackageError::NotFound(id.to_owned()));
+            }
+            Err(err) => return Err(PackageError::Io(err.to_string())),
         }
-        Err(err) => Err(PackageError::Io(err.to_string())),
     }
+    Ok(current)
 }
 
 async fn read_manifest(dir: &Arc<dyn Directory>) -> Result<PackageManifest, PackageError> {

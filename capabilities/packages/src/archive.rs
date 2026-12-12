@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::manifest::{MANIFEST_FILE, validate_package_id, validate_relative_path};
+use crate::manifest::{
+    MANIFEST_FILE, package_file_stem, validate_package_id, validate_relative_path,
+};
 use crate::{ComponentSpec, PackageError, PackageManifest, Presentation};
 
 /// Canonical file extension for self-contained WaOS app packages.
@@ -207,7 +209,7 @@ pub fn install_wapk_file(
     packages_dir: &Path,
 ) -> Result<PackageManifest, PackageError> {
     let file = File::open(archive_path).map_err(|e| PackageError::Io(e.to_string()))?;
-    install_wapk_reader(file, packages_dir)
+    install_wapk_reader(file, packages_dir, None)
 }
 
 /// Validates and installs a `.wapk` archive from in-memory bytes (ideal for mobile file handles /
@@ -216,12 +218,23 @@ pub fn install_wapk_bytes(
     bytes: &[u8],
     packages_dir: &Path,
 ) -> Result<PackageManifest, PackageError> {
-    install_wapk_reader(Cursor::new(bytes), packages_dir)
+    install_wapk_reader(Cursor::new(bytes), packages_dir, None)
+}
+
+/// Like [`install_wapk_bytes`], but rejects the archive before staging or committing if its
+/// internal `manifest.toml` declares an `id` other than `expected_id`.
+pub fn install_wapk_bytes_for_id(
+    bytes: &[u8],
+    expected_id: &str,
+    packages_dir: &Path,
+) -> Result<PackageManifest, PackageError> {
+    install_wapk_reader(Cursor::new(bytes), packages_dir, Some(expected_id))
 }
 
 fn install_wapk_reader<R: Read + Seek>(
     reader: R,
     packages_dir: &Path,
+    expected_id: Option<&str>,
 ) -> Result<PackageManifest, PackageError> {
     let mut archive = ZipArchive::new(reader)
         .map_err(|e| PackageError::InvalidManifest(format!("invalid .wapk archive: {e}")))?;
@@ -243,6 +256,15 @@ fn install_wapk_reader<R: Read + Seek>(
             .map_err(|e| PackageError::InvalidManifest(format!("unreadable manifest: {e}")))?;
         PackageManifest::parse(&text)?
     };
+
+    if let Some(expected) = expected_id
+        && manifest.id != expected
+    {
+        return Err(PackageError::InvalidManifest(format!(
+            "package id mismatch: source declared `{expected}`, but .wapk manifest has `{}`",
+            manifest.id
+        )));
+    }
 
     // 2. Pre-validate every entry path (zip-slip & symlink guard) before writing anything.
     for idx in 0..archive.len() {
@@ -353,9 +375,13 @@ pub fn install_bare_wasm_bytes(
     );
     let manifest = PackageManifest {
         id: id.clone(),
+        slug: None,
         name: display_name,
         version: None,
         description: None,
+        homepage: None,
+        repository: None,
+        license: None,
         icon: None,
         default: Some("main".to_owned()),
         components,
@@ -382,7 +408,8 @@ pub fn install_bare_wasm_bytes(
     Ok(manifest)
 }
 
-/// Removes an installed package `<packages_dir>/<id>/`, returning `true` if it existed.
+/// Removes an installed package `<packages_dir>/<id>/`, pruning any empty parent namespace
+/// directories up to `packages_dir`. Returns `true` if the package existed.
 pub fn uninstall_package(id: &str, packages_dir: &Path) -> Result<bool, PackageError> {
     validate_package_id(id)?;
     let target = packages_dir.join(id);
@@ -390,18 +417,35 @@ pub fn uninstall_package(id: &str, packages_dir: &Path) -> Result<bool, PackageE
         return Ok(false);
     }
     fs::remove_dir_all(&target).map_err(|e| PackageError::Io(e.to_string()))?;
+    let mut parent = target.parent();
+    while let Some(dir) = parent {
+        if dir == packages_dir {
+            break;
+        }
+        if fs::remove_dir(dir).is_err() {
+            break;
+        }
+        parent = dir.parent();
+    }
     Ok(true)
 }
 
 fn make_staging_dir(packages_dir: &Path, id: &str) -> Result<PathBuf, PackageError> {
     let seq = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let staging = packages_dir.join(format!(".staging-{id}-{pid}-{seq}"));
+    let stem = package_file_stem(id);
+    let staging = packages_dir.join(format!(".staging-{stem}-{pid}-{seq}"));
     fs::create_dir_all(&staging).map_err(|e| PackageError::Io(e.to_string()))?;
     Ok(staging)
 }
 
 fn commit_staging_dir(staging: &Path, dest: &Path) -> Result<(), PackageError> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            let _ = fs::remove_dir_all(staging);
+            PackageError::Io(e.to_string())
+        })?;
+    }
     if dest.exists() {
         let backup = dest.with_file_name(format!(
             ".replacing-{}-{}",

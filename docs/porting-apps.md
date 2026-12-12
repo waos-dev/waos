@@ -6,171 +6,184 @@ This guide describes how to compile, package, test, and distribute CLI, TUI, and
 
 WaOS4 runs **WebAssembly Components** targeting **WASI 0.3.0** (`wasm32-wasip3`) on Wasmtime 51.
 
-- **Rust**: compile to `wasm32-wasip3` (or your workspace's WASI 0.3 component toolchain) to produce a `.wasm` component exporting `wasi:cli/run@0.3.0`.
+- **Rust**: use `rustup run nightly-2026-11-15 cargo build --release --target wasm32-wasip3` (pin `nightly-2026-11-15` + `wasm32-wasip3` in `rust-toolchain.toml`) to emit a `.wasm` component exporting `wasi:cli/run@0.3.0`.
 - **C / C++**: compile with a WASI 0.3 SDK / `wasm-tools component new` to a component exporting `wasi:cli/run@0.3.0`.
 - **No host assumptions**: guests only see capabilities mounted into their namespace (`wasi:*` and `wasdk:*`). Do not assume arbitrary host filesystem access or `/proc`.
 
 ### Available Capabilities
 
-| Category | Standard / WaSDK Interfaces | Permission ID (`--allow`) |
+| Category | Standard / WaSDK Interfaces | Default Policy |
 | --- | --- | --- |
 | CLI & I/O | `wasi:cli/*@0.3.0` (`stdin`, `stdout`, `stderr`, `environment`, `exit`) | Granted by default |
 | Clocks & Random | `wasi:clocks/*@0.3.0`, `wasi:random/*@0.3.0` | Granted by default |
-| Filesystem | `wasi:filesystem/*@0.3.0` | Mounted via `--ro` / `--rw` or app `/data` storage |
-| Networking (TCP/UDP/DNS) | `wasi:sockets/*@0.3.0` | `sockets` |
-| HTTP / HTTPS Client | `wasi:http/{types,client}@0.3.0` | `http` |
-| Terminal / PTY | `wasdk:terminal/*` (size, raw mode, child PTY) | `terminal.control` (automatic in interactive TTY) |
-| Packages & Spawning | `wasdk:packages/*`, `wasdk:kernel/*` | `packages.read`, `process.spawn` |
-| GUI & Desktop | `wasdk:views/*`, `wasdk:gpu/*`, `wasdk:fonts/*`, `wasdk:clipboard/*`, `wasdk:file-picker/*`, `wasdk:opener/*`, `wasdk:audio/*`, `wasdk:system/*` | `views.display`, `gpu`, `fonts`, `clipboard.read`, `clipboard.write`, `file-picker`, `opener`, `audio`, `microphone`, `system` |
+| Networking (TCP/UDP/DNS) | `wasi:sockets/*@0.3.0` | Granted by default (`sockets`, revocable) |
+| HTTP / HTTPS Client | `wasi:http/{types,client}@0.3.0` | Granted by default (`http`, revocable) |
+| Filesystem | `wasi:filesystem/*@0.3.0` | Explicit via `--ro` / `--rw`, powerbox `file-picker`, or app `/data` storage |
+| Terminal / PTY | `waos:terminal/*` (size, raw mode, child PTY) | Automatic in interactive TTY |
+| Packages & Spawning | `waos:kernel/process`, `waos:permissions/broker` | Prompted / `--allow packages.read`, `packages.manage` |
+| GUI & Desktop | `wasdk:views/*`, `wasdk:gpu/*`, `wasdk:fonts/*`, `wasdk:clipboard/*`, `wasdk:file-picker/*`, `wasdk:opener/*`, `wasdk:audio/*`, `wasdk:system/*` | Granted by default for desktop/mobile window apps (revocable) |
 
-> **Current platform boundaries (planned next):**
-> - **Host process inspection** (for tools like `htop` or a Task Manager) is not yet exposed as a capability; WaOS will provide a dedicated read-only process-list capability rather than emulating Linux `/proc`.
+> **Current platform boundaries:**
+> - **Host process inspection** (for tools like `htop`) is not yet exposed as a capability; WaOS will expose a read-only `process.list` capability rather than emulating Linux `/proc`.
+> - **Hardware video decoding** (`wasdk:video-decoders`) is not yet implemented; multimedia apps should fall back to software decoders.
 
-## 2. Package Layout (`.wapk`)
+## 2. Package Identity & Layout (`.wapk`)
 
-A `.wapk` file is a standard ZIP archive containing `manifest.toml`, one or more `.wasm` components, and optional assets (such as an icon):
+WaOS4 separates **machine identity**, **human short name**, and **shell commands**:
+
+1. **Canonical `id` (Go-style publisher path)**: `<publisher-authority>/<name>`, e.g.:
+   - Official WaOS ports: `waos.app/ripgrep`, `waos.app/jaq`, `waos.app/zed`, `waos.app/ruffle`
+   - Community GitHub release: `github.com/<owner>/<repo>`
+   - Independent domain publisher: `<domain>/<name>` (served via RFC 8615 `https://<domain>/.well-known/waos/index.json`)
+   - Note: `id` identifies **who publishes the WaOS package**; upstream source lives in `repository`.
+2. **Short name (`slug`, optional)**: defaults to the last path segment of `id` (`ripgrep`, `jaq`, `zed`). Users run `waos install ripgrep` / `waos uninstall ripgrep` without typing the full `id`; if two subscribed sources conflict on a short name, WaOS reports both full IDs to disambiguate.
+3. **Shell commands (`[components.<cmd>]`)**: every component named `<cmd> != "main"` is projected into `/bin/<cmd>` and listed in `index.json`'s `commands` array.
+
+A `.wapk` file is a standard ZIP archive containing `manifest.toml`, one or more `.wasm` components, and optional assets:
 
 ```text
-my-app/
+ripgrep/
 ├── manifest.toml
 ├── bin/
-│   └── my-app.wasm
+│   └── rg.wasm
 └── assets/
-    └── icon.png          # optional (PNG / WebP / JPEG)
+    └── icon.png          # optional (PNG / WebP / JPEG; recommended for window apps)
 ```
 
-### `manifest.toml`
+### CLI `manifest.toml`
 
 ```toml
-id = "wget"
-name = "GNU Wget"
-version = "1.25.0"
-description = "Non-interactive network downloader"
-default = "main"
+id = "waos.app/ripgrep"
+name = "ripgrep"
+version = "16.0.0"
+description = "Recursively searches directories for a regex pattern"
+homepage = "https://github.com/BurntSushi/ripgrep"
+repository = "https://github.com/BurntSushi/ripgrep"
+license = "MIT OR Unlicense"
+default = "rg"
 
-[components.main]
-entry = "bin/wget.wasm"
+[components.rg]
+entry = "bin/rg.wasm"
 presentation = "terminal"
 ```
 
-For GUI applications, set `presentation = "window"` and include an `icon`:
+### GUI `manifest.toml`
 
 ```toml
-id = "zed"
-name = "Zed"
-version = "0.1.0"
-description = "High-performance code editor"
+id = "waos.app/ruffle"
+name = "Ruffle"
+version = "0.8.0"
+description = "Flash Player emulator written in Rust"
+homepage = "https://ruffle.rs"
+repository = "https://github.com/waos-dev/ruffle"
+license = "MIT OR Apache-2.0"
 icon = "assets/icon.png"
-default = "main"
+default = "ruffle"
 
-[components.main]
-entry = "bin/zed.wasm"
+[components.ruffle]
+entry = "bin/ruffle.wasm"
 presentation = "window"
 ```
 
 Rules:
-- `id` must be a single clean path segment (no `/`, `\`, `..`, or leading `.`).
-- `components` must declare at least one entry; multi-binary packages (like `coreutils`) can declare multiple `[components.<name>]` entries addressed as `pkg://<id>#<component>`.
-- `presentation` defaults to `"terminal"`: `"window"` packages appear in desktop/mobile GUI launchers, while `"terminal"` packages are invoked from shells or `waos run`. The underlying capability model is identical.
+- `id` must be a clean relative path of 1–6 segments (no leading/trailing `/`, no `..`, no hidden `.` segments, no `#`, `:`, `\`, or whitespace).
+- Installed packages are stored in nested directories under `~/.waos/packages/<id>/` (e.g. `~/.waos/packages/waos.app/ripgrep/`).
+- `components` must declare at least one entry; multi-binary packages (such as `waos.app/coreutils`) declare multiple `[components.<cmd>]` entries addressed as `pkg://<id>#<cmd>` or `/bin/<cmd>`.
+- `presentation` defaults to `"terminal"`; `"window"` packages appear in desktop and mobile launchers.
 
-## 3. Fast Local Test Loop
+## 3. Recipe Workflow (`ports/`)
 
-Build the unified `waos` binary once (or use a prebuilt `waos` binary on `PATH`):
+For CLI and TUI programs, add a self-contained recipe under `ports/<id>/` (e.g. `ports/waos.app/<slug>/`):
+
+```text
+ports/waos.app/<slug>/
+├── manifest.toml   # Canonical id, metadata & [components.<cmd>]
+├── build.sh        # Fetches pinned source, builds wasm32-wasip3, copies into $2/bin/
+└── test.sh         # Smoke tests installed pkg://<id> using $1 (waos) and $2 (--packages dir)
+```
+
+Reference ports in this repository:
+- [ports/waos.app/ripgrep](file:///Users/mac/code/waos4/ports/waos.app/ripgrep/manifest.toml) — zero-patch Rust CLI.
+- [ports/waos.app/jaq](file:///Users/mac/code/waos4/ports/waos.app/jaq/manifest.toml) — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
+
+Run the single-command verification harness (builds, packs `.wapk`, indexes `index.json`, installs with SHA-256 verification into an isolated temp store, and executes `test.sh`):
 
 ```sh
 cargo build -p waos-app --bin waos
+
+./ports/verify.sh waos.app/ripgrep
+./ports/verify.sh waos.app/jaq
 ```
 
-### Direct `.wasm` smoke test
-
-Run your freshly compiled component directly without packing first:
+### Direct `.wasm` Smoke Test
 
 ```sh
-waos run target/wasm32-wasip3/release/my-app.wasm \
-  --allow sockets \
+waos run target/wasm32-wasip3/release/my-tool.wasm \
   --ro /work=. \
   --env RUST_LOG=info \
   -- --version
 ```
 
-- `--ro <guest>=<host>` / `--rw <guest>=<host>` mount host directories into the guest filesystem.
-- `--allow <cap[,cap...]>` pre-approves capabilities without interactive prompts (ideal for CI and agents).
-- Everything after `--` is forwarded to the guest as `argv`.
-- `waos run` reuses WaOS's persistent Wasmtime AOT cache (`~/.waos/code-cache`), so repeated runs start immediately.
+## 4. Common Rust Porting Fixes (`wasm32-wasip3`)
 
-### Pack, Install, and Run by Package ID
+| Symptom | Cause | Standard Fix |
+| --- | --- | --- |
+| `libmimalloc-sys` / `tikv-jemalloc-sys` fails with missing C headers (`wchar.h`, etc.) | Default features enable a C global allocator | Build with `--no-default-features` (re-enabling only pure-Rust features) |
+| `getrandom 0.3.x`: `Unknown version of WASI (only previews 1 and 2 are supported)` | `getrandom < 0.4` lacks `wasm32-wasip3` support | Run `cargo update -p getrandom` (upgrades to `0.4.x` which supports WASI 0.3) |
+| `openssl-sys` / `native-tls` fails to compile | C OpenSSL dependency | Switch crate features to `rustls` or patch `reqwest` to the WaOS4 fork (`wasi:http@0.3.0`) |
+| `std::thread::spawn` panics at runtime | Single-threaded WASI component | Configure single-threaded mode (e.g. `--threads 1` / disable `rayon`) |
+| `rg: I/O error (os error 29)` when piped into `grep -q` | Downstream reader closed pipe early (`EPIPE`) | Capture output first (`OUT="$(waos run ...)"`) before piping to `grep -q` |
+| GUI / HTTP / Clipboard / File Dialog crates need WaOS4 backends | Standard crates lack `target_os = "wasi"` backends | Patch `[patch.crates-io]` to the WaOS4 forks (`waos4` branch): `winit`, `egui`, `reqwest`, `rfd`, `arboard`, `fontdb`, `dirs-rs`, `sys-locale`, `webbrowser-rs`, plus `wasdk` and `wasdk-wgpu` |
 
-```sh
-# 1. Pack directory into a validated .wapk archive
-waos pack ./my-app -o dist/my-app-0.1.0.wapk
+## 5. Static Package Sources & Unified `waos install`
 
-# 2. Install into ~/.waos/packages (or --packages <dir> for an isolated test store)
-waos install dist/my-app-0.1.0.wapk
-
-# 3. Verify installation
-waos list
-
-# 4. Run via pkg:// URI (terminal/CLI apps)
-waos run pkg://my-app -- --help
-
-# 5. Or launch in the GUI shell (window apps)
-waos --open my-app
-```
-
-## 4. Publishing & Static Package Sources
-
-A WaOS package source is a plain static directory or HTTP(S) endpoint holding `.wapk` files, extracted `icons/`, and an `index.json`:
+A WaOS package source is any static folder or HTTP(S) endpoint serving `.wapk` files, extracted `icons/`, and `index.json`:
 
 ```json
 {
   "packages": [
     {
-      "id": "zed",
-      "name": "Zed",
-      "version": "0.1.0",
-      "description": "High-performance code editor",
-      "presentation": "window",
-      "icon": "icons/zed.png",
-      "package": "zed-0.1.0.wapk",
+      "id": "waos.app/ripgrep",
+      "slug": "ripgrep",
+      "name": "ripgrep",
+      "version": "16.0.0",
+      "description": "Recursively searches directories for a regex pattern",
+      "homepage": "https://github.com/BurntSushi/ripgrep",
+      "repository": "https://github.com/BurntSushi/ripgrep",
+      "license": "MIT OR Unlicense",
+      "presentation": "terminal",
+      "commands": ["rg"],
+      "package": "waos.app-ripgrep-16.0.0.wapk",
+      "size": 5884759,
       "sha256": "<64-char-hex-sha256>"
     }
   ]
 }
 ```
 
-### Generate an index and serve over LAN
+WaOS pre-configures `list.waos.app` on first run and unifies source and package resolution:
 
 ```sh
-# Generate repo/index.json and extract repo/icons/<id>.<ext>
-waos repo index ./repo
+# Short name (resolved via configured sources, e.g. list.waos.app)
+waos install ripgrep
+waos install rg
 
-# Auto-index and serve over HTTP for local testing or installing onto iOS/Android on the same Wi-Fi
+# Direct publisher path (works even without `waos source add`, like `go install`)
+waos install github.com/alice/notes
+waos install alice.dev/notes
+
+# Local repo index & LAN server (install onto iOS/Android over Wi-Fi)
+waos repo index ./repo
 waos repo serve ./repo --port 8080
 ```
 
-### Subscribe and install from a source
+Every `.wapk` fetched from a source is SHA-256 verified against `index.json` before extraction.
 
-```sh
-# Supported specifiers:
-#   - local folder / file:///path/to/repo
-#   - LAN or HTTP URL: 192.168.1.10:8080, http://example.com/repo
-#   - GitHub Releases: github.com/<owner>/<repo>
-#   - Bare domain (RFC 8615): list.waos.app -> https://list.waos.app/.well-known/waos/index.json
-waos source add 192.168.1.10:8080
-waos install my-app
+## 6. Checklist for Porting Agents
 
-# Or one-off install without saving the source
-waos install my-app --source ./repo
-```
+Before finishing a port, verify:
 
-Every package fetched from a source is SHA-256 verified against `index.json` before extraction.
-
-## 5. Checklist for Porting Agents
-
-Before marking a port done, verify:
-
-1. Component builds cleanly for `wasm32-wasip3` and has a valid `manifest.toml`.
-2. `waos pack <dir> -o <out>.wapk` succeeds with no manifest warnings.
-3. `waos install <out>.wapk --packages <tmp-dir>` and `waos list --packages <tmp-dir>` show the expected ID, version, presentation, and components.
-4. `waos run --packages <tmp-dir> pkg://<id> -- <smoke-test-args>` exits with status `0` and produces expected output (passing only the minimal `--allow` capabilities the app actually needs).
-5. If testing a multi-package workflow (for example, launching your tool inside `pkg://brush`), confirm `pkg://<id>` resolves cleanly from the same `--packages` store.
+1. `ports/waos.app/<slug>/manifest.toml` uses canonical `id = "waos.app/<slug>"`, accurate metadata (`version`/`description`/`homepage`/`repository`/`license`), and named `[components.<cmd>]`.
+2. `./ports/verify.sh waos.app/<slug>` exits with status `0` (covering build, pack, `index.json`, SHA-256 verified install, and `test.sh`).
+3. `test.sh` exercises real functionality (mounted files via `--ro` or piped stdin), not just `--help`.
+4. No build artifacts (`target/`, `_work/`, `_out/`, `.wapk`) are committed to git.

@@ -31,17 +31,8 @@ pub async fn list_commands(
 
     let mut commands = BTreeMap::new();
     for pkg in manifests {
-        if pkg.default.is_some() {
-            commands
-                .entry(pkg.id.clone())
-                .or_insert_with(|| format!("pkg://{}", pkg.id));
-        }
-        for comp_name in pkg.components.keys() {
-            if comp_name != "main" {
-                commands
-                    .entry(comp_name.clone())
-                    .or_insert_with(|| format!("pkg://{}#{}", pkg.id, comp_name));
-            }
+        for (cmd_name, pkg_url) in pkg.command_entries() {
+            commands.entry(cmd_name).or_insert(pkg_url);
         }
     }
     Ok(commands)
