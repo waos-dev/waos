@@ -1,16 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
   <defs>
-    <linearGradient id="colors" x1="0" x2="1">
-      <stop offset="0" stop-color="#3b82f6"/>
-      <stop offset="0.55" stop-color="#d946ef"/>
-      <stop offset="1" stop-color="#fb923c"/>
+    <clipPath id="tile"><rect x="6" y="6" width="108" height="108" rx="25"/></clipPath>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="68%" stop-color="#F7F9FC"/>
+      <stop offset="100%" stop-color="#EBF1F8"/>
     </linearGradient>
-    <clipPath id="tile"><rect x="6" y="6" width="108" height="108" rx="26"/></clipPath>
+    <linearGradient id="mist" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0.1" y1="0.2" x2="0.95" y2="0.95">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="48%" stop-color="#0F172A"/>
+      <stop offset="82%" stop-color="#0B3B8C"/>
+      <stop offset="100%" stop-color="#0A84FF"/>
+    </linearGradient>
   </defs>
-  <rect x="6" y="6" width="108" height="108" rx="26" fill="#ffffff" stroke="#00000014" stroke-width="1.5"/>
-  <g clip-path="url(#tile)" fill="url(#colors)">
-    <path opacity="0.25" d="M0 52 C 24 30, 46 70, 70 46 S 104 26, 120 36 V120 H0 Z"/>
-    <path opacity="0.5" d="M0 68 C 26 44, 46 86, 72 60 S 106 40, 120 50 V120 H0 Z"/>
-    <path d="M0 84 C 26 60, 48 104, 74 78 S 108 58, 120 66 V120 H0 Z"/>
+  <g clip-path="url(#tile)">
+    <rect x="6" y="6" width="108" height="108" fill="url(#sky)"/>
+    <path d="M0 70 C 30 74, 48 30, 82 36 C 100 39, 110 47, 120 44 V120 H0 Z" fill="url(#mist)"/>
+    <path d="M0 80 C 30 85, 48 40, 82 46 C 100 49, 110 56, 120 53 V120 H0 Z" fill="url(#wave)"/>
   </g>
+  <rect x="6.5" y="6.5" width="107" height="107" rx="24.5" fill="none" stroke="#000000" stroke-opacity="0.07" stroke-width="1"/>
 </svg>

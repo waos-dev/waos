@@ -19,7 +19,7 @@ fi
 if [ -d "$FORKS_DIR/dirs-rs" ]; then
   DIRS_PATCH="dirs = { path = \"$FORKS_DIR/dirs-rs\" }"
 else
-  DIRS_PATCH='dirs = { git = "https://github.com/waos-dev/dirs-rs", branch = "waos4" }'
+  DIRS_PATCH='dirs = { git = "https://github.com/waos-dev/dirs-rs", branch = "waos" }'
 fi
 
 if [ ! -d "$SRC_DIR" ]; then

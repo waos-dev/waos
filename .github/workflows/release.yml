@@ -93,8 +93,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-macos-app
+      - name: Restore or install waft-cli
+        id: waft-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-waft
+          key: waft-cli-0.18.2-${{ runner.os }}-${{ runner.arch }}
       - name: Install waft-cli
-        run: cargo install --locked waft-cli
+        if: steps.waft-cli.outputs.cache-hit != 'true'
+        run: cargo install --locked waft-cli --version 0.18.2
       - name: Build and upload macOS arm64 CLI tarball
         env:
           GH_TOKEN: ${{ github.token }}
@@ -165,8 +172,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-android-app
+      - name: Restore or install waft-cli
+        id: waft-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-waft
+          key: waft-cli-0.18.2-${{ runner.os }}-${{ runner.arch }}
       - name: Install waft-cli
-        run: cargo install --locked waft-cli
+        if: steps.waft-cli.outputs.cache-hit != 'true'
+        run: cargo install --locked waft-cli --version 0.18.2
       - name: Configure Android release keystore (if present)
         id: keystore
         env:
