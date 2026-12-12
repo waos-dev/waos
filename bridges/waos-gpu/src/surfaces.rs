@@ -8,59 +8,17 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
+use waos_cap_gpu::{GpuObject, SurfaceTarget};
 use wasmtime::component::Resource;
-use wgpu_core::global::Global;
-use wgpu_core::id::{AdapterId, TextureId};
-use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
+use wgpu_core::id::TextureId;
 
+use crate::GpuCtx;
 use crate::adapters::Adapter;
 use crate::devices::Device;
 use crate::textures::Texture;
 use crate::wasdk::gpu::gpu::{
     self, CurrentSurfaceTexture, DisplayHdrInfo, SurfaceCapabilities, SurfaceConfiguration,
 };
-use crate::{GpuCtx, GpuObject};
-
-/// What a surface draws into: a target the embedder keeps, at the size each configuration
-/// gives, handing out one texture per frame. What fails in the embedder, as a system refusing
-/// memory, is an `Err` of the outer result and traps the program; what wgpu would refuse of the
-/// program is the inner one, which reaches the device's errors.
-pub trait SurfaceTarget: Send + Sync {
-    /// What the target can be configured with on `adapter` of `instance`; no formats where the
-    /// adapter cannot draw into it.
-    fn capabilities(
-        &self,
-        instance: &Global,
-        adapter: AdapterId,
-    ) -> wgpu_types::SurfaceCapabilities;
-
-    /// Makes the target hand out frames as `configuration` says, drawn on `device`, or refuses
-    /// the configuration as wgpu-core's `surface_configure` would.
-    fn configure(
-        &self,
-        device: &Device,
-        configuration: &wgpu_types::SurfaceConfiguration<Vec<wgpu_types::TextureFormat>>,
-    ) -> wasmtime::Result<Result<(), ConfigureSurfaceError>>;
-
-    /// The frame to draw, or how the target stands where it has none; asked only once the
-    /// target is configured. A frame asked while the last one handed out is neither presented
-    /// nor discarded is refused, as wgpu-core refuses it (`SurfaceError::AlreadyAcquired`).
-    fn current_texture(&self) -> wasmtime::Result<Result<SurfaceFrame, SurfaceError>>;
-
-    /// Takes back the frame last handed out, unpresented, as wgpu-core's
-    /// `surface_texture_discard` does: the next present shows nothing new. Nothing where no
-    /// frame is held.
-    fn discard(&self) -> wasmtime::Result<()>;
-
-    /// What the display the target is on says of its range, as `adapter` of `instance` reads it.
-    fn hdr_info(&self, instance: &Global, adapter: AdapterId) -> wgpu_types::DisplayHdrInfo;
-}
-
-/// A frame a target hands out: its texture where it has one, and how the target stands.
-pub struct SurfaceFrame {
-    pub status: wgpu_types::SurfaceStatus,
-    pub texture: Option<Arc<GpuObject<TextureId>>>,
-}
 
 /// A surface as the program holds it, every handle on one target sharing its configuration.
 #[derive(Clone)]
@@ -154,7 +112,12 @@ impl gpu::HostSurface for GpuCtx<'_> {
         let device = self.table.get(&device)?.clone();
         let configuration = configuration.into();
         let surface = self.table.get(&surface)?;
-        match surface.0.target.configure(&device, &configuration)? {
+        match surface
+            .0
+            .target
+            .configure(device.device_id(), device.queue_id(), &configuration)
+            .map_err(|err| wasmtime::format_err!("{err}"))?
+        {
             Ok(()) => {
                 *surface.0.configured.lock().unwrap() = Some(Configured {
                     device,
@@ -184,7 +147,12 @@ impl gpu::HostSurface for GpuCtx<'_> {
         let Some(configured) = surface.configured() else {
             wasmtime::bail!("Surface::get_current_texture before the surface is configured")
         };
-        let frame = match surface.0.target.current_texture()? {
+        let frame = match surface
+            .0
+            .target
+            .current_texture()
+            .map_err(|err| wasmtime::format_err!("{err}"))?
+        {
             Ok(frame) => frame,
             Err(refusal) => {
                 (configured.device.errors).report(
@@ -218,7 +186,12 @@ impl gpu::HostSurface for GpuCtx<'_> {
     }
 
     fn discard(&mut self, surface: Resource<Surface>) -> wasmtime::Result<()> {
-        self.table.get(&surface)?.0.target.discard()
+        self.table
+            .get(&surface)?
+            .0
+            .target
+            .discard()
+            .map_err(|err| wasmtime::format_err!("{err}"))
     }
 
     fn hdr_info(

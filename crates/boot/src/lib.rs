@@ -12,6 +12,7 @@ mod system;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use waos_bridge_waos_audio::AudioBridge;
@@ -85,11 +86,20 @@ pub fn package_resolver(store: Arc<dyn PackageStore>, runner: Arc<Runner>) -> Pa
     PackageResolver::new(store).with_runner("wasm", Arc::new(WasmPackageRunner::new(runner)))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProgramFingerprint {
+    version: Option<String>,
+    size: u64,
+    modified: Option<SystemTime>,
+    file_identity: (u64, u64),
+}
+
 /// `PackageRunner` that loads `.wasm` component entries from a package's root directory and
-/// caches compiled `Program`s by `(package_id, entry)`.
+/// caches compiled `Program`s keyed by `(package_id, entry)`, validated against the package
+/// version and entry file metadata so upgrades or rebuilds never run stale cached code.
 pub struct WasmPackageRunner {
     runner: Arc<Runner>,
-    cache: Mutex<HashMap<(String, String), Program>>,
+    cache: Mutex<HashMap<(String, String), (ProgramFingerprint, Program)>>,
 }
 
 impl WasmPackageRunner {
@@ -108,15 +118,30 @@ impl PackageRunner for WasmPackageRunner {
         package: &Package,
         component: &ComponentSpec,
     ) -> Result<Arc<dyn Executable>, SpawnError> {
+        let meta = package
+            .root
+            .stat(&component.entry, true)
+            .await
+            .map_err(|e| SpawnError::Other(format!("failed to stat `{}`: {e}", component.entry)))?;
+        let fingerprint = ProgramFingerprint {
+            version: package.manifest.version.clone(),
+            size: meta.size,
+            modified: meta.modified,
+            file_identity: meta.identity,
+        };
         let key = (package.manifest.id.clone(), component.entry.clone());
-        if let Some(cached) = self
+        if let Some((cached_fp, cached_program)) = self
             .cache
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&key)
             .cloned()
+            && cached_fp == fingerprint
         {
-            return Ok(Arc::new(WasmExecutable::new(self.runner.clone(), cached)));
+            return Ok(Arc::new(WasmExecutable::new(
+                self.runner.clone(),
+                cached_program,
+            )));
         }
 
         let bytes = read_entry_bytes(package, &component.entry).await?;
@@ -127,7 +152,7 @@ impl PackageRunner for WasmPackageRunner {
         self.cache
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(key, program.clone());
+            .insert(key, (fingerprint, program.clone()));
 
         Ok(Arc::new(WasmExecutable::new(self.runner.clone(), program)))
     }

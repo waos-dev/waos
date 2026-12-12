@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use waft_embedder::ViewId as WaftViewId;
-use waos_bridge_waos_gpu::surface_target_object;
+use waos_cap_gpu::surface_target_object;
 use waos_cap_views::{
     Rect, RequestId, ScreenId, Size, TextInput, View, ViewEvent, ViewId, ViewMetrics, Window,
 };

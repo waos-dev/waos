@@ -8,9 +8,11 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::{HandleError, HandleId, HandleTable, Object};
 
-/// Initial namespace entries, arguments, and environment variables for a new `Process`.
+/// Initial namespace entries, arguments, environment variables, and unforgeable program identity
+/// for a new `Process`.
 #[derive(Default)]
 pub struct ProcessEnv {
+    pub(crate) identity: Option<String>,
     pub(crate) entries: Vec<(String, Object)>,
     pub(crate) args: Vec<String>,
     pub(crate) env_vars: Vec<(String, String)>,
@@ -19,6 +21,13 @@ pub struct ProcessEnv {
 impl ProcessEnv {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the unforgeable program identity (typically the canonical package ID) used by
+    /// permission brokerage and revocation, independent of the human-readable process `name`.
+    pub fn with_identity(mut self, identity: impl Into<String>) -> Self {
+        self.identity = Some(identity.into());
+        self
     }
 
     /// Binds `object` at `path` in the process's namespace (e.g. `"/fs/home"`, `"/svc/random"`).

@@ -54,6 +54,13 @@ impl CapabilityProvider for SpawnerProvider {
 
 /// An executable program that can be started inside a `waos_kernel::ProcessHandle`.
 pub trait Executable: Send + Sync + 'static {
+    /// Canonical unforgeable identity of the resolved program (e.g. `manifest.id` for `pkg://`
+    /// executables). When `Some`, `spawn_executable` stamps it onto the child's `ProcessEnv` so a
+    /// parent process can never spoof its child's permission identity via `name`.
+    fn identity(&self) -> Option<&str> {
+        None
+    }
+
     /// Optional hook to enrich the child's `ProcessEnv` before creation (e.g. mounting `/pkg`).
     fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
         env
@@ -117,7 +124,10 @@ pub fn spawn_executable(
     name: &str,
     env: ProcessEnv,
 ) -> Result<ProcessHandle, SpawnError> {
-    let env = executable.prepare_env(env);
+    let mut env = executable.prepare_env(env);
+    if let Some(identity) = executable.identity() {
+        env = env.with_identity(identity);
+    }
     let child_job = parent_job.create_child().map_err(SpawnError::Job)?;
     let process = child_job
         .create_process(name, env)

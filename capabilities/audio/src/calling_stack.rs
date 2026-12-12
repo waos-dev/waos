@@ -13,7 +13,7 @@ pub(crate) fn on_a_threads_own<T: Send>(call: impl FnOnce() -> T + Send) -> T {
     call()
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 fn on_a_thread_of_its_own<T: Send>(call: impl FnOnce() -> T + Send) -> T {
     let answered = std::thread::scope(|scope| {
         std::thread::Builder::new()

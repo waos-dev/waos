@@ -12,9 +12,13 @@ local = ["web-audio-api/cpal"]
 
 [dependencies]
 async-trait.workspace = true
+tokio.workspace = true
 waos-cap-permissions.workspace = true
 waos-kernel.workspace = true
 web-audio-api.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

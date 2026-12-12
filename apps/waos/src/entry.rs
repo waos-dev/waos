@@ -183,14 +183,8 @@ fn start_shell(app: &mut waft::App) {
             rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
         }
         LaunchMode::Launcher => {
-            let (launcher, sources) = create_shell_states(
-                app,
-                system,
-                display_hub,
-                &state_root,
-                &packages_dir,
-                rt_handle.clone(),
-            );
+            let (launcher, sources) =
+                create_shell_states(app, system, display_hub, &state_root, rt_handle.clone());
             guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
             let open_after = config.open_app.map(|id| (launcher.clone(), id));
             ui::mount_shell(
@@ -205,14 +199,8 @@ fn start_shell(app: &mut waft::App) {
         }
         LaunchMode::Phone => {
             let prompt_overlay = PromptOverlay::start(app, &prompter);
-            let (launcher, sources) = create_shell_states(
-                app,
-                system,
-                display_hub,
-                &state_root,
-                &packages_dir,
-                rt_handle.clone(),
-            );
+            let (launcher, sources) =
+                create_shell_states(app, system, display_hub, &state_root, rt_handle.clone());
             guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
             let open_after = config.open_app.map(|id| (launcher.clone(), id));
             ui::mount_shell(
@@ -249,7 +237,6 @@ fn create_shell_states(
     system: Arc<System>,
     display_hub: Arc<WaftDisplayHub>,
     state_root: &Path,
-    packages_dir: &Path,
     rt_handle: tokio::runtime::Handle,
 ) -> (waft::Entity<LauncherState>, waft::Entity<SourcesState>) {
     let package_manager = system
@@ -261,11 +248,7 @@ fn create_shell_states(
         eprintln!("failed to load app catalog ({err}); starting with empty catalog");
         AppCatalog::in_memory()
     });
-    let manager = Arc::new(
-        AppManager::new(system, catalog)
-            .with_packages_dir(packages_dir)
-            .with_windows(display_hub),
-    );
+    let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
     let launcher = app.new_entity(|cx| LauncherState::new(manager.clone(), rt_handle.clone(), cx));
     let sources = app.new_entity(|cx| SourcesState::new(package_manager, manager, rt_handle, cx));
     (launcher, sources)

@@ -542,8 +542,12 @@ impl System {
     /// Launches either a `pkg://id[#component]` / `bin://<cmd>` URL or a local `.wasm` file.
     pub async fn launch(&self, target: &str, spec: LaunchSpec) -> Result<ProcessHandle, String> {
         let name = spec.name.clone();
-        let env = self.assemble_env(spec).await?;
         let executable = self.resolve_executable(target).await?;
+        let identity = executable
+            .identity()
+            .map(str::to_owned)
+            .unwrap_or_else(|| spec.name.clone());
+        let env = self.assemble_env(spec, &identity).await?;
         spawn_executable(&self.kernel.root_job(), executable.as_ref(), &name, env)
             .map_err(|e| format!("failed to launch `{target}`: {e}"))
     }
@@ -576,7 +580,11 @@ impl System {
             spec = spec.with_arg(arg);
         }
 
-        let mut env = self.assemble_env(spec).await?;
+        let identity = executable
+            .identity()
+            .map(str::to_owned)
+            .unwrap_or_else(|| app_id.clone());
+        let mut env = self.assemble_env(spec, &identity).await?;
         let mut gates = HashMap::new();
         if !launch.capabilities.is_empty() {
             let broker = self
@@ -585,10 +593,10 @@ impl System {
                 .ok_or("granting app capabilities requires capabilities registered on System")?;
             for cap in launch.capabilities {
                 let grant = broker
-                    .mint(&app_id, &PermissionRequest::new(&cap))
+                    .mint(&identity, &PermissionRequest::new(&cap))
                     .await
                     .map_err(|e| {
-                        format!("failed to mint capability `{cap}` for `{app_id}`: {e}")
+                        format!("failed to mint capability `{cap}` for `{identity}`: {e}")
                     })?;
                 for (path, obj) in grant.bindings {
                     env = env.bind(path, obj);
@@ -602,7 +610,7 @@ impl System {
         let process = spawn_executable(&self.kernel.root_job(), executable.as_ref(), &app_id, env)
             .map_err(|e| format!("failed to launch `{target}`: {e}"))?;
         Ok(AppSession::new(
-            app_id,
+            identity,
             process,
             container.mounts,
             gates,
@@ -632,9 +640,9 @@ impl System {
         Ok(Arc::new(WasmExecutable::new(self.runner.clone(), program)))
     }
 
-    async fn assemble_env(&self, spec: LaunchSpec) -> Result<ProcessEnv, String> {
+    async fn assemble_env(&self, spec: LaunchSpec, identity: &str) -> Result<ProcessEnv, String> {
         let mut env = with_stdio(
-            ProcessEnv::new(),
+            ProcessEnv::new().with_identity(identity),
             spec.stdio.stdin,
             spec.stdio.stdout,
             spec.stdio.stderr,
@@ -688,7 +696,7 @@ impl System {
             env = with_permission_broker(env, broker.clone());
             for cap in spec.pre_grants {
                 let grant = broker
-                    .authorize(&spec.name, &PermissionRequest::new(cap))
+                    .authorize(identity, &PermissionRequest::new(cap))
                     .await
                     .map_err(|e| format!("failed to grant startup capability: {e}"))?;
                 for (path, obj) in grant.bindings {

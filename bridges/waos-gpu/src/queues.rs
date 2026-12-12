@@ -4,6 +4,8 @@
 //! The invariant: a submission starts only inside the gate's `while_allowed`, so none starts
 //! once the embedder holds the program's submissions.
 
+use std::sync::Arc;
+
 use futures::channel::oneshot;
 use wasmtime::component::{Access, FutureReader, Resource};
 
@@ -38,6 +40,9 @@ impl GpuCtx<'_> {
     ) -> wasmtime::Result<SubmissionIndex> {
         let ids: Vec<_> = command_buffers.iter().map(|buffer| buffer.id()).collect();
         let queue = self.table.get(queue)?;
+        if !Arc::ptr_eq(self.instance, queue.device.instance()) {
+            return Ok(0);
+        }
         let index = match self.instance.queue_submit(queue.device.queue_id(), &ids) {
             Ok(index) => index,
             Err((index, error)) => {
@@ -62,6 +67,9 @@ impl gpu::HostQueue for GpuCtx<'_> {
     ) -> wasmtime::Result<()> {
         let buffer = self.table.get(&buffer)?.id();
         let queue = self.table.get(&queue)?;
+        if !Arc::ptr_eq(self.instance, queue.device.instance()) {
+            return Ok(());
+        }
         let written =
             self.instance
                 .queue_write_buffer(queue.device.queue_id(), buffer, offset, &data);
@@ -82,6 +90,9 @@ impl gpu::HostQueue for GpuCtx<'_> {
     ) -> wasmtime::Result<()> {
         let destination = texel_copy_texture(self.table, destination)?;
         let queue = self.table.get(&queue)?;
+        if !Arc::ptr_eq(self.instance, queue.device.instance()) {
+            return Ok(());
+        }
         let written = self.instance.queue_write_texture(
             queue.device.queue_id(),
             &destination,

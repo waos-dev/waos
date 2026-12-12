@@ -8,10 +8,14 @@ description = "Runner-agnostic WebGPU capability backed by wgpu-core (zero Wasmt
 
 [dependencies]
 async-trait.workspace = true
+tokio.workspace = true
 waos-cap-permissions.workspace = true
 waos-kernel.workspace = true
 wgpu-core.workspace = true
 wgpu-types.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
 workspace = true

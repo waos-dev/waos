@@ -92,6 +92,7 @@ pub struct ProcessHandle {
 pub(crate) struct Process {
     id: ProcessId,
     name: String,
+    identity: String,
     job: Arc<Job>,
     handles: Arc<HandleTable>,
     namespace: Namespace,
@@ -117,9 +118,11 @@ impl ProcessHandle {
         let namespace = Namespace::install(env.entries, handles.clone());
         let id = job.inner().kernel().alloc_process_id();
 
+        let identity = env.identity.unwrap_or_else(|| name.to_owned());
         let process = Arc::new(Process {
             id,
             name: name.to_owned(),
+            identity,
             job: job.inner().clone(),
             handles,
             namespace,
@@ -154,6 +157,12 @@ impl ProcessHandle {
 
     pub fn name(&self) -> &str {
         &self.inner.name
+    }
+
+    /// Unforgeable security identity of the program running in this process (e.g. canonical
+    /// package ID), distinct from the parent-chosen diagnostic `name`.
+    pub fn identity(&self) -> &str {
+        &self.inner.identity
     }
 
     pub fn rights(&self) -> ProcessRights {

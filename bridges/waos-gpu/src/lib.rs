@@ -24,7 +24,6 @@ mod device_loss;
 mod devices;
 mod embedder;
 mod errors;
-mod gpu_object;
 mod limits;
 #[cfg(test)]
 mod noop;
@@ -40,13 +39,15 @@ use std::sync::Arc;
 
 use wasmtime::component::{HasData, ResourceTable};
 
-pub use bridge::{GpuBridge, surface_target_object, with_gpu};
+pub use bridge::{GpuBridge, with_gpu};
 pub use device_loss::{DeviceLoss, DeviceLostInfo};
 pub use devices::{Device, WeakDevice};
 pub use embedder::{AdapterChooser, DeviceListener, DeviceOpener, SubmissionGate};
-pub use gpu_object::{GpuObject, GpuObjectId};
-pub use surfaces::{Surface, SurfaceFrame, SurfaceTarget, WeakSurface};
+pub use surfaces::{Surface, WeakSurface};
 pub use textures::{Texture, TextureDescriptor};
+pub use waos_cap_gpu::{
+    GpuObject, GpuObjectId, SurfaceFrame, SurfaceTarget, surface_target_object,
+};
 
 /// The wgpu crates this crate works at, so an embedder works at the same version.
 pub mod reexports {

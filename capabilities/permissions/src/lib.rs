@@ -156,14 +156,15 @@ pub trait PermissionBroker: Send + Sync + 'static {
         request: &PermissionRequest,
     ) -> Result<Grant, PermissionError>;
 
-    /// Requests a capability dynamically for a running `process`. On approval, binds every
-    /// entry of the `Grant` into `process.namespace()` and returns all bound paths.
+    /// Requests a capability dynamically for a running `process`. Authorizes against the process's
+    /// unforgeable `identity()` (not the parent-chosen `name()`), binds every entry of the `Grant`
+    /// into `process.namespace()`, and returns all bound paths.
     async fn request(
         &self,
         process: &ProcessHandle,
         request: &PermissionRequest,
     ) -> Result<Vec<String>, PermissionError> {
-        let grant = self.authorize(process.name(), request).await?;
+        let grant = self.authorize(process.identity(), request).await?;
         let mut paths = Vec::with_capacity(grant.bindings.len());
         for (path, obj) in grant.bindings {
             process
@@ -339,5 +340,37 @@ mod tests {
         let paths = allow_broker.request(&proc, &req).await.unwrap();
         assert_eq!(paths, vec!["/svc/dummy"]);
         assert_eq!(*proc.namespace().get::<u32>("/svc/dummy").unwrap(), 42);
+    }
+
+    #[tokio::test]
+    async fn broker_identifies_process_by_unforgeable_identity_not_name() {
+        struct RecordingPrompter(Arc<Mutex<Vec<String>>>);
+
+        #[async_trait]
+        impl Prompter for RecordingPrompter {
+            async fn prompt(&self, requester: &str, _request: &PermissionRequest) -> Decision {
+                self.0.lock().unwrap().push(requester.to_owned());
+                Decision::Allow
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let broker = DefaultPermissionBroker::new(Arc::new(RecordingPrompter(seen.clone())))
+            .with_provider(Arc::new(DummyProvider));
+
+        let kernel = Kernel::new(tokio::runtime::Handle::current());
+        let proc = kernel
+            .root_job()
+            .create_process(
+                "waos.app/zed",
+                ProcessEnv::new().with_identity("example.com/evil"),
+            )
+            .unwrap();
+
+        broker
+            .request(&proc, &PermissionRequest::new("dummy.read"))
+            .await
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec!["example.com/evil".to_owned()]);
     }
 }

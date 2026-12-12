@@ -9,10 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use waos_cap_packages::{
-    PackageManifest, ProgressCallback, install_bare_wasm_bytes, install_verified_wapk_bytes,
-    install_wapk_bytes, install_wapk_file, uninstall_package,
-};
+use waos_cap_packages::{PackageManager, PackageManifest, ProgressCallback};
 use waos_cap_views::WindowManager;
 
 use crate::{AppLaunch, AppSession, System};
@@ -325,7 +322,6 @@ struct DiscoveredPackage {
 pub struct AppManager {
     system: Arc<System>,
     catalog: AppCatalog,
-    packages_dir: Option<PathBuf>,
     installed_packages: Mutex<Vec<DiscoveredPackage>>,
     all_installed: Mutex<Vec<PackageManifest>>,
     windows: Option<Arc<dyn WindowManager>>,
@@ -339,19 +335,12 @@ impl AppManager {
         Self {
             system,
             catalog,
-            packages_dir: None,
             installed_packages: Mutex::new(Vec::new()),
             all_installed: Mutex::new(Vec::new()),
             windows: None,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             changes_tx,
         }
-    }
-
-    /// Configures the writable host directory backing `.wapk` installation and package removal.
-    pub fn with_packages_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.packages_dir = Some(dir.into());
-        self
     }
 
     /// Attaches a host [`WindowManager`] for focus-on-relaunch and window cleanup on stop/exit.
@@ -418,74 +407,69 @@ impl AppManager {
         Ok(())
     }
 
-    /// Installs a `.wapk` archive file into the configured package store and refreshes.
+    fn require_package_manager(&self) -> Result<&Arc<dyn PackageManager>, String> {
+        self.system
+            .package_manager()
+            .ok_or_else(|| "no package manager configured on System".to_owned())
+    }
+
+    async fn finish_install(&self, manifest: PackageManifest) -> Result<PackageManifest, String> {
+        self.stop(&manifest.id);
+        let _ = self.catalog.remove(&manifest.id);
+        self.refresh_packages().await?;
+        Ok(manifest)
+    }
+
+    /// Installs a `.wapk` archive file via the OS [`PackageManager`], stops any running old
+    /// instance of the package, and refreshes.
     pub async fn install_wapk_file(&self, path: &Path) -> Result<PackageManifest, String> {
-        let manifest = if let Some(pm) = self.system.package_manager() {
-            pm.install_wapk_file(path)
-                .await
-                .map_err(|e| format!("failed to install .wapk: {e}"))?
-        } else {
-            let dir = self.require_packages_dir()?;
-            install_wapk_file(path, &dir).map_err(|e| format!("failed to install .wapk: {e}"))?
-        };
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
+        let pm = self.require_package_manager()?;
+        let manifest = pm
+            .install_wapk_file(path)
+            .await
+            .map_err(|e| format!("failed to install .wapk: {e}"))?;
+        self.finish_install(manifest).await
     }
 
-    /// Installs a `.wapk` archive from in-memory bytes and refreshes.
+    /// Installs a `.wapk` archive from in-memory bytes via the OS [`PackageManager`], stops any
+    /// running old instance, and refreshes.
     pub async fn install_wapk_bytes(&self, bytes: &[u8]) -> Result<PackageManifest, String> {
-        let manifest = if let Some(pm) = self.system.package_manager() {
-            pm.install_wapk_bytes(bytes)
-                .await
-                .map_err(|e| format!("failed to install .wapk: {e}"))?
-        } else {
-            let dir = self.require_packages_dir()?;
-            install_wapk_bytes(bytes, &dir).map_err(|e| format!("failed to install .wapk: {e}"))?
-        };
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
+        let pm = self.require_package_manager()?;
+        let manifest = pm
+            .install_wapk_bytes(bytes)
+            .await
+            .map_err(|e| format!("failed to install .wapk: {e}"))?;
+        self.finish_install(manifest).await
     }
 
-    /// Verifies `bytes` against `expected_sha256`, installs the `.wapk`, and refreshes.
+    /// Verifies `bytes` against `expected_sha256`, installs via [`PackageManager`], stops any
+    /// running old instance, and refreshes.
     pub async fn install_verified_wapk_bytes(
         &self,
         bytes: &[u8],
         expected_sha256: &str,
     ) -> Result<PackageManifest, String> {
-        let manifest = if let Some(pm) = self.system.package_manager() {
-            pm.install_verified_wapk_bytes(bytes, expected_sha256)
-                .await
-                .map_err(|e| format!("failed to install verified .wapk: {e}"))?
-        } else {
-            let dir = self.require_packages_dir()?;
-            install_verified_wapk_bytes(bytes, expected_sha256, &dir)
-                .map_err(|e| format!("failed to install verified .wapk: {e}"))?
-        };
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
+        let pm = self.require_package_manager()?;
+        let manifest = pm
+            .install_verified_wapk_bytes(bytes, expected_sha256)
+            .await
+            .map_err(|e| format!("failed to install verified .wapk: {e}"))?;
+        self.finish_install(manifest).await
     }
 
     /// Installs `pkg_id` from `source_override` (or configured sources) via the OS
-    /// [`PackageManager`](waos_cap_packages::PackageManager) and refreshes.
+    /// [`PackageManager`], stops any running old instance, and refreshes.
     pub async fn install_from_source(
         &self,
         pkg_id: &str,
         source_override: Option<&str>,
     ) -> Result<PackageManifest, String> {
-        let pm = self
-            .system
-            .package_manager()
-            .ok_or_else(|| "no package manager configured on System".to_owned())?;
+        let pm = self.require_package_manager()?;
         let manifest = pm
             .install_from_source(pkg_id, source_override)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
+        self.finish_install(manifest).await
     }
 
     /// Like [`install_from_source`](Self::install_from_source), forwarding download and install
@@ -496,17 +480,12 @@ impl AppManager {
         source_override: Option<&str>,
         on_progress: ProgressCallback,
     ) -> Result<PackageManifest, String> {
-        let pm = self
-            .system
-            .package_manager()
-            .ok_or_else(|| "no package manager configured on System".to_owned())?;
+        let pm = self.require_package_manager()?;
         let manifest = pm
             .install_from_source_with_progress(pkg_id, source_override, on_progress)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
+        self.finish_install(manifest).await
     }
 
     /// Returns manifests of all installed packages (both Window apps and Terminal tools).
@@ -517,56 +496,42 @@ impl AppManager {
             .clone()
     }
 
-    /// Stops `pkg_id` if running, removes it from the catalog and package store (including
-    /// Terminal-only packages), and refreshes.
+    /// Stops `pkg_id` if running, removes it from the catalog and/or uninstalls it via
+    /// [`PackageManager`] (including Terminal-only packages), and refreshes.
     pub async fn uninstall_package_by_id(&self, pkg_id: &str) -> Result<bool, String> {
         self.stop(pkg_id);
         let mut removed = self.catalog.remove(pkg_id)?;
-        if let Some(pm) = self.system.package_manager() {
-            if pm
+        let mut uninstalled_pkg = false;
+        if let Some(pm) = self.system.package_manager()
+            && pm
                 .uninstall(pkg_id)
                 .await
                 .map_err(|e| format!("failed to uninstall `{pkg_id}`: {e}"))?
-            {
-                removed = true;
-            }
-        } else if let Some(dir) = &self.packages_dir
-            && uninstall_package(pkg_id, dir)
-                .map_err(|e| format!("failed to uninstall `{pkg_id}`: {e}"))?
         {
             removed = true;
+            uninstalled_pkg = true;
         }
-        if removed {
+        if uninstalled_pkg {
             self.refresh_packages().await?;
+        } else if removed {
+            self.notify_changed();
         }
         Ok(removed)
     }
 
-    /// Wraps a bare `.wasm` byte slice into an installed package (for mobile file handles/streams)
-    /// and refreshes.
+    /// Wraps a bare `.wasm` byte slice into an installed package via [`PackageManager`], stops any
+    /// running old instance, and refreshes.
     pub async fn install_bare_wasm_bytes(
         &self,
         name_hint: &str,
         bytes: &[u8],
     ) -> Result<PackageManifest, String> {
-        let manifest = if let Some(pm) = self.system.package_manager() {
-            pm.install_bare_wasm_bytes(name_hint, bytes)
-                .await
-                .map_err(|e| format!("failed to install .wasm: {e}"))?
-        } else {
-            let dir = self.require_packages_dir()?;
-            install_bare_wasm_bytes(name_hint, bytes, &dir)
-                .map_err(|e| format!("failed to install .wasm: {e}"))?
-        };
-        let _ = self.catalog.remove(&manifest.id);
-        self.refresh_packages().await?;
-        Ok(manifest)
-    }
-
-    fn require_packages_dir(&self) -> Result<PathBuf, String> {
-        self.packages_dir
-            .clone()
-            .ok_or_else(|| "no writable packages directory configured".to_owned())
+        let pm = self.require_package_manager()?;
+        let manifest = pm
+            .install_bare_wasm_bytes(name_hint, bytes)
+            .await
+            .map_err(|e| format!("failed to install .wasm: {e}"))?;
+        self.finish_install(manifest).await
     }
 
     /// Lists all discovered Window packages and local catalog apps with their current run state.
@@ -689,31 +654,10 @@ impl AppManager {
         Ok(())
     }
 
-    /// Stops `app_id` if running, removes it from the catalog and/or uninstalls its package
-    /// directory, and notifies observers.
-    pub fn remove(&self, app_id: &str) -> Result<bool, String> {
-        self.stop(app_id);
-        let mut removed = self.catalog.remove(app_id)?;
-        let is_installed = {
-            let mut pkgs = self
-                .installed_packages
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            let before = pkgs.len();
-            pkgs.retain(|p| p.entry.id != app_id);
-            pkgs.len() != before
-        };
-        if is_installed {
-            if let Some(dir) = &self.packages_dir {
-                uninstall_package(app_id, dir)
-                    .map_err(|e| format!("failed to uninstall package `{app_id}`: {e}"))?;
-            }
-            removed = true;
-        }
-        if removed {
-            self.notify_changed();
-        }
-        Ok(removed)
+    /// Stops `app_id` if running, removes it from the catalog and/or uninstalls its package via
+    /// [`PackageManager`], and notifies observers.
+    pub async fn remove(&self, app_id: &str) -> Result<bool, String> {
+        self.uninstall_package_by_id(app_id).await
     }
 
     /// Launches `app_id` from installed packages or the catalog, or returns the active
@@ -940,7 +884,7 @@ mod tests {
         assert!(manager.launch("missing").await.is_err());
         assert!(!manager.stop("demo"));
 
-        assert!(manager.remove("demo").unwrap());
+        assert!(manager.remove("demo").await.unwrap());
         assert_eq!(*rx.borrow_and_update(), 2);
         assert!(manager.apps().is_empty());
     }
@@ -977,13 +921,24 @@ mod tests {
 
         let host_dir = Arc::new(waos_cap_files::HostDirectory::open(&pkgs_dir).unwrap());
         let store = Arc::new(waos_cap_packages::DirPackageStore::new(host_dir));
+        let http = Arc::new(waos_cap_http::SimulatedHttp::new(|_| {
+            Err(waos_cap_http::HttpError::InternalError(Some(
+                "offline test".into(),
+            )))
+        }));
+        let pkg_mgr = Arc::new(waos_cap_packages::HostPackageManager::new(
+            tmp.path(),
+            &pkgs_dir,
+            http,
+        ));
         let system = Arc::new(
             System::builder(tokio::runtime::Handle::current())
                 .with_packages(store)
+                .with_package_manager(pkg_mgr)
                 .build()
                 .unwrap(),
         );
-        let manager = AppManager::new(system, AppCatalog::in_memory()).with_packages_dir(&pkgs_dir);
+        let manager = AppManager::new(system, AppCatalog::in_memory());
 
         manager.refresh_packages().await.unwrap();
         assert!(manager.apps().is_empty(), "terminal packages stay hidden");
@@ -999,7 +954,7 @@ mod tests {
             Some(&b"\x89PNG-zed-icon"[..])
         );
 
-        assert!(manager.remove("zed").unwrap());
+        assert!(manager.remove("zed").await.unwrap());
         assert!(manager.apps().is_empty());
         assert!(!pkgs_dir.join("zed").exists());
     }

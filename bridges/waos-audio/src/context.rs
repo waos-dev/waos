@@ -21,10 +21,10 @@ struct ContextParts {
 }
 
 impl Context {
-    pub(crate) fn new(context: AudioContext, sink_id: String) -> Self {
+    pub(crate) fn new(context: Arc<AudioContext>, sink_id: String) -> Self {
         let state_changes = StateChanges::of(context.base());
         Self(Arc::new(ContextParts {
-            context: Arc::new(context),
+            context,
             sink_id: Mutex::new(sink_id),
             state_changes,
         }))

@@ -64,6 +64,7 @@ impl ProgramResolver for PackageResolver {
 
         let inner = runner.load(&package, spec).await?;
         Ok(Arc::new(PackageExecutable {
+            package_id: package.manifest.id,
             pkg_root: package.root,
             inner,
         }))
@@ -71,11 +72,16 @@ impl ProgramResolver for PackageResolver {
 }
 
 struct PackageExecutable {
+    package_id: String,
     pkg_root: Arc<dyn Directory>,
     inner: Arc<dyn Executable>,
 }
 
 impl Executable for PackageExecutable {
+    fn identity(&self) -> Option<&str> {
+        Some(&self.package_id)
+    }
+
     fn prepare_env(&self, env: ProcessEnv) -> ProcessEnv {
         let pkg_cap = DirHandle::new(
             self.pkg_root.clone(),

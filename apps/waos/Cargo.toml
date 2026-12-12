@@ -57,8 +57,6 @@ waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978
 waft-services = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
 waos-boot.workspace = true
-waos-bridge-waos-gpu.workspace = true
-waos-bridge-waos-views.workspace = true
 waos-cap-audio = { workspace = true, features = ["local"] }
 waos-cap-clipboard.workspace = true
 waos-cap-clocks.workspace = true
@@ -75,7 +73,6 @@ waos-cap-sockets.workspace = true
 waos-cap-system.workspace = true
 waos-cap-views.workspace = true
 waos-kernel.workspace = true
-wasmtime.workspace = true
 wgpu-core.workspace = true
 wgpu-hal = "30"
 wgpu-types.workspace = true

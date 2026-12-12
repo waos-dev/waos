@@ -3,11 +3,17 @@
 //! Zero Wasmtime or WIT dependencies:
 //! - `Gpu`: holds a `wgpu_core::global::Global` instance (`Gpu::host()` for Metal/Vulkan/DX12,
 //!   `Gpu::simulated()` for the headless `noop` backend).
-//! - `GpuHandle`: live-revocable capability handle bound at `/svc/gpu`.
+//! - `GpuHandle`: live-revocable capability handle bound at `/svc/gpu` that tracks opened devices
+//!   and destroys them immediately on revocation.
+//! - `GpuObject` / `SurfaceTarget`: runner-agnostic GPU resource ownership and presentation target.
 //! - `GpuProvider`: `CapabilityProvider` for `"gpu"`.
 
+mod gpu_object;
+mod surface;
+
 use std::fmt;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
@@ -15,6 +21,9 @@ use waos_kernel::{Namespace, RevokeGate, RevokeToken};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId};
 use wgpu_core::instance::RequestDeviceError;
+
+pub use gpu_object::{GpuObject, GpuObjectId};
+pub use surface::{SurfaceFrame, SurfaceTarget, surface_target_object};
 
 /// Re-exported wgpu crates so bridges and host frontends share the exact same version.
 pub mod reexports {
@@ -88,15 +97,25 @@ impl Gpu {
 }
 
 /// Live-revocable capability handle to a `Gpu`.
+///
+/// Tracks every opened `GpuObject<DeviceId>` weakly so live revocation immediately destroys all
+/// open devices belonging to this grant without leaking or retaining dropped devices.
 #[derive(Clone)]
 pub struct GpuHandle {
     inner: Arc<Gpu>,
     revoke: RevokeToken,
+    devices: Arc<Mutex<Vec<Weak<GpuObject<DeviceId>>>>>,
+    watcher_started: Arc<AtomicBool>,
 }
 
 impl GpuHandle {
     pub fn new(inner: Arc<Gpu>, revoke: RevokeToken) -> Self {
-        Self { inner, revoke }
+        Self {
+            inner,
+            revoke,
+            devices: Arc::new(Mutex::new(Vec::new())),
+            watcher_started: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn revoke_token(&self) -> &RevokeToken {
@@ -122,6 +141,61 @@ impl GpuHandle {
             Err(GpuError::Revoked)
         } else {
             Ok(self.inner.device_opener())
+        }
+    }
+
+    /// Registers an opened GPU device under this grant's live revocation scope.
+    ///
+    /// If this handle is already revoked, the device is destroyed immediately and
+    /// `Err(GpuError::Revoked)` is returned. Otherwise, revoking the grant later automatically
+    /// calls `device_destroy` on every still-live tracked device.
+    pub fn track_device(&self, device: &Arc<GpuObject<DeviceId>>) -> Result<(), GpuError> {
+        if self.revoke.is_revoked() {
+            device.instance().device_destroy(device.id());
+            return Err(GpuError::Revoked);
+        }
+        {
+            let mut list = self.devices.lock().unwrap_or_else(|p| p.into_inner());
+            list.retain(|weak| weak.strong_count() > 0);
+            list.push(Arc::downgrade(device));
+        }
+        self.ensure_revoke_watcher();
+        if self.revoke.is_revoked() {
+            destroy_tracked_devices(&self.devices);
+            return Err(GpuError::Revoked);
+        }
+        Ok(())
+    }
+
+    fn ensure_revoke_watcher(&self) {
+        if self
+            .watcher_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            self.watcher_started.store(false, Ordering::Release);
+            return;
+        };
+        let revoke = self.revoke.clone();
+        let devices = self.devices.clone();
+        rt.spawn(async move {
+            revoke.wait_revoked().await;
+            destroy_tracked_devices(&devices);
+        });
+    }
+}
+
+fn destroy_tracked_devices(devices: &Mutex<Vec<Weak<GpuObject<DeviceId>>>>) {
+    let drained: Vec<Weak<GpuObject<DeviceId>>> = {
+        let mut list = devices.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *list)
+    };
+    for weak in drained {
+        if let Some(dev) = weak.upgrade() {
+            dev.instance().device_destroy(dev.id());
         }
     }
 }
@@ -184,5 +258,50 @@ mod tests {
         assert!(handle.instance().is_ok());
         gate.revoke();
         assert_eq!(handle.instance().err(), Some(GpuError::Revoked));
+    }
+
+    #[tokio::test]
+    async fn revoking_gpu_handle_destroys_tracked_open_devices() {
+        let gpu = Arc::new(Gpu::simulated());
+        let gate = RevokeGate::new();
+        let handle = GpuHandle::new(gpu.clone(), gate.token());
+
+        let instance = handle.instance().unwrap().clone();
+        let adapter = instance
+            .request_adapter(
+                &wgpu_types::RequestAdapterOptions::default(),
+                wgpu_types::Backends::NOOP,
+                None,
+            )
+            .unwrap();
+        let (device_id, queue_id) = instance
+            .adapter_request_device(
+                adapter,
+                &wgpu_types::DeviceDescriptor::default(),
+                None,
+                None,
+            )
+            .unwrap();
+        let lost = Arc::new(AtomicBool::new(false));
+        let lost_flag = lost.clone();
+        instance.device_set_device_lost_closure(
+            device_id,
+            Box::new(move |_, _| lost_flag.store(true, Ordering::SeqCst)),
+        );
+
+        let device_obj = Arc::new(GpuObject::new(device_id, &instance));
+        let _queue_obj = GpuObject::new(queue_id, &instance);
+        let _adapter_obj = GpuObject::new(adapter, &instance);
+        handle.track_device(&device_obj).unwrap();
+
+        assert!(!lost.load(Ordering::SeqCst));
+        gate.revoke();
+        tokio::task::yield_now().await;
+        // Poll the device so wgpu-core invokes the device-lost closure for the destroyed device.
+        let _ = instance.device_poll(device_id, wgpu_types::PollType::Poll);
+        assert!(
+            lost.load(Ordering::SeqCst),
+            "revoking GpuHandle should destroy open devices"
+        );
     }
 }

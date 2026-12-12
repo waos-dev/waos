@@ -12,7 +12,7 @@ use std::time::Duration;
 use waft_embedder::{
     CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferUsage,
 };
-use waos_bridge_waos_gpu::{Device, GpuObject, SurfaceFrame, SurfaceTarget};
+use waos_cap_gpu::{GpuObject, SurfaceFrame, SurfaceTarget};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
 use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
@@ -194,9 +194,10 @@ impl SurfaceTarget for CompositionSurfaceTarget {
 
     fn configure(
         &self,
-        device: &Device,
+        device_id: DeviceId,
+        queue_id: QueueId,
         configuration: &SurfaceConfiguration<Vec<TextureFormat>>,
-    ) -> wasmtime::Result<Result<(), ConfigureSurfaceError>> {
+    ) -> Result<Result<(), ConfigureSurfaceError>, String> {
         if configuration.width == 0 || configuration.height == 0 {
             return Ok(Err(ConfigureSurfaceError::ZeroArea));
         }
@@ -211,8 +212,8 @@ impl SurfaceTarget for CompositionSurfaceTarget {
             prev.in_use.store(false, Ordering::Release);
         }
         state.config = Some(ConfiguredSwapchain {
-            device_id: device.device_id(),
-            queue_id: device.queue_id(),
+            device_id,
+            queue_id,
             width: configuration.width,
             height: configuration.height,
             format: configuration.format,
@@ -222,7 +223,7 @@ impl SurfaceTarget for CompositionSurfaceTarget {
         Ok(Ok(()))
     }
 
-    fn current_texture(&self) -> wasmtime::Result<Result<SurfaceFrame, SurfaceError>> {
+    fn current_texture(&self) -> Result<Result<SurfaceFrame, SurfaceError>, String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(prev) = state.current.take() {
             prev.in_use.store(false, Ordering::Release);
@@ -287,7 +288,7 @@ impl SurfaceTarget for CompositionSurfaceTarget {
         }))
     }
 
-    fn discard(&self) -> wasmtime::Result<()> {
+    fn discard(&self) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(prev) = state.current.take() {
             prev.in_use.store(false, Ordering::Release);

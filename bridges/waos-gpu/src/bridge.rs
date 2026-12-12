@@ -4,14 +4,24 @@
 use std::sync::{Arc, OnceLock};
 
 use waos_bridge_waos_kernel::HandleRep;
-use waos_cap_gpu::{CAP_GPU, Gpu, GpuHandle};
-use waos_kernel::{HandleId, Namespace, Object, ProcessEnv};
+use waos_cap_gpu::{CAP_GPU, Gpu, GpuHandle, SurfaceTarget};
+use waos_kernel::{HandleId, Namespace, ProcessEnv};
 use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, SurfaceId};
 
-use crate::{AdapterChooser, DeviceOpener, GpuCtx, HasGpuCtx, Surface, SurfaceTarget, wasdk};
+use crate::{
+    AdapterChooser, Device, DeviceListener, DeviceOpener, GpuCtx, HasGpuCtx, Surface, wasdk,
+};
+
+struct HandleDeviceTracker(Arc<GpuHandle>);
+
+impl DeviceListener for HandleDeviceTracker {
+    fn opened(&self, device: &Device) {
+        let _ = self.0.track_device(device.raw_device());
+    }
+}
 
 /// Per-store private session holding this Wasm instance's `wasdk:gpu` protocol objects and
 /// the most recently resolved `wgpu_core::Global` instance handle.
@@ -20,17 +30,12 @@ struct GpuSession {
     table: ResourceTable,
     instance: Option<Arc<Global>>,
     device_opener: Option<Arc<dyn DeviceOpener>>,
+    device_tracker: Option<HandleDeviceTracker>,
 }
 
 /// Binds a `GpuHandle` capability at `/svc/gpu`.
 pub fn with_gpu(env: ProcessEnv, gpu: Arc<GpuHandle>) -> ProcessEnv {
     env.bind(Namespace::service_path(CAP_GPU), gpu)
-}
-
-/// Packs a `SurfaceTarget` into a kernel [`Object`] suitable for `View::surface_target()`
-/// and `waos:gpu/surface-handles.from-handle`.
-pub fn surface_target_object(target: Arc<dyn SurfaceTarget>) -> Object {
-    Object::from(target)
 }
 
 struct DenyAdapterChooser;
@@ -64,20 +69,21 @@ fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
     let resolved = gpu_handle.and_then(|h| {
         let inst = h.instance().ok()?.clone();
         let opener = h.device_opener().ok()?.cloned();
-        Some((inst, opener))
+        Some((h, inst, opener))
     });
 
     match resolved {
-        Some((inst, opener)) => {
+        Some((handle, inst, opener)) => {
             let instance = session.instance.insert(inst);
             session.device_opener = opener;
+            let tracker = session.device_tracker.insert(HandleDeviceTracker(handle));
             GpuCtx {
                 instance,
                 table: &mut session.table,
                 adapters: None,
                 device_opener: session.device_opener.as_deref(),
                 submissions: None,
-                devices: None,
+                devices: Some(tracker),
             }
         }
         None => GpuCtx {

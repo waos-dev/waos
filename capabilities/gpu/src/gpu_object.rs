@@ -1,26 +1,21 @@
-//! Every wgpu-core object a host hands a program is owned by the resource it is handed out as.
-//! When the resource goes, whether the program drops its handle or its store is dropped with the
-//! handle still in its table, the object is given back to the instance that made it, and wgpu-core
-//! frees it once no submission still uses it.
+//! Owned `wgpu-core` object handles (`GpuObject<Id>`) with RAII drop back to their owning `Global`.
 //!
-//! The invariant: this is the one place wgpu-core's `*_drop` functions are called. A resource
-//! that holds an id any other way leaks it when its program ends.
+//! Zero Wasmtime or WIT dependencies; shared by host surface targets (`apps/waos`), capability
+//! revocation (`waos-cap-gpu`), and WIT bridges (`waos-bridge-waos-gpu`).
 
 use std::sync::Arc;
 
 use wgpu_core::global::Global;
 use wgpu_core::id;
 
-/// A wgpu-core object a program holds: its id, dropped from the instance that made it when this
-/// goes.
+/// A `wgpu-core` object owned by a capability or bridge resource; dropped from its owning `Global`
+/// when the last reference goes away.
 pub struct GpuObject<Id: GpuObjectId> {
     id: Id,
     instance: Arc<Global>,
 }
 
 impl<Id: GpuObjectId> GpuObject<Id> {
-    /// The object `id` on `instance`: one a host made, or one its embedder made and hands to a
-    /// program, such as a view's frame.
     pub fn new(id: Id, instance: &Arc<Global>) -> GpuObject<Id> {
         GpuObject {
             id,
@@ -32,7 +27,7 @@ impl<Id: GpuObjectId> GpuObject<Id> {
         self.id
     }
 
-    /// The instance that made the object, which it is given back to.
+    /// The `Global` instance that created this object.
     pub fn instance(&self) -> &Arc<Global> {
         &self.instance
     }
@@ -44,13 +39,11 @@ impl<Id: GpuObjectId> Drop for GpuObject<Id> {
     }
 }
 
-/// The id of one kind of wgpu-core object, and how an object of that kind is given back.
+/// A `wgpu-core` ID type paired with its drop method on `Global`.
 pub trait GpuObjectId: Copy + Send + Sync + 'static {
-    /// Drops the object from `instance`'s registry.
     fn drop_from(self, instance: &Global);
 }
 
-/// Each kind of object with the function wgpu-core drops it with.
 macro_rules! dropped_with {
     ($($kind:ty => $drop:ident,)*) => {
         $(

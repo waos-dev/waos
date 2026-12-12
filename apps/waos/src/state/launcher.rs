@@ -198,10 +198,26 @@ impl LauncherState {
     }
 
     pub fn remove(&mut self, app_id: &str, cx: &mut Context<Self>) {
-        if let Err(err) = self.manager.remove(app_id) {
-            self.error = Some(LauncherError::from_raw("Couldn’t Remove App", &err));
-            cx.notify();
-        }
+        let manager = self.manager.clone();
+        let id = app_id.to_owned();
+        let join = self.runtime.spawn(async move { manager.remove(&id).await });
+        let weak = cx.weak_entity();
+        cx.spawn(async move |app_cx| {
+            let outcome = match join.await {
+                Ok(res) => res,
+                Err(err) => Err(format!("remove task failed: {err}")),
+            };
+            app_cx.update(|app| {
+                if let Some(entity) = weak.upgrade()
+                    && let Err(err) = outcome
+                {
+                    entity.update(app, |state, cx| {
+                        state.error = Some(LauncherError::from_raw("Couldn’t Remove App", &err));
+                        cx.notify();
+                    });
+                }
+            });
+        });
     }
 
     pub fn stop_all(&self) {
