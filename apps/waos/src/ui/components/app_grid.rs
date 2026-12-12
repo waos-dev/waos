@@ -22,7 +22,7 @@ use waft_cupertino::{
 use waft_services::SystemMouseCursors;
 
 use crate::logic::launcher::{AppRowModel, AppRowState, grid_columns};
-use crate::ui::theme::{RADIUS_TILE, WaosTheme, app_icon_squircle_with_status};
+use crate::ui::components::{RADIUS_TILE, WaosTheme, app_icon_squircle_with_status};
 
 /// Callback reporting the responsive column count computed during layout.
 pub type ColumnsCallback = Rc<dyn Fn(usize)>;

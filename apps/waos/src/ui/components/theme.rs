@@ -1,0 +1,109 @@
+//! WaOS unified Cupertino-based design tokens.
+//!
+//! Neutral, restrained OS chrome that feels native both as a macOS/desktop window with unified
+//! toolbar vibrancy and inside the mobile/tablet Safari-style Deck, automatically following the
+//! host's Light/Dark `Brightness` via `CupertinoTheme`.
+
+use waft::{App, Brightness, BuildContext, Color};
+use waft_cupertino::CupertinoTheme;
+
+pub const RADIUS_CARD: f64 = 18.0;
+pub const RADIUS_PILL: f64 = 22.0;
+pub const RADIUS_BUTTON: f64 = 8.0;
+pub const RADIUS_TILE: f64 = 12.0;
+
+/// Semantic color tokens for WaOS shell chrome.
+#[derive(Clone, Copy, Debug)]
+pub struct WaosTheme {
+    pub brightness: Brightness,
+    pub canvas_bg: Color,
+    /// Translucent surface tint layered over native macOS vibrancy (`WindowBackground::Blurred`).
+    pub canvas_tint: Color,
+    /// Slightly lifted unified toolbar tint over vibrancy.
+    pub toolbar_tint: Color,
+    pub overview_bg: Color,
+    pub surface: Color,
+    pub surface_elevated: Color,
+    pub pill_bg: Color,
+    pub hover_fill: Color,
+    pub selection_fill: Color,
+    pub divider: Color,
+    pub border: Color,
+    pub border_subtle: Color,
+    pub text_primary: Color,
+    pub text_secondary: Color,
+    pub text_tertiary: Color,
+    pub accent: Color,
+    pub success: Color,
+    pub danger: Color,
+    pub scrim: Color,
+}
+
+impl WaosTheme {
+    pub fn of(brightness: Brightness) -> Self {
+        match brightness {
+            Brightness::Dark => Self {
+                brightness,
+                canvas_bg: Color::from_argb(255, 28, 29, 33),
+                canvas_tint: Color::from_argb(148, 30, 31, 36),
+                toolbar_tint: Color::from_argb(56, 255, 255, 255),
+                overview_bg: Color::from_argb(255, 14, 15, 18),
+                surface: Color::from_argb(255, 38, 40, 46),
+                surface_elevated: Color::from_argb(255, 48, 50, 58),
+                pill_bg: Color::from_argb(230, 42, 44, 52),
+                hover_fill: Color::from_argb(22, 255, 255, 255),
+                selection_fill: Color::from_argb(46, 10, 132, 255),
+                divider: Color::from_argb(28, 255, 255, 255),
+                border: Color::from_argb(48, 255, 255, 255),
+                border_subtle: Color::from_argb(120, 255, 255, 255),
+                text_primary: Color::from_argb(255, 245, 246, 250),
+                text_secondary: Color::from_argb(255, 162, 168, 180),
+                text_tertiary: Color::from_argb(255, 118, 124, 136),
+                accent: Color::from_argb(255, 10, 132, 255),
+                success: Color::from_argb(255, 48, 209, 88),
+                danger: Color::from_argb(255, 255, 69, 58),
+                scrim: Color::from_argb(150, 0, 0, 0),
+            },
+            Brightness::Light => Self {
+                brightness,
+                canvas_bg: Color::from_argb(255, 246, 247, 249),
+                canvas_tint: Color::from_argb(156, 250, 251, 253),
+                toolbar_tint: Color::from_argb(84, 255, 255, 255),
+                overview_bg: Color::from_argb(255, 229, 232, 238),
+                surface: Color::from_argb(255, 255, 255, 255),
+                surface_elevated: Color::from_argb(255, 248, 249, 252),
+                pill_bg: Color::from_argb(235, 255, 255, 255),
+                hover_fill: Color::from_argb(14, 0, 0, 0),
+                selection_fill: Color::from_argb(30, 0, 122, 255),
+                divider: Color::from_argb(22, 0, 0, 0),
+                border: Color::from_argb(32, 0, 0, 0),
+                border_subtle: Color::from_argb(35, 0, 0, 0),
+                text_primary: Color::from_argb(255, 29, 31, 36),
+                text_secondary: Color::from_argb(255, 108, 114, 126),
+                text_tertiary: Color::from_argb(255, 146, 152, 164),
+                accent: Color::from_argb(255, 0, 122, 255),
+                success: Color::from_argb(255, 40, 184, 78),
+                danger: Color::from_argb(255, 229, 57, 53),
+                scrim: Color::from_argb(110, 0, 0, 0),
+            },
+        }
+    }
+
+    /// Resolves WaOS tokens from the ambient `CupertinoTheme` / platform brightness.
+    pub fn from_context(app: &mut App, context: BuildContext) -> Self {
+        Self::of(CupertinoTheme::brightness_of(app, context))
+    }
+
+    pub fn dark() -> Self {
+        Self::of(Brightness::Dark)
+    }
+
+    /// Surface color for a top-level shell window (translucent tint when OS vibrancy is active).
+    pub fn window_surface(&self, has_vibrancy: bool) -> Color {
+        if has_vibrancy {
+            self.canvas_tint
+        } else {
+            self.canvas_bg
+        }
+    }
+}

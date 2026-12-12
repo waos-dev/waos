@@ -83,12 +83,14 @@ pub struct AppRowModel {
     pub state: AppRowState,
 }
 
-/// Structured user-facing error rendered inside a native Cupertino alert dialog.
+/// Structured user-facing error rendered inside a unified `WaosAlert`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherError {
     pub title: String,
     pub message: String,
     pub detail: Option<String>,
+    pub app_id: Option<String>,
+    pub app_name: Option<String>,
 }
 
 impl LauncherError {
@@ -104,6 +106,8 @@ impl LauncherError {
                 message: "This app was built for an incompatible WaOS interface version and needs to be rebuilt."
                     .to_owned(),
                 detail: Some(compact_detail(trimmed)),
+                app_id: None,
+                app_name: None,
             };
         }
         if lower.contains("no such file") || lower.contains("not found") {
@@ -111,6 +115,8 @@ impl LauncherError {
                 title,
                 message: "The app file could not be found.".to_owned(),
                 detail: Some(compact_detail(trimmed)),
+                app_id: None,
+                app_name: None,
             };
         }
 
@@ -118,7 +124,16 @@ impl LauncherError {
             title,
             message: strip_leading_noise(trimmed).to_owned(),
             detail: None,
+            app_id: None,
+            app_name: None,
         }
+    }
+
+    /// Associates this error with a specific app so desktop alerts can display its icon.
+    pub fn for_app(mut self, app_id: impl Into<String>, app_name: impl Into<String>) -> Self {
+        self.app_id = Some(app_id.into());
+        self.app_name = Some(app_name.into());
+        self
     }
 }
 

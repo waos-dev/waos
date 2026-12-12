@@ -1,19 +1,12 @@
 //! Safari-style Tab Deck shell for iOS / Tablet / `--phone` mode.
 //!
-//! Renders one unified stack:
-//! - Home page built on the shared [`AppGrid`] (responsive 4-column iOS home grid on Phone,
-//!   multi-column grid on Tablet, with long-press / right-click `CupertinoActionSheet`) and every
-//!   open Guest App tab (`ProgramCanvas`, keyed by `ViewId` so GPU layers and IME state persist
-//!   across switches).
-//! - Bottom Safari bar: compact search pill on Home, floating draggable app capsule on a Tab
-//!   (finger-following horizontal swipe with edge rubber-banding to switch tabs/Home, upward pull
-//!   or tap to open Overview) paired with clean Cupertino icon controls.
-//! - Adaptive Safari Card Overview grid (`CustomScrollView` + `CupertinoScrollbar`, 2 columns on
-//!   Phone and 3–4 on Tablet): live-preview continuous-superellipse cards wrapped in native
-//!   `Dismissible` swipe-to-close, animated with Apple's iOS cubic curve and unmounted on `on_end`
-//!   when closed so live preview layers cost zero idle GPU work.
-//! - Overlaid `CupertinoAlertDialog` permission prompt so single-window platforms never spawn a
-//!   second OS window.
+//! Coordinates three focused pieces:
+//! - Home page (`AppGrid`) and embedded Guest App tabs (`ProgramCanvas`, keyed by `ViewId`).
+//! - [`bottom_bar`]: Safari search pill on Home and finger-following draggable capsule on a Tab.
+//! - [`overview`]: Adaptive multi-column Safari Card Overview with `Dismissible` swipe-to-close.
+
+mod bottom_bar;
+mod overview;
 
 use std::fmt;
 use std::rc::Rc;
@@ -21,41 +14,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use waft::{
-    AnimatedOpacity, AnimatedScale, App, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
-    BorderSide, BorderStyle, BoxDecoration, BoxShadow, BuildContext, Center, ClipRSuperellipse,
-    Color, Column, CompositionLayerView, CrossAxisAlignment, Curves, CustomScrollView,
-    DecoratedBox, DecorationPosition, DismissDirection, Dismissible, EdgeInsets,
-    EdgeInsetsGeometry, Entity, Expanded, FontWeight, FrameCallback, GestureDetector, Handle,
-    HitTestBehavior, Icon, IgnorePointer, IntoWidget, KeyedSubtree, LayoutBuilder, Listenable,
-    Listener, MainAxisAlignment, MouseRegion, Offset, Offstage, Padding, Ref,
-    RoundedSuperellipseBorder, Row, SafeArea, SchedulerBinding, ShapeDecoration, SizedBox,
-    SliverChildListDelegate, SliverList, SliverPadding, Stack, StackFit, State, StateData,
-    StatefulWidget, StatelessWidget, Text, TextAlign, TextEditingController,
-    TextEditingControllerLeaf, TextOverflow, TextStyle, Transform, ValueKey, ViewId as WaftViewId,
-    WidgetRef,
+    AnimatedOpacity, AnimatedScale, App, Border, BorderSide, BorderStyle, BoxDecoration,
+    BuildContext, Center, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsets, Entity,
+    Expanded, FontWeight, FrameCallback, Handle, Icon, IgnorePointer, IntoWidget, KeyedSubtree,
+    LayoutBuilder, Listenable, Listener, MainAxisAlignment, Offstage, Padding, Ref, Row, SafeArea,
+    SchedulerBinding, SizedBox, Stack, StackFit, State, StateData, StatefulWidget, StatelessWidget,
+    Text, TextEditingController, TextEditingControllerLeaf, TextStyle, ValueKey,
+    ViewId as WaftViewId, WidgetRef,
 };
-use waft_cupertino::{
-    CupertinoButton, CupertinoIcons, CupertinoScrollbar, CupertinoSearchTextField,
-};
-use waft_services::SystemMouseCursors;
+use waft_cupertino::{CupertinoButton, CupertinoIcons};
 use waos_cap_permissions::Decision;
 
 use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
-use crate::logic::deck::{
-    DECK_BAR_HEIGHT, DeckMode, DeckModel, DeckPage, TabEntry, damp_pill_drag, is_compact_deck,
-    overview_columns, resolve_horizontal_swipe, should_open_overview_from_drag,
-};
+use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
 use crate::logic::launcher::{LauncherModel, filter_launcher_rows};
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViewHandle, GuestViews};
 use crate::state::launcher::LauncherState;
-use crate::ui::app_grid::AppGrid;
+use crate::ui::components::{AlertPresentation, AppGrid, WaosTheme, error_alert};
+use crate::ui::guest::ProgramCanvas;
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
-use crate::ui::program_canvas::ProgramCanvas;
-use crate::ui::theme::{RADIUS_CARD, WaosTheme, app_icon_squircle, error_alert_modal, modal_scrim};
+
+use self::bottom_bar::build_bottom_bar;
+use self::overview::build_overview_layer;
 
 const OVERVIEW_ANIM_DURATION: Duration = Duration::from_millis(220);
-const MAX_PILL_PULL_UP: f64 = 52.0;
+pub(super) const MAX_PILL_PULL_UP: f64 = 52.0;
 
 /// Reactive bridge connecting `LauncherState`, `DeckState`, `GuestViews`, and `PromptOverlay`
 /// into the [`DeckView`] widget.
@@ -64,7 +48,7 @@ pub struct DeckReader {
     pub deck: Entity<DeckState>,
     pub guest_views: Entity<GuestViews>,
     pub prompt_overlay: Entity<PromptOverlay>,
-    pub prompter: std::sync::Arc<WaftPrompter>,
+    pub prompter: Arc<WaftPrompter>,
     pub host_view_id: WaftViewId,
 }
 
@@ -217,8 +201,8 @@ impl StatefulWidget for DeckView {
 pub struct DeckViewState {
     state: StateData<DeckView>,
     search_controller: Option<Ref<TextEditingController>>,
-    pill_drag_dx: f64,
-    pill_drag_dy: f64,
+    pub(super) pill_drag_dx: f64,
+    pub(super) pill_drag_dy: f64,
     overview_mounted: bool,
     overview_visible: bool,
 }
@@ -237,7 +221,7 @@ impl DeckViewState {
         }
     }
 
-    fn reset_pill_drag(self: Handle<Self>, app: &mut App) {
+    pub(super) fn reset_pill_drag(self: Handle<Self>, app: &mut App) {
         let st = app.get(self);
         if st.pill_drag_dx != 0.0 || st.pill_drag_dy != 0.0 {
             self.set_state(app, |s| {
@@ -383,22 +367,29 @@ impl State for DeckViewState {
             let on_allow_cb = w.on_resolve_prompt.clone();
             let on_deny_cb = w.on_resolve_prompt.clone();
             let icon_bytes = icon_for_app(&w.launcher, &model.requester);
-            let dialog = PermissionDialog {
-                model: model.clone(),
-                icon_bytes,
-                presentation: PermissionPresentation::ModalOverlay,
-                window: None,
-                on_allow: Listener::new(move |app| {
-                    (on_allow_cb)(app, prompt_id, Decision::Allow);
-                }),
-                on_deny: Listener::new(move |app| {
-                    (on_deny_cb)(app, prompt_id, Decision::Deny);
-                }),
-            }
-            .into_widget();
-            layers.push(modal_scrim(&theme, dialog));
+            layers.push(
+                PermissionDialog {
+                    model: model.clone(),
+                    icon_bytes,
+                    presentation: PermissionPresentation::ModalOverlay,
+                    window: None,
+                    on_allow: Listener::new(move |app| {
+                        (on_allow_cb)(app, prompt_id, Decision::Allow);
+                    }),
+                    on_deny: Listener::new(move |app| {
+                        (on_deny_cb)(app, prompt_id, Decision::Deny);
+                    }),
+                }
+                .into_widget(),
+            );
         } else if let Some(error) = &w.launcher.error {
-            layers.push(error_alert_modal(error, &theme, w.on_dismiss_error.clone()));
+            layers.push(error_alert(
+                error,
+                None,
+                AlertPresentation::MobileModal,
+                &theme,
+                w.on_dismiss_error.clone(),
+            ));
         }
 
         DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
@@ -521,506 +512,7 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
 }
 
-fn build_bottom_bar(
-    w: &DeckView,
-    theme: &WaosTheme,
-    state_handle: Handle<DeckViewState>,
-    search_controller: waft::TextEditingControllerRef,
-    pill_drag_dx: f64,
-    pill_drag_dy: f64,
-) -> WidgetRef {
-    let bar_content = match w.deck.active_tab() {
-        None => build_home_bar(w, theme, search_controller),
-        Some(tab) => build_tab_bar(w, tab, theme, state_handle, pill_drag_dx, pill_drag_dy),
-    };
-
-    DecoratedBox::new(
-        BoxDecoration::new()
-            .color(theme.surface)
-            .border(top_hairline(theme)),
-    )
-    .child(
-        SafeArea::new(
-            SizedBox::new()
-                .height(DECK_BAR_HEIGHT)
-                .child(Padding::new(EdgeInsets::symmetric(10.0, 14.0)).child(bar_content)),
-        )
-        .top(false),
-    )
-    .into_widget()
-}
-
-fn build_home_bar(
-    w: &DeckView,
-    theme: &WaosTheme,
-    search_controller: waft::TextEditingControllerRef,
-) -> WidgetRef {
-    let search = Expanded::new(
-        SizedBox::new().height(36.0).child(
-            CupertinoSearchTextField::new()
-                .controller(search_controller)
-                .placeholder("Search")
-                .style(
-                    TextStyle::new()
-                        .font_size(14.5)
-                        .letter_spacing(0.0)
-                        .color(theme.text_primary),
-                )
-                .placeholder_style(
-                    TextStyle::new()
-                        .font_size(14.5)
-                        .letter_spacing(0.0)
-                        .color(theme.text_secondary),
-                )
-                .item_size(16.0)
-                .border_radius(BorderRadius::circular(18.0))
-                .padding(EdgeInsetsGeometry::from_ltrb(6.0, 7.0, 8.0, 7.0))
-                .prefix_insets(EdgeInsetsGeometry::from_ltrb(10.0, 0.0, 2.0, 0.0))
-                .suffix_insets(EdgeInsetsGeometry::from_ltrb(0.0, 0.0, 8.0, 0.0)),
-        ),
-    )
-    .into_widget();
-
-    let mut row_items: Vec<WidgetRef> = vec![search];
-    if !w.deck.tabs.is_empty() {
-        row_items.push(bar_icon_button(
-            CupertinoIcons::square_on_square(),
-            21.0,
-            theme,
-            w.on_open_overview.clone(),
-        ));
-    }
-
-    Row::new()
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .spacing(8.0)
-        .children(row_items)
-        .into_widget()
-}
-
-fn build_tab_bar(
-    w: &DeckView,
-    tab: &TabEntry,
-    theme: &WaosTheme,
-    state_handle: Handle<DeckViewState>,
-    pill_drag_dx: f64,
-    pill_drag_dy: f64,
-) -> WidgetRef {
-    let on_home_cb = w.on_select_page.clone();
-    let home_btn = bar_icon_button(
-        CupertinoIcons::square_grid_2x2(),
-        20.0,
-        theme,
-        Listener::new(move |app| (on_home_cb)(app, DeckPage::Home)),
-    );
-
-    let tabs_btn = bar_icon_button(
-        CupertinoIcons::square_on_square(),
-        21.0,
-        theme,
-        w.on_open_overview.clone(),
-    );
-
-    let strip_index = w.deck.active_strip_index();
-    let at_leading = strip_index == 0;
-    let at_trailing = strip_index + 1 >= w.deck.strip_len();
-
-    let step_cb = w.on_step_strip.clone();
-    let overview_up = w.on_open_overview.clone();
-    let overview_tap = w.on_open_overview.clone();
-
-    let capsule_shadow = BoxShadow::new(
-        Color::from_argb(24, 0, 0, 0),
-        Offset::new(0.0, 1.5),
-        6.0,
-        0.0,
-        BlurStyle::Normal,
-    );
-
-    let capsule = DecoratedBox::new(
-        BoxDecoration::new()
-            .color(theme.pill_bg)
-            .border_radius(BorderRadius::circular(19.0))
-            .border(Border::all(
-                theme.border,
-                0.75,
-                BorderStyle::Solid,
-                BorderSide::STROKE_ALIGN_INSIDE,
-            ))
-            .box_shadow(vec![capsule_shadow]),
-    )
-    .child(
-        SizedBox::new().height(38.0).child(
-            Padding::new(EdgeInsets::symmetric(0.0, 14.0)).child(
-                Center::new().child(
-                    Row::new()
-                        .main_axis_size(waft::MainAxisSize::Min)
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .spacing(7.0)
-                        .children([
-                            app_icon_squircle(
-                                tab.display_title(),
-                                &tab.app_id,
-                                icon_for_app(&w.launcher, &tab.app_id),
-                                18.0,
-                                false,
-                                theme,
-                            ),
-                            waft::Flexible::new(
-                                Text::new(tab.display_title())
-                                    .style(
-                                        TextStyle::new()
-                                            .color(theme.text_primary)
-                                            .font_size(13.5)
-                                            .font_weight(FontWeight::W500)
-                                            .letter_spacing(0.0),
-                                    )
-                                    .text_align(TextAlign::Center)
-                                    .max_lines(1)
-                                    .overflow(TextOverflow::Ellipsis),
-                            )
-                            .into_widget(),
-                        ]),
-                ),
-            ),
-        ),
-    );
-
-    let translated_capsule =
-        Transform::translate(Offset::new(pill_drag_dx, pill_drag_dy)).child(capsule);
-
-    let title_pill = GestureDetector::new()
-        .behavior(HitTestBehavior::Opaque)
-        .on_tap(overview_tap)
-        .on_horizontal_drag_update(Rc::new(move |app, details| {
-            let next_raw = app.get(state_handle).pill_drag_dx + details.delta.dx();
-            let damped = damp_pill_drag(next_raw, at_leading, at_trailing);
-            state_handle.set_state(app, |s| s.pill_drag_dx = damped);
-        }))
-        .on_horizontal_drag_end(Rc::new(move |app, details| {
-            let dx = app.get(state_handle).pill_drag_dx;
-            state_handle.reset_pill_drag(app);
-            let step = resolve_horizontal_swipe(dx, details.velocity.pixels_per_second.dx());
-            if step != 0 {
-                (step_cb)(app, step);
-            }
-        }))
-        .on_horizontal_drag_cancel(Listener::new(move |app| {
-            state_handle.reset_pill_drag(app);
-        }))
-        .on_vertical_drag_update(Rc::new(move |app, details| {
-            let next = (app.get(state_handle).pill_drag_dy + details.delta.dy())
-                .clamp(-MAX_PILL_PULL_UP, 0.0);
-            state_handle.set_state(app, |s| s.pill_drag_dy = next);
-        }))
-        .on_vertical_drag_end(Rc::new(move |app, details| {
-            let dy = app.get(state_handle).pill_drag_dy;
-            state_handle.reset_pill_drag(app);
-            if should_open_overview_from_drag(dy, details.velocity.pixels_per_second.dy()) {
-                overview_up.call(app);
-            }
-        }))
-        .on_vertical_drag_cancel(Listener::new(move |app| {
-            state_handle.reset_pill_drag(app);
-        }))
-        .child(translated_capsule);
-
-    Row::new()
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .spacing(8.0)
-        .children([home_btn, Expanded::new(title_pill).into_widget(), tabs_btn])
-        .into_widget()
-}
-
-fn build_overview_layer(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
-    let tabs = w.tabs.clone();
-    let launcher = w.launcher.clone();
-    let active = w.deck.active;
-    let on_select = w.on_select_page.clone();
-    let on_close = w.on_close_tab.clone();
-    let theme_copy = *theme;
-
-    let grid = LayoutBuilder::new(move |_app, _ctx, constraints| {
-        const SIDE_PAD: f64 = 16.0;
-        const GAP: f64 = 14.0;
-        let usable = (constraints.max_width - SIDE_PAD * 2.0).max(200.0);
-        let cols = overview_columns(constraints.max_width);
-        let card_width =
-            ((usable - GAP * (cols.saturating_sub(1) as f64)) / cols as f64).max(120.0);
-        let card_height = (card_width * 1.32).clamp(190.0, 290.0);
-
-        let mut rows: Vec<WidgetRef> = Vec::new();
-        for (row_idx, chunk) in tabs.chunks(cols).enumerate() {
-            let mut cells: Vec<WidgetRef> = Vec::with_capacity(cols);
-            for (entry, handle) in chunk {
-                let is_current = active == DeckPage::Tab(entry.view_id);
-                let icon_bytes = icon_for_app(&launcher, &entry.app_id);
-                cells.push(
-                    Expanded::new(build_overview_card(
-                        entry,
-                        icon_bytes,
-                        handle.as_ref(),
-                        is_current,
-                        card_height,
-                        &theme_copy,
-                        on_select.clone(),
-                        on_close.clone(),
-                    ))
-                    .into_widget(),
-                );
-            }
-            while cells.len() < cols {
-                cells.push(Expanded::new(SizedBox::new().into_widget()).into_widget());
-            }
-
-            let bottom_pad = if (row_idx + 1) * cols < tabs.len() {
-                GAP
-            } else {
-                0.0
-            };
-            rows.push(
-                Padding::new(EdgeInsetsGeometry::only(0.0, 0.0, bottom_pad, 0.0))
-                    .child(
-                        Row::new()
-                            .cross_axis_alignment(CrossAxisAlignment::Start)
-                            .spacing(GAP)
-                            .children(cells),
-                    )
-                    .into_widget(),
-            );
-        }
-
-        let scroll = CustomScrollView::new().slivers(vec![
-            SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-                SIDE_PAD, 18.0, SIDE_PAD, 18.0,
-            ))
-            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(rows))))
-            .into_widget(),
-        ]);
-        SafeArea::new(CupertinoScrollbar::new(scroll))
-            .bottom(false)
-            .into_widget()
-    });
-
-    let on_home = w.on_select_page.clone();
-    let add_tab_btn = bar_icon_button(
-        CupertinoIcons::add(),
-        22.0,
-        theme,
-        Listener::new(move |app| (on_home)(app, DeckPage::Home)),
-    );
-
-    let done_btn = CupertinoButton::new(
-        Text::new("Done")
-            .style(
-                TextStyle::new()
-                    .color(theme.accent)
-                    .font_size(15.0)
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(0.0),
-            )
-            .into_widget(),
-        Some(w.on_close_overview.clone()),
-    )
-    .padding(EdgeInsets::symmetric(6.0, 8.0));
-
-    let count_label = Text::new(if w.deck.tabs.len() == 1 {
-        "1 Tab".to_owned()
-    } else {
-        format!("{} Tabs", w.deck.tabs.len())
-    })
-    .style(
-        TextStyle::new()
-            .color(theme.text_secondary)
-            .font_size(13.0)
-            .font_weight(FontWeight::W500)
-            .letter_spacing(0.0),
-    );
-
-    let toolbar = DecoratedBox::new(
-        BoxDecoration::new()
-            .color(theme.surface)
-            .border(top_hairline(theme)),
-    )
-    .child(
-        SafeArea::new(
-            SizedBox::new().height(DECK_BAR_HEIGHT).child(
-                Padding::new(EdgeInsets::symmetric(10.0, 14.0)).child(
-                    Row::new()
-                        .main_axis_alignment(MainAxisAlignment::SpaceBetween)
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .children([
-                            add_tab_btn,
-                            count_label.into_widget(),
-                            done_btn.into_widget(),
-                        ]),
-                ),
-            ),
-        )
-        .top(false),
-    );
-
-    DecoratedBox::new(BoxDecoration::new().color(theme.overview_bg))
-        .child(
-            Column::new()
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .children([Expanded::new(grid).into_widget(), toolbar.into_widget()]),
-        )
-        .into_widget()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_overview_card(
-    entry: &TabEntry,
-    icon_bytes: Option<Arc<[u8]>>,
-    handle: Option<&GuestViewHandle>,
-    is_current: bool,
-    height: f64,
-    theme: &WaosTheme,
-    on_select: PageCallback,
-    on_close: ViewIdCallback,
-) -> WidgetRef {
-    let view_id = entry.view_id;
-
-    let close_cb = on_close.clone();
-    let close_btn = MouseRegion::new()
-        .cursor(SystemMouseCursors::CLICK.into())
-        .child(
-            GestureDetector::new()
-                .behavior(HitTestBehavior::Opaque)
-                .on_tap(Listener::new(move |app| (close_cb)(app, view_id)))
-                .child(
-                    SizedBox::new().width(24.0).height(24.0).child(
-                        Center::new().child(
-                            Icon::new(Some(CupertinoIcons::xmark_circle_fill()))
-                                .size(18.0)
-                                .color(theme.text_tertiary),
-                        ),
-                    ),
-                ),
-        )
-        .into_widget();
-
-    let header = Padding::new(EdgeInsets::from_ltrb(10.0, 6.0, 6.0, 6.0)).child(
-        Row::new()
-            .cross_axis_alignment(CrossAxisAlignment::Center)
-            .spacing(6.0)
-            .children([
-                app_icon_squircle(
-                    entry.display_title(),
-                    &entry.app_id,
-                    icon_bytes,
-                    18.0,
-                    false,
-                    theme,
-                ),
-                Expanded::new(
-                    Text::new(entry.display_title())
-                        .style(
-                            TextStyle::new()
-                                .color(theme.text_primary)
-                                .font_size(12.5)
-                                .font_weight(FontWeight::W500)
-                                .letter_spacing(0.0),
-                        )
-                        .max_lines(1)
-                        .overflow(TextOverflow::Ellipsis),
-                )
-                .into_widget(),
-                close_btn,
-            ]),
-    );
-
-    let preview_content = match handle {
-        Some(h) => IgnorePointer::new()
-            .ignoring(true)
-            .child(CompositionLayerView::new(h.layer.clone()))
-            .into_widget(),
-        None => DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
-            .child(SizedBox::expand())
-            .into_widget(),
-    };
-
-    let preview = ClipRSuperellipse::new()
-        .border_radius(BorderRadiusGeometry::circular(10.0))
-        .child(preview_content);
-
-    let card_corners = BorderRadiusGeometry::circular(RADIUS_CARD);
-    let border_side = if is_current {
-        BorderSide::new(
-            theme.accent,
-            2.0,
-            BorderStyle::Solid,
-            BorderSide::STROKE_ALIGN_INSIDE,
-        )
-    } else {
-        BorderSide::new(
-            theme.border,
-            0.75,
-            BorderStyle::Solid,
-            BorderSide::STROKE_ALIGN_INSIDE,
-        )
-    };
-    let card_shadow = BoxShadow::new(
-        Color::from_argb(30, 0, 0, 0),
-        Offset::new(0.0, 4.0),
-        12.0,
-        0.0,
-        BlurStyle::Normal,
-    );
-
-    let inner = SizedBox::new().height(height).child(
-        DecoratedBox::new(BoxDecoration::new().color(theme.surface)).child(
-            Column::new()
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .children([
-                    header.into_widget(),
-                    Expanded::new(
-                        Padding::new(EdgeInsets::from_ltrb(6.0, 0.0, 6.0, 6.0)).child(preview),
-                    )
-                    .into_widget(),
-                ]),
-        ),
-    );
-
-    let clipped = ClipRSuperellipse::new()
-        .border_radius(card_corners)
-        .child(inner);
-    let rimmed = DecoratedBox::new(ShapeDecoration::new(RoundedSuperellipseBorder::new(
-        border_side,
-        Some(card_corners),
-    )))
-    .position(DecorationPosition::Foreground)
-    .child(clipped);
-    let shadowed = DecoratedBox::new(
-        ShapeDecoration::new(RoundedSuperellipseBorder::new(
-            BorderSide::NONE,
-            Some(card_corners),
-        ))
-        .shadows(vec![card_shadow]),
-    )
-    .child(rimmed);
-
-    let tappable = MouseRegion::new()
-        .cursor(SystemMouseCursors::CLICK.into())
-        .child(
-            GestureDetector::new()
-                .on_tap(Listener::new(move |app| {
-                    (on_select)(app, DeckPage::Tab(view_id));
-                }))
-                .child(shadowed),
-        );
-
-    Dismissible::new(ValueKey::new(view_id.0).into(), tappable)
-        .direction(DismissDirection::Horizontal)
-        .resize_duration(None)
-        .on_dismissed(move |app, _dir| {
-            (on_close)(app, view_id);
-        })
-        .into_widget()
-}
-
-fn icon_for_app(launcher: &LauncherModel, app_id: &str) -> Option<Arc<[u8]>> {
+pub(super) fn icon_for_app(launcher: &LauncherModel, app_id: &str) -> Option<Arc<[u8]>> {
     launcher
         .rows
         .iter()
@@ -1028,7 +520,7 @@ fn icon_for_app(launcher: &LauncherModel, app_id: &str) -> Option<Arc<[u8]>> {
         .and_then(|row| row.icon_bytes.clone())
 }
 
-fn bar_icon_button(
+pub(super) fn bar_icon_button(
     icon: waft::IconData,
     size: f64,
     theme: &WaosTheme,
@@ -1046,7 +538,7 @@ fn bar_icon_button(
     .into_widget()
 }
 
-fn top_hairline(theme: &WaosTheme) -> Border {
+pub(super) fn top_hairline(theme: &WaosTheme) -> Border {
     Border {
         top: BorderSide::new(
             theme.divider,

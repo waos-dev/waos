@@ -23,8 +23,7 @@ use waft_embedder::{TitleBarAction, WindowRef};
 use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 
 use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
-use crate::ui::app_grid::AppGrid;
-use crate::ui::theme::{RADIUS_BUTTON, WaosTheme, error_alert_modal};
+use crate::ui::components::{AlertPresentation, AppGrid, RADIUS_BUTTON, WaosTheme, error_alert};
 
 /// Unified macOS titlebar + toolbar height (matches Finder / Safari / System Settings).
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;
@@ -318,7 +317,20 @@ impl State for LauncherPageState {
                 .into_widget(),
         ];
         if let Some(error) = &model.error {
-            layers.push(error_alert_modal(error, &theme, on_dismiss_error));
+            let icon_bytes = error.app_id.as_deref().and_then(|id| {
+                model
+                    .rows
+                    .iter()
+                    .find(|row| row.id == id)
+                    .and_then(|row| row.icon_bytes.clone())
+            });
+            layers.push(error_alert(
+                error,
+                icon_bytes,
+                AlertPresentation::DesktopModal,
+                &theme,
+                on_dismiss_error,
+            ));
         }
 
         Stack::new()

@@ -164,10 +164,13 @@ impl LauncherState {
                     entity.update(app, |state, cx| {
                         state.launching.remove(&app_id);
                         if let Err(err) = outcome {
-                            state.error = Some(LauncherError::from_raw(
-                                format!("Unable to Open “{display_name}”"),
-                                &err,
-                            ));
+                            state.error = Some(
+                                LauncherError::from_raw(
+                                    format!("Unable to Open “{display_name}”"),
+                                    &err,
+                                )
+                                .for_app(app_id, display_name),
+                            );
                         }
                         cx.notify();
                     });

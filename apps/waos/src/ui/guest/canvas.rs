@@ -21,9 +21,9 @@ use waft_services::{HardwareKeyboard, LogicalKeyboardKey};
 use waft_widgets::Listener as PointerListener;
 use waos_cap_views::{KeyEvent, KeyKind, ViewEvent};
 
+use super::text_input::ProgramTextInput;
 use crate::host::{from_gesture_pointer, from_waft_key};
 use crate::state::guest_views::GuestViewHandle;
-use crate::ui::program_text_input::ProgramTextInput;
 
 /// Waft widget displaying one WaOS guest view and forwarding pointer, key, focus, and cursor.
 pub struct ProgramCanvas {

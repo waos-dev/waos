@@ -1,13 +1,11 @@
 //! Waft shell UI assembly mounting both the Launcher window and guest `ProgramCanvas` windows
 //! inside one unified `MultiViewApp`.
 
-pub mod app_grid;
+pub mod components;
 pub mod deck;
+pub mod guest;
 pub mod launcher;
 pub mod permission_dialog;
-pub mod program_canvas;
-mod program_text_input;
-pub mod theme;
 
 use std::fmt;
 use std::rc::Rc;
@@ -27,9 +25,9 @@ use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews};
 use crate::state::launcher::LauncherState;
 use crate::ui::deck::DeckReader;
+use crate::ui::guest::ProgramCanvas;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
-use crate::ui::program_canvas::ProgramCanvas;
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
 
