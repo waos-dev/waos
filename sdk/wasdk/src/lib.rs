@@ -3,8 +3,9 @@
 //! Public API layout (see `sdk/wasdk/README.md` for design rules):
 //! - Top-level `wasdk::*`: portable platform WIT bindings (`views`, `windows`, `screens`, `fonts`,
 //!   `gpu`, `audio`, `clipboard`, `data_transfer`, `file_picker`, `file_watcher`, `opener`,
-//!   `system`, `filesystem`, `preopens`), Rust ergonomics (`keys`, `process`), and async runtime
-//!   helpers (`#[wasdk::main]`, `spawn`, `block_on`, `sleep`, stream/future handles).
+//!   `system`, `filesystem`, `preopens`, `http`, `sockets`, `monotonic_clock`), Rust ergonomics
+//!   (`keys`, `process`), and async runtime helpers (`#[wasdk::main]`, `spawn`, `block_on`, `sleep`,
+//!   stream/future handles).
 //! - [`os`]: low-level WaOS OS-specific WIT bindings (`waos:kernel/*`, `waos:permissions/broker`,
 //!   `waos:terminal/*`, `waos:views/handles`, `waos:gpu/surface-handles`).
 
@@ -19,6 +20,10 @@ wit_bindgen::generate!({
             import wasi:clocks/monotonic-clock@0.3.0;
             import wasi:filesystem/types@0.3.0;
             import wasi:filesystem/preopens@0.3.0;
+            import wasi:http/types@0.3.0;
+            import wasi:http/client@0.3.0;
+            import wasi:sockets/types@0.3.0;
+            import wasi:sockets/ip-name-lookup@0.3.0;
             import wasdk:file-watcher/watcher@0.1.0;
             import waos:kernel/handles@0.1.0;
             import waos:kernel/namespace@0.1.0;
@@ -46,6 +51,8 @@ wit_bindgen::generate!({
     path: [
         "../../bridges/wasi-clocks/wit/wasi-clocks",
         "../../bridges/wasi-fs/wit/wasi-filesystem",
+        "../../bridges/wasi-http/wit/wasi-http",
+        "../../bridges/wasi-sockets/wit/wasi-sockets",
         "../../bridges/waos-file-watcher/wit/wasdk-file-watcher",
         "../../bridges/waos-kernel/wit/waos-kernel",
         "../../bridges/waos-permissions/wit/waos-permissions",
@@ -82,8 +89,11 @@ pub use wasdk::opener::opener;
 pub use wasdk::system::system;
 pub use wasdk::views::screens;
 pub use wasdk::views::windows;
+pub use wasi::clocks::monotonic_clock;
 pub use wasi::filesystem::preopens;
 pub use wasi::filesystem::types as filesystem;
+pub use wasi::http;
+pub use wasi::sockets;
 
 // Async runtime entry points and Component Model stream/future handles.
 pub use wasdk_macros::main;

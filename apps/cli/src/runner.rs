@@ -9,11 +9,11 @@ use std::time::Duration;
 use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirHandle, HostDirectory};
-use waos_cap_http::HostHttp;
+use waos_cap_http::{CAP_HTTP, HostHttp};
 use waos_cap_packages::{DirPackageStore, HostPackageManager};
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
-use waos_cap_sockets::HostSockets;
+use waos_cap_sockets::{CAP_SOCKETS, HostSockets};
 use waos_cap_terminal::HostTerminal;
 use waos_kernel::{ExitStatus, RevokeGate};
 
@@ -101,6 +101,8 @@ fn build_launch_spec(
     for arg in &config.guest_args {
         spec = spec.with_arg(arg);
     }
+    // Baseline network capabilities match desktop apps; finer-grained overrides will layer on top.
+    spec = spec.with_capability(CAP_HTTP).with_capability(CAP_SOCKETS);
     for cap in &config.allow {
         spec = spec.with_capability(cap);
     }

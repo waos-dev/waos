@@ -144,6 +144,8 @@ impl AppLaunch {
             waos_cap_file_picker::CAP_FILE_PICKER,
             waos_cap_opener::CAP_OPENER,
             waos_cap_audio::CAP_AUDIO,
+            waos_cap_http::CAP_HTTP,
+            waos_cap_sockets::CAP_SOCKETS,
         ])
     }
 

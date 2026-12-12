@@ -82,9 +82,13 @@ pub(crate) fn create_render_pipeline(
     desc: &wgpu::RenderPipelineDescriptor<'_>,
 ) -> DispatchRenderPipeline {
     check_no_cache(desc.cache);
+    let vertex_module = WasdkShaderModule::of(desc.vertex.module);
     let vertex = VertexState {
-        module: WasdkShaderModule::of(desc.vertex.module).wit_shader_module(),
-        entry_point: desc.vertex.entry_point.map(str::to_owned),
+        module: vertex_module.wit_shader_module(),
+        entry_point: desc
+            .vertex
+            .entry_point
+            .map(|ep| vertex_module.resolve_entry_point(ep).to_owned()),
         compilation_options: convert::pipeline_compilation_options_to_wit(
             &desc.vertex.compilation_options,
         ),
@@ -92,15 +96,20 @@ pub(crate) fn create_render_pipeline(
             .map(|layout| layout.as_ref().map(convert::vertex_buffer_layout_to_wit))
             .collect(),
     };
-    let fragment = desc.fragment.as_ref().map(|fragment| FragmentState {
-        module: WasdkShaderModule::of(fragment.module).wit_shader_module(),
-        entry_point: fragment.entry_point.map(str::to_owned),
-        compilation_options: convert::pipeline_compilation_options_to_wit(
-            &fragment.compilation_options,
-        ),
-        targets: (fragment.targets.iter())
-            .map(|target| target.as_ref().map(convert::color_target_to_wit))
-            .collect(),
+    let fragment = desc.fragment.as_ref().map(|fragment| {
+        let fragment_module = WasdkShaderModule::of(fragment.module);
+        FragmentState {
+            module: fragment_module.wit_shader_module(),
+            entry_point: fragment
+                .entry_point
+                .map(|ep| fragment_module.resolve_entry_point(ep).to_owned()),
+            compilation_options: convert::pipeline_compilation_options_to_wit(
+                &fragment.compilation_options,
+            ),
+            targets: (fragment.targets.iter())
+                .map(|target| target.as_ref().map(convert::color_target_to_wit))
+                .collect(),
+        }
     });
     let descriptor = RenderPipelineDescriptor {
         label: convert::label(desc.label),
@@ -144,11 +153,14 @@ pub(crate) fn create_compute_pipeline(
     desc: &wgpu::ComputePipelineDescriptor<'_>,
 ) -> DispatchComputePipeline {
     check_no_cache(desc.cache);
+    let compute_module = WasdkShaderModule::of(desc.module);
     let descriptor = ComputePipelineDescriptor {
         label: convert::label(desc.label),
         layout: layout_of(desc.layout),
-        module: WasdkShaderModule::of(desc.module).wit_shader_module(),
-        entry_point: desc.entry_point.map(str::to_owned),
+        module: compute_module.wit_shader_module(),
+        entry_point: desc
+            .entry_point
+            .map(|ep| compute_module.resolve_entry_point(ep).to_owned()),
         compilation_options: convert::pipeline_compilation_options_to_wit(
             &desc.compilation_options,
         ),

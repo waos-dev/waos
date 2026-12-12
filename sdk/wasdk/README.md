@@ -40,6 +40,9 @@ Direct `wit-bindgen` re-exports of `wasdk:*` and `wasi:*` interfaces:
 | `wasdk::opener` | `wasdk:opener/opener@0.1.0` | Open external links, open mounted files in default apps, and reveal files in the system file manager |
 | `wasdk::system` | `wasdk:system/system@0.1.0` | OS kind, light/dark appearance, locales, timezone, change stream |
 | `wasdk::filesystem`, `wasdk::preopens` | `wasi:filesystem/{types,preopens}@0.3.0` | WASI 0.3 filesystem descriptors and preopened roots |
+| `wasdk::http` | `wasi:http/{types,client}@0.3.0` | WASI 0.3 HTTP client (`http::client`, `http::types`) |
+| `wasdk::sockets` | `wasi:sockets/{types,ip-name-lookup}@0.3.0` | WASI 0.3 TCP/UDP sockets and DNS resolution |
+| `wasdk::monotonic_clock` | `wasi:clocks/monotonic-clock@0.3.0` | WASI 0.3 monotonic clock and async timers |
 
 ### 2. Rust Ergonomics (`wasdk::*`)
 

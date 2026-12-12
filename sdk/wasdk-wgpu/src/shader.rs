@@ -24,6 +24,9 @@ pub struct WasdkShaderModule {
     /// Why naga's module could not be written as WGSL: the one message of its compilation. None
     /// for a module the engine read, whose messages are the engine's.
     unwritten: Option<String>,
+    /// `(original, emitted)` entry-point names for `ShaderSource::Naga` modules whose entry point
+    /// names were sanitized when written to WGSL (e.g. `foo__bar` -> `foo_bar`).
+    entry_point_renames: Vec<(String, String)>,
 }
 
 downcast!(WasdkShaderModule: api wgpu::ShaderModule);
@@ -32,16 +35,27 @@ impl WasdkShaderModule {
     pub(crate) fn wit_shader_module(&self) -> &ShaderModule {
         &self.module
     }
+
+    pub(crate) fn resolve_entry_point<'a>(&'a self, name: &'a str) -> &'a str {
+        self.entry_point_renames
+            .iter()
+            .find(|(orig, _)| orig == name)
+            .map_or(name, |(_, emitted)| emitted.as_str())
+    }
 }
 
 pub(crate) fn create_shader_module(
     device: &Device,
     desc: &wgpu::ShaderModuleDescriptor<'_>,
 ) -> DispatchShaderModule {
+    let mut entry_point_renames = Vec::new();
     let source = match &desc.source {
         wgpu::ShaderSource::Wgsl(code) => ShaderSource::Wgsl(code.to_string()),
         wgpu::ShaderSource::Naga(module) => match wgsl_of(module) {
-            Ok(code) => ShaderSource::Wgsl(code),
+            Ok((code, renames)) => {
+                entry_point_renames = renames;
+                ShaderSource::Wgsl(code)
+            }
             Err(why) => return unwritten(device, desc.label, why),
         },
         #[cfg(feature = "spirv")]
@@ -67,17 +81,49 @@ pub(crate) fn create_shader_module(
     DispatchShaderModule::custom(WasdkShaderModule {
         module: Arc::new(engine_module(device, desc.label, source)),
         unwritten: None,
+        entry_point_renames,
     })
 }
 
-/// `module` written as WGSL, once it validates; why not, where it does not.
-fn wgsl_of(module: &naga::Module) -> Result<String, String> {
+/// `module` written as WGSL, once it validates, together with any entry-point renames made by
+/// naga's WGSL namer; why not, where it does not.
+fn wgsl_of(module: &naga::Module) -> Result<(String, Vec<(String, String)>), String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(module)
         .map_err(|error| error.emit_to_string(""))?;
-    naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::empty())
-        .map_err(|error| error.to_string())
+    let code =
+        naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::empty())
+            .map_err(|error| error.to_string())?;
+    let renames = entry_point_renames(module);
+    Ok((code, renames))
+}
+
+/// Computes the exact `(original, emitted)` entry-point renames produced by `naga::back::wgsl`
+/// using the same `Namer` configuration as `naga::back::wgsl::Writer::reset`.
+fn entry_point_renames(module: &naga::Module) -> Vec<(String, String)> {
+    use naga::keywords::wgsl::{BUILTIN_IDENTIFIER_SET, RESERVED_SET};
+    use naga::proc::{CaseInsensitiveKeywordSet, NameKey, Namer};
+
+    let mut names = naga::FastHashMap::default();
+    let mut namer = Namer::default();
+    namer.reset(
+        module,
+        &RESERVED_SET,
+        &BUILTIN_IDENTIFIER_SET,
+        CaseInsensitiveKeywordSet::empty(),
+        &["__", "_naga"],
+        &mut names,
+    );
+    module
+        .entry_points
+        .iter()
+        .enumerate()
+        .filter_map(|(index, ep)| {
+            let emitted = names.get(&NameKey::EntryPoint(index as u16))?;
+            (ep.name != *emitted).then(|| (ep.name.clone(), emitted.clone()))
+        })
+        .collect()
 }
 
 /// A GLSL shader's stage; the mesh and ray tracing stages are left out.
@@ -107,6 +153,7 @@ fn unwritten(device: &Device, label: wgpu::Label<'_>, why: String) -> DispatchSh
             ShaderSource::Wgsl(UNWRITTEN.to_owned()),
         )),
         unwritten: Some(why),
+        entry_point_renames: Vec::new(),
     })
 }
 
