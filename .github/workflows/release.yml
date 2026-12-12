@@ -38,8 +38,8 @@ jobs:
         run: |
           version="${TAG#v}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --verify-tag --title "WaOS $version" --generate-notes
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "WaOS $version" --generate-notes
 
   # Built on Ubuntu 22.04 (glibc 2.35) with zero GUI/X11/ALSA dependencies so any Linux container
   # or cloud coding agent can download `waos` in seconds and immediately build/pack/run `.wapk`s.
