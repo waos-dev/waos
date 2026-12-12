@@ -6,37 +6,37 @@ WaOS 4 is a flat hosted capability OS base: **in-process Rust trait capabilities
 
 ```text
 waos4/
-├── crates/                  # Core kernel, runners, and CLI entrypoint
-│   ├── kernel/              # waos-kernel: Job, Process, Namespace, ProcessEnv, HandleTable, RevokeGate
-│   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<Process>, Interface, ProcessResources
-│   ├── boot/                # waos-boot: single owner of built-in bridge assembly (`wasm_runner()`)
-│   ├── cli/                 # waos-cli: `waos run`
+├── apps/                    # Host frontends
+│   ├── waos/                # waos-app: unified `waos` binary (Waft GUI shell on Desktop/iOS/Android + desktop CLI dispatch)
+│   └── cli/                 # waos-cli: reusable headless CLI library (`run`, `pack`, `install`, `source`, `repo`) + `waos-headless` bin
+├── crates/                  # Core kernel, Wasm runner, system assembly, and E2E suite
+│   ├── kernel/              # waos-kernel: Job, ProcessHandle, Namespace, ProcessEnv, HandleTable, RevokeGate
+│   ├── runner-wasm/         # waos-runner-wasm: Engine, Linker<ProcessHandle>, Interface, AOT code cache, ProcessResources
+│   ├── boot/                # waos-boot: single owner of built-in bridge assembly, System, AppContainer, AppManager
 │   └── test-programs/       # waos-test-programs: build.rs guest builder + deterministic E2E tests
-├── capabilities/            # Runner-agnostic Rust capabilities (zero Wasm/WIT, `waos-cap-*`)
-│   ├── files/               # waos-cap-files: Directory/File + DirCap/FileCap/FsNodeCap
-│   ├── clocks/              # waos-cap-clocks: MonotonicClock/SystemClock + HostClock/SimulatedClock
-│   ├── random/              # waos-cap-random: RandomSource + HostRandom/SeededRandom
-│   ├── spawn/               # waos-cap-spawn: Executable trait, SchemeResolver/InMemoryResolver, LocalSpawner
-│   └── packages/            # waos-cap-packages: multi-component Package, Dir/ScopedPackageStore, PackageRunner, PackageResolver
-└── bridges/                 # Standalone WIT bridges via Wasmtime HasData (`waos-bridge-*`)
-    ├── waos-kernel/         # waos-bridge-waos-kernel: waos:kernel/{handles,namespace,process}
-    ├── wasi-fs/             # waos-bridge-wasi-fs
-    ├── wasi-cli/            # waos-bridge-wasi-cli
-    ├── wasi-clocks/         # waos-bridge-wasi-clocks
-    └── wasi-random/         # waos-bridge-wasi-random
+├── capabilities/            # Runner-agnostic Rust capabilities (`waos-cap-*`, zero Wasm/WIT) — see capabilities/README.md
+├── bridges/                 # Independent WIT bridges via Wasmtime HasData (`waos-bridge-wasi-*` & `waos-bridge-waos-*`)
+├── sdk/                     # Guest-side Rust SDKs (`wasdk`, `wasdk-macros`, `wasdk-wgpu`, `wasdk-adapter-gpui`) — see sdk/wasdk/README.md
+└── docs/                    # Architecture, UI design (`ui-design.md`), and app porting (`porting-apps.md`)
 ```
+
+- Host capability inventory: [capabilities/README.md](../capabilities/README.md)
+- Guest SDK & WIT API map: [sdk/wasdk/README.md](../sdk/wasdk/README.md)
+- Shell UI guidelines: [docs/ui-design.md](ui-design.md)
+- Porting & packaging apps: [docs/porting-apps.md](porting-apps.md)
 
 ## Key Decisions
 
 1. **Path-based `Namespace` (`/fs/...` + `/svc/...`) backed by a single `HandleTable`.**
-   - `job.create_process(name, env)` installs every initial capability into `Process::handles()` and binds its path in `Process::namespace()`.
-   - Lookups always locate by exact path (`/svc/clocks.monotonic`) or prefix (`/fs`); `HandleTable::get::<T>` only performs safety type checking, never type-scanning.
-   - `Process` is placed directly in Wasmtime's `Store<Process>` (no extra `ProcessContext` wrapper); native Rust processes and Wasm bridges read the exact same `Process`.
+   - `job.create_process(name, env)` installs every initial capability into `ProcessHandle::handles()` and binds its path in `ProcessHandle::namespace()`.
+   - Lookups always locate by exact path (`/svc/clocks.monotonic`, `/svc/sockets`) or prefix (`/fs`); `HandleTable::get::<T>` only performs safety type checking, never type-scanning.
+   - `ProcessHandle` is placed directly in Wasmtime's `Store<ProcessHandle>` (no extra `ProcessContext` wrapper); native Rust processes and Wasm bridges read the exact same process state.
 
 2. **Rights & Live Revocation live in the capability layer, not the Wasm bridge.**
    - `waos-kernel` provides hierarchical `RevokeGate` / `RevokeToken`.
-   - `waos-cap-files` is the sole owner of filesystem rights and revocation checks (`DirCap`/`FileCap`).
+   - Each `waos-cap-*` crate owns its rights attenuation, revocation checks, and `CapabilityProvider` (1:1 `<capability>` ↔ `/svc/<capability>`).
 
 3. **Each WIT bridge is decoupled via Wasmtime `HasData` and owns its registration helper.**
    - `waos-runner-wasm` depends only on `waos-kernel` and `wasmtime`.
-   - Each bridge (`waos-bridge-*`) projects `&mut Process` into a local view (`FsView`, `CliView`, `ClocksView`, `RandomView`) and exposes typed registration helpers (`mount`, `with_stdio`, `with_clocks`, `with_random`) so namespace paths stay private.
+   - Each bridge (`waos-bridge-*`) projects `&mut ProcessHandle` into a local view and exposes typed registration helpers (`mount`, `with_stdio`, `with_sockets`, `with_display`, ...) so namespace paths stay private.
+   - `waos-boot` is the single owner assembling built-in bridges into `System` and managed stateful `AppContainer`s (`/data`, `/cache`, `/tmp`, persistent `MountTable`).
