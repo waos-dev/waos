@@ -1,6 +1,9 @@
 //! Pure conversions between Waft (`waft-embedder`, `waft-gestures`, `waft-services`) and
 //! `waos-cap-views` types.
 
+use std::sync::Mutex;
+use std::time::Duration;
+
 use waft::PointerEvent as WaftPointerEvent;
 use waft_embedder::{
     IconImage, KeyData, KeyEventType, PlatformRef, PointerDeviceKind as WaftPointerDeviceKind,
@@ -112,6 +115,30 @@ fn from_waft_device_kind(kind: WaftPointerDeviceKind) -> PointerDeviceKind {
         WaftPointerDeviceKind::InvertedStylus => PointerDeviceKind::InvertedStylus,
         WaftPointerDeviceKind::Trackpad => PointerDeviceKind::Trackpad,
         WaftPointerDeviceKind::Unknown => PointerDeviceKind::Unknown,
+    }
+}
+
+/// Aligns platform embedder event timestamps (Android `System.nanoTime()`, iOS
+/// `UITouch.timestamp`, desktop `winit` elapsed) onto WaOS's `HostClock` monotonic domain while
+/// preserving exact hardware inter-event deltas for gesture velocity tracking.
+#[derive(Default)]
+pub struct EventClock {
+    offset_ns: Mutex<Option<i128>>,
+}
+
+impl EventClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn to_host_nanos(&self, raw: Duration, host_now_nanos: u64) -> u64 {
+        let raw_ns = raw.as_nanos() as i128;
+        if raw_ns == 0 {
+            return host_now_nanos;
+        }
+        let mut guard = self.offset_ns.lock().unwrap_or_else(|p| p.into_inner());
+        let offset = *guard.get_or_insert_with(|| i128::from(host_now_nanos) - raw_ns);
+        (raw_ns + offset).clamp(0, i128::from(u64::MAX)) as u64
     }
 }
 
@@ -323,6 +350,22 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn event_clock_aligns_foreign_epochs_while_preserving_deltas() {
+        let clock = EventClock::new();
+        // Android / iOS uptime (~10 hours) aligned onto a 2-second HostClock.
+        let uptime_0 = Duration::from_secs(36_000);
+        let t0 = clock.to_host_nanos(uptime_0, 2_000_000_000);
+        assert_eq!(t0, 2_000_000_000);
+
+        let t1 = clock.to_host_nanos(uptime_0 + Duration::from_millis(16), 2_050_000_000);
+        assert_eq!(t1 - t0, 16_000_000);
+
+        // Zero raw timestamps fall back to host_now_nanos without pinning the offset.
+        let synthetic = clock.to_host_nanos(Duration::ZERO, 3_000_000_000);
+        assert_eq!(synthetic, 3_000_000_000);
+    }
 
     #[test]
     fn gesture_pointer_preserves_wheel_scroll_and_trackpad_pan_zoom_semantics() {

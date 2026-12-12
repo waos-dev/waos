@@ -9,9 +9,7 @@ use waft::{
     SliverChildListDelegate, SliverList, SliverPadding, Text, TextAlign, TextEditingControllerRef,
     TextOverflow, TextStyle, ValueChanged, WidgetRef,
 };
-use waft_cupertino::{
-    CupertinoActivityIndicator, CupertinoIcons, CupertinoScrollbar, CupertinoSearchTextField,
-};
+use waft_cupertino::{CupertinoIcons, CupertinoScrollbar, CupertinoSearchTextField};
 use waos_cap_packages::Presentation;
 
 use crate::logic::sources::{
@@ -21,7 +19,8 @@ use crate::logic::sources::{
 use crate::ui::components::{WaosTheme, app_icon_squircle};
 
 use super::controls::{
-    PillStyle, glyph_tile, grouped_card, pill_button, section_header, trash_icon_button,
+    PillStyle, action_pill_button, glyph_tile, grouped_card, install_progress_pill, pill_button,
+    section_header, trash_icon_button,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -257,18 +256,16 @@ fn build_package_row(
     let trailing: WidgetRef = match pkg.state {
         PackageInstallState::Available => {
             let install_cb = on_install;
-            pill_button(
+            action_pill_button(
                 "Get",
                 PillStyle::TintedAccent,
                 theme,
                 Listener::new(move |app| (install_cb)(app, id.clone())),
             )
         }
-        PackageInstallState::Installing => SizedBox::new()
-            .width(56.0)
-            .height(26.0)
-            .child(Center::new().child(CupertinoActivityIndicator::new().radius(8.0)))
-            .into_widget(),
+        PackageInstallState::Installing { progress_permille } => {
+            install_progress_pill(progress_permille, theme)
+        }
         PackageInstallState::Installed { updatable: true } => {
             let install_cb = on_install;
             let uninstall_cb = on_uninstall;
@@ -278,15 +275,15 @@ fn build_package_row(
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .spacing(6.0)
                 .children([
-                    pill_button(
+                    trash_icon_button(
+                        theme,
+                        Listener::new(move |app| (uninstall_cb)(app, id.clone())),
+                    ),
+                    action_pill_button(
                         "Update",
                         PillStyle::TintedAccent,
                         theme,
                         Listener::new(move |app| (install_cb)(app, id_up.clone())),
-                    ),
-                    trash_icon_button(
-                        theme,
-                        Listener::new(move |app| (uninstall_cb)(app, id.clone())),
                     ),
                 ])
                 .into_widget()
@@ -301,22 +298,22 @@ fn build_package_row(
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .spacing(6.0)
                     .children([
-                        pill_button(
+                        trash_icon_button(
+                            theme,
+                            Listener::new(move |app| (uninstall_cb)(app, id.clone())),
+                        ),
+                        action_pill_button(
                             "Open",
                             PillStyle::NeutralAccent,
                             theme,
                             Listener::new(move |app| (open_cb)(app, id_open.clone())),
-                        ),
-                        trash_icon_button(
-                            theme,
-                            Listener::new(move |app| (uninstall_cb)(app, id.clone())),
                         ),
                     ])
                     .into_widget()
             }
             Presentation::Terminal => {
                 let uninstall_cb = on_uninstall;
-                pill_button(
+                action_pill_button(
                     "Remove",
                     PillStyle::NeutralMuted,
                     theme,

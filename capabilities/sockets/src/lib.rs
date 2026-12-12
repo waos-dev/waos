@@ -10,6 +10,7 @@ use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
@@ -116,11 +117,34 @@ impl fmt::Display for LookupError {
 
 impl std::error::Error for LookupError {}
 
+/// Socket options applied to TCP connections and listeners.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TcpSocketOptions {
+    pub keep_alive_enabled: Option<bool>,
+    pub keep_alive_idle: Option<Duration>,
+    pub keep_alive_interval: Option<Duration>,
+    pub keep_alive_count: Option<u32>,
+    pub hop_limit: Option<u8>,
+    pub recv_buf: Option<usize>,
+    pub send_buf: Option<usize>,
+}
+
+/// Socket options applied to UDP endpoints.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UdpSocketOptions {
+    pub hop_limit: Option<u8>,
+    pub recv_buf: Option<usize>,
+    pub send_buf: Option<usize>,
+}
+
 /// Connected bidirectional TCP stream.
 #[async_trait]
 pub trait TcpConnection: Send + Sync + 'static {
     fn local_addr(&self) -> Result<SocketAddr, SocketError>;
     fn remote_addr(&self) -> Result<SocketAddr, SocketError>;
+    fn apply_options(&self, _options: &TcpSocketOptions) -> Result<(), SocketError> {
+        Ok(())
+    }
     async fn read(&self, max_len: usize) -> Result<Vec<u8>, SocketError>;
     async fn write(&self, data: &[u8]) -> Result<usize, SocketError>;
     async fn shutdown_write(&self) -> Result<(), SocketError>;
@@ -130,6 +154,9 @@ pub trait TcpConnection: Send + Sync + 'static {
 #[async_trait]
 pub trait TcpListener: Send + Sync + 'static {
     fn local_addr(&self) -> Result<SocketAddr, SocketError>;
+    fn apply_options(&self, _options: &TcpSocketOptions) -> Result<(), SocketError> {
+        Ok(())
+    }
     async fn accept(&self) -> Result<Arc<dyn TcpConnection>, SocketError>;
 }
 
@@ -137,6 +164,9 @@ pub trait TcpListener: Send + Sync + 'static {
 #[async_trait]
 pub trait UdpEndpoint: Send + Sync + 'static {
     fn local_addr(&self) -> Result<SocketAddr, SocketError>;
+    fn apply_options(&self, _options: &UdpSocketOptions) -> Result<(), SocketError> {
+        Ok(())
+    }
     async fn send_to(&self, data: &[u8], remote: SocketAddr) -> Result<(), SocketError>;
     async fn recv_from(&self) -> Result<(Vec<u8>, SocketAddr), SocketError>;
 }
@@ -149,13 +179,19 @@ pub trait Sockets: Send + Sync + 'static {
         &self,
         local: Option<SocketAddr>,
         remote: SocketAddr,
+        options: &TcpSocketOptions,
     ) -> Result<Arc<dyn TcpConnection>, SocketError>;
     fn tcp_listen(
         &self,
         local: SocketAddr,
         backlog: u32,
+        options: &TcpSocketOptions,
     ) -> Result<Arc<dyn TcpListener>, SocketError>;
-    fn udp_bind(&self, local: SocketAddr) -> Result<Arc<dyn UdpEndpoint>, SocketError>;
+    fn udp_bind(
+        &self,
+        local: SocketAddr,
+        options: &UdpSocketOptions,
+    ) -> Result<Arc<dyn UdpEndpoint>, SocketError>;
 }
 
 /// Live-revocable capability handle to [`Sockets`] bound at `/svc/sockets`.
@@ -201,12 +237,13 @@ impl SocketsHandle {
         &self,
         local: Option<SocketAddr>,
         remote: SocketAddr,
+        options: &TcpSocketOptions,
     ) -> Result<Arc<dyn TcpConnection>, SocketError> {
         self.check_alive()?;
         let conn = tokio::select! {
             biased;
             () = self.revoke.wait_revoked() => return Err(SocketError::Revoked),
-            res = self.inner.tcp_connect(local, remote) => res?,
+            res = self.inner.tcp_connect(local, remote, options) => res?,
         };
         Ok(Arc::new(RevocableTcpConnection {
             inner: conn,
@@ -218,18 +255,23 @@ impl SocketsHandle {
         &self,
         local: SocketAddr,
         backlog: u32,
+        options: &TcpSocketOptions,
     ) -> Result<Arc<dyn TcpListener>, SocketError> {
         self.check_alive()?;
-        let listener = self.inner.tcp_listen(local, backlog)?;
+        let listener = self.inner.tcp_listen(local, backlog, options)?;
         Ok(Arc::new(RevocableTcpListener {
             inner: listener,
             revoke: self.revoke.clone(),
         }))
     }
 
-    pub fn udp_bind(&self, local: SocketAddr) -> Result<Arc<dyn UdpEndpoint>, SocketError> {
+    pub fn udp_bind(
+        &self,
+        local: SocketAddr,
+        options: &UdpSocketOptions,
+    ) -> Result<Arc<dyn UdpEndpoint>, SocketError> {
         self.check_alive()?;
-        let endpoint = self.inner.udp_bind(local)?;
+        let endpoint = self.inner.udp_bind(local, options)?;
         Ok(Arc::new(RevocableUdpEndpoint {
             inner: endpoint,
             revoke: self.revoke.clone(),
@@ -250,6 +292,13 @@ impl TcpConnection for RevocableTcpConnection {
 
     fn remote_addr(&self) -> Result<SocketAddr, SocketError> {
         self.inner.remote_addr()
+    }
+
+    fn apply_options(&self, options: &TcpSocketOptions) -> Result<(), SocketError> {
+        if self.revoke.is_revoked() {
+            return Err(SocketError::Revoked);
+        }
+        self.inner.apply_options(options)
     }
 
     async fn read(&self, max_len: usize) -> Result<Vec<u8>, SocketError> {
@@ -293,6 +342,13 @@ impl TcpListener for RevocableTcpListener {
         self.inner.local_addr()
     }
 
+    fn apply_options(&self, options: &TcpSocketOptions) -> Result<(), SocketError> {
+        if self.revoke.is_revoked() {
+            return Err(SocketError::Revoked);
+        }
+        self.inner.apply_options(options)
+    }
+
     async fn accept(&self) -> Result<Arc<dyn TcpConnection>, SocketError> {
         if self.revoke.is_revoked() {
             return Err(SocketError::Revoked);
@@ -318,6 +374,13 @@ struct RevocableUdpEndpoint {
 impl UdpEndpoint for RevocableUdpEndpoint {
     fn local_addr(&self) -> Result<SocketAddr, SocketError> {
         self.inner.local_addr()
+    }
+
+    fn apply_options(&self, options: &UdpSocketOptions) -> Result<(), SocketError> {
+        if self.revoke.is_revoked() {
+            return Err(SocketError::Revoked);
+        }
+        self.inner.apply_options(options)
     }
 
     async fn send_to(&self, data: &[u8], remote: SocketAddr) -> Result<(), SocketError> {

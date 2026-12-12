@@ -12,14 +12,15 @@ use waft::{
 };
 use waft_embedder::{RequestId as WaftRequestId, ViewError as WaftViewError, ViewFocusState};
 use waft_services::{SystemMouseCursor, SystemMouseCursors};
+use waos_cap_clocks::{HostClock, MonotonicClock};
 use waos_cap_views::{
     Insets, RequestId, View, ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
 };
 use wgpu_core::global::Global;
 
 use crate::host::{
-    CompositionSurfaceTarget, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub, WaftView,
-    WaftWindow, WindowCaches, decode_icon_image, from_waft_metrics, from_waft_rect,
+    CompositionSurfaceTarget, EventClock, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub,
+    WaftView, WaftWindow, WindowCaches, decode_icon_image, from_waft_metrics, from_waft_rect,
     snapshot_screens, to_waft_window_config,
 };
 
@@ -50,6 +51,9 @@ pub struct GuestViewHandle {
     pub events_taken: Arc<AtomicBool>,
     pub metrics: Arc<Mutex<ViewMetrics>>,
     pub text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
+    pub clock: Arc<HostClock>,
+    pub pointer_clock: Arc<EventClock>,
+    pub key_clock: Arc<EventClock>,
 }
 
 struct PendingGuestView {
@@ -79,6 +83,9 @@ struct ActiveGuestView {
 /// Waft entity tracking all pending and active guest views and driving `ProgramCanvas` rebuilds.
 pub struct GuestViews {
     gpu_instance: Arc<Global>,
+    clock: Arc<HostClock>,
+    pointer_clock: Arc<EventClock>,
+    key_clock: Arc<EventClock>,
     main: MainThread,
     hub: Arc<WaftDisplayHub>,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
@@ -96,6 +103,7 @@ pub struct GuestViews {
 /// Startup inputs for [`GuestViews::start`].
 pub struct GuestViewsConfig {
     pub gpu_instance: Arc<Global>,
+    pub clock: Arc<HostClock>,
     pub main: MainThread,
     pub hub: Arc<WaftDisplayHub>,
     pub view_tx: mpsc::UnboundedSender<GuestViewCmd>,
@@ -110,6 +118,7 @@ impl GuestViews {
     pub fn start(app: &mut App, config: GuestViewsConfig) -> Entity<Self> {
         let GuestViewsConfig {
             gpu_instance,
+            clock,
             main,
             hub,
             view_tx,
@@ -119,6 +128,9 @@ impl GuestViews {
         } = config;
         let entity = app.new_entity(|_cx| Self {
             gpu_instance,
+            clock,
+            pointer_clock: Arc::new(EventClock::new()),
+            key_clock: Arc::new(EventClock::new()),
             main,
             hub: hub.clone(),
             view_tx,
@@ -183,6 +195,9 @@ impl GuestViews {
             events_taken: v.events_taken.clone(),
             metrics: v.metrics.clone(),
             text_input_rx: v.text_input_rx.clone(),
+            clock: self.clock.clone(),
+            pointer_clock: self.pointer_clock.clone(),
+            key_clock: self.key_clock.clone(),
         })
     }
 
@@ -610,12 +625,13 @@ impl GuestViews {
         };
         let tx = tracked.events_tx.clone();
         let flag = tracked.frame_scheduled.clone();
+        let clock = self.clock.clone();
         SchedulerBinding::schedule_frame_callback(
             cx,
-            FrameCallback::new(move |_app, ts| {
+            FrameCallback::new(move |_app, _ts| {
                 flag.store(false, Ordering::Release);
                 let _ = tx.send(ViewEvent::Frame {
-                    timestamp_ns: ts.as_nanos() as u64,
+                    timestamp_ns: clock.now_nanos(),
                 });
             }),
             target_view,

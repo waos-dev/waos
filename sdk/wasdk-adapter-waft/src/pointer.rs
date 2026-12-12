@@ -4,28 +4,38 @@
 //! physical pixels and cumulative pan totals for each active pan-zoom gesture.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use waft_embedder::{Contact, PointerDeviceKind, PointerReport, ReportedChange, ViewId};
 use wasdk::views::{self, PointerEvent, PointerPhase};
 
-use crate::system::elapsed_of;
-
 #[derive(Default)]
 pub(crate) struct PointerTracker {
     active_pans: HashMap<(u64, u32), [f64; 2]>,
+    time_base: Option<u64>,
 }
 
 impl PointerTracker {
-    pub(crate) fn convert(
+    /// Converts one `wasdk` pointer event into one or more Waft [`PointerReport`]s.
+    ///
+    /// Preserves exact inter-event timestamp deltas relative to the first pointer event (never
+    /// clamping foreign host clock epochs to zero), and appends a `Remove` report after `Touch`
+    /// `Up`/`Cancel` to match Waft's Android/iOS embedders.
+    pub(crate) fn push_reports(
         &mut self,
         view_id: ViewId,
         event: &PointerEvent,
         scale: f64,
-    ) -> PointerReport {
+        out: &mut Vec<PointerReport>,
+    ) {
         let dpr = if scale > 0.0 { scale } else { 1.0 };
         let key = (view_id.0, event.pointer_id);
         let buttons = i64::from(event.buttons);
+        let kind = device_kind_of(event.device_kind);
+        let position = [event.x * dpr, event.y * dpr];
+        let time_stamp = self.pointer_timestamp(event.timestamp_ns);
 
+        let mut remove_after = false;
         let change = match event.phase {
             PointerPhase::Enter => ReportedChange::Add,
             PointerPhase::Leave => {
@@ -40,9 +50,13 @@ impl PointerTracker {
                     ReportedChange::Hover { buttons }
                 }
             }
-            PointerPhase::Up => ReportedChange::Up { buttons },
+            PointerPhase::Up => {
+                remove_after = kind == PointerDeviceKind::Touch;
+                ReportedChange::Up { buttons }
+            }
             PointerPhase::Cancel => {
                 self.active_pans.remove(&key);
+                remove_after = kind == PointerDeviceKind::Touch;
                 ReportedChange::Cancel { buttons }
             }
             PointerPhase::Scroll => ReportedChange::Scroll {
@@ -69,14 +83,36 @@ impl PointerTracker {
             }
         };
 
-        PointerReport {
+        out.push(PointerReport {
             view_id,
-            time_stamp: elapsed_of(event.timestamp_ns),
+            time_stamp,
             device: i64::from(event.pointer_id),
-            kind: device_kind_of(event.device_kind),
-            position: [event.x * dpr, event.y * dpr],
+            kind,
+            position,
             change,
             contact: Contact::default(),
+        });
+
+        if remove_after {
+            out.push(PointerReport {
+                view_id,
+                time_stamp,
+                device: i64::from(event.pointer_id),
+                kind,
+                position,
+                change: ReportedChange::Remove,
+                contact: Contact::default(),
+            });
+        }
+    }
+
+    fn pointer_timestamp(&mut self, timestamp_ns: u64) -> Duration {
+        let base = *self.time_base.get_or_insert(timestamp_ns);
+        if timestamp_ns < base {
+            self.time_base = Some(timestamp_ns);
+            Duration::ZERO
+        } else {
+            Duration::from_nanos(timestamp_ns - base)
         }
     }
 

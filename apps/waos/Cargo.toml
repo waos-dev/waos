@@ -40,6 +40,10 @@ info_plist = "ios/Info.plist"
 [package.metadata.waft.android]
 manifest = "android/AndroidManifest.xml"
 
+[package.metadata.waft.android.adaptive_icon]
+foreground = "assets/android-icon-foreground.png"
+background = "#ffffff"
+
 [dependencies]
 async-trait.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

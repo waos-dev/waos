@@ -20,6 +20,7 @@ use super::{
     DeckView, DeckViewState, MAX_PILL_PULL_UP, bar_icon_button, icon_for_app, top_hairline,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_bottom_bar(
     w: &DeckView,
     theme: &WaosTheme,
@@ -27,10 +28,23 @@ pub(super) fn build_bottom_bar(
     search_controller: waft::TextEditingControllerRef,
     pill_drag_dx: f64,
     pill_drag_dy: f64,
+    keyboard_bottom: f64,
 ) -> WidgetRef {
     let bar_content = match w.deck.active_tab() {
         None => build_home_bar(w, theme, search_controller),
         Some(tab) => build_tab_bar(w, tab, theme, state_handle, pill_drag_dx, pill_drag_dy),
+    };
+
+    let bar_body = SizedBox::new()
+        .height(DECK_BAR_HEIGHT)
+        .child(Padding::new(EdgeInsets::symmetric(10.0, 14.0)).child(bar_content));
+
+    let inset_bar = if keyboard_bottom > 0.0 {
+        Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
+            .child(SafeArea::new(bar_body).top(false).bottom(false))
+            .into_widget()
+    } else {
+        SafeArea::new(bar_body).top(false).into_widget()
     };
 
     DecoratedBox::new(
@@ -38,14 +52,7 @@ pub(super) fn build_bottom_bar(
             .color(theme.surface)
             .border(top_hairline(theme)),
     )
-    .child(
-        SafeArea::new(
-            SizedBox::new()
-                .height(DECK_BAR_HEIGHT)
-                .child(Padding::new(EdgeInsets::symmetric(10.0, 14.0)).child(bar_content)),
-        )
-        .top(false),
-    )
+    .child(inset_bar)
     .into_widget()
 }
 

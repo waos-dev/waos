@@ -1,12 +1,13 @@
 //! Reactive `Entity<SourcesState>` driving the Packages & Sources UI over WaOS's
 //! [`PackageManager`] capability and [`AppManager`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use tokio::sync::watch;
 use waft::Context;
 use waos_boot::AppManager;
-use waos_cap_packages::PackageManager;
+use waos_cap_packages::{InstallProgress, PackageManager};
 
 use crate::logic::sources::{FetchedSource, SourceStatus, StoreModel, project_store};
 
@@ -20,7 +21,7 @@ pub struct SourcesState {
     loaded_once: bool,
     fetched: Vec<FetchedSource>,
     remote_icons: HashMap<String, Arc<[u8]>>,
-    installing: HashSet<String>,
+    installing: HashMap<String, Option<InstallProgress>>,
     error: Option<String>,
 }
 
@@ -61,7 +62,7 @@ impl SourcesState {
             loaded_once: false,
             fetched: Vec::new(),
             remote_icons: HashMap::new(),
-            installing: HashSet::new(),
+            installing: HashMap::new(),
             error: None,
         }
     }
@@ -234,19 +235,49 @@ impl SourcesState {
     }
 
     pub fn install_package(&mut self, pkg_id: String, cx: &mut Context<Self>) {
-        if self.installing.contains(&pkg_id) {
+        if self.installing.contains_key(&pkg_id) {
             return;
         }
         let source_override = self.source_for_package(&pkg_id);
-        self.installing.insert(pkg_id.clone());
+        self.installing
+            .insert(pkg_id.clone(), Some(InstallProgress::Resolving));
         self.error = None;
         cx.notify();
+
+        let (progress_tx, mut progress_rx) = watch::channel(InstallProgress::Resolving);
+        let on_progress = Arc::new(move |update: InstallProgress| {
+            let _ = progress_tx.send(update);
+        });
+
+        let weak_progress = cx.weak_entity();
+        let pkg_id_progress = pkg_id.clone();
+        cx.spawn(async move |app_cx| {
+            while progress_rx.changed().await.is_ok() {
+                let latest = *progress_rx.borrow();
+                app_cx.update(|app| {
+                    if let Some(entity) = weak_progress.upgrade() {
+                        entity.update(app, |state, cx| {
+                            if let Some(slot) = state.installing.get_mut(&pkg_id_progress)
+                                && *slot != Some(latest)
+                            {
+                                *slot = Some(latest);
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            }
+        });
 
         let manager = self.manager.clone();
         let id_task = pkg_id.clone();
         let join = self.runtime.spawn(async move {
             manager
-                .install_from_source(&id_task, source_override.as_deref())
+                .install_from_source_with_progress(
+                    &id_task,
+                    source_override.as_deref(),
+                    on_progress,
+                )
                 .await
                 .map(|_| ())
         });
@@ -271,10 +302,10 @@ impl SourcesState {
     }
 
     pub fn uninstall_package(&mut self, pkg_id: String, cx: &mut Context<Self>) {
-        if self.installing.contains(&pkg_id) {
+        if self.installing.contains_key(&pkg_id) {
             return;
         }
-        self.installing.insert(pkg_id.clone());
+        self.installing.insert(pkg_id.clone(), None);
         self.error = None;
         cx.notify();
 

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use waos_cap_packages::{
-    PackageManifest, install_bare_wasm_bytes, install_verified_wapk_bytes, install_wapk_bytes,
-    install_wapk_file, uninstall_package,
+    PackageManifest, ProgressCallback, install_bare_wasm_bytes, install_verified_wapk_bytes,
+    install_wapk_bytes, install_wapk_file, uninstall_package,
 };
 use waos_cap_views::WindowManager;
 
@@ -481,6 +481,27 @@ impl AppManager {
             .ok_or_else(|| "no package manager configured on System".to_owned())?;
         let manifest = pm
             .install_from_source(pkg_id, source_override)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = self.catalog.remove(&manifest.id);
+        self.refresh_packages().await?;
+        Ok(manifest)
+    }
+
+    /// Like [`install_from_source`](Self::install_from_source), forwarding download and install
+    /// progress to `on_progress`.
+    pub async fn install_from_source_with_progress(
+        &self,
+        pkg_id: &str,
+        source_override: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<PackageManifest, String> {
+        let pm = self
+            .system
+            .package_manager()
+            .ok_or_else(|| "no package manager configured on System".to_owned())?;
+        let manifest = pm
+            .install_from_source_with_progress(pkg_id, source_override, on_progress)
             .await
             .map_err(|e| e.to_string())?;
         let _ = self.catalog.remove(&manifest.id);

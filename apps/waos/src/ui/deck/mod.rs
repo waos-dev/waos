@@ -16,10 +16,11 @@ use std::time::Duration;
 use waft::{
     AnimatedOpacity, AnimatedScale, App, Border, BorderSide, BorderStyle, BoxDecoration,
     BuildContext, Center, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsets, Entity,
-    Expanded, FontWeight, FrameCallback, Handle, Icon, IgnorePointer, IntoWidget, KeyedSubtree,
-    LayoutBuilder, Listenable, Listener, MainAxisAlignment, Offstage, Padding, Ref, Row, SafeArea,
-    SchedulerBinding, SizedBox, Stack, StackFit, State, StateData, StatefulWidget, StatelessWidget,
-    Text, TextEditingController, TextEditingControllerLeaf, TextStyle, ValueKey,
+    Expanded, FocusManager, FontWeight, FrameCallback, GestureDetector, Handle, HitTestBehavior,
+    Icon, IgnorePointer, IntoWidget, KeyedSubtree, LayoutBuilder, Listenable, Listener,
+    MainAxisAlignment, MediaQuery, Offstage, Padding, Ref, Row, SafeArea, SchedulerBinding,
+    SizedBox, Stack, StackFit, State, StateData, StatefulWidget, StatelessWidget, Text,
+    TextEditingController, TextEditingControllerLeaf, TextStyle, UnfocusDisposition, ValueKey,
     ViewId as WaftViewId, WidgetRef,
 };
 use waft_cupertino::{CupertinoButton, CupertinoIcons};
@@ -314,6 +315,9 @@ impl State for DeckViewState {
 
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
         let theme = WaosTheme::from_context(app, context);
+        let keyboard_bottom = MediaQuery::maybe_view_insets_of(app, context)
+            .map_or(0.0, |insets| insets.bottom)
+            .max(0.0);
         let (controller, pill_drag_dx, pill_drag_dy, overview_mounted, overview_visible) = {
             let st = app.get(self);
             (
@@ -339,6 +343,7 @@ impl State for DeckViewState {
             controller,
             pill_drag_dx,
             pill_drag_dy,
+            keyboard_bottom,
             in_overview,
         );
         let pull_scale = 1.0 - ((-pill_drag_dy).clamp(0.0, MAX_PILL_PULL_UP) / 900.0);
@@ -449,6 +454,7 @@ fn build_page_layer(
     search_controller: waft::TextEditingControllerRef,
     pill_drag_dx: f64,
     pill_drag_dy: f64,
+    keyboard_bottom: f64,
     in_overview: bool,
 ) -> WidgetRef {
     let mut pages: Vec<WidgetRef> = Vec::with_capacity(1 + w.tabs.len());
@@ -493,6 +499,7 @@ fn build_page_layer(
                 search_controller,
                 pill_drag_dx,
                 pill_drag_dy,
+                keyboard_bottom,
             ),
         ])
         .into_widget()
@@ -523,13 +530,24 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
     });
 
-    Column::new()
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .children([
-            build_home_header(w, theme),
-            Expanded::new(grid).into_widget(),
-        ])
+    GestureDetector::new()
+        .behavior(HitTestBehavior::Translucent)
+        .on_tap(Listener::new(dismiss_keyboard))
+        .child(
+            Column::new()
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .children([
+                    build_home_header(w, theme),
+                    Expanded::new(grid).into_widget(),
+                ]),
+        )
         .into_widget()
+}
+
+fn dismiss_keyboard(app: &mut App) {
+    if let Some(focus) = FocusManager::instance(app).primary_focus(app) {
+        focus.unfocus(app, UnfocusDisposition::Scope);
+    }
 }
 
 fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
@@ -797,5 +815,76 @@ mod tests {
         tester.tap(find::text("Done"));
         tester.pump();
         assert_eq!(closed_overview.get(), 1);
+    }
+
+    #[test]
+    fn home_search_bar_lifts_with_keyboard_insets_and_unfocuses_on_blank_tap() {
+        use waft::primary_focus;
+        use waft::testing::TestPointer;
+        use waft_cupertino::CupertinoSearchTextField;
+        use waft_embedder::ViewPadding;
+
+        let mut tester = WidgetTester::with_view(
+            TestPlatform::new().on(TargetPlatform::IOS),
+            TestView::new(393.0, 852.0),
+        );
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(DeckView {
+                    launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
+                    deck: DeckModel::default(),
+                    search_query: String::new(),
+                    tabs: Vec::new(),
+                    active_prompt: None,
+                    on_add_wasm: Listener::new(|_| {}),
+                    on_launch_or_focus: Rc::new(|_, _| {}),
+                    on_stop: Rc::new(|_, _| {}),
+                    on_remove: Rc::new(|_, _| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                    on_search_changed: Rc::new(|_, _| {}),
+                    on_select_page: Rc::new(|_, _| {}),
+                    on_step_strip: Rc::new(|_, _| {}),
+                    on_open_overview: Listener::new(|_| {}),
+                    on_close_overview: Listener::new(|_| {}),
+                    on_close_tab: Rc::new(|_, _| {}),
+                    on_resolve_prompt: Rc::new(|_, _, _| {}),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+
+        let search = find::by_type::<CupertinoSearchTextField>();
+        let rest_y = tester.get_center(search.clone()).dy();
+
+        // Focusing the search field sets primary focus; showing the keyboard lifts the search bar.
+        tester.tap(search.clone());
+        tester.pump();
+        let search_focus = primary_focus(&mut tester.cell.borrow_mut())
+            .expect("tapping search field should focus it");
+
+        tester.view().set_view_insets(ViewPadding {
+            top: 0.0,
+            right: 0.0,
+            bottom: 300.0,
+            left: 0.0,
+        });
+        tester.pump();
+        let lifted_y = tester.get_center(search).dy();
+        assert!(
+            (rest_y - lifted_y - 300.0).abs() < 1.0,
+            "expected search bar to lift by 300px (rest={rest_y}, lifted={lifted_y})"
+        );
+
+        // Tapping empty space on Home dismisses focus from the search field (closing the keyboard).
+        tester.tap_at(waft::Offset::new(340.0, 420.0), TestPointer::touch(1));
+        tester.pump();
+        assert_ne!(
+            primary_focus(&mut tester.cell.borrow_mut()),
+            Some(search_focus),
+            "tapping blank space on Home should unfocus the search field"
+        );
     }
 }

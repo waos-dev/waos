@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use waos_cap_packages::{
-    PackageManifest, PackageSourceLocation, Presentation, SourcePackage, resolve_source_location,
+    InstallProgress, PackageManifest, PackageSourceLocation, Presentation, SourcePackage,
+    resolve_source_location,
 };
 
 /// Fetch status of one configured package source.
@@ -26,8 +27,31 @@ pub struct SourceEntryModel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackageInstallState {
     Available,
-    Installing,
-    Installed { updatable: bool },
+    /// Active install/uninstall (`progress_permille` is `0..=1000` while streaming bytes, or
+    /// `None` during indeterminate phases like resolving/verifying/removing).
+    Installing {
+        progress_permille: Option<u16>,
+    },
+    Installed {
+        updatable: bool,
+    },
+}
+
+/// Converts a raw [`InstallProgress`] snapshot into a display permille (`0..=1000`), returning
+/// `None` for indeterminate phases.
+pub fn progress_to_permille(progress: Option<InstallProgress>) -> Option<u16> {
+    match progress? {
+        InstallProgress::Downloading {
+            downloaded,
+            total: Some(total),
+        } if total > 0 => {
+            let scaled = (u128::from(downloaded) * 1000) / u128::from(total);
+            Some(scaled.min(1000) as u16)
+        }
+        InstallProgress::Resolving
+        | InstallProgress::Downloading { .. }
+        | InstallProgress::Installing => None,
+    }
 }
 
 /// One resolved package row combining remote source metadata and local install state.
@@ -74,7 +98,7 @@ pub fn project_store(
     installed: &[PackageManifest],
     installed_icons: &HashMap<String, Arc<[u8]>>,
     remote_icons: &HashMap<String, Arc<[u8]>>,
-    installing: &HashSet<String>,
+    installing: &HashMap<String, Option<InstallProgress>>,
     error: Option<String>,
 ) -> StoreModel {
     let installed_map: HashMap<&str, &PackageManifest> =
@@ -98,8 +122,10 @@ pub fn project_store(
                 continue;
             }
             let local = installed_map.get(pkg.id.as_str()).copied();
-            let state = if installing.contains(&pkg.id) {
-                PackageInstallState::Installing
+            let state = if let Some(&progress) = installing.get(&pkg.id) {
+                PackageInstallState::Installing {
+                    progress_permille: progress_to_permille(progress),
+                }
             } else if let Some(local_manifest) = local {
                 let updatable = matches!(
                     (&pkg.version, &local_manifest.version),
@@ -142,8 +168,10 @@ pub fn project_store(
         } else {
             Presentation::Terminal
         };
-        let state = if installing.contains(&manifest.id) {
-            PackageInstallState::Installing
+        let state = if let Some(&progress) = installing.get(&manifest.id) {
+            PackageInstallState::Installing {
+                progress_permille: progress_to_permille(progress),
+            }
         } else {
             PackageInstallState::Installed { updatable: false }
         };
@@ -396,8 +424,14 @@ mod tests {
             manifest("brush", "Brush", None, false),
             manifest("coreutils", "Coreutils", Some("0.1.0"), false),
         ];
-        let mut installing = HashSet::new();
-        installing.insert("wget".to_owned());
+        let mut installing = HashMap::new();
+        installing.insert(
+            "wget".to_owned(),
+            Some(InstallProgress::Downloading {
+                downloaded: 250,
+                total: Some(1000),
+            }),
+        );
 
         let model = project_store(
             true,
@@ -424,7 +458,12 @@ mod tests {
             PackageInstallState::Installed { updatable: false }
         );
         assert_eq!(model.packages[2].source_spec, None);
-        assert_eq!(model.packages[3].state, PackageInstallState::Installing);
+        assert_eq!(
+            model.packages[3].state,
+            PackageInstallState::Installing {
+                progress_permille: Some(250),
+            }
+        );
 
         assert_eq!(filter_store_packages(&model.packages, "wg").len(), 1);
         let (apps, tools) = split_by_presentation(&model.packages);

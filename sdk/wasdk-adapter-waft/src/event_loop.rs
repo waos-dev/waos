@@ -8,8 +8,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use futures::future::{self, Either};
 use waft_embedder::{
-    EmbedderClient, Frame, FrameVsync, RequestId, ViewFocusDirection, ViewFocusEvent,
-    ViewFocusState, ViewId,
+    EmbedderClient, Frame, FrameVsync, PointerReport, RequestId, ViewFocusDirection,
+    ViewFocusEvent, ViewFocusState, ViewId,
 };
 use waft_shell::Shell;
 use wasdk::views::{KeyInput, ViewChange, ViewEvent};
@@ -123,11 +123,27 @@ impl EventLoop {
     }
 
     pub(crate) async fn run(&mut self) {
+        let mut pending_pointers: Vec<PointerReport> = Vec::new();
         loop {
             let deadline = self.platform.wake().timer_wakeup();
             let flow = match future::select(pin!(self.rx.next()), pin!(wait_until(deadline))).await
             {
-                Either::Left((Some(event), _)) => self.handle_event(event),
+                Either::Left((Some(first), _)) => {
+                    let mut flow = self.handle_event_batched(first, &mut pending_pointers);
+                    while flow.is_continue() {
+                        match self.rx.try_recv() {
+                            Ok(next) => {
+                                flow = self.handle_event_batched(next, &mut pending_pointers);
+                            }
+                            Err(futures::channel::mpsc::TryRecvError::Empty) => break,
+                            Err(futures::channel::mpsc::TryRecvError::Closed) => {
+                                flow = ControlFlow::Break(());
+                            }
+                        }
+                    }
+                    self.flush_pointers(&mut pending_pointers);
+                    flow
+                }
                 Either::Left((None, _)) => ControlFlow::Break(()),
                 Either::Right(((), _)) => {
                     self.platform.wake().clear_timer_wakeup();
@@ -140,6 +156,28 @@ impl EventLoop {
             }
             wasdk::yield_async().await;
         }
+    }
+
+    fn flush_pointers(&mut self, pending: &mut Vec<PointerReport>) {
+        if !pending.is_empty() {
+            self.client.pointer_reports(std::mem::take(pending));
+        }
+    }
+
+    fn handle_event_batched(
+        &mut self,
+        event: Event,
+        pending_pointers: &mut Vec<PointerReport>,
+    ) -> ControlFlow<()> {
+        if let Event::View(id, ViewEvent::Pointer(pointer)) = event {
+            if let Some(view) = self.platform.get_view(id) {
+                self.pointers
+                    .push_reports(id, &pointer, view.scale(), pending_pointers);
+            }
+            return ControlFlow::Continue(());
+        }
+        self.flush_pointers(pending_pointers);
+        self.handle_event(event)
     }
 
     fn handle_event(&mut self, event: Event) -> ControlFlow<()> {
@@ -223,8 +261,10 @@ impl EventLoop {
                 self.client.view_metrics_changed(id);
             }
             ViewEvent::Pointer(pointer) => {
-                let report = self.pointers.convert(id, &pointer, view.scale());
-                self.client.pointer_reports(vec![report]);
+                let mut batch = Vec::with_capacity(2);
+                self.pointers
+                    .push_reports(id, &pointer, view.scale(), &mut batch);
+                self.client.pointer_reports(batch);
             }
             ViewEvent::Key(KeyInput { event, reply }) => {
                 let data = key_data_of(event);

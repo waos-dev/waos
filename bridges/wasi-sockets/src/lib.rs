@@ -13,7 +13,10 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::oneshot;
-use waos_cap_sockets::{CAP_SOCKETS, SocketsHandle, TcpConnection, TcpListener, UdpEndpoint};
+use waos_cap_sockets::{
+    CAP_SOCKETS, SocketsHandle, TcpConnection, TcpListener, TcpSocketOptions, UdpEndpoint,
+    UdpSocketOptions,
+};
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{
@@ -80,6 +83,19 @@ struct TcpSocketInner {
     hop_limit: u8,
     recv_buf: u64,
     send_buf: u64,
+    options: TcpSocketOptions,
+}
+
+impl TcpSocketInner {
+    fn apply_live(&self, delta: &TcpSocketOptions) -> Result<(), ErrorCode> {
+        match &self.state {
+            TcpSocketState::Connected(conn) => conn.apply_options(delta).map_err(to_error_code),
+            TcpSocketState::Listening(listener) => {
+                listener.apply_options(delta).map_err(to_error_code)
+            }
+            TcpSocketState::Unbound | TcpSocketState::Bound(_) => Ok(()),
+        }
+    }
 }
 
 pub struct TcpSocketResource {
@@ -107,6 +123,7 @@ impl TcpSocketResource {
                 hop_limit: 64,
                 recv_buf: 65_536,
                 send_buf: 65_536,
+                options: TcpSocketOptions::default(),
             }),
         }
     }
@@ -125,6 +142,18 @@ struct UdpSocketInner {
     hop_limit: u8,
     recv_buf: u64,
     send_buf: u64,
+    options: UdpSocketOptions,
+}
+
+impl UdpSocketInner {
+    fn apply_live(&self, delta: &UdpSocketOptions) -> Result<(), ErrorCode> {
+        match &self.state {
+            UdpSocketState::Bound { endpoint, .. } => {
+                endpoint.apply_options(delta).map_err(to_error_code)
+            }
+            UdpSocketState::Unbound => Ok(()),
+        }
+    }
 }
 
 pub struct UdpSocketResource {
@@ -143,6 +172,7 @@ impl UdpSocketResource {
                 hop_limit: 64,
                 recv_buf: 65_536,
                 send_buf: 65_536,
+                options: UdpSocketOptions::default(),
             }),
         }
     }
@@ -308,10 +338,16 @@ impl types::HostTcpSocket for SocketsView<'_> {
         value: bool,
     ) -> wasmtime::Result<Result<(), ErrorCode>> {
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .keep_alive_enabled = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            keep_alive_enabled: Some(value),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.keep_alive_enabled = value;
+        inner.options.keep_alive_enabled = Some(value);
         Ok(Ok(()))
     }
 
@@ -335,11 +371,18 @@ impl types::HostTcpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let dur = std::time::Duration::from_nanos(value);
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .keep_alive_idle = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            keep_alive_idle: Some(dur),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.keep_alive_idle = value;
+        inner.options.keep_alive_idle = Some(dur);
         Ok(Ok(()))
     }
 
@@ -363,11 +406,18 @@ impl types::HostTcpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let dur = std::time::Duration::from_nanos(value);
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .keep_alive_interval = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            keep_alive_interval: Some(dur),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.keep_alive_interval = value;
+        inner.options.keep_alive_interval = Some(dur);
         Ok(Ok(()))
     }
 
@@ -392,10 +442,16 @@ impl types::HostTcpSocket for SocketsView<'_> {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .keep_alive_count = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            keep_alive_count: Some(value),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.keep_alive_count = value;
+        inner.options.keep_alive_count = Some(value);
         Ok(Ok(()))
     }
 
@@ -420,10 +476,16 @@ impl types::HostTcpSocket for SocketsView<'_> {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .hop_limit = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            hop_limit: Some(value),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.hop_limit = value;
+        inner.options.hop_limit = Some(value);
         Ok(Ok(()))
     }
 
@@ -447,11 +509,18 @@ impl types::HostTcpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let size = value.min(usize::MAX as u64) as usize;
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .recv_buf = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            recv_buf: Some(size),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.recv_buf = value;
+        inner.options.recv_buf = Some(size);
         Ok(Ok(()))
     }
 
@@ -475,11 +544,18 @@ impl types::HostTcpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let size = value.min(usize::MAX as u64) as usize;
         let sock = self.tcp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .send_buf = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = TcpSocketOptions {
+            send_buf: Some(size),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.send_buf = value;
+        inner.options.send_buf = Some(size);
         Ok(Ok(()))
     }
 
@@ -500,17 +576,18 @@ impl types::HostTcpSocketWithStore<WasmProcess> for SocketsHost {
         if !family_matches(sock.family, remote) || remote.port() == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
-        let local = {
+        let (local, options) = {
             let inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
-            match inner.state {
+            let local = match inner.state {
                 TcpSocketState::Unbound => None,
                 TcpSocketState::Bound(addr) => Some(addr),
                 TcpSocketState::Connected(_) | TcpSocketState::Listening(_) => {
                     return Ok(Err(ErrorCode::InvalidState));
                 }
-            }
+            };
+            (local, inner.options.clone())
         };
-        match sock.sockets.tcp_connect(local, remote).await {
+        match sock.sockets.tcp_connect(local, remote, &options).await {
             Ok(conn) => {
                 sock.inner.lock().unwrap_or_else(|p| p.into_inner()).state =
                     TcpSocketState::Connected(conn);
@@ -525,7 +602,7 @@ impl types::HostTcpSocketWithStore<WasmProcess> for SocketsHost {
         self_: Resource<TcpSocketResource>,
     ) -> wasmtime::Result<Result<StreamReader<Resource<TcpSocketResource>>, ErrorCode>> {
         let sock = store.get().tcp(&self_)?;
-        let (local, backlog) = {
+        let (local, backlog, options) = {
             let inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
             let addr = match inner.state {
                 TcpSocketState::Bound(addr) => addr,
@@ -534,9 +611,9 @@ impl types::HostTcpSocketWithStore<WasmProcess> for SocketsHost {
                     return Ok(Err(ErrorCode::InvalidState));
                 }
             };
-            (addr, inner.backlog)
+            (addr, inner.backlog, inner.options.clone())
         };
-        let listener = match sock.sockets.tcp_listen(local, backlog) {
+        let listener = match sock.sockets.tcp_listen(local, backlog, &options) {
             Ok(listener) => listener,
             Err(err) => return Ok(Err(to_error_code(err))),
         };
@@ -634,7 +711,7 @@ impl types::HostUdpSocket for SocketsView<'_> {
         if !matches!(inner.state, UdpSocketState::Unbound) {
             return Ok(Err(ErrorCode::InvalidState));
         }
-        let endpoint = match sock.sockets.udp_bind(addr) {
+        let endpoint = match sock.sockets.udp_bind(addr, &inner.options) {
             Ok(ep) => ep,
             Err(err) => return Ok(Err(to_error_code(err))),
         };
@@ -657,7 +734,10 @@ impl types::HostUdpSocket for SocketsView<'_> {
         }
         let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
         if matches!(inner.state, UdpSocketState::Unbound) {
-            let endpoint = match sock.sockets.udp_bind(unspecified_addr(sock.family)) {
+            let endpoint = match sock
+                .sockets
+                .udp_bind(unspecified_addr(sock.family), &inner.options)
+            {
                 Ok(ep) => ep,
                 Err(err) => return Ok(Err(to_error_code(err))),
             };
@@ -722,10 +802,16 @@ impl types::HostUdpSocket for SocketsView<'_> {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
         let sock = self.udp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .hop_limit = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = UdpSocketOptions {
+            hop_limit: Some(value),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.hop_limit = value;
+        inner.options.hop_limit = Some(value);
         Ok(Ok(()))
     }
 
@@ -749,11 +835,18 @@ impl types::HostUdpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let size = value.min(usize::MAX as u64) as usize;
         let sock = self.udp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .recv_buf = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = UdpSocketOptions {
+            recv_buf: Some(size),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.recv_buf = value;
+        inner.options.recv_buf = Some(size);
         Ok(Ok(()))
     }
 
@@ -777,11 +870,18 @@ impl types::HostUdpSocket for SocketsView<'_> {
         if value == 0 {
             return Ok(Err(ErrorCode::InvalidArgument));
         }
+        let size = value.min(usize::MAX as u64) as usize;
         let sock = self.udp(&self_)?;
-        sock.inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .send_buf = value;
+        let mut inner = sock.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let delta = UdpSocketOptions {
+            send_buf: Some(size),
+            ..Default::default()
+        };
+        if let Err(err) = inner.apply_live(&delta) {
+            return Ok(Err(err));
+        }
+        inner.send_buf = value;
+        inner.options.send_buf = Some(size);
         Ok(Ok(()))
     }
 

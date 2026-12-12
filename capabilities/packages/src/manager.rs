@@ -34,6 +34,20 @@ pub const CAP_PACKAGES_MANAGE: &str = "packages.manage";
 const MAX_REDIRECTS: usize = 5;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Progress snapshot reported while installing a package from a source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallProgress {
+    /// Fetching source index metadata before download starts.
+    Resolving,
+    /// Streaming `.wapk` bytes (`total` from HTTP `Content-Length` or source index metadata).
+    Downloading { downloaded: u64, total: Option<u64> },
+    /// Verifying SHA-256 digest and unpacking into the package store.
+    Installing,
+}
+
+/// Thread-safe callback receiving [`InstallProgress`] updates during installation.
+pub type ProgressCallback = Arc<dyn Fn(InstallProgress) + Send + Sync>;
+
 /// Underlying OS package and source manager.
 #[async_trait]
 pub trait PackageManager: Send + Sync + 'static {
@@ -63,6 +77,18 @@ pub trait PackageManager: Send + Sync + 'static {
         pkg_id: &str,
         source_override: Option<&str>,
     ) -> Result<PackageManifest, PackageError>;
+
+    /// Like [`install_from_source`](Self::install_from_source), reporting download and install
+    /// progress via `on_progress`.
+    async fn install_from_source_with_progress(
+        &self,
+        pkg_id: &str,
+        source_override: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<PackageManifest, PackageError> {
+        let _ = on_progress;
+        self.install_from_source(pkg_id, source_override).await
+    }
 
     /// Downloads a `.wapk` directly from `url` and installs it.
     async fn install_wapk_url(&self, url: &str) -> Result<PackageManifest, PackageError>;
@@ -254,10 +280,19 @@ impl HostPackageManager {
         &self,
         spec: &str,
         pkg_id: &str,
+        on_progress: Option<&ProgressCallback>,
     ) -> Result<PackageManifest, PackageError> {
+        if let Some(cb) = on_progress {
+            cb(InstallProgress::Resolving);
+        }
         let index = self.fetch_source(spec).await?;
         let entry = index.resolve_query(pkg_id)?;
-        let wapk_bytes = self.fetch_source_asset(spec, &entry.package).await?;
+        let wapk_bytes = self
+            .fetch_source_asset_with_progress(spec, &entry.package, entry.size, on_progress)
+            .await?;
+        if let Some(cb) = on_progress {
+            cb(InstallProgress::Installing);
+        }
         self.ensure_packages_dir()?;
         let manifest = install_verified_wapk_bytes_for(
             &wapk_bytes,
@@ -267,6 +302,88 @@ impl HostPackageManager {
         )?;
         self.notify_changed();
         Ok(manifest)
+    }
+
+    async fn fetch_source_asset_with_progress(
+        &self,
+        spec: &str,
+        relative_or_url: &str,
+        size_hint: Option<u64>,
+        on_progress: Option<&ProgressCallback>,
+    ) -> Result<Vec<u8>, PackageError> {
+        if relative_or_url.starts_with("http://") || relative_or_url.starts_with("https://") {
+            return http_get_following_redirects_with_progress(
+                &*self.http,
+                relative_or_url,
+                size_hint,
+                on_progress,
+            )
+            .await;
+        }
+        match resolve_source_location(spec)? {
+            PackageSourceLocation::LocalDir(dir) => {
+                let path = dir.join(relative_or_url);
+                let bytes = fs::read(&path).map_err(|e| {
+                    PackageError::Io(format!("failed to read {}: {e}", path.display()))
+                })?;
+                if let Some(cb) = on_progress {
+                    let len = bytes.len() as u64;
+                    cb(InstallProgress::Downloading {
+                        downloaded: len,
+                        total: Some(len),
+                    });
+                }
+                Ok(bytes)
+            }
+            PackageSourceLocation::Http { base_url, .. } => {
+                let url = resolve_relative_url(&base_url, relative_or_url);
+                http_get_following_redirects_with_progress(
+                    &*self.http,
+                    &url,
+                    size_hint,
+                    on_progress,
+                )
+                .await
+            }
+        }
+    }
+
+    async fn install_from_sources_inner(
+        &self,
+        pkg_id: &str,
+        source_override: Option<&str>,
+        on_progress: Option<&ProgressCallback>,
+    ) -> Result<PackageManifest, PackageError> {
+        let mut sources: Vec<String> = match source_override {
+            Some(spec) => vec![spec.to_owned()],
+            None => SourcesConfig::load(&self.state_root)?.sources,
+        };
+        if source_override.is_none()
+            && let Some(direct) = direct_source_for_package_id(pkg_id)
+            && !sources.iter().any(|s| s == &direct)
+        {
+            sources.push(direct);
+        }
+        if sources.is_empty() {
+            return Err(PackageError::Io(format!(
+                "package `{pkg_id}` cannot be resolved: no package sources configured (add one with `waos source add <url>`, pass `--source`, or use a full package id like `github.com/<owner>/<repo>`)"
+            )));
+        }
+        let mut errors = Vec::new();
+        for spec in sources {
+            match self
+                .install_from_single_source(&spec, pkg_id, on_progress)
+                .await
+            {
+                Ok(manifest) => return Ok(manifest),
+                Err(err @ PackageError::Ambiguous { .. }) => return Err(err),
+                Err(err) => errors.push(format!("{spec}: {err}")),
+            }
+        }
+        Err(PackageError::NotFound(format!(
+            "{pkg_id} ({})",
+            errors.join("; ")
+        )))
     }
 }
 
@@ -341,33 +458,18 @@ impl PackageManager for HostPackageManager {
         pkg_id: &str,
         source_override: Option<&str>,
     ) -> Result<PackageManifest, PackageError> {
-        let mut sources: Vec<String> = match source_override {
-            Some(spec) => vec![spec.to_owned()],
-            None => SourcesConfig::load(&self.state_root)?.sources,
-        };
-        if source_override.is_none()
-            && let Some(direct) = direct_source_for_package_id(pkg_id)
-            && !sources.iter().any(|s| s == &direct)
-        {
-            sources.push(direct);
-        }
-        if sources.is_empty() {
-            return Err(PackageError::Io(format!(
-                "package `{pkg_id}` cannot be resolved: no package sources configured (add one with `waos source add <url>`, pass `--source`, or use a full package id like `github.com/<owner>/<repo>`)"
-            )));
-        }
-        let mut errors = Vec::new();
-        for spec in sources {
-            match self.install_from_single_source(&spec, pkg_id).await {
-                Ok(manifest) => return Ok(manifest),
-                Err(err @ PackageError::Ambiguous { .. }) => return Err(err),
-                Err(err) => errors.push(format!("{spec}: {err}")),
-            }
-        }
-        Err(PackageError::NotFound(format!(
-            "{pkg_id} ({})",
-            errors.join("; ")
-        )))
+        self.install_from_sources_inner(pkg_id, source_override, None)
+            .await
+    }
+
+    async fn install_from_source_with_progress(
+        &self,
+        pkg_id: &str,
+        source_override: Option<&str>,
+        on_progress: ProgressCallback,
+    ) -> Result<PackageManifest, PackageError> {
+        self.install_from_sources_inner(pkg_id, source_override, Some(&on_progress))
+            .await
     }
 
     async fn install_wapk_url(&self, url: &str) -> Result<PackageManifest, PackageError> {
@@ -457,6 +559,15 @@ async fn http_get_following_redirects(
     http: &dyn HttpClient,
     start_url: &str,
 ) -> Result<Vec<u8>, PackageError> {
+    http_get_following_redirects_with_progress(http, start_url, None, None).await
+}
+
+async fn http_get_following_redirects_with_progress(
+    http: &dyn HttpClient,
+    start_url: &str,
+    size_hint: Option<u64>,
+    on_progress: Option<&ProgressCallback>,
+) -> Result<Vec<u8>, PackageError> {
     let mut url = start_url.to_owned();
     for _ in 0..=MAX_REDIRECTS {
         let mut req = HttpRequest::get(&url)
@@ -466,7 +577,7 @@ async fn http_get_following_redirects(
             first_byte_timeout: Some(FETCH_TIMEOUT),
             between_bytes_timeout: Some(FETCH_TIMEOUT),
         };
-        let resp = http
+        let mut resp = http
             .send(req)
             .await
             .map_err(|e| PackageError::Io(format!("failed to fetch {url}: {e}")))?;
@@ -485,11 +596,38 @@ async fn http_get_following_redirects(
         if !(200..300).contains(&resp.status) {
             return Err(PackageError::Io(format!("HTTP {} for {url}", resp.status)));
         }
-        let (bytes, _) = resp
-            .body
-            .collect()
-            .await
-            .map_err(|e| PackageError::Io(format!("failed reading {url}: {e}")))?;
+        let header_len = resp
+            .headers
+            .get("content-length")
+            .into_iter()
+            .next()
+            .and_then(|v| std::str::from_utf8(&v).ok()?.trim().parse::<u64>().ok())
+            .filter(|&n| n > 0);
+        let total = header_len.or(size_hint);
+
+        let Some(cb) = on_progress else {
+            let (bytes, _) = resp
+                .body
+                .collect()
+                .await
+                .map_err(|e| PackageError::Io(format!("failed reading {url}: {e}")))?;
+            return Ok(bytes);
+        };
+
+        cb(InstallProgress::Downloading {
+            downloaded: 0,
+            total,
+        });
+        let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(8 * 1024 * 1024) as usize);
+        while let Some(chunk) = resp.body.next_chunk().await {
+            let chunk =
+                chunk.map_err(|e| PackageError::Io(format!("failed reading {url}: {e}")))?;
+            bytes.extend_from_slice(&chunk);
+            cb(InstallProgress::Downloading {
+                downloaded: bytes.len() as u64,
+                total,
+            });
+        }
         return Ok(bytes);
     }
     Err(PackageError::Io(format!(

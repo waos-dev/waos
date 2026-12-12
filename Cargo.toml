@@ -103,6 +103,14 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.wasmtime]
 opt-level = 3
+[profile.dev.package.pulley-interpreter]
+opt-level = 3
+[profile.dev.package.wgpu-core]
+opt-level = 3
+[profile.dev.package.wgpu-hal]
+opt-level = 3
+[profile.dev.package.naga]
+opt-level = 3
 [profile.dev.package.gimli]
 opt-level = 3
 [profile.dev.package.addr2line]

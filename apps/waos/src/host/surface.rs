@@ -5,7 +5,8 @@
 //! zero `unsafe`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use waft_embedder::{
@@ -23,6 +24,7 @@ use wgpu_types::{
 use crate::os::{self, SurfaceTextureSpec};
 
 const MAX_POOL_BUFFERS: usize = 6;
+const PRESENT_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct ConfiguredSwapchain {
     device_id: DeviceId,
@@ -53,12 +55,19 @@ struct SwapchainState {
     current: Option<AcquiredFrame>,
 }
 
+struct PresentJob {
+    frame: AcquiredFrame,
+    device_id: DeviceId,
+    submission_index: Option<wgpu_core::SubmissionIndex>,
+}
+
 /// GPU swapchain target backed by a Waft [`CompositionLayer`] and [`HardwareBufferAllocator`].
 pub struct CompositionSurfaceTarget {
     instance: Arc<Global>,
     layer: Arc<dyn CompositionLayer>,
     allocator: Arc<dyn HardwareBufferAllocator>,
     state: Mutex<SwapchainState>,
+    presenter: Mutex<Option<mpsc::Sender<PresentJob>>>,
 }
 
 impl CompositionSurfaceTarget {
@@ -72,11 +81,12 @@ impl CompositionSurfaceTarget {
             layer,
             allocator,
             state: Mutex::new(SwapchainState::default()),
+            presenter: Mutex::new(None),
         }
     }
 
-    /// Submits pending writes, waits for GPU completion, and presents the acquired hardware buffer
-    /// onto this target's [`CompositionLayer`].
+    /// Submits pending writes and enqueues the acquired hardware buffer onto this surface's
+    /// in-order presenter thread, returning immediately so the guest is never stalled by GPU wait.
     pub fn present(&self) {
         let (frame, device_id, queue_id) = {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
@@ -104,22 +114,65 @@ impl CompositionSurfaceTarget {
                 self.instance.queue_submit(queue_id, &[]).ok()
             }
         };
-        let _ = self.instance.device_poll(
-            device_id,
-            PollType::Wait {
-                submission_index,
-                timeout: Some(Duration::from_secs(2)),
-            },
-        );
-        drop(frame.texture);
 
-        let release_flag = frame.in_use;
-        self.layer.present(
-            frame.buffer,
-            Vec::new(),
-            Box::new(move || release_flag.store(false, Ordering::Release)),
-        );
+        let tx = {
+            let mut guard = self.presenter.lock().unwrap_or_else(|p| p.into_inner());
+            guard
+                .get_or_insert_with(|| {
+                    spawn_presenter_thread(self.instance.clone(), self.layer.clone())
+                })
+                .clone()
+        };
+
+        let job = PresentJob {
+            frame,
+            device_id,
+            submission_index,
+        };
+        if let Err(err) = tx.send(job) {
+            tracing::warn!("surface presenter thread exited; dropping frame");
+            err.0.frame.in_use.store(false, Ordering::Release);
+        }
     }
+}
+
+fn spawn_presenter_thread(
+    instance: Arc<Global>,
+    layer: Arc<dyn CompositionLayer>,
+) -> mpsc::Sender<PresentJob> {
+    let (tx, rx) = mpsc::channel::<PresentJob>();
+    let spawned = thread::Builder::new()
+        .name("waos-surface-present".to_owned())
+        .spawn(move || {
+            for job in rx {
+                let poll = instance.device_poll(
+                    job.device_id,
+                    PollType::Wait {
+                        submission_index: job.submission_index,
+                        timeout: Some(PRESENT_WAIT_TIMEOUT),
+                    },
+                );
+                drop(job.frame.texture);
+                match poll {
+                    Ok(_) => {
+                        let release_flag = job.frame.in_use;
+                        layer.present(
+                            job.frame.buffer,
+                            Vec::new(),
+                            Box::new(move || release_flag.store(false, Ordering::Release)),
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!("skipping frame present after GPU wait failed: {err}");
+                        job.frame.in_use.store(false, Ordering::Release);
+                    }
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("failed to spawn surface presenter thread: {err}");
+    }
+    tx
 }
 
 impl SurfaceTarget for CompositionSurfaceTarget {

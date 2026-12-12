@@ -1,14 +1,14 @@
 //! Shared low-level Cupertino primitives for the Packages & Sources sheet.
 
 use waft::{
-    BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
-    BoxShadow, Center, ClipRSuperellipse, Color, ColoredBox, Column, CrossAxisAlignment,
-    DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded, FontWeight,
-    GestureDetector, Icon, IconData, IntoWidget, Listener, MainAxisSize, MouseRegion, Offset,
-    Padding, RoundedSuperellipseBorder, Row, ShapeDecoration, SizedBox, Text, TextOverflow,
-    TextStyle, WidgetRef,
+    Align, Alignment, BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle,
+    BoxDecoration, BoxShadow, Center, ClipRRect, ClipRSuperellipse, Color, ColoredBox, Column,
+    CrossAxisAlignment, DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded,
+    FontWeight, FractionallySizedBox, GestureDetector, Icon, IconData, IntoWidget, Listener,
+    MainAxisSize, MouseRegion, Offset, Padding, RoundedSuperellipseBorder, Row, ShapeDecoration,
+    SizedBox, Stack, StackFit, Text, TextOverflow, TextStyle, WidgetRef,
 };
-use waft_cupertino::{CupertinoButton, CupertinoIcons};
+use waft_cupertino::{CupertinoActivityIndicator, CupertinoButton, CupertinoIcons};
 use waft_services::SystemMouseCursors;
 
 use crate::ui::components::WaosTheme;
@@ -22,6 +22,116 @@ pub(super) enum PillStyle {
     NeutralAccent,
     /// Subtle neutral fill + secondary text (`Remove`).
     NeutralMuted,
+}
+
+/// Fixed dimensions for right-aligned primary package row actions (`Get`, `Open`, `Update`,
+/// `Remove`, and download progress pill) so every row aligns cleanly into one column.
+pub(super) const PRIMARY_ACTION_WIDTH: f64 = 72.0;
+pub(super) const PRIMARY_ACTION_HEIGHT: f64 = 28.0;
+
+/// Fixed-width primary action pill for package rows (`Get`, `Open`, `Update`, `Remove`).
+pub(super) fn action_pill_button(
+    label: &str,
+    style: PillStyle,
+    theme: &WaosTheme,
+    on_tap: Listener,
+) -> WidgetRef {
+    let (bg, fg) = match style {
+        PillStyle::TintedAccent => (theme.accent_tint, theme.accent),
+        PillStyle::NeutralAccent => (theme.hover_fill, theme.accent),
+        PillStyle::NeutralMuted => (theme.hover_fill, theme.text_secondary),
+    };
+    MouseRegion::new()
+        .cursor(SystemMouseCursors::CLICK.into())
+        .child(
+            GestureDetector::new().on_tap(on_tap).child(
+                SizedBox::new()
+                    .width(PRIMARY_ACTION_WIDTH)
+                    .height(PRIMARY_ACTION_HEIGHT)
+                    .child(
+                        DecoratedBox::new(
+                            BoxDecoration::new()
+                                .color(bg)
+                                .border_radius(BorderRadius::circular(14.0)),
+                        )
+                        .child(
+                            Center::new().child(
+                                Text::new(label).style(
+                                    TextStyle::new()
+                                        .font_size(12.5)
+                                        .font_weight(FontWeight::W600)
+                                        .letter_spacing(0.0)
+                                        .color(fg),
+                                ),
+                            ),
+                        ),
+                    ),
+            ),
+        )
+        .into_widget()
+}
+
+/// Cupertino-style download progress pill occupying the exact same footprint as `action_pill_button`.
+///
+/// Renders a smooth left-to-right progress fill with centered percentage during byte streaming,
+/// or a centered `CupertinoActivityIndicator` while resolving/verifying/removing.
+pub(super) fn install_progress_pill(
+    progress_permille: Option<u16>,
+    theme: &WaosTheme,
+) -> WidgetRef {
+    let Some(permille) = progress_permille else {
+        return SizedBox::new()
+            .width(PRIMARY_ACTION_WIDTH)
+            .height(PRIMARY_ACTION_HEIGHT)
+            .child(
+                DecoratedBox::new(
+                    BoxDecoration::new()
+                        .color(theme.hover_fill)
+                        .border_radius(BorderRadius::circular(14.0)),
+                )
+                .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.5))),
+            )
+            .into_widget();
+    };
+
+    let fraction = (f64::from(permille.min(1000)) / 1000.0).clamp(0.0, 1.0);
+    let percent = permille.min(1000) / 10;
+    let label = format!("{percent}%");
+
+    SizedBox::new()
+        .width(PRIMARY_ACTION_WIDTH)
+        .height(PRIMARY_ACTION_HEIGHT)
+        .child(
+            ClipRRect::new()
+                .border_radius(BorderRadiusGeometry::circular(14.0))
+                .child(
+                    DecoratedBox::new(BoxDecoration::new().color(theme.hover_fill)).child(
+                        Stack::new().fit(StackFit::Expand).children([
+                            Align::new()
+                                .alignment(Alignment::CENTER_LEFT.into())
+                                .child(
+                                    FractionallySizedBox::new()
+                                        .width_factor(fraction)
+                                        .height_factor(1.0)
+                                        .child(ColoredBox::new(theme.accent_tint)),
+                                )
+                                .into_widget(),
+                            Center::new()
+                                .child(
+                                    Text::new(label).style(
+                                        TextStyle::new()
+                                            .font_size(11.5)
+                                            .font_weight(FontWeight::W600)
+                                            .letter_spacing(0.0)
+                                            .color(theme.accent),
+                                    ),
+                                )
+                                .into_widget(),
+                        ]),
+                    ),
+                ),
+        )
+        .into_widget()
 }
 
 /// Modern macOS / iOS pill button with restrained hover/tinted emphasis.

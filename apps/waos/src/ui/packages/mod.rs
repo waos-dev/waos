@@ -14,11 +14,12 @@ use std::rc::Rc;
 use waft::{
     App, BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
     BoxShadow, BuildContext, Center, ClipRSuperellipse, ColoredBox, Column, CrossAxisAlignment,
-    DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded, Focus, FontWeight,
-    GestureDetector, Handle, HitTestBehavior, Icon, IntoWidget, KeyEventResult, Listenable,
-    Listener, MainAxisAlignment, MainAxisSize, Offset, Padding, Ref, RoundedSuperellipseBorder,
-    Row, SafeArea, ShapeDecoration, SizedBox, Stack, StackFit, State, StateData, StatefulWidget,
-    Text, TextEditingController, TextEditingControllerLeaf, TextStyle, ValueChanged, WidgetRef,
+    DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded, Focus,
+    FocusManager, FontWeight, GestureDetector, Handle, HitTestBehavior, Icon, IntoWidget,
+    KeyEventResult, Listenable, Listener, MainAxisAlignment, MainAxisSize, MediaQuery, Offset,
+    Padding, Ref, RoundedSuperellipseBorder, Row, SafeArea, ShapeDecoration, SizedBox, Stack,
+    StackFit, State, StateData, StatefulWidget, Text, TextEditingController,
+    TextEditingControllerLeaf, TextStyle, UnfocusDisposition, ValueChanged, WidgetRef,
 };
 use waft_cupertino::{CupertinoActivityIndicator, CupertinoButton, CupertinoIcons};
 use waft_services::{KeyEvent, LogicalKeyboardKey};
@@ -270,8 +271,26 @@ impl State for PackagesSheetState {
 
         let wrapped = match presentation {
             PackagesSheetPresentation::MobileFullScreen => {
-                DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
-                    .child(SafeArea::new(content))
+                let keyboard_bottom = MediaQuery::maybe_view_insets_of(app, context)
+                    .map_or(0.0, |insets| insets.bottom)
+                    .max(0.0);
+                let safe = if keyboard_bottom > 0.0 {
+                    Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
+                        .child(SafeArea::new(content).bottom(false))
+                        .into_widget()
+                } else {
+                    SafeArea::new(content).into_widget()
+                };
+                GestureDetector::new()
+                    .behavior(HitTestBehavior::Translucent)
+                    .on_tap(Listener::new(|app| {
+                        if let Some(focus) = FocusManager::instance(app).primary_focus(app) {
+                            focus.unfocus(app, UnfocusDisposition::Scope);
+                        }
+                    }))
+                    .child(
+                        DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg)).child(safe),
+                    )
                     .into_widget()
             }
             PackagesSheetPresentation::DesktopModal => {
@@ -529,6 +548,15 @@ mod tests {
                 .is_empty()
         );
         assert!(find::text("192.168.1.10:8080").evaluate(&tester).is_empty());
+
+        // Primary row CTAs (`Get`, `Open`, `Remove`) stay strictly aligned on the same X axis.
+        let get_x = tester.get_center(find::text("Get")).dx();
+        let open_x = tester.get_center(find::text("Open")).dx();
+        let remove_x = tester.get_center(find::text("Remove")).dx();
+        assert!(
+            (get_x - open_x).abs() < 1.0 && (get_x - remove_x).abs() < 1.0,
+            "expected Get ({get_x}), Open ({open_x}), and Remove ({remove_x}) to align horizontally"
+        );
 
         tester.tap(find::text("Get"));
         tester.pump();

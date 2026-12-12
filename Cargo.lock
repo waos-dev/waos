@@ -6515,6 +6515,7 @@ name = "waos-cap-sockets"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "socket2",
  "tokio",
  "waos-cap-permissions",
  "waos-kernel",

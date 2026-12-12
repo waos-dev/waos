@@ -29,8 +29,8 @@ pub use archive::{
 };
 pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
 pub use manager::{
-    CAP_PACKAGES_MANAGE, HostPackageManager, PackageManageHandle, PackageManageProvider,
-    PackageManager,
+    CAP_PACKAGES_MANAGE, HostPackageManager, InstallProgress, PackageManageHandle,
+    PackageManageProvider, PackageManager, ProgressCallback,
 };
 pub use manifest::{ComponentSpec, PackageManifest, Presentation, package_file_stem};
 pub use resolver::{PackageResolver, PackageRunner};

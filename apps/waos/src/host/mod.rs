@@ -21,12 +21,13 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use waft::App;
+use waos_cap_clocks::HostClock;
 
 pub use clipboard::WaftClipboard;
+pub use convert::{EventClock, from_gesture_pointer, from_waft_key};
 pub(crate) use convert::{
     decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_window_config,
 };
-pub use convert::{from_gesture_pointer, from_waft_key};
 pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub};
 pub use file_picker::WaftFilePicker;
 pub use fonts::HostFontStore;
@@ -45,6 +46,7 @@ pub use view::{WaftView, WaftWindow, WindowCaches};
 /// Assembled host capabilities backed by a running `waft::Shell`'s `App`.
 pub struct WaftHost {
     pub main: MainThread,
+    pub clock: Arc<HostClock>,
     pub display_hub: Arc<WaftDisplayHub>,
     pub system: Arc<WaftSystem>,
     pub clipboard: Arc<WaftClipboard>,
@@ -63,6 +65,7 @@ pub fn start_host_capabilities(
     mpsc::UnboundedReceiver<GuestViewCmd>,
 ) {
     let main = MainThread::start(app);
+    let clock = Arc::new(HostClock::new());
     let (view_tx, view_rx) = mpsc::unbounded_channel();
     let screens = Arc::new(ScreensState::new(snapshot_screens(&app.platform())));
     let display_hub = Arc::new(WaftDisplayHub::new(main.clone(), view_tx.clone(), screens));
@@ -74,6 +77,7 @@ pub fn start_host_capabilities(
 
     let host = WaftHost {
         main,
+        clock,
         display_hub,
         system,
         clipboard,

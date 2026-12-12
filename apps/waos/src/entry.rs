@@ -19,7 +19,6 @@ use std::sync::{Arc, OnceLock};
 
 use waos_boot::{AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, System};
 use waos_cap_audio::LocalAudio;
-use waos_cap_clocks::HostClock;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
 use waos_cap_http::HostHttp;
@@ -145,6 +144,7 @@ fn start_shell(app: &mut waft::App) {
         app,
         GuestViewsConfig {
             gpu_instance,
+            clock: host.clock.clone(),
             main: host.main.clone(),
             hub: display_hub.clone(),
             view_tx,
@@ -294,7 +294,6 @@ fn build_system(
     })?;
     let packages = Arc::new(DirPackageStore::new(Arc::new(pkg_root)));
 
-    let clock = Arc::new(HostClock::new());
     let fonts = Arc::new(HostFontStore::platform());
     let audio = Arc::new(LocalAudio::without_microphone());
     System::builder(runtime)
@@ -303,7 +302,7 @@ fn build_system(
         .with_packages(packages)
         .with_package_manager(package_manager)
         .with_prompter(host.prompter)
-        .with_clocks(clock.clone(), clock)
+        .with_clocks(host.clock.clone(), host.clock)
         .with_random(Arc::new(HostRandom))
         .with_sockets(Arc::new(HostSockets::new()))
         .with_http(http)

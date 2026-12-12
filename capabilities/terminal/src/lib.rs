@@ -129,6 +129,7 @@ impl Drop for HostTerminal {
 pub struct VirtualTerminal {
     size: Mutex<(u16, u16)>,
     raw_mode: AtomicBool,
+    pending_interrupt: AtomicBool,
     interrupt: Notify,
 }
 
@@ -140,6 +141,7 @@ impl VirtualTerminal {
         Self {
             size: Mutex::new((cols, rows)),
             raw_mode: AtomicBool::new(false),
+            pending_interrupt: AtomicBool::new(false),
             interrupt: Notify::new(),
         }
     }
@@ -153,6 +155,7 @@ impl VirtualTerminal {
     }
 
     pub fn send_interrupt(&self) {
+        self.pending_interrupt.store(true, Ordering::Release);
         self.interrupt.notify_waiters();
     }
 }
@@ -169,7 +172,15 @@ impl Terminal for VirtualTerminal {
     }
 
     async fn wait_interrupt(&self) {
-        self.interrupt.notified().await;
+        loop {
+            let notified = self.interrupt.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.pending_interrupt.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            notified.await;
+        }
     }
 }
 
@@ -196,5 +207,9 @@ mod tests {
         tokio::task::yield_now().await;
         term.send_interrupt();
         waiter.await.unwrap();
+
+        // An interrupt sent while nobody is waiting must not be lost.
+        term.send_interrupt();
+        term.wait_interrupt().await;
     }
 }

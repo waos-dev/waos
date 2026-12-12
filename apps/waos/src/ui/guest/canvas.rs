@@ -21,6 +21,7 @@ use waft::{
 use waft_embedder::{KeyData, KeyEventType};
 use waft_services::{HardwareKeyboard, LogicalKeyboardKey};
 use waft_widgets::Listener as PointerListener;
+use waos_cap_clocks::MonotonicClock;
 use waos_cap_views::{KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, ViewEvent};
 
 use super::text_input::ProgramTextInput;
@@ -115,12 +116,13 @@ impl ProgramCanvasState {
 
     fn send_pointer(self: Handle<Self>, app: &mut App, event: WaftPointerEvent) {
         self.sync_modifiers(app, None);
-        if let Some(ev) = from_gesture_pointer(&event) {
-            let _ = self
-                .widget(app)
-                .handle
-                .events_tx
-                .send(ViewEvent::Pointer(ev));
+        if let Some(mut ev) = from_gesture_pointer(&event) {
+            let handle = &self.widget(app).handle;
+            let raw = std::time::Duration::from_nanos(ev.timestamp_ns);
+            ev.timestamp_ns = handle
+                .pointer_clock
+                .to_host_nanos(raw, handle.clock.now_nanos());
+            let _ = handle.events_tx.send(ViewEvent::Pointer(ev));
         }
     }
 
@@ -128,7 +130,13 @@ impl ProgramCanvasState {
         if !self.widget(app).handle.events_taken.load(Ordering::Acquire) {
             return KeyEventResult::Ignored;
         }
-        let key = from_waft_key(waft_key.clone());
+        let mut key = from_waft_key(waft_key.clone());
+        {
+            let handle = &self.widget(app).handle;
+            key.timestamp_ns = handle
+                .key_clock
+                .to_host_nanos(waft_key.time_stamp, handle.clock.now_nanos());
+        }
         let skip = is_modifier_logical(key.logical).then_some(key.physical);
         self.sync_modifiers(app, skip);
         if is_modifier_logical(key.logical) {
@@ -371,6 +379,9 @@ mod tests {
             events_taken: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
             text_input_rx: Arc::new(std::sync::Mutex::new(None)),
+            clock: Arc::new(waos_cap_clocks::HostClock::new()),
+            pointer_clock: Arc::new(crate::host::EventClock::new()),
+            key_clock: Arc::new(crate::host::EventClock::new()),
         };
 
         let mut tester = WidgetTester::with_view(
@@ -427,6 +438,9 @@ mod tests {
             events_taken: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
             text_input_rx: Arc::new(std::sync::Mutex::new(None)),
+            clock: Arc::new(waos_cap_clocks::HostClock::new()),
+            pointer_clock: Arc::new(crate::host::EventClock::new()),
+            key_clock: Arc::new(crate::host::EventClock::new()),
         };
 
         let mut tester = WidgetTester::with_view(
