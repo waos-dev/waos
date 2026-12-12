@@ -230,9 +230,8 @@ jobs:
             | tar -xz -C "$HOME"
           mv "$HOME"/wasi-sdk-34.0-* "$HOME/wasi-sdk"
       - name: Build, pack, and verify every port under ports/waos.app/
-        env:
-          WASI_SDK: ${{ runner.home }}/wasi-sdk
         run: |
+          export WASI_SDK="$HOME/wasi-sdk"
           for dir in ports/waos.app/*/; do
             name="$(basename "$dir")"
             ./ports/verify.sh "waos.app/$name" "$RUNNER_TEMP/waos"
