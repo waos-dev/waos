@@ -28,12 +28,16 @@ use waos_cap_permissions::Decision;
 use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
 use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
 use crate::logic::launcher::{LauncherModel, filter_launcher_rows};
+use crate::logic::sources::StoreModel;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViewHandle, GuestViews};
 use crate::state::launcher::LauncherState;
+use crate::state::sources::SourcesState;
 use crate::ui::components::{AlertPresentation, AppGrid, WaosTheme, error_alert};
 use crate::ui::guest::ProgramCanvas;
+use crate::ui::packages_sheet::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
+use crate::ui::store_actions_for;
 
 use self::bottom_bar::build_bottom_bar;
 use self::overview::build_overview_layer;
@@ -45,6 +49,7 @@ pub(super) const MAX_PILL_PULL_UP: f64 = 52.0;
 /// into the [`DeckView`] widget.
 pub struct DeckReader {
     pub launcher: Entity<LauncherState>,
+    pub sources: Entity<SourcesState>,
     pub deck: Entity<DeckState>,
     pub guest_views: Entity<GuestViews>,
     pub prompt_overlay: Entity<PromptOverlay>,
@@ -61,6 +66,8 @@ impl fmt::Debug for DeckReader {
 impl StatelessWidget for DeckReader {
     fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
         let launcher_model = self.launcher.read(app).model();
+        let store_model = self.sources.read(app).model();
+        let store_actions = store_actions_for(&self.sources);
         let (deck_model, search_query) = {
             let d = self.deck.read(app);
             (d.model().clone(), d.search_query().to_owned())
@@ -106,6 +113,8 @@ impl StatelessWidget for DeckReader {
 
         DeckView {
             launcher: launcher_model,
+            store: store_model,
+            store_actions,
             deck: deck_model,
             search_query,
             tabs,
@@ -164,6 +173,8 @@ pub type PromptDecisionCallback = Rc<dyn Fn(&mut App, u64, Decision)>;
 /// Safari-style Deck widget taking view-models and host callbacks.
 pub struct DeckView {
     pub launcher: LauncherModel,
+    pub store: StoreModel,
+    pub store_actions: StoreActions,
     pub deck: DeckModel,
     pub search_query: String,
     pub tabs: Vec<(TabEntry, Option<GuestViewHandle>)>,
@@ -371,6 +382,29 @@ impl State for DeckViewState {
             layers.push(animated_overview);
         }
 
+        if w.store.open {
+            let close_on_open = w.store_actions.on_close.clone();
+            let launch_cb = w.on_launch_or_focus.clone();
+            layers.push(
+                PackagesSheet {
+                    model: w.store.clone(),
+                    presentation: PackagesSheetPresentation::MobileFullScreen,
+                    on_close: w.store_actions.on_close.clone(),
+                    on_refresh: w.store_actions.on_refresh.clone(),
+                    on_add_source: w.store_actions.on_add_source.clone(),
+                    on_remove_source: w.store_actions.on_remove_source.clone(),
+                    on_install: w.store_actions.on_install.clone(),
+                    on_uninstall: w.store_actions.on_uninstall.clone(),
+                    on_open_app: Rc::new(move |app, id| {
+                        close_on_open.call(app);
+                        (launch_cb)(app, id);
+                    }),
+                    on_dismiss_error: w.store_actions.on_dismiss_error.clone(),
+                }
+                .into_widget(),
+            );
+        }
+
         if let Some((prompt_id, model)) = &w.active_prompt {
             let prompt_id = *prompt_id;
             let on_allow_cb = w.on_resolve_prompt.clone();
@@ -509,6 +543,12 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         )
         .into_widget();
 
+    let packages_btn = bar_icon_button(
+        CupertinoIcons::cube_box(),
+        21.0,
+        theme,
+        w.store_actions.on_open.clone(),
+    );
     let add_btn = bar_icon_button(CupertinoIcons::add(), 22.0, theme, w.on_add_wasm.clone());
 
     Padding::new(EdgeInsets::from_ltrb(20.0, 14.0, 12.0, 4.0))
@@ -516,7 +556,15 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
             Row::new()
                 .main_axis_alignment(MainAxisAlignment::SpaceBetween)
                 .cross_axis_alignment(CrossAxisAlignment::Center)
-                .children([title, add_btn]),
+                .children([
+                    title,
+                    Row::new()
+                        .main_axis_size(waft::MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .spacing(2.0)
+                        .children([packages_btn, add_btn])
+                        .into_widget(),
+                ]),
         )
         .into_widget()
 }
@@ -624,6 +672,8 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(
@@ -704,6 +754,8 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(

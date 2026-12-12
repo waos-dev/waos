@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub use args::is_cli_subcommand;
-pub use packages::SourcesConfig;
+pub use waos_cap_packages::SourcesConfig;
 
 /// Resolves WaOS's persistent state directory (`~/.waos` or `<temp>/waos`).
 pub fn default_state_root() -> PathBuf {
@@ -64,9 +64,9 @@ pub async fn run_args(args: impl IntoIterator<Item = String>) -> ExitCode {
         },
         args::Command::Pack(cfg) => report_unit(packages::pack_command(cfg)),
         args::Command::Install(cfg) => report_unit(packages::install_command(cfg).await),
-        args::Command::Uninstall(cfg) => report_unit(packages::uninstall_command(cfg)),
+        args::Command::Uninstall(cfg) => report_unit(packages::uninstall_command(cfg).await),
         args::Command::List(cfg) => report_unit(packages::list_command(cfg).await),
-        args::Command::Source(cmd) => report_unit(packages::source_command(cmd)),
+        args::Command::Source(cmd) => report_unit(packages::source_command(cmd).await),
         args::Command::Repo(args::RepoCommand::Index { dir }) => {
             report_unit(packages::repo_index_command(&dir).map(|_| ()))
         }

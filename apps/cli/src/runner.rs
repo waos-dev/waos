@@ -10,7 +10,7 @@ use waos_boot::{LaunchSpec, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirHandle, HostDirectory};
 use waos_cap_http::HostHttp;
-use waos_cap_packages::DirPackageStore;
+use waos_cap_packages::{DirPackageStore, HostPackageManager};
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
 use waos_cap_sockets::HostSockets;
@@ -59,13 +59,20 @@ fn boot_system(config: &RunConfig) -> Result<System, String> {
     })?;
 
     let clock = Arc::new(HostClock::new());
+    let http = Arc::new(HostHttp::new());
+    let pkg_manager = Arc::new(HostPackageManager::new(
+        &state_root,
+        &packages_dir,
+        http.clone(),
+    ));
     System::builder(tokio::runtime::Handle::current())
         .with_code_cache(state_root.join("code-cache"))
         .with_packages(Arc::new(DirPackageStore::new(Arc::new(host_dir))))
+        .with_package_manager(pkg_manager)
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_sockets(Arc::new(HostSockets::new()))
-        .with_http(Arc::new(HostHttp::new()))
+        .with_http(http)
         .with_prompter(Arc::new(AllowListPrompter::new(
             config.allow.clone(),
             Arc::new(TerminalPrompter),

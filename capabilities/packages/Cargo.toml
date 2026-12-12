@@ -12,8 +12,10 @@ hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tokio = { workspace = true, features = ["sync"] }
 toml = "1"
 waos-cap-files.workspace = true
+waos-cap-http.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-spawn.workspace = true
 waos-kernel.workspace = true

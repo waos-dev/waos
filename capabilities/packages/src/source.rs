@@ -21,6 +21,67 @@ use crate::{PackageError, PackageManifest, Presentation};
 /// Canonical filename of a static package source index.
 pub const INDEX_FILE: &str = "index.json";
 
+/// Filename for persisted user package sources under WaOS's state root (`~/.waos/sources.json`).
+pub const SOURCES_FILE: &str = "sources.json";
+
+/// Persistent list of configured package source specifiers (`<state_root>/sources.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcesConfig {
+    pub sources: Vec<String>,
+}
+
+impl SourcesConfig {
+    pub fn path(state_root: &Path) -> PathBuf {
+        state_root.join(SOURCES_FILE)
+    }
+
+    pub fn load(state_root: &Path) -> Result<Self, PackageError> {
+        let path = Self::path(state_root);
+        if !path.is_file() {
+            return Ok(Self::default());
+        }
+        let text = fs::read_to_string(&path)
+            .map_err(|e| PackageError::Io(format!("failed to read {}: {e}", path.display())))?;
+        serde_json::from_str(&text)
+            .map_err(|e| PackageError::InvalidManifest(format!("invalid {}: {e}", path.display())))
+    }
+
+    pub fn save(&self, state_root: &Path) -> Result<(), PackageError> {
+        fs::create_dir_all(state_root).map_err(|e| {
+            PackageError::Io(format!("failed to create {}: {e}", state_root.display()))
+        })?;
+        let path = Self::path(state_root);
+        let tmp = state_root.join(format!(".{SOURCES_FILE}.tmp"));
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| PackageError::InvalidManifest(format!("failed to encode sources: {e}")))?;
+        fs::write(&tmp, format!("{json}\n"))
+            .map_err(|e| PackageError::Io(format!("failed to write {}: {e}", tmp.display())))?;
+        fs::rename(&tmp, &path).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            PackageError::Io(format!("failed to save {}: {e}", path.display()))
+        })
+    }
+
+    /// Validates and adds `spec` if not already present, returning `true` when inserted.
+    pub fn add(&mut self, spec: String) -> Result<bool, PackageError> {
+        let trimmed = spec.trim().to_owned();
+        resolve_source_location(&trimmed)?;
+        if self.sources.iter().any(|s| s == &trimmed) {
+            return Ok(false);
+        }
+        self.sources.push(trimmed);
+        Ok(true)
+    }
+
+    /// Removes `spec`, returning `true` if it was present.
+    pub fn remove(&mut self, spec: &str) -> bool {
+        let trimmed = spec.trim();
+        let before = self.sources.len();
+        self.sources.retain(|s| s != trimmed);
+        self.sources.len() != before
+    }
+}
+
 /// Root JSON document served by a static WaOS package source.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceIndex {

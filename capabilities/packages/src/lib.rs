@@ -8,6 +8,7 @@
 
 mod archive;
 mod bin_dir;
+mod manager;
 mod manifest;
 mod resolver;
 mod source;
@@ -27,12 +28,16 @@ pub use archive::{
     uninstall_package,
 };
 pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
+pub use manager::{
+    CAP_PACKAGES_MANAGE, HostPackageManager, PackageManageHandle, PackageManageProvider,
+    PackageManager,
+};
 pub use manifest::{ComponentSpec, PackageManifest, Presentation};
 pub use resolver::{PackageResolver, PackageRunner};
 pub use source::{
-    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcePackage, build_source_index,
-    install_from_local_source, install_verified_wapk_bytes, resolve_relative_url,
-    resolve_source_location, sha256_hex,
+    INDEX_FILE, PackageSourceLocation, SOURCES_FILE, SourceIndex, SourcePackage, SourcesConfig,
+    build_source_index, install_from_local_source, install_verified_wapk_bytes,
+    resolve_relative_url, resolve_source_location, sha256_hex,
 };
 pub use store::{DirPackageStore, Package, PackageStore, ScopedPackageStore};
 

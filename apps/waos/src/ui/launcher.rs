@@ -23,7 +23,9 @@ use waft_embedder::{TitleBarAction, WindowRef};
 use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 
 use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
+use crate::logic::sources::StoreModel;
 use crate::ui::components::{AlertPresentation, AppGrid, RADIUS_BUTTON, WaosTheme, error_alert};
+use crate::ui::packages_sheet::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 
 /// Unified macOS titlebar + toolbar height (matches Finder / Safari / System Settings).
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;
@@ -34,6 +36,8 @@ const MACOS_TRAFFIC_LIGHTS_INSET: f64 = 92.0;
 /// Stateful Desktop Launcher view driven by [`LauncherModel`] and host callbacks.
 pub struct LauncherPage {
     pub model: LauncherModel,
+    pub store: StoreModel,
+    pub store_actions: StoreActions,
     /// Native window handle when running on desktop (drives unified titlebar drag & double-click).
     pub window: Option<WindowRef>,
     /// True when native OS vibrancy/blur is active behind this window.
@@ -238,6 +242,8 @@ impl State for LauncherPageState {
         let theme = WaosTheme::from_context(app, context);
         let widget = self.widget(app);
         let model = widget.model.clone();
+        let store = widget.store.clone();
+        let store_actions = widget.store_actions.clone();
         let window = widget.window.clone();
         let has_vibrancy = widget.has_vibrancy;
         let inset_traffic_lights = widget.inset_traffic_lights;
@@ -278,9 +284,11 @@ impl State for LauncherPageState {
             Rc::new(move |app, _| {
                 self.open_selected_or_first(app);
             }),
+            store_actions.on_open.clone(),
             on_add_wasm.clone(),
         );
 
+        let on_open_from_store = on_launch_or_focus.clone();
         let cols_ref = grid_cols;
         let grid = AppGrid {
             rows: visible_rows,
@@ -316,7 +324,27 @@ impl State for LauncherPageState {
                 }))
                 .into_widget(),
         ];
-        if let Some(error) = &model.error {
+        if store.open {
+            let close_on_open = store_actions.on_close.clone();
+            layers.push(
+                PackagesSheet {
+                    model: store,
+                    presentation: PackagesSheetPresentation::DesktopModal,
+                    on_close: store_actions.on_close,
+                    on_refresh: store_actions.on_refresh,
+                    on_add_source: store_actions.on_add_source,
+                    on_remove_source: store_actions.on_remove_source,
+                    on_install: store_actions.on_install,
+                    on_uninstall: store_actions.on_uninstall,
+                    on_open_app: Rc::new(move |app, id| {
+                        close_on_open.call(app);
+                        (on_open_from_store)(app, id);
+                    }),
+                    on_dismiss_error: store_actions.on_dismiss_error,
+                }
+                .into_widget(),
+            );
+        } else if let Some(error) = &model.error {
             let icon_bytes = error.app_id.as_deref().and_then(|id| {
                 model
                     .rows
@@ -340,6 +368,7 @@ impl State for LauncherPageState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn unified_toolbar(
     theme: &WaosTheme,
     window: Option<WindowRef>,
@@ -347,6 +376,7 @@ fn unified_toolbar(
     search_controller: waft::TextEditingControllerRef,
     search_focus: waft::FocusNodeRef,
     on_search_submitted: ValueChanged<String>,
+    on_open_packages: Listener,
     on_add_wasm: Listener,
 ) -> WidgetRef {
     let left_pad = if inset_traffic_lights {
@@ -395,6 +425,12 @@ fn unified_toolbar(
         )
         .into_widget();
 
+    let packages_button = ToolbarIconButton {
+        icon: CupertinoIcons::cube_box(),
+        on_tap: on_open_packages,
+    }
+    .into_widget();
+
     let add_button = ToolbarIconButton {
         icon: CupertinoIcons::add(),
         on_tap: on_add_wasm,
@@ -427,8 +463,8 @@ fn unified_toolbar(
     let bar_row = Row::new()
         .main_axis_alignment(MainAxisAlignment::SpaceBetween)
         .cross_axis_alignment(CrossAxisAlignment::Center)
-        .spacing(10.0)
-        .children([title, drag_spacer, search, add_button]);
+        .spacing(8.0)
+        .children([title, drag_spacer, search, packages_button, add_button]);
 
     DecoratedBox::new(BoxDecoration::new().color(theme.toolbar_tint))
         .child(SizedBox::new().height(UNIFIED_TOOLBAR_HEIGHT).child(
@@ -528,6 +564,8 @@ mod tests {
 
         tester.pump_widget(test_app(LauncherPage {
             model: LauncherModel::default(),
+            store: StoreModel::default(),
+            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,
@@ -586,6 +624,8 @@ mod tests {
 
         tester.pump_widget(test_app(LauncherPage {
             model,
+            store: StoreModel::default(),
+            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,
@@ -629,6 +669,8 @@ mod tests {
                 running_count: 0,
                 error: None,
             },
+            store: StoreModel::default(),
+            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,

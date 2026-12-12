@@ -23,7 +23,7 @@ use waos_cap_clocks::HostClock;
 use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
 use waos_cap_http::HostHttp;
-use waos_cap_packages::DirPackageStore;
+use waos_cap_packages::{DirPackageStore, HostPackageManager, PackageManager};
 use waos_cap_random::HostRandom;
 use waos_cap_sockets::HostSockets;
 use waos_kernel::ExitStatus;
@@ -37,6 +37,7 @@ use crate::os;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViews, GuestViewsConfig};
 use crate::state::launcher::LauncherState;
+use crate::state::sources::SourcesState;
 use crate::ui::{self, ShellSurface};
 
 /// Process-lifetime Tokio runtime shared by the WaOS kernel and guest runners.
@@ -150,7 +151,21 @@ fn start_shell(app: &mut waft::App) {
             deck: deck_state.clone(),
         },
     );
-    let system = match build_system(rt_handle.clone(), host, gpu, &state_root, &packages_dir) {
+    let http = Arc::new(HostHttp::new());
+    let package_manager: Arc<dyn PackageManager> = Arc::new(HostPackageManager::new(
+        &state_root,
+        &packages_dir,
+        http.clone(),
+    ));
+    let system = match build_system(
+        rt_handle.clone(),
+        host,
+        gpu,
+        http,
+        package_manager,
+        &state_root,
+        &packages_dir,
+    ) {
         Ok(sys) => Arc::new(sys),
         Err(err) => {
             eprintln!("failed to boot WaOS system: {err}");
@@ -165,7 +180,7 @@ fn start_shell(app: &mut waft::App) {
             rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
         }
         LaunchMode::Launcher => {
-            let launcher = create_launcher_state(
+            let (launcher, sources) = create_shell_states(
                 app,
                 system,
                 display_hub,
@@ -177,7 +192,7 @@ fn start_shell(app: &mut waft::App) {
             let open_after = config.open_app.map(|id| (launcher.clone(), id));
             ui::mount_shell(
                 app,
-                ShellSurface::Desktop { launcher },
+                ShellSurface::Desktop { launcher, sources },
                 guest_views,
                 prompter,
             );
@@ -187,7 +202,7 @@ fn start_shell(app: &mut waft::App) {
         }
         LaunchMode::Phone => {
             let prompt_overlay = PromptOverlay::start(app, &prompter);
-            let launcher = create_launcher_state(
+            let (launcher, sources) = create_shell_states(
                 app,
                 system,
                 display_hub,
@@ -201,6 +216,7 @@ fn start_shell(app: &mut waft::App) {
                 app,
                 ShellSurface::Phone {
                     launcher,
+                    sources,
                     deck: deck_state.expect("phone mode initializes DeckState"),
                     prompt_overlay,
                 },
@@ -225,14 +241,18 @@ fn schedule_auto_open(app: &mut waft::App, launcher: waft::Entity<LauncherState>
     );
 }
 
-fn create_launcher_state(
+fn create_shell_states(
     app: &mut waft::App,
     system: Arc<System>,
     display_hub: Arc<WaftDisplayHub>,
     state_root: &Path,
     packages_dir: &Path,
     rt_handle: tokio::runtime::Handle,
-) -> waft::Entity<LauncherState> {
+) -> (waft::Entity<LauncherState>, waft::Entity<SourcesState>) {
+    let package_manager = system
+        .package_manager()
+        .expect("build_system configures PackageManager")
+        .clone();
     let store = Arc::new(JsonCatalogStore::new(state_root.join("apps.json")));
     let catalog = AppCatalog::with_store(store).unwrap_or_else(|err| {
         eprintln!("failed to load app catalog ({err}); starting with empty catalog");
@@ -243,13 +263,17 @@ fn create_launcher_state(
             .with_packages_dir(packages_dir)
             .with_windows(display_hub),
     );
-    app.new_entity(|cx| LauncherState::new(manager, rt_handle, cx))
+    let launcher = app.new_entity(|cx| LauncherState::new(manager.clone(), rt_handle.clone(), cx));
+    let sources = app.new_entity(|cx| SourcesState::new(package_manager, manager, rt_handle, cx));
+    (launcher, sources)
 }
 
 fn build_system(
     runtime: tokio::runtime::Handle,
     host: WaftHost,
     gpu: Arc<Gpu>,
+    http: Arc<HostHttp>,
+    package_manager: Arc<dyn PackageManager>,
     state_root: &Path,
     packages_dir: &Path,
 ) -> Result<System, String> {
@@ -274,11 +298,12 @@ fn build_system(
         .with_app_storage(AppStorage::HostRoot(state_root.join("apps")))
         .with_code_cache(state_root.join("code-cache"))
         .with_packages(packages)
+        .with_package_manager(package_manager)
         .with_prompter(host.prompter)
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
         .with_sockets(Arc::new(HostSockets::new()))
-        .with_http(Arc::new(HostHttp::new()))
+        .with_http(http)
         .with_display_factory(host.display_hub)
         .with_fonts(fonts)
         .with_gpu(gpu)

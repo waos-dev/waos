@@ -5,6 +5,7 @@ pub mod components;
 pub mod deck;
 pub mod guest;
 pub mod launcher;
+pub mod packages_sheet;
 pub mod permission_dialog;
 
 use std::fmt;
@@ -25,10 +26,12 @@ use crate::logic::deck::PHONE_WINDOW_SIZE;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
 use crate::state::launcher::LauncherState;
+use crate::state::sources::SourcesState;
 use crate::ui::components::WaosTheme;
 use crate::ui::deck::DeckReader;
 use crate::ui::guest::ProgramCanvas;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
+use crate::ui::packages_sheet::StoreActions;
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
@@ -38,10 +41,14 @@ pub enum ShellSurface {
     /// Direct single-app launch (no WaOS launcher window).
     Direct,
     /// Desktop multi-app Launcher window + independent OS windows per guest app.
-    Desktop { launcher: Entity<LauncherState> },
+    Desktop {
+        launcher: Entity<LauncherState>,
+        sources: Entity<SourcesState>,
+    },
     /// Single phone-sized window hosting the Safari-style Deck + embedded guest tabs + overlay prompts.
     Phone {
         launcher: Entity<LauncherState>,
+        sources: Entity<SourcesState>,
         deck: Entity<DeckState>,
         prompt_overlay: Entity<PromptOverlay>,
     },
@@ -59,7 +66,7 @@ pub fn mount_shell(
     let is_macos = cfg!(target_os = "macos");
     let launcher_for_close = match &surface {
         ShellSurface::Direct => None,
-        ShellSurface::Desktop { launcher } => {
+        ShellSurface::Desktop { launcher, .. } => {
             let config = WindowConfig {
                 title: "WaOS".to_owned(),
                 size: [720.0, 480.0],
@@ -109,24 +116,26 @@ pub fn mount_shell(
         }
     };
 
-    let (desktop_launcher, phone_bundle) = match surface {
+    let (desktop_bundle, phone_bundle) = match surface {
         ShellSurface::Direct => (None, None),
-        ShellSurface::Desktop { launcher } => (Some(launcher), None),
+        ShellSurface::Desktop { launcher, sources } => (Some((launcher, sources)), None),
         ShellSurface::Phone {
             launcher,
+            sources,
             deck,
             prompt_overlay,
-        } => (None, Some((launcher, deck, prompt_overlay))),
+        } => (None, Some((launcher, sources, deck, prompt_overlay))),
     };
 
     let close_guests = guest_views.clone();
     let close_prompter = prompter.clone();
     let views = MultiViewApp::new(move |app, view| {
         if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
-            let state = desktop_launcher.as_ref()?.clone();
+            let (state, sources) = desktop_bundle.as_ref()?;
             return Some(themed_root(
                 LauncherReader {
-                    state,
+                    state: state.clone(),
+                    sources: sources.clone(),
                     view_id: view.id(),
                     window: view.window(),
                     has_vibrancy: is_macos,
@@ -141,10 +150,11 @@ pub fn mount_shell(
                 && view.initial_data().is_none()
                 && view.request_id().is_none());
         if is_deck_view {
-            let (launcher, deck, prompt_overlay) = phone_bundle.as_ref()?;
+            let (launcher, sources, deck, prompt_overlay) = phone_bundle.as_ref()?;
             return Some(themed_root(
                 DeckReader {
                     launcher: launcher.clone(),
+                    sources: sources.clone(),
                     deck: deck.clone(),
                     guest_views: guest_views.clone(),
                     prompt_overlay: prompt_overlay.clone(),
@@ -157,9 +167,9 @@ pub fn mount_shell(
 
         if let Some(prompt_id) = WaftPrompter::parse_view_tag(view.initial_data().as_deref()) {
             let model = prompter.model(prompt_id)?;
-            let icon_bytes = desktop_launcher
+            let icon_bytes = desktop_bundle
                 .as_ref()
-                .and_then(|l| l.read(app).icon_for(&model.requester));
+                .and_then(|(l, _)| l.read(app).icon_for(&model.requester));
             let view_id = view.id();
             let allow_prompter = prompter.clone();
             let deny_prompter = prompter.clone();
@@ -182,9 +192,11 @@ pub fn mount_shell(
 
         if guest_views.read(app).is_guest_view(view.id()) {
             let mobile_overlay = if cfg!(target_os = "android") {
-                phone_bundle.as_ref().map(|(launcher, _, prompt_overlay)| {
-                    (launcher.clone(), prompt_overlay.clone(), prompter.clone())
-                })
+                phone_bundle
+                    .as_ref()
+                    .map(|(launcher, _, _, prompt_overlay)| {
+                        (launcher.clone(), prompt_overlay.clone(), prompter.clone())
+                    })
             } else {
                 None
             };
@@ -244,10 +256,43 @@ fn themed_root(child: WidgetRef) -> WidgetRef {
         .into_widget()
 }
 
-/// Thin reactive bridge reading `Entity<LauncherState>` and feeding values + callbacks into
-/// [`LauncherPage`].
+/// Helper binding `Entity<SourcesState>` into [`StoreActions`] for both Desktop and Mobile.
+pub(crate) fn store_actions_for(sources: &Entity<SourcesState>) -> StoreActions {
+    let s_open = sources.clone();
+    let s_close = sources.clone();
+    let s_refresh = sources.clone();
+    let s_add = sources.clone();
+    let s_remove = sources.clone();
+    let s_install = sources.clone();
+    let s_uninstall = sources.clone();
+    let s_dismiss = sources.clone();
+    StoreActions {
+        on_open: Listener::new(move |app| s_open.update(app, |s, cx| s.open(cx))),
+        on_close: Listener::new(move |app| s_close.update(app, |s, cx| s.close(cx))),
+        on_refresh: Listener::new(move |app| s_refresh.update(app, |s, cx| s.refresh_all(cx))),
+        on_add_source: Rc::new(move |app, spec| {
+            s_add.update(app, |s, cx| s.add_source(spec, cx));
+        }),
+        on_remove_source: Rc::new(move |app, spec| {
+            s_remove.update(app, |s, cx| s.remove_source(&spec, cx));
+        }),
+        on_install: Rc::new(move |app, id| {
+            s_install.update(app, |s, cx| s.install_package(id, cx));
+        }),
+        on_uninstall: Rc::new(move |app, id| {
+            s_uninstall.update(app, |s, cx| s.uninstall_package(id, cx));
+        }),
+        on_dismiss_error: Listener::new(move |app| {
+            s_dismiss.update(app, |s, cx| s.dismiss_error(cx));
+        }),
+    }
+}
+
+/// Thin reactive bridge reading `Entity<LauncherState>` and `Entity<SourcesState>` and feeding
+/// values + callbacks into [`LauncherPage`].
 struct LauncherReader {
     state: Entity<LauncherState>,
+    sources: Entity<SourcesState>,
     view_id: ViewId,
     window: Option<WindowRef>,
     has_vibrancy: bool,
@@ -263,6 +308,8 @@ impl fmt::Debug for LauncherReader {
 impl StatelessWidget for LauncherReader {
     fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
         let model = self.state.read(app).model();
+        let store = self.sources.read(app).model();
+        let store_actions = store_actions_for(&self.sources);
         let add_state = self.state.clone();
         let view_id = self.view_id;
         let launch_state = self.state.clone();
@@ -272,6 +319,8 @@ impl StatelessWidget for LauncherReader {
 
         LauncherPage {
             model,
+            store,
+            store_actions,
             window: self.window.clone(),
             has_vibrancy: self.has_vibrancy,
             inset_traffic_lights: self.inset_traffic_lights,

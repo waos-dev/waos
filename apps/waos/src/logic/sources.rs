@@ -1,0 +1,303 @@
+//! Pure-Rust package sources and store view-model projection.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use waos_cap_packages::{PackageManifest, Presentation, SourcePackage};
+
+/// Fetch status of one configured package source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceStatus {
+    Loading,
+    Ready { package_count: usize },
+    Error(String),
+}
+
+/// One configured package source entry shown in the Packages sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceEntryModel {
+    pub spec: String,
+    pub status: SourceStatus,
+}
+
+/// Install status of one package in the Packages sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackageInstallState {
+    Available,
+    Installing,
+    Installed { updatable: bool },
+}
+
+/// One resolved package row combining remote source metadata and local install state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorePackageModel {
+    pub id: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub installed_version: Option<String>,
+    pub description: Option<String>,
+    pub presentation: Presentation,
+    pub icon_bytes: Option<Arc<[u8]>>,
+    /// Source specifier providing this package (`None` for locally-installed-only packages).
+    pub source_spec: Option<String>,
+    /// Resolved `.wapk` URL or relative path inside the source (`None` if local-only).
+    pub package_ref: Option<String>,
+    pub sha256: Option<String>,
+    pub state: PackageInstallState,
+}
+
+/// Complete view model rendered by the Packages / Sources sheet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoreModel {
+    pub open: bool,
+    pub refreshing: bool,
+    pub sources: Vec<SourceEntryModel>,
+    pub packages: Vec<StorePackageModel>,
+    pub error: Option<String>,
+}
+
+/// Raw fetched snapshot of one configured source used as input to [`project_store`].
+#[derive(Clone, Debug)]
+pub struct FetchedSource {
+    pub spec: String,
+    pub status: SourceStatus,
+    pub packages: Vec<SourcePackage>,
+}
+
+/// Projects configured sources, installed package manifests, cached icons, and active installs
+/// into a deterministic [`StoreModel`].
+pub fn project_store(
+    open: bool,
+    fetched_sources: &[FetchedSource],
+    installed: &[PackageManifest],
+    installed_icons: &HashMap<String, Arc<[u8]>>,
+    remote_icons: &HashMap<String, Arc<[u8]>>,
+    installing: &HashSet<String>,
+    error: Option<String>,
+) -> StoreModel {
+    let installed_map: HashMap<&str, &PackageManifest> =
+        installed.iter().map(|m| (m.id.as_str(), m)).collect();
+
+    let mut refreshing = false;
+    let mut sources = Vec::with_capacity(fetched_sources.len());
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut packages = Vec::new();
+
+    for src in fetched_sources {
+        if matches!(src.status, SourceStatus::Loading) {
+            refreshing = true;
+        }
+        sources.push(SourceEntryModel {
+            spec: src.spec.clone(),
+            status: src.status.clone(),
+        });
+        for pkg in &src.packages {
+            if !seen_ids.insert(pkg.id.clone()) {
+                continue;
+            }
+            let local = installed_map.get(pkg.id.as_str()).copied();
+            let state = if installing.contains(&pkg.id) {
+                PackageInstallState::Installing
+            } else if let Some(local_manifest) = local {
+                let updatable = matches!(
+                    (&pkg.version, &local_manifest.version),
+                    (Some(remote_v), Some(local_v)) if remote_v != local_v
+                ) || (pkg.version.is_some() && local_manifest.version.is_none());
+                PackageInstallState::Installed { updatable }
+            } else {
+                PackageInstallState::Available
+            };
+
+            let icon_bytes = remote_icons
+                .get(&pkg.id)
+                .cloned()
+                .or_else(|| installed_icons.get(&pkg.id).cloned());
+
+            packages.push(StorePackageModel {
+                id: pkg.id.clone(),
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                installed_version: local.and_then(|m| m.version.clone()),
+                description: pkg.description.clone(),
+                presentation: pkg.presentation,
+                icon_bytes,
+                source_spec: Some(src.spec.clone()),
+                package_ref: Some(pkg.package.clone()),
+                sha256: Some(pkg.sha256.clone()),
+                state,
+            });
+        }
+    }
+
+    // Include installed packages not present in any configured source (e.g. CLI tools or
+    // manually imported .wapk files) so users can inspect and remove them on mobile too.
+    for manifest in installed {
+        if !seen_ids.insert(manifest.id.clone()) {
+            continue;
+        }
+        let presentation = if manifest.is_window_app() {
+            Presentation::Window
+        } else {
+            Presentation::Terminal
+        };
+        let state = if installing.contains(&manifest.id) {
+            PackageInstallState::Installing
+        } else {
+            PackageInstallState::Installed { updatable: false }
+        };
+        packages.push(StorePackageModel {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            installed_version: manifest.version.clone(),
+            description: manifest.description.clone(),
+            presentation,
+            icon_bytes: installed_icons.get(&manifest.id).cloned(),
+            source_spec: None,
+            package_ref: None,
+            sha256: None,
+            state,
+        });
+    }
+
+    // Window apps first, then terminal tools; alphabetically within each group.
+    packages.sort_by(|a, b| {
+        let a_rank = usize::from(a.presentation != Presentation::Window);
+        let b_rank = usize::from(b.presentation != Presentation::Window);
+        a_rank
+            .cmp(&b_rank)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    StoreModel {
+        open,
+        refreshing,
+        sources,
+        packages,
+        error,
+    }
+}
+
+/// Concise single-line subtitle for a package row (version + description, or fallback kind).
+pub fn package_subtitle(pkg: &StorePackageModel) -> String {
+    let ver = pkg
+        .version
+        .as_deref()
+        .or(pkg.installed_version.as_deref())
+        .map(|v| format!("v{v}"));
+    let desc = pkg
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    match (ver, desc) {
+        (Some(v), Some(d)) => format!("{v} · {d}"),
+        (Some(v), None) if pkg.presentation == Presentation::Terminal => {
+            format!("{v} · Terminal")
+        }
+        (Some(v), None) => v,
+        (None, Some(d)) => d.to_owned(),
+        (None, None) if pkg.presentation == Presentation::Terminal => "Terminal".to_owned(),
+        (None, None) => pkg.id.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use waos_cap_packages::ComponentSpec;
+
+    use super::*;
+
+    fn manifest(id: &str, name: &str, version: Option<&str>, window: bool) -> PackageManifest {
+        let mut components = BTreeMap::new();
+        components.insert(
+            "main".to_owned(),
+            ComponentSpec {
+                entry: format!("bin/{id}.wasm"),
+                runner: "wasm".to_owned(),
+                presentation: if window {
+                    Presentation::Window
+                } else {
+                    Presentation::Terminal
+                },
+            },
+        );
+        PackageManifest {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            version: version.map(str::to_owned),
+            description: None,
+            icon: None,
+            default: Some("main".to_owned()),
+            components,
+        }
+    }
+
+    fn source_pkg(id: &str, name: &str, version: Option<&str>, window: bool) -> SourcePackage {
+        SourcePackage {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            version: version.map(str::to_owned),
+            description: None,
+            presentation: if window {
+                Presentation::Window
+            } else {
+                Presentation::Terminal
+            },
+            icon: None,
+            package: format!("{id}.wapk"),
+            sha256: "0".repeat(64),
+        }
+    }
+
+    #[test]
+    fn projects_available_installed_updatable_and_local_only_packages() {
+        let sources = vec![FetchedSource {
+            spec: "192.168.1.5:8080".to_owned(),
+            status: SourceStatus::Ready { package_count: 3 },
+            packages: vec![
+                source_pkg("zed", "Zed", Some("0.2.0"), true),
+                source_pkg("wget", "Wget", Some("1.0.0"), false),
+                source_pkg("brush", "Brush", None, false),
+            ],
+        }];
+        let installed = vec![
+            manifest("zed", "Zed", Some("0.1.0"), true),
+            manifest("brush", "Brush", None, false),
+            manifest("coreutils", "Coreutils", Some("0.1.0"), false),
+        ];
+        let mut installing = HashSet::new();
+        installing.insert("wget".to_owned());
+
+        let model = project_store(
+            true,
+            &sources,
+            &installed,
+            &HashMap::new(),
+            &HashMap::new(),
+            &installing,
+            None,
+        );
+
+        assert!(model.open);
+        assert!(!model.refreshing);
+        // Window apps come first, then terminal tools sorted by name.
+        let ids: Vec<&str> = model.packages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["zed", "brush", "coreutils", "wget"]);
+
+        assert_eq!(
+            model.packages[0].state,
+            PackageInstallState::Installed { updatable: true }
+        );
+        assert_eq!(
+            model.packages[1].state,
+            PackageInstallState::Installed { updatable: false }
+        );
+        assert_eq!(model.packages[2].source_spec, None);
+        assert_eq!(model.packages[3].state, PackageInstallState::Installing);
+    }
+}

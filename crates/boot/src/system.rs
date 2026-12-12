@@ -39,7 +39,9 @@ use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_http::{HttpClient, HttpHandle, HttpProvider};
 use waos_cap_opener::{Opener, OpenerHandle, OpenerProvider};
-use waos_cap_packages::{PackageBinResolver, PackageReadProvider, PackageStore};
+use waos_cap_packages::{
+    PackageBinResolver, PackageManageProvider, PackageManager, PackageReadProvider, PackageStore,
+};
 use waos_cap_permissions::{
     AlwaysDeny, CapabilityProvider, DefaultPermissionBroker, PermissionBroker, PermissionRequest,
     Prompter,
@@ -248,6 +250,7 @@ pub struct SystemBuilder {
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
+    package_manager: Option<Arc<dyn PackageManager>>,
     display: Option<Arc<dyn Display>>,
     display_factory: Option<Arc<dyn DisplayFactory>>,
     fonts: Option<Arc<dyn FontStore>>,
@@ -272,6 +275,7 @@ impl SystemBuilder {
             clocks: None,
             random: None,
             packages: None,
+            package_manager: None,
             display: None,
             display_factory: None,
             fonts: None,
@@ -306,6 +310,11 @@ impl SystemBuilder {
 
     pub fn with_packages(mut self, store: Arc<dyn PackageStore>) -> Self {
         self.packages = Some(store);
+        self
+    }
+
+    pub fn with_package_manager(mut self, manager: Arc<dyn PackageManager>) -> Self {
+        self.package_manager = Some(manager);
         self
     }
 
@@ -415,6 +424,11 @@ impl SystemBuilder {
             None
         };
 
+        let package_manager = self.package_manager.clone();
+        if let Some(manager) = &self.package_manager {
+            broker.register(Arc::new(PackageManageProvider::new(manager.clone())));
+            has_providers = true;
+        }
         if let Some(factory) = self.display_factory {
             broker.register(Arc::new(DisplayProvider::from_factory(factory)));
             has_providers = true;
@@ -481,6 +495,7 @@ impl SystemBuilder {
             clocks: self.clocks,
             random: self.random,
             packages,
+            package_manager,
             pkg_resolver,
             broker,
             default_broker,
@@ -496,6 +511,7 @@ pub struct System {
     clocks: Option<(Arc<dyn MonotonicClock>, Arc<dyn SystemClock>)>,
     random: Option<Arc<dyn RandomSource>>,
     packages: Option<Arc<dyn PackageStore>>,
+    package_manager: Option<Arc<dyn PackageManager>>,
     pkg_resolver: Option<Arc<dyn ProgramResolver>>,
     broker: Option<Arc<dyn PermissionBroker>>,
     default_broker: Option<Arc<DefaultPermissionBroker>>,
@@ -506,6 +522,11 @@ impl System {
     /// Returns the configured [`PackageStore`], if any.
     pub fn packages(&self) -> Option<&Arc<dyn PackageStore>> {
         self.packages.as_ref()
+    }
+
+    /// Returns the configured [`PackageManager`], if any.
+    pub fn package_manager(&self) -> Option<&Arc<dyn PackageManager>> {
+        self.package_manager.as_ref()
     }
 }
 
