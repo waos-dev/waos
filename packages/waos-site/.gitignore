@@ -1,0 +1,8 @@
+node_modules
+.next
+.source
+out
+public/apps
+content/docs/reference/wasdk-*
+content/docs/reference/waos-*
+tsconfig.tsbuildinfo

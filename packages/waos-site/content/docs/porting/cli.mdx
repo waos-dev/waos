@@ -1,0 +1,99 @@
+---
+title: CLI & TUI ports
+description: How to add a reproducible CLI/TUI port under ports/<id>/ and verify it end-to-end with ./ports/verify.sh.
+---
+
+CLI and TUI tools live as small, self-contained recipes under `ports/<id>/`:
+
+```text
+ports/waos.app/ripgrep/
+├── manifest.toml   # Go-style ID, metadata, and [components.<cmd>]
+├── build.sh        # Fetches pinned source, compiles wasm32-wasip3, stages bin/<cmd>.wasm
+└── test.sh         # Smoke tests installed pkg://<id> via waos run
+```
+
+## 1. Write `manifest.toml`
+
+Name the component after the shell command (not `"main"`) so WaOS projects `/bin/<cmd>` and records `commands: ["<cmd>"]` in `index.json`:
+
+```toml
+id = "waos.app/jaq"
+slug = "jaq"
+name = "jaq"
+version = "3.2.0"
+description = "Fast JSON, YAML, and TOML query processor (jq clone in Rust)"
+homepage = "https://github.com/01mf02/jaq"
+repository = "https://github.com/01mf02/jaq"
+license = "MIT"
+default = "jaq"
+
+[components.jaq]
+entry = "bin/jaq.wasm"
+presentation = "terminal"
+```
+
+## 2. Write `build.sh`
+
+`ports/verify.sh` invokes `build.sh <work-dir> <stage-dir>`. Download a pinned release tarball into `<work-dir>`, build for `wasm32-wasip3`, and copy the `.wasm` into `<stage-dir>/bin/`:
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+WORK_DIR="$1"
+STAGE_DIR="$2"
+VERSION="3.2.0"
+TOOLCHAIN="${WAOS_TOOLCHAIN:-nightly-2026-11-15}"
+SRC_DIR="$WORK_DIR/jaq-$VERSION"
+
+if [ ! -d "$SRC_DIR" ]; then
+  curl -sSL -A "waos-ports/0.1" \
+    "https://crates.io/api/v1/crates/jaq/$VERSION/download" \
+    | tar -xz -C "$WORK_DIR"
+fi
+
+(
+  cd "$SRC_DIR"
+  rustup run "$TOOLCHAIN" cargo update -p getrandom
+  rustup run "$TOOLCHAIN" cargo build --release --target wasm32-wasip3 --no-default-features
+)
+
+mkdir -p "$STAGE_DIR/bin"
+cp "$SRC_DIR/target/wasm32-wasip3/release/jaq.wasm" "$STAGE_DIR/bin/jaq.wasm"
+```
+
+## 3. Write `test.sh`
+
+Exercise real behavior (mounted files via `--ro`, piped stdin, or HTTP requests) against the installed package:
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+WAOS_BIN="$1"
+PKGS_DIR="$2"
+
+OUT="$(printf '{"os":"WaOS4","items":[1,2,3]}\n' | \
+  "$WAOS_BIN" run --packages "$PKGS_DIR" pkg://waos.app/jaq -- -r '"\(.os):\(.items | length)"')"
+
+[ "$OUT" = "WaOS4:3" ]
+```
+
+## 4. Verify End-to-End
+
+```sh
+./ports/verify.sh waos.app/jaq
+./ports/verify.sh waos.app/ripgrep
+```
+
+The harness runs all five stages automatically: build → `waos pack` → `waos repo index` → SHA-256 verified `waos install` into a clean temp store → `test.sh`.
+
+## Common Rust Fixes on `wasm32-wasip3`
+
+| Issue | Fix |
+| --- | --- |
+| `libmimalloc-sys` / `jemalloc` C header failure | Pass `--no-default-features` and enable only pure-Rust features |
+| `getrandom 0.3.x` rejects `wasm32-wasip3` | Run `cargo update -p getrandom` (upgrades to `0.4.x`) |
+| `openssl-sys` / `native-tls` | Use `rustls` or patch `reqwest` to the WaOS4 fork (`wasi:http@0.3.0`) |
+| `std::thread::spawn` panics | Run single-threaded (`--threads 1` or disable `rayon`) |
+| `os error 29` (`EPIPE`) when piped to `grep -q` | Capture stdout into a variable before `grep -q` |

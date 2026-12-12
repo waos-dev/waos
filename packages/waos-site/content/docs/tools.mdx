@@ -1,0 +1,66 @@
+---
+title: CLI & Tools
+description: Complete reference for the unified waos binary — GUI launcher, headless runner, packager, and static repo server.
+---
+
+One binary — `waos` — handles both interactive GUI execution and headless CLI/packaging workflows.
+
+## GUI Shell
+
+```sh
+waos                          # Desktop Launcher (independent OS windows per app)
+waos --open waos.app/ruffle   # Launch an installed window app immediately
+waos --phone                  # Phone-sized Safari-style Deck shell
+waos --phone --multi-task     # Android-style multi-task window mode
+waos path/to/app.wasm         # Run a single .wasm directly and exit when it closes
+waos --packages /tmp/pkgs     # Override ~/.waos/packages
+```
+
+## Headless Runner (`waos run`)
+
+```sh
+waos run <component.wasm | pkg://id[#component]> [OPTIONS] [-- <guest-args>...]
+```
+
+| Flag | Purpose |
+| --- | --- |
+| `--packages <dir>` | Override installed package store (default `~/.waos/packages`) |
+| `--ro <guest>=<host>` | Mount a host directory read-only into the guest namespace (repeatable) |
+| `--rw <guest>=<host>` | Mount a host directory read-write into the guest namespace (repeatable) |
+| `--env <KEY=VALUE>` | Set a guest environment variable (repeatable) |
+| `--allow <cap[,cap...]>` | Pre-approve extra capabilities without prompting (e.g. `packages.read`, `packages.manage`) |
+| `--revoke-after <ms>` | Revoke mounted capabilities after `N` ms (testing live revocation) |
+| `-v, --verbose` | Print assembled namespace and capability spec before launching |
+
+## Packaging & Sources
+
+```sh
+# Validate manifest.toml and create a .wapk ZIP archive
+waos pack <package-dir> [-o <out.wapk>]
+
+# Install from a .wapk file, unpacked directory, HTTP(S) URL, configured source, or publisher ID
+waos install <file.wapk | dir | url | slug | cmd | publisher/slug> [--source <spec>] [--packages <dir>]
+
+# List or remove installed packages (by canonical ID, slug, or command)
+waos list [--packages <dir>]
+waos uninstall <pkg-id | slug | cmd> [--packages <dir>]
+
+# Manage persisted sources (~/.waos/sources.json; defaults to list.waos.app)
+waos source list
+waos source add <local-dir | host:port | github.com/owner/repo | domain>
+waos source remove <spec>
+
+# Generate index.json + extracted icons/ and serve a folder over HTTP
+waos repo index <repo-dir>
+waos repo serve <repo-dir> [--port 8080] [--bind 0.0.0.0]
+```
+
+## Port Verification Harness
+
+For recipes under `ports/<id>/`:
+
+```sh
+./ports/verify.sh waos.app/ripgrep
+```
+
+Runs `build.sh`, packs the `.wapk`, builds `index.json`, performs a SHA-256 verified install into a fresh temporary store, and executes `test.sh`.

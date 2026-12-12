@@ -1,0 +1,108 @@
+---
+title: GPU
+description: Draw a view with wgpu, a frame at a time.
+---
+
+A program draws on its views with the GPU, through `wgpu` 30 with `wasdk-wgpu` as its backend, so code written for `wgpu` draws unchanged. Add `wasdk-wgpu` and `wgpu = { version = "30", default-features = false }` to `Cargo.toml` (matching `wasdk-wgpu`'s `wgpu` version). Frames are on demand: a program asks for one, and it arrives at the next refresh of the screen the view is on. A view's frames are the size the program configures its surface at, whatever the view's, so a program configures it again at each `ViewEvent::Metrics`; while the view is not on screen, `get_current_texture` answers `Occluded`.
+
+## With wasdk
+
+```rust
+let instance = wasdk_wgpu::instance();
+let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await?;
+// wgpu's defaults, within what this adapter has: some GPUs (the iOS simulator's) are below them.
+let limits = wgpu::Limits::default().or_worse_values_from(&adapter.limits());
+let (device, queue) = adapter
+    .request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })
+    .await?;
+// one of views::views(), or from views::view_changes()
+let view = std::sync::Arc::new(view);
+let surface = instance.create_surface(view.clone())?;
+let metrics = view.metrics();
+let config = surface.get_default_config(&adapter, metrics.width, metrics.height).unwrap();
+surface.configure(&device, &config);
+// ViewEvent::Frame arrives on view.events()
+view.request_frame();
+// on it: draw into surface.get_current_texture()'s texture, submit, then queue.present(frame)
+```
+
+## With Waft
+
+Waft draws every widget with the GPU itself, through its renderer, valo, over `wasdk-wgpu`, and asks for each view's frames. It keeps its device to itself: an app that draws with the GPU makes a device of its own with `wasdk_wgpu::instance()`, draws each frame into a pooled `HardwareBuffer` imported via `platform.import_texture(&*buffer, &device)`, and presents it on a `CompositionLayer` placed by `CompositionLayerView` ([Compositing](/docs/guide/compositing)):
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use waft::ui::image_codecs::ImageErrorKind;
+use waft::ui::{CompositionLayer, HardwareBuffer, HardwareBufferFormat, HardwareBufferUsage, Platform};
+
+struct FrameSheet {
+    buffer: Arc<dyn HardwareBuffer>,
+    texture: wgpu::Texture,
+    free: Arc<AtomicBool>,
+}
+
+fn next_sheet(
+    pool: &mut Vec<FrameSheet>,
+    platform: &dyn Platform,
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> Option<&FrameSheet> {
+    pool.retain(|s| s.buffer.width() == width && s.buffer.height() == height);
+    if let Some(idx) = pool.iter().position(|s| s.free.load(Ordering::Acquire)) {
+        return Some(&pool[idx]);
+    }
+    let allocator = platform.gpu(None)?.hardware_buffer_allocator()?;
+    let usage = HardwareBufferUsage {
+        gpu_color_output: true,
+        gpu_sampled: true,
+        composer_overlay: true,
+        ..HardwareBufferUsage::default()
+    };
+    for format in [HardwareBufferFormat::Bgra8, HardwareBufferFormat::Rgba8] {
+        match allocator.allocate(width, height, format, usage) {
+            Ok(buffer) => {
+                let texture = platform.import_texture(buffer.as_ref(), device)?;
+                pool.push(FrameSheet { buffer, texture, free: Arc::new(AtomicBool::new(true)) });
+                return pool.last();
+            }
+            Err(err) if err.kind == ImageErrorKind::Unsupported => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn draw_and_present(
+    pool: &mut Vec<FrameSheet>,
+    platform: &dyn Platform,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layer: &dyn CompositionLayer,
+    width: u32,
+    height: u32,
+    encode_wgsl_pass: impl FnOnce(&wgpu::Texture, &mut wgpu::CommandEncoder),
+) {
+    let Some(sheet) = next_sheet(pool, platform, device, width, height) else { return };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encode_wgsl_pass(&sheet.texture, &mut encoder);
+    queue.submit([encoder.finish()]);
+    sheet.free.store(false, Ordering::Release);
+    let free = Arc::clone(&sheet.free);
+    layer.present(Arc::clone(&sheet.buffer), Vec::new(), Box::new(move || {
+        free.store(true, Ordering::Release);
+    }));
+}
+// In your widget's build: CompositionLayerView::new(Arc::clone(&layer))
+```
+
+To process live camera or video frames through a WGSL pass into the same `CompositionLayerView`, import the frame's `HardwareBuffer` as a sampled texture too (see [Cameras](/docs/guide/cameras#filtering-frames-with-webgpu)).
+
+## Where it's missing
+
+wgpu's safe API is all there, its native features among it; what is left out panics at the call, naming it: the experimental features (ray tracing, mesh shaders, cooperative matrices), passthrough shaders, pipeline caches, which WaOS keeps for every program, and a surface on anything but a view. A required feature WaOS leaves out fails `request_device`.
+
+## Interface
+
+`wasdk:gpu`, with a view's surface and its frames in [`wasdk:platform/views`](/docs/reference/wasdk-platform/views)

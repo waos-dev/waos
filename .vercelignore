@@ -1,0 +1,26 @@
+# The website deploys to Vercel from the repository root with root directory `packages/waos-site`,
+# so the site build can read WaOS4's WIT definitions, `sdk/wasdk`, and `ports/` directly.
+/*
+!/packages
+/packages/*
+!/packages/waos-site
+/packages/waos-site/node_modules
+/packages/waos-site/.next
+/packages/waos-site/.source
+/packages/waos-site/content/docs/reference/wasdk-*/
+/packages/waos-site/content/docs/reference/waos-*/
+!/Cargo.toml
+!/sdk
+/sdk/*
+!/sdk/Cargo.toml
+!/sdk/wasdk
+/sdk/wasdk/*
+!/sdk/wasdk/src
+/sdk/wasdk/src/*
+!/sdk/wasdk/src/lib.rs
+!/bridges
+/bridges/*/*
+!/bridges/*/wit
+!/ports
+/ports/_work
+/ports/_out

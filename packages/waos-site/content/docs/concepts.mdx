@@ -1,0 +1,38 @@
+---
+title: Concepts
+description: How WaOS4 organizes processes, namespaces, capabilities, permissions, and packages.
+---
+
+WaOS4 is a capability-based user-space operating system inspired by Fuchsia and Plan 9, running WASI 0.3.0 WebAssembly Components across macOS, iOS, Android, Windows, and Linux.
+
+## Processes and Namespaces
+
+Every running component has its own isolated **namespace** containing:
+- `/fs/*` — mounted directories (app-private `/data`, `/cache`, `/tmp`, explicit `--ro` / `--rw` mounts, or user-picked powerbox mounts from `wasdk:file-picker`), plus `/fs/bin` when `packages.read` is granted.
+- `/svc/*` — capability services (`http`, `sockets`, `views.display`, `gpu`, `audio`, `fonts`, `clipboard`, `file-picker`, `file-watcher`, `opener`, `system`, `packages.read`, `packages.manage`, `process.spawn`).
+
+A component cannot reach any host path or host service that is not bound into its namespace.
+
+## Capabilities and Live Revocation
+
+Every capability is implemented as a standalone Rust crate under `capabilities/` with a matching WIT bridge under `bridges/`:
+- **Baseline capabilities** (`http`, `sockets`, plus GUI capabilities for window apps) are mounted by default through a live-revocable `RevokeGate`, so users can revoke access at runtime without restarting the host.
+- **Sensitive capabilities** (host directory mounts, `packages.read`, `packages.manage`, `microphone`) stay opt-in or prompt via `waos:permissions/broker`.
+
+## Packages (`.wapk`) and Publisher-Path IDs
+
+Packages separate their canonical **ID**, short **slug**, and display **name**:
+- **Canonical `id`**: Go-style publisher path `<authority>/<slug>` (e.g. `waos.app/ripgrep`, `waos.app/ruffle`, `waos.app/zed`, `github.com/alice/notes`). It doubles as a direct install address when no source is configured yet.
+- **Short `slug` & commands**: optional `slug` (defaults to the last path segment) plus `[components.<cmd>]` command names let users run `waos install ripgrep` or `waos install rg` without typing a full path.
+- **Display `name`**: human-facing title shown in the shell.
+
+Each package declares one or more `[components.<name>]` entries in `manifest.toml`:
+- `presentation = "window"` surfaces the package in desktop (independent OS windows) and mobile (Safari-style tab Deck or Android multi-task) shells.
+- `presentation = "terminal"` keeps the package CLI-only.
+- Every component named `<cmd> != "main"` is projected automatically into `/bin/<cmd>` and listed in `index.json`'s `commands` array, so users invoke `rg` or `jaq` naturally while package IDs stay collision-free.
+
+## SDK Layering (`wasdk`)
+
+Guest Rust programs import `wasdk` (`sdk/wasdk`):
+- **Crate root (`wasdk::*`)**: portable platform WIT interfaces (`views`, `windows`, `screens`, `gpu`, `audio`, `fonts`, `clipboard`, `data_transfer`, `file_picker`, `file_watcher`, `opener`, `system`, `filesystem`, `preopens`, `http`, `sockets`, `monotonic_clock`), Rust helpers (`views::View`, `keys`, `process::Command`), and async primitives (`#[wasdk::main]`, `block_on`, `spawn`, `sleep`, `wit_stream`, `wit_future`).
+- **OS bindings (`wasdk::os::*`)**: low-level `waos:*` interfaces (`kernel`, `permissions`, `terminal`, `packages`, surface/view handle bridges) for system shells and custom framework adapters.

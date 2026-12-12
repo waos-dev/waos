@@ -1,0 +1,31 @@
+---
+title: Compatibility
+description: Supported host platforms, WebAssembly target requirements, and current capability coverage.
+---
+
+## Guest Target
+
+- **Format**: WebAssembly Component Model (`.wasm`)
+- **WASI**: WASI 0.3.0 (`wasm32-wasip3`)
+- **Engine**: Wasmtime 51 with Cranelift JIT (desktop) / Pulley interpreter (iOS) and persistent AOT cache (`~/.waos/code-cache`)
+
+## Host Platforms
+
+| Platform | Shell Mode | GPU Surface | Status |
+| --- | --- | --- | --- |
+| macOS (Apple Silicon / Intel) | Independent OS windows + `--phone` Deck | Zero-copy IOSurface / Metal | Primary development host |
+| iOS | Safari-style tab Deck | Zero-copy IOSurface / Metal | Verified on physical iPhone (Pulley; AltStore JIT planned) |
+| Android | Multi-task Recents windows + optional `--tabs` Deck | Zero-copy AHardwareBuffer / Vulkan | Verified on physical Android device |
+| Windows / Linux | Independent OS windows + headless CLI | Software fallback (zero-copy interop planned) | Headless CLI & builds supported |
+
+## Current Capability Matrix
+
+Implemented across `capabilities/*` and `bridges/*`:
+- **WASI 0.3**: `cli`, `clocks`, `random`, `filesystem`, `http` (`client` + `types`), `sockets` (`tcp`, `udp`, `ip-name-lookup`)
+- **WaSDK GUI & Platform**: `views`, `windows`, `screens`, `gpu` (`wgpu 30`), `audio` (Web Audio graph + `StreamInputNode`), `fonts`, `clipboard`, `data-transfer`, `file-picker`, `file-watcher`, `opener`, `system`
+- **WaOS Kernel & Shell**: `kernel` (`handles`, `namespace`, `pipe`, `process`), `permissions/broker`, `terminal` (`control`, `pty`), `packages` (`read` + `manage`)
+
+Planned next (tracked in `TODO.md`):
+- Read-only `process.list` capability for `htop` and a native Task Manager
+- `waos:packages/manage@0.1.0` guest WIT bridge for in-shell `pkg` CLI
+- Android SAF & iOS persistable file-handle bridging

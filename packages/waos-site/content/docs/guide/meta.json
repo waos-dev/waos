@@ -1,0 +1,23 @@
+{
+  "title": "Platform capabilities",
+  "pages": [
+    "---Windows and input---",
+    "windows",
+    "keys",
+    "---Drawing---",
+    "webgpu",
+    "fonts",
+    "---Files and data---",
+    "file-dialogs",
+    "file-watching",
+    "clipboard",
+    "---Network---",
+    "network",
+    "---Media---",
+    "audio",
+    "---The system---",
+    "system",
+    "opener",
+    "processes"
+  ]
+}

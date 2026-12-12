@@ -1,0 +1,68 @@
+---
+title: Start
+description: Build the unified waos binary, run a WebAssembly component, pack a .wapk, and publish a package source.
+---
+
+WaOS4 runs **WASI 0.3.0 (`wasm32-wasip3`) WebAssembly Components** inside a capability-based sandbox across desktop (macOS, Windows, Linux) and mobile (iOS, Android).
+
+## 1. Prerequisites
+
+- Rust nightly toolchain pinned by the workspace (`nightly-2026-11-15` with target `wasm32-wasip3`):
+  ```sh
+  rustup toolchain install nightly-2026-11-15 --target wasm32-wasip3
+  ```
+- Build the unified `waos` binary (GUI launcher + CLI in one executable):
+  ```sh
+  cargo build -p waos-app --bin waos
+  ```
+  On headless Linux servers (or CI / porting agents), build the lightweight CLI binary instead:
+  ```sh
+  cargo build -p waos-cli --bin waos-headless
+  ```
+
+## 2. Run a `.wasm` Component
+
+```sh
+waos run target/wasm32-wasip3/release/my-tool.wasm \
+  --ro /work=. \
+  -- --version
+```
+
+- `http` and `sockets` are granted by default (live-revocable); host directories must be mounted explicitly via `--ro` / `--rw`.
+- Everything after `--` is forwarded to the component as `argv`.
+- Wasmtime AOT compilation artifacts are cached under `~/.waos/code-cache`, so repeat runs start immediately.
+
+## 3. Pack, Install, and Launch a `.wapk`
+
+Every WaOS package is a ZIP archive (`.wapk`) containing `manifest.toml`, one or more `.wasm` binaries, and optional assets such as `assets/icon.png`:
+
+```sh
+waos pack ./my-pkg -o dist/github.com-alice-notes-0.1.0.wapk
+waos install dist/github.com-alice-notes-0.1.0.wapk
+waos list
+
+# Run a CLI/terminal component
+waos run pkg://github.com/alice/notes -- --help
+
+# Or launch a GUI window app in the WaOS shell
+waos --open github.com/alice/notes
+```
+
+## 4. Subscribe to a Package Source
+
+WaOS pre-configures `list.waos.app` on first run and unifies short-name installs with Go-style publisher IDs (`github.com/<owner>/<repo>` or `<domain>/<slug>`):
+
+```sh
+# Install from the default official index by short name or command
+waos install ripgrep
+waos install rg
+
+# Or install directly by publisher ID (no `waos source add` required)
+waos install github.com/alice/notes
+
+# Manage extra sources (local directory, LAN HTTP, GitHub, or RFC 8615 domain)
+waos source list
+waos source add 192.168.1.10:8080
+```
+
+Next, read [Concepts](/docs/concepts) or jump straight into [Porting apps](/docs/porting).

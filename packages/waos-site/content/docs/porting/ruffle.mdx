@@ -1,0 +1,56 @@
+---
+title: Ruffle
+description: Porting the Ruffle Flash Player emulator to WaOS4 over WebGPU, Web Audio, WASI HTTP/Sockets, and the WaOS4 Rust ecosystem forks.
+---
+
+**Ruffle** is a full desktop Flash Player emulator written in Rust (`winit` + `egui` + `wgpu` + `reqwest` + `rfd` + `arboard` + `fontdb`). Running Ruffle on WaOS4 exercises almost the entire platform stack simultaneously:
+
+- **Rendering**: `wasdk-wgpu` (`wgpu 30`) over `wasdk:gpu`, including PixelBender `ShaderSource::Naga` shaders and Stage3D.
+- **Audio**: `wasdk::audio` (`AudioContext` + `StreamInputNode`) driving Ruffle's mixer.
+- **Networking**: `wasi:http/{types,client}@0.3.0` (via the `reqwest` WaOS4 fork) and `wasi:sockets@0.3.0` for Flash TCP sockets.
+- **Desktop integration**: `winit` (window lifecycle, HiDPI resize, pointer/scroll/trackpad gestures, keyboard, IME), `egui`, `rfd` (`wasdk::file_picker`), `arboard` (`wasdk::clipboard`), `fontdb` (`wasdk::fonts`), `sys-locale` (`wasdk::system`), `webbrowser` (`wasdk::opener`).
+
+## Reusable Rust Ecosystem Forks (`waos4` branch)
+
+Any Rust desktop application built on the `winit` / `egui` / `wgpu` / `reqwest` stack can reuse these exact `[patch.crates-io]` entries:
+
+```toml
+[patch.crates-io]
+wasdk = { path = "../../waos4/sdk/wasdk" }
+wasdk-wgpu = { path = "../../waos4/sdk/wasdk-wgpu" }
+winit = { path = "../forks/winit" }
+egui = { path = "../forks/egui/crates/egui" }
+emath = { path = "../forks/egui/crates/emath" }
+ecolor = { path = "../forks/egui/crates/ecolor" }
+epaint = { path = "../forks/egui/crates/epaint" }
+epaint_default_fonts = { path = "../forks/egui/crates/epaint_default_fonts" }
+egui-winit = { path = "../forks/egui/crates/egui-winit" }
+egui-wgpu = { path = "../forks/egui/crates/egui-wgpu" }
+egui_extras = { path = "../forks/egui/crates/egui_extras" }
+arboard = { path = "../forks/arboard" }
+rfd = { path = "../forks/rfd" }
+webbrowser = { path = "../forks/webbrowser-rs" }
+dirs = { path = "../forks/dirs-rs" }
+sys-locale = { path = "../forks/sys-locale" }
+fontdb = { path = "../forks/fontdb" }
+reqwest = { path = "../forks/reqwest" }
+```
+
+## Build & Run
+
+```sh
+cargo build -p ruffle_desktop \
+  --target wasm32-wasip3 \
+  --release \
+  --no-default-features \
+  --features software_video,lzma
+
+waos pack ./ruffle-pkg -o dist/waos.app-ruffle-0.8.0.wapk
+waos install dist/waos.app-ruffle-0.8.0.wapk
+waos --open waos.app/ruffle
+```
+
+## Notes & Graceful Degradations
+
+- **Video decoding**: WaOS4 does not expose hardware H.264 decoding yet, so `WaosVideoBackend` delegates cleanly to `SoftwareVideoBackend` (H.263, VP6, ScreenVideo).
+- **Naga shader entry points**: `wasdk-wgpu` automatically remaps entry-point names rewritten by `naga`'s WGSL namer (such as PixelBender's `filter__vertex_entry_point`), so `ShaderSource::Naga` modules work unchanged across the WIT boundary.

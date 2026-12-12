@@ -1,0 +1,20 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+/*
+ * Align the website accent with WaOS's Cupertino shell (docs/ui-design.md):
+ * quiet neutral surfaces + hairline borders, reserving system blue strictly for
+ * primary CTAs, active controls, and links.
+ */
+:root {
+  --color-fd-primary: #007aff;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-ring: #007aff;
+}
+
+.dark {
+  --color-fd-primary: #0a84ff;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-ring: #0a84ff;
+}

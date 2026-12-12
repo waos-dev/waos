@@ -1,0 +1,11 @@
+---
+title: Reference
+description: Auto-generated WIT interface reference directly from WaOS4's bridges/*/wit/* definitions.
+---
+
+Every page under **Reference** is generated at build time directly from the `.wit` files in `bridges/*/wit/*`:
+
+- **Platform (`wasdk:*`)**: portable application interfaces re-exported at the root of `wasdk` (`wasdk::views`, `wasdk::gpu`, `wasdk::audio`, `wasdk::fonts`, `wasdk::clipboard`, `wasdk::data_transfer`, `wasdk::file_picker`, `wasdk::file_watcher`, `wasdk::opener`, `wasdk::system`).
+- **OS (`waos:*`)**: low-level WaOS kernel, permission broker, terminal/PTY, and package interfaces under `wasdk::os::*`.
+
+Standard WASI 0.3.0 interfaces (`wasi:cli`, `wasi:clocks`, `wasi:random`, `wasi:filesystem`, `wasi:http`, `wasi:sockets`) follow the upstream WASI 0.3.0 specification and are re-exported on `wasdk` (`wasdk::filesystem`, `wasdk::preopens`, `wasdk::http`, `wasdk::sockets`, `wasdk::monotonic_clock`).

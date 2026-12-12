@@ -1,0 +1,22 @@
+{
+  "title": "Reference",
+  "defaultOpen": false,
+  "pages": [
+    "---Platform (`wasdk:*`)---",
+    "wasdk-views",
+    "wasdk-gpu",
+    "wasdk-audio",
+    "wasdk-fonts",
+    "wasdk-clipboard",
+    "wasdk-data-transfer",
+    "wasdk-file-picker",
+    "wasdk-file-watcher",
+    "wasdk-opener",
+    "wasdk-system",
+    "---OS (`waos:*`)---",
+    "waos-kernel",
+    "waos-permissions",
+    "waos-terminal",
+    "waos-packages"
+  ]
+}

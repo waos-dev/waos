@@ -1,0 +1,13 @@
+{
+  "title": "WaOS",
+  "description": "Apps on demand. Secure. Fast. Efficient.",
+  "pages": [
+    "start",
+    "concepts",
+    "guide",
+    "tools",
+    "porting",
+    "reference",
+    "compatibility"
+  ]
+}
