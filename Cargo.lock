@@ -6524,6 +6524,8 @@ dependencies = [
  "async-trait",
  "rustix",
  "tokio",
+ "unicode-width",
+ "waos-kernel",
 ]
 
 [[package]]

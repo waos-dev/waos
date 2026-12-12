@@ -22,7 +22,7 @@ Runner-agnostic host capability crates (`waos-cap-*`). Together with [sdk/wasdk/
 | `waos-cap-files` (`files`) | Mounted under `/fs/*` (plus `/svc/fs.mounts` via `SERVICE_MOUNTS`) | `Directory`, `File`, `DirHandle`, `FileHandle`, `FsHandle`, `MountTable`, `DirWatch` | `HostDirectory`, `SingleFileDir`, `MountTable::in_memory` | `waos-bridge-wasi-fs`, `waos-bridge-waos-file-watcher` |
 | `waos-cap-spawn` (`spawn`) | `process.spawn` → `/svc/process.spawn` | `Spawner`, `Executable`, `ProgramResolver` | `LocalSpawner`, `NativeExecutable`, `SchemeResolver`, `InMemoryResolver` | `waos-bridge-waos-kernel` |
 | `waos-cap-packages` (`packages`) | `packages.read` → `/svc/packages.read` + `/fs/bin`<br>`packages.manage` → `/svc/packages.manage` | `PackageStore`, `PackageManager`, `PackageManageHandle`, `PackageManifest`, `SourceIndex` | `DirPackageStore`, `ScopedPackageStore`, `HostPackageManager`, `PackageBinDir`, `.wapk` & static `index.json` helpers | `waos-bridge-waos-packages` |
-| `waos-cap-terminal` (`terminal`) | `terminal.control` → `/svc/terminal.control` | `Terminal` (size, raw mode, interrupt signal; byte I/O uses `/svc/cli.{stdin,stdout,stderr}`) | `HostTerminal`, `VirtualTerminal` | `waos-bridge-waos-terminal` |
+| `waos-cap-terminal` (`terminal`) | `terminal.control` → `/svc/terminal.control` | `Terminal` control plane + `PtySession` host-owned virtual PTY pair with POSIX cooked/raw line discipline | `HostTerminal`, `VirtualTerminal`, `PtySession` | `waos-bridge-waos-terminal` |
 
 ### 2. Standard WASI Basics & Networking
 

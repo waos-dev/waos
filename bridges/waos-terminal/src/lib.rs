@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use waos_bridge_waos_kernel::HandleRep;
-use waos_cap_terminal::{CAP_TERMINAL, Terminal, VirtualTerminal};
+use waos_bridge_waos_kernel::{HandleRep, ReaderObject, WriterObject};
+use waos_cap_terminal::{CAP_TERMINAL, PtySession, Terminal};
 use waos_kernel::{HandleId, Namespace, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{Accessor, HasData, Linker, Resource};
@@ -13,7 +13,7 @@ pub fn with_terminal(env: ProcessEnv, terminal: Arc<dyn Terminal>) -> ProcessEnv
     env.bind(Namespace::service_path(CAP_TERMINAL), terminal)
 }
 
-pub type ControllerObject = Arc<VirtualTerminal>;
+pub type SessionObject = Arc<PtySession>;
 
 pub struct TerminalHost;
 
@@ -41,7 +41,9 @@ mod bindings {
         },
         with: {
             "waos:kernel/handles.handle": waos_bridge_waos_kernel::HandleRep,
-            "waos:terminal/pty.controller": super::ControllerObject,
+            "waos:kernel/pipe.reader": waos_bridge_waos_kernel::ReaderObject,
+            "waos:kernel/pipe.writer": waos_bridge_waos_kernel::WriterObject,
+            "waos:terminal/pty.session": super::SessionObject,
         },
     });
 }
@@ -100,60 +102,119 @@ impl<T: Send + 'static> control::HostWithStore<T> for TerminalHost {
 
 impl pty::Host for TerminalView<'_> {}
 
-impl pty::HostController for TerminalView<'_> {
-    fn new(&mut self, cols: u16, rows: u16) -> wasmtime::Result<Resource<ControllerObject>> {
+impl pty::HostSession for TerminalView<'_> {
+    fn new(&mut self, cols: u16, rows: u16) -> wasmtime::Result<Resource<SessionObject>> {
         let id = self
             .0
             .handles()
-            .add(Arc::new(VirtualTerminal::new(cols, rows)))?;
+            .add(Arc::new(PtySession::new(cols, rows)))?;
+        Ok(Resource::new_own(id.raw()))
+    }
+
+    fn take_master_input(
+        &mut self,
+        self_: Resource<SessionObject>,
+    ) -> wasmtime::Result<Option<Resource<WriterObject>>> {
+        let session = self
+            .0
+            .handles()
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        let Some(writer) = session.take_master_input() else {
+            return Ok(None);
+        };
+        let id = self.0.handles().add(writer)?;
+        Ok(Some(Resource::new_own(id.raw())))
+    }
+
+    fn take_master_output(
+        &mut self,
+        self_: Resource<SessionObject>,
+    ) -> wasmtime::Result<Option<Resource<ReaderObject>>> {
+        let session = self
+            .0
+            .handles()
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        let Some(reader) = session.take_master_output() else {
+            return Ok(None);
+        };
+        let id = self.0.handles().add(reader)?;
+        Ok(Some(Resource::new_own(id.raw())))
+    }
+
+    fn take_slave_stdin(
+        &mut self,
+        self_: Resource<SessionObject>,
+    ) -> wasmtime::Result<Option<Resource<HandleRep>>> {
+        let session = self
+            .0
+            .handles()
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        let Some(reader) = session.take_slave_stdin() else {
+            return Ok(None);
+        };
+        let id = self.0.handles().add(reader)?;
+        Ok(Some(Resource::new_own(id.raw())))
+    }
+
+    fn take_slave_stdout(
+        &mut self,
+        self_: Resource<SessionObject>,
+    ) -> wasmtime::Result<Option<Resource<HandleRep>>> {
+        let session = self
+            .0
+            .handles()
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        let Some(writer) = session.take_slave_stdout() else {
+            return Ok(None);
+        };
+        let id = self.0.handles().add(writer)?;
+        Ok(Some(Resource::new_own(id.raw())))
+    }
+
+    fn slave_control(
+        &mut self,
+        self_: Resource<SessionObject>,
+    ) -> wasmtime::Result<Resource<HandleRep>> {
+        let session = self
+            .0
+            .handles()
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        let id = self.0.handles().add(session.slave_control())?;
         Ok(Resource::new_own(id.raw()))
     }
 
     fn set_size(
         &mut self,
-        self_: Resource<ControllerObject>,
+        self_: Resource<SessionObject>,
         cols: u16,
         rows: u16,
     ) -> wasmtime::Result<()> {
-        let term = self
+        let session = self
             .0
             .handles()
-            .get::<VirtualTerminal>(HandleId::from_raw(self_.rep()))?;
-        term.set_size(cols, rows);
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        session.set_size(cols, rows);
         Ok(())
     }
 
-    fn is_raw_mode(&mut self, self_: Resource<ControllerObject>) -> wasmtime::Result<bool> {
-        let term = self
+    fn is_raw_mode(&mut self, self_: Resource<SessionObject>) -> wasmtime::Result<bool> {
+        let session = self
             .0
             .handles()
-            .get::<VirtualTerminal>(HandleId::from_raw(self_.rep()))?;
-        Ok(term.is_raw_mode())
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        Ok(session.is_raw_mode())
     }
 
-    fn interrupt(&mut self, self_: Resource<ControllerObject>) -> wasmtime::Result<()> {
-        let term = self
+    fn interrupt(&mut self, self_: Resource<SessionObject>) -> wasmtime::Result<()> {
+        let session = self
             .0
             .handles()
-            .get::<VirtualTerminal>(HandleId::from_raw(self_.rep()))?;
-        term.send_interrupt();
+            .get::<PtySession>(HandleId::from_raw(self_.rep()))?;
+        session.interrupt();
         Ok(())
     }
 
-    fn to_handle(
-        &mut self,
-        self_: Resource<ControllerObject>,
-    ) -> wasmtime::Result<Resource<HandleRep>> {
-        let term = self
-            .0
-            .handles()
-            .get::<VirtualTerminal>(HandleId::from_raw(self_.rep()))?;
-        let cap: Arc<dyn Terminal> = term;
-        let id = self.0.handles().add(cap)?;
-        Ok(Resource::new_own(id.raw()))
-    }
-
-    fn drop(&mut self, rep: Resource<ControllerObject>) -> wasmtime::Result<()> {
+    fn drop(&mut self, rep: Resource<SessionObject>) -> wasmtime::Result<()> {
         self.0.handles().close(HandleId::from_raw(rep.rep()))?;
         Ok(())
     }

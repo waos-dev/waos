@@ -2,17 +2,17 @@
 //!
 //! Translates POSIX program names (`/bin/brush`, `ls`, ...) into WaOS program URLs
 //! (`bin://brush`, `bin://ls`), requests `packages.read` and `process.spawn` on demand via
-//! `waos:permissions/broker`, and forwards only safe sandboxed capabilities (mounted directories,
-//! `/bin`, clocks, random, and package/spawn handles) to child processes.
+//! `waos:permissions/broker`, and forwards only the minimal ambient environment (mounted
+//! directories excluding `/pkg`, clocks, random, and revocable network handles) unless the caller
+//! explicitly opts into additional services via [`Command::forward_service`].
+//!
+//! Virtual terminals created with [`Command::spawn_in_terminal`] delegate all POSIX cooked/raw
+//! line discipline (local echo, Backspace, `ICRNL`, `ONLCR`, `Ctrl-C`/`Ctrl-D`) to the host
+//! `waos:terminal/pty` session.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::future::{Future, poll_fn};
 use std::io;
 use std::path::Path;
-use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Poll, Waker};
 
 use crate::waos::kernel::handles::Handle;
 use crate::waos::kernel::namespace;
@@ -25,10 +25,19 @@ pub use crate::waos::kernel::process::ExitStatus;
 
 const CAP_PACKAGES_READ: &str = "packages.read";
 const CAP_PROCESS_SPAWN: &str = "process.spawn";
-const CTRL_C: u8 = 0x03;
-const CTRL_D: u8 = 0x04;
-const BACKSPACE: u8 = 0x08;
-const DEL: u8 = 0x7f;
+
+/// Ambient `/svc/*` capabilities forwarded by default to every child process (when held by parent).
+///
+/// Network handles inherit the parent's `RevokeGate`, so revoking network access on the parent
+/// immediately revokes it for the entire child process tree. UI, clipboard, file-picker, broker,
+/// and package-management capabilities are never forwarded implicitly.
+pub const DEFAULT_FORWARDED_SERVICES: &[&str] = &[
+    "/svc/clocks.monotonic",
+    "/svc/clocks.system",
+    "/svc/random.source",
+    "/svc/http",
+    "/svc/sockets",
+];
 
 /// Resolves a POSIX program name or WaOS URL into a `waos:kernel/process.spawn` URL.
 ///
@@ -102,6 +111,7 @@ pub struct Command {
     inherit_env: bool,
     current_dir: Option<String>,
     permission_reason: Option<String>,
+    extra_services: Vec<String>,
 }
 
 impl Command {
@@ -113,6 +123,7 @@ impl Command {
             inherit_env: true,
             current_dir: None,
             permission_reason: None,
+            extra_services: Vec::new(),
         }
     }
 
@@ -158,6 +169,13 @@ impl Command {
         self
     }
 
+    /// Explicitly forwards an additional `/svc/...` capability from the parent's namespace
+    /// (if present) to the child process.
+    pub fn forward_service(&mut self, svc_path: impl Into<String>) -> &mut Self {
+        self.extra_services.push(svc_path.into());
+        self
+    }
+
     /// Human-readable reason shown if the host prompts the user for `packages.read` / `process.spawn`.
     pub fn permission_reason(&mut self, reason: impl Into<String>) -> &mut Self {
         self.permission_reason = Some(reason.into());
@@ -177,13 +195,15 @@ impl Command {
         let (stdout_w, stdout_r) = pipe::create_pipe();
         let (stderr_w, stderr_r) = pipe::create_pipe();
 
-        let mut ns = collect_forwarded_namespace();
-        ns.push(("/svc/cli.stdin".to_owned(), stdin_r.to_handle()));
-        ns.push(("/svc/cli.stdout".to_owned(), stdout_w.to_handle()));
-        ns.push(("/svc/cli.stderr".to_owned(), stderr_w.to_handle()));
+        let mut owned = collect_forwarded_namespace(&self.extra_services);
+        owned.push(("/svc/cli.stdin".to_owned(), stdin_r.to_handle()));
+        owned.push(("/svc/cli.stdout".to_owned(), stdout_w.to_handle()));
+        owned.push(("/svc/cli.stderr".to_owned(), stderr_w.to_handle()));
 
+        let bindings: Vec<(String, &Handle)> = owned.iter().map(|(p, h)| (p.clone(), h)).collect();
         let env = self.build_env(false);
-        let child = spawn_with_namespace(&url, &self.program, &self.args, env, &ns).await?;
+        let child = spawn_with_namespace(&url, &self.program, &self.args, env, bindings).await?;
+        drop(owned);
         drop(stdin_r);
         drop(stdout_w);
         drop(stderr_w);
@@ -196,7 +216,11 @@ impl Command {
         })
     }
 
-    /// Spawns the command attached to a new virtual PTY (`waos:terminal/pty`) of `(cols, rows)`.
+    /// Spawns an interactive command/shell attached to a host-owned virtual PTY
+    /// (`waos:terminal/pty`) of `(cols, rows)`.
+    ///
+    /// Automatically forwards `/svc/packages.read` and `/svc/process.spawn` alongside the ambient
+    /// environment so shells can discover and launch commands from `/bin`.
     pub async fn spawn_in_terminal(&self, cols: u16, rows: u16) -> io::Result<TerminalChild> {
         let reason = self
             .permission_reason
@@ -205,37 +229,46 @@ impl Command {
         ensure_spawn_capabilities(reason).await?;
 
         let url = resolve_program_url(&self.program)?;
-        let controller = Rc::new(pty::Controller::new(cols.max(1), rows.max(1)));
-        let (stdin_w, stdin_r) = pipe::create_pipe();
-        let (out_w, out_r) = pipe::create_pipe();
+        let session = Rc::new(pty::Session::new(cols.max(1), rows.max(1)));
+        let master_in = session
+            .take_master_input()
+            .ok_or_else(|| io::Error::other("pty master input unavailable"))?;
+        let master_out = session
+            .take_master_output()
+            .ok_or_else(|| io::Error::other("pty master output unavailable"))?;
+        let slave_in = session
+            .take_slave_stdin()
+            .ok_or_else(|| io::Error::other("pty slave stdin unavailable"))?;
+        let slave_out = session
+            .take_slave_stdout()
+            .ok_or_else(|| io::Error::other("pty slave stdout unavailable"))?;
+        let slave_ctrl = session.slave_control();
 
-        let mut ns = collect_forwarded_namespace();
-        ns.push(("/svc/cli.stdin".to_owned(), stdin_r.to_handle()));
-        ns.push(("/svc/cli.stdout".to_owned(), out_w.to_handle()));
-        ns.push(("/svc/cli.stderr".to_owned(), out_w.to_handle()));
-        ns.push(("/svc/terminal.control".to_owned(), controller.to_handle()));
+        let mut extra = self.extra_services.clone();
+        extra.push("/svc/packages.read".to_owned());
+        extra.push("/svc/process.spawn".to_owned());
+        let owned = collect_forwarded_namespace(&extra);
+
+        let mut bindings: Vec<(String, &Handle)> =
+            owned.iter().map(|(p, h)| (p.clone(), h)).collect();
+        bindings.push(("/svc/cli.stdin".to_owned(), &slave_in));
+        bindings.push(("/svc/cli.stdout".to_owned(), &slave_out));
+        bindings.push(("/svc/cli.stderr".to_owned(), &slave_out));
+        bindings.push(("/svc/terminal.control".to_owned(), &slave_ctrl));
 
         let env = self.build_env(true);
-        let child = spawn_with_namespace(&url, &self.program, &self.args, env, &ns).await?;
-        drop(stdin_r);
-        drop(out_w);
+        let child = spawn_with_namespace(&url, &self.program, &self.args, env, bindings).await?;
+        // Release parent-side slave handles immediately so `master_out` observes EOF when the child exits.
+        drop(owned);
+        drop(slave_in);
+        drop(slave_out);
+        drop(slave_ctrl);
 
-        let echo = Rc::new(RefCell::new(EchoQueue::default()));
         Ok(TerminalChild {
             process: child,
-            input: TerminalInput {
-                writer: stdin_w,
-                pty: controller.clone(),
-                cooked: RefCell::new(CookedLine::default()),
-                echo: echo.clone(),
-            },
-            output: TerminalOutput {
-                reader: Rc::new(out_r),
-                pending_read: None,
-                echo,
-                prev_was_cr: false,
-            },
-            control: TerminalControl { pty: controller },
+            input: TerminalInput { writer: master_in },
+            output: TerminalOutput { reader: master_out },
+            control: TerminalControl { session },
         })
     }
 
@@ -292,7 +325,7 @@ impl Child {
     }
 }
 
-/// A child process running inside a virtual PTY (`waos:terminal/pty`).
+/// A child process running inside a host-owned virtual PTY (`waos:terminal/pty`).
 pub struct TerminalChild {
     process: kernel_process::Child,
     input: TerminalInput,
@@ -314,219 +347,50 @@ impl TerminalChild {
     }
 }
 
-/// Write half of a [`TerminalChild`].
-///
-/// When the child has enabled raw mode (`pty.is_raw_mode()`), bytes pass through verbatim.
-/// Otherwise this implements a standard POSIX cooked-mode line discipline: local echo,
-/// Backspace editing, `ICRNL` (`\r` -> `\n`) line buffering, `Ctrl-D` flush, and `Ctrl-C`
-/// interrupt delivery so plain `stdin`/`fgets` programs (like `lua`, `cat`, `read`) work
-/// interactively inside virtual terminals.
+/// Master write half of a [`TerminalChild`] backed by the host PTY line discipline.
 pub struct TerminalInput {
     writer: PipeWriter,
-    pty: Rc<pty::Controller>,
-    cooked: RefCell<CookedLine>,
-    echo: Rc<RefCell<EchoQueue>>,
 }
 
 impl TerminalInput {
     pub async fn write(&self, bytes: Vec<u8>) -> io::Result<()> {
-        if self.pty.is_raw_mode() {
-            self.cooked.borrow_mut().clear();
-            return self.writer.write(bytes).await.map_err(io::Error::other);
-        }
-
-        let (to_child, to_echo, interrupted) = self.cooked.borrow_mut().feed(&bytes);
-        if !to_echo.is_empty() {
-            self.echo.borrow_mut().push(&to_echo);
-        }
-        if interrupted {
-            self.pty.interrupt();
-        }
-        if to_child.is_empty() {
-            return Ok(());
-        }
-        self.writer.write(to_child).await.map_err(io::Error::other)
+        self.writer.write(bytes).await.map_err(io::Error::other)
     }
 }
 
-type PendingPipeRead = Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
-
-/// Read half of a [`TerminalChild`] merging cooked-mode local echo with child output and
-/// applying `ONLCR` (`\n` -> `\r\n`) across chunk boundaries.
+/// Master read half of a [`TerminalChild`] backed by the host PTY output stream.
 pub struct TerminalOutput {
-    reader: Rc<PipeReader>,
-    pending_read: Option<PendingPipeRead>,
-    echo: Rc<RefCell<EchoQueue>>,
-    prev_was_cr: bool,
+    reader: PipeReader,
 }
 
 impl TerminalOutput {
     pub async fn read(&mut self, max_bytes: u64) -> io::Result<Vec<u8>> {
-        let cap = usize::try_from(max_bytes).unwrap_or(64 * 1024).max(1);
-        poll_fn(|cx| {
-            // Serve cooked-mode echo bytes promptly without cancelling any in-flight pipe read.
-            if let Some(echo_bytes) = self.echo.borrow_mut().pop(cap) {
-                return Poll::Ready(Ok(echo_bytes));
-            }
-            self.echo.borrow_mut().register_waker(cx.waker());
-
-            let pending = self.pending_read.get_or_insert_with(|| {
-                let reader = self.reader.clone();
-                Box::pin(async move { reader.read(max_bytes).await })
-            });
-            match pending.as_mut().poll(cx) {
-                Poll::Pending => Poll::Pending,
-                Poll::Ready(res) => {
-                    self.pending_read = None;
-                    let raw = match res {
-                        Ok(bytes) => bytes,
-                        Err(err) => return Poll::Ready(Err(io::Error::other(err))),
-                    };
-                    if raw.is_empty() {
-                        return Poll::Ready(Ok(raw));
-                    }
-                    Poll::Ready(Ok(translate_onlcr(&raw, &mut self.prev_was_cr)))
-                }
-            }
-        })
-        .await
+        self.reader.read(max_bytes).await.map_err(io::Error::other)
     }
-}
-
-#[derive(Default)]
-struct EchoQueue {
-    buf: VecDeque<u8>,
-    waker: Option<Waker>,
-}
-
-impl EchoQueue {
-    fn push(&mut self, bytes: &[u8]) {
-        self.buf.extend(bytes);
-        if let Some(waker) = self.waker.take() {
-            waker.wake();
-        }
-    }
-
-    fn pop(&mut self, max_bytes: usize) -> Option<Vec<u8>> {
-        if self.buf.is_empty() {
-            return None;
-        }
-        let n = self.buf.len().min(max_bytes);
-        Some(self.buf.drain(..n).collect())
-    }
-
-    fn register_waker(&mut self, waker: &Waker) {
-        self.waker = Some(waker.clone());
-    }
-}
-
-#[derive(Default)]
-struct CookedLine {
-    line: Vec<u8>,
-    prev_was_cr: bool,
-}
-
-impl CookedLine {
-    fn clear(&mut self) {
-        self.line.clear();
-        self.prev_was_cr = false;
-    }
-
-    /// Processes incoming keyboard bytes in canonical/cooked mode, returning
-    /// `(bytes_to_child_stdin, bytes_to_echo, interrupted)`.
-    fn feed(&mut self, input: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
-        let mut to_child = Vec::new();
-        let mut to_echo = Vec::new();
-        let mut interrupted = false;
-
-        for &byte in input {
-            // Collapse CRLF into a single newline.
-            if byte == b'\n' && self.prev_was_cr {
-                self.prev_was_cr = false;
-                continue;
-            }
-            self.prev_was_cr = byte == b'\r';
-
-            match byte {
-                CTRL_C => {
-                    self.line.clear();
-                    to_echo.extend_from_slice(b"^C\r\n");
-                    interrupted = true;
-                }
-                CTRL_D => {
-                    if !self.line.is_empty() {
-                        to_child.append(&mut self.line);
-                    }
-                }
-                b'\r' | b'\n' => {
-                    self.line.push(b'\n');
-                    to_child.append(&mut self.line);
-                    to_echo.extend_from_slice(b"\r\n");
-                }
-                BACKSPACE | DEL => {
-                    if pop_last_utf8_char(&mut self.line) {
-                        to_echo.extend_from_slice(b"\x08 \x08");
-                    }
-                }
-                b => {
-                    self.line.push(b);
-                    if b >= 0x20 || b == b'\t' {
-                        to_echo.push(b);
-                    }
-                }
-            }
-        }
-        (to_child, to_echo, interrupted)
-    }
-}
-
-fn pop_last_utf8_char(buf: &mut Vec<u8>) -> bool {
-    if buf.is_empty() {
-        return false;
-    }
-    while let Some(last) = buf.pop() {
-        // Stop once we have removed the leading byte of a UTF-8 sequence (not 0b10xx_xxxx).
-        if (last & 0b1100_0000) != 0b1000_0000 {
-            break;
-        }
-    }
-    true
 }
 
 /// Control handle for resizing or interrupting a [`TerminalChild`].
 #[derive(Clone)]
 pub struct TerminalControl {
-    pty: Rc<pty::Controller>,
+    session: Rc<pty::Session>,
 }
 
 impl TerminalControl {
     pub fn resize(&self, cols: u16, rows: u16) {
-        self.pty.set_size(cols.max(1), rows.max(1));
+        self.session.set_size(cols.max(1), rows.max(1));
     }
 
     pub fn interrupt(&self) {
-        self.pty.interrupt();
+        self.session.interrupt();
     }
 }
 
-fn translate_onlcr(input: &[u8], prev_was_cr: &mut bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len() + 16);
-    for &byte in input {
-        if byte == b'\n' && !*prev_was_cr {
-            out.push(b'\r');
-        }
-        out.push(byte);
-        *prev_was_cr = byte == b'\r';
-    }
-    out
-}
-
-async fn spawn_with_namespace(
+async fn spawn_with_namespace<'a>(
     url: &str,
     program: &str,
     args: &[String],
     env: Vec<(String, String)>,
-    ns: &[(String, Handle)],
+    namespace: Vec<(String, &'a Handle)>,
 ) -> io::Result<kernel_process::Child> {
     let name = Path::new(program)
         .file_name()
@@ -538,7 +402,6 @@ async fn spawn_with_namespace(
     full_args.push(name.clone());
     full_args.extend(args.iter().cloned());
 
-    let namespace: Vec<(String, &Handle)> = ns.iter().map(|(p, h)| (p.clone(), h)).collect();
     let config = kernel_process::SpawnConfig {
         name,
         namespace,
@@ -550,10 +413,10 @@ async fn spawn_with_namespace(
         .map_err(map_spawn_error)
 }
 
-fn collect_forwarded_namespace() -> Vec<(String, Handle)> {
+fn collect_forwarded_namespace(extra_services: &[String]) -> Vec<(String, Handle)> {
     let mut entries = Vec::new();
     for path in namespace::list_paths() {
-        if should_forward(&path)
+        if should_forward(&path, extra_services)
             && let Some(handle) = namespace::get_handle(&path)
         {
             entries.push((path, handle));
@@ -562,23 +425,14 @@ fn collect_forwarded_namespace() -> Vec<(String, Handle)> {
     entries
 }
 
-fn should_forward(path: &str) -> bool {
+fn should_forward(path: &str, extra_services: &[String]) -> bool {
     if path == "/pkg" {
         return false;
     }
     if !path.starts_with("/svc/") {
         return true;
     }
-    matches!(
-        path,
-        "/svc/clocks.monotonic"
-            | "/svc/clocks.system"
-            | "/svc/random.source"
-            | "/svc/packages.read"
-            | "/svc/process.spawn"
-            | "/svc/http"
-            | "/svc/sockets"
-    )
+    DEFAULT_FORWARDED_SERVICES.contains(&path) || extra_services.iter().any(|s| s == path)
 }
 
 fn upsert_env(vars: &mut Vec<(String, String)>, key: &str, value: &str) {

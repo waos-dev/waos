@@ -6,14 +6,19 @@
 //! - `HostTerminal`: controls the host OS TTY (raw input while preserving `OPOST | ONLCR`
 //!   so `\n` translates to `\r\n`, matching `brush-interactive` / readline expectations) and
 //!   automatically restores the saved terminal state on `Drop`.
-//! - `VirtualTerminal`: in-memory virtual terminal controller (used by guest terminal emulators via
-//!   `waos:terminal/pty` and by deterministic E2E tests).
+//! - `VirtualTerminal`: in-memory virtual terminal controller (used by `PtySession` and E2E tests).
+//! - `PtySession`: host-owned virtual PTY pair (`openpty` semantics) with POSIX cooked/raw line
+//!   discipline and `ONLCR` output translation.
+
+mod pty;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use tokio::sync::Notify;
+
+pub use pty::PtySession;
 
 /// Capability identifier for terminal control (`/svc/terminal.control`).
 pub const CAP_TERMINAL: &str = "terminal.control";

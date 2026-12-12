@@ -13,11 +13,32 @@ interface control {
 
 interface pty {
     use waos:kernel/handles@0.1.0.{handle};
+    use waos:kernel/pipe@0.1.0.{reader, writer};
 
-    /// Parent-side controller for an in-memory virtual terminal passed to a child process at
-    /// `/svc/terminal.control`.
-    resource controller {
+    /// Host-owned virtual PTY pair (analogous to Unix `openpty()`): holds terminal control state
+    /// (`size`, `raw-mode`, `interrupt`) and implements the POSIX cooked/raw line discipline and
+    /// `ONLCR` output translation between the master and slave byte streams.
+    resource session {
         constructor(cols: u16, rows: u16);
+
+        /// Master-side keyboard input stream (writes into the PTY line discipline).
+        /// Returns `none` if already taken.
+        take-master-input: func() -> option<writer>;
+
+        /// Master-side display output stream (reads child stdout/stderr + cooked-mode echo).
+        /// Returns `none` if already taken.
+        take-master-output: func() -> option<reader>;
+
+        /// Slave-side stdin handle for binding at `/svc/cli.stdin`. Returns `none` if already taken.
+        take-slave-stdin: func() -> option<handle>;
+
+        /// Slave-side stdout/stderr handle for binding at `/svc/cli.stdout` and `/svc/cli.stderr`.
+        /// Returns `none` if already taken; once bound into the child's namespace, `master-output`
+        /// receives clean EOF when the child exits.
+        take-slave-stdout: func() -> option<handle>;
+
+        /// Exports the child-side `Terminal` control capability for binding at `/svc/terminal.control`.
+        slave-control: func() -> handle;
 
         /// Updates the terminal dimensions reported by `control.get-size`.
         set-size: func(cols: u16, rows: u16);
@@ -27,8 +48,5 @@ interface pty {
 
         /// Delivers an interrupt signal (Ctrl-C) waking any child awaiting `control.wait-interrupt`.
         interrupt: func();
-
-        /// Exports the child-side `Terminal` capability handle for binding at `/svc/terminal.control`.
-        to-handle: func() -> handle;
     }
 }
