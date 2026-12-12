@@ -135,7 +135,7 @@ pub struct SourcePackage {
     /// CLI command names exposed in `/bin` by this package (e.g. `["rg"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
-    /// Optional relative path or URL to an extracted icon image (e.g. `icons/waos.app-zed.png`).
+    /// Optional relative path or URL to an extracted icon image (e.g. `waos.app-zed.png`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     /// Relative path or URL to the `.wapk` file from the directory holding `index.json`.
@@ -427,8 +427,9 @@ pub fn install_verified_wapk_bytes_for(
     install_wapk_bytes_for_id(bytes, expected_id, packages_dir)
 }
 
-/// Scans `repo_dir` for `.wapk` files, extracts optional package icons into `repo_dir/icons/`,
-/// computes SHA-256 digests, writes `repo_dir/index.json`, and returns the generated [`SourceIndex`].
+/// Scans `repo_dir` for `.wapk` files, extracts optional package icons beside them (flat layout
+/// compatible with GitHub Releases), computes SHA-256 digests, writes `repo_dir/index.json`, and
+/// returns the generated [`SourceIndex`].
 pub fn build_source_index(repo_dir: &Path) -> Result<SourceIndex, PackageError> {
     if !repo_dir.is_dir() {
         return Err(PackageError::Io(format!(
@@ -468,9 +469,7 @@ pub fn build_source_index(repo_dir: &Path) -> Result<SourceIndex, PackageError> 
             .to_owned();
 
         let icon = if let (Some(icon_bytes), Some(ext)) = (meta.icon_bytes, meta.icon_ext) {
-            let icons_dir = repo_dir.join("icons");
-            fs::create_dir_all(&icons_dir).map_err(|e| PackageError::Io(e.to_string()))?;
-            let rel_icon = format!("icons/{}.{ext}", package_file_stem(&meta.manifest.id));
+            let rel_icon = format!("{}.{ext}", package_file_stem(&meta.manifest.id));
             fs::write(repo_dir.join(&rel_icon), &icon_bytes)
                 .map_err(|e| PackageError::Io(e.to_string()))?;
             Some(rel_icon)
@@ -663,8 +662,8 @@ presentation = "window"
         assert_eq!(entry.id, "demo");
         assert_eq!(entry.version.as_deref(), Some("0.2.0"));
         assert_eq!(entry.presentation, Presentation::Window);
-        assert_eq!(entry.icon.as_deref(), Some("icons/demo.png"));
-        assert_eq!(fs::read(repo.join("icons/demo.png")).unwrap(), b"fakepng");
+        assert_eq!(entry.icon.as_deref(), Some("demo.png"));
+        assert_eq!(fs::read(repo.join("demo.png")).unwrap(), b"fakepng");
 
         // Verified install succeeds.
         let install_dir = tmp.path().join("installed");

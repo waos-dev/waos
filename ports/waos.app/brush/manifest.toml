@@ -1,0 +1,13 @@
+id = "waos.app/brush"
+slug = "brush"
+name = "Brush"
+version = "0.1.0"
+description = "Bash-compatible interactive shell for WaOS"
+homepage = "https://github.com/waos-dev/brush"
+repository = "https://github.com/waos-dev/waos"
+license = "MIT"
+default = "brush"
+
+[components.brush]
+entry = "bin/brush.wasm"
+presentation = "terminal"

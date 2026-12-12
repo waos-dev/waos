@@ -17,12 +17,17 @@ ports/waos.app/<slug>/
 ## Verifying a Port
 
 ```sh
-# Build the waos binary once (or set WAOS_BIN=/path/to/waos)
-cargo build -p waos-app --bin waos
+# Option A: download the prebuilt Linux headless CLI (no local WaOS build required)
+curl -fsSL https://waos.app/download/linux | tar -xz
+export WAOS_BIN="$PWD/waos"
+
+# Option B: build the headless CLI locally (zero GUI dependencies)
+cargo build -p waos-cli --bin waos-headless
+export WAOS_BIN="$PWD/target/debug/waos-headless"
 
 # Build, pack, index, SHA-256 install, and smoke-test a port
-./ports/verify.sh waos.app/ripgrep
-./ports/verify.sh waos.app/jaq
+./ports/verify.sh waos.app/ripgrep "$WAOS_BIN"
+./ports/verify.sh waos.app/jaq "$WAOS_BIN"
 ```
 
 Verified `.wapk` files and `index.json` are written to `ports/_out/repo/`, which you can serve directly over LAN with:

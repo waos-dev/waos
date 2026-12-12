@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-linux:
+    name: Rust (Linux headless + SDK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-headless
+      - name: Clippy (workspace excluding GUI shell)
+        run: cargo clippy --locked --workspace --exclude waos-app --all-targets -- -D warnings
+      - name: Tests (workspace excluding GUI shell)
+        run: cargo test --locked --workspace --exclude waos-app
+      - name: Check wasdk (wasm32-wasip3)
+        run: cargo check --manifest-path sdk/Cargo.toml -p wasdk --target wasm32-wasip3
+
+  rust-macos:
+    name: Rust (macOS GUI shell)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-app
+      - name: Clippy (waos-app)
+        run: cargo clippy --locked -p waos-app --all-targets -- -D warnings
+      - name: Tests (waos-app)
+        run: cargo test --locked -p waos-app
+
+  site:
+    name: Website & Docs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/waos-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/waos-site/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm test

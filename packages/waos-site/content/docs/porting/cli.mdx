@@ -81,11 +81,18 @@ OUT="$(printf '{"os":"WaOS4","items":[1,2,3]}\n' | \
 
 ## 4. Verify End-to-End
 
+You do not need to build WaOS from source—grab the prebuilt headless CLI from the latest release (or build `waos-headless` locally with zero GUI dependencies):
+
 ```sh
-./ports/verify.sh waos.app/jaq
-./ports/verify.sh waos.app/ripgrep
-./ports/verify.sh waos.app/lua
-./ports/verify.sh waos.app/xh
+# Linux x86_64 (cloud/CI containers, glibc >= 2.35)
+curl -fsSL https://waos.app/download/linux | tar -xz
+export WAOS_BIN="$PWD/waos"
+
+./ports/verify.sh waos.app/brush "$WAOS_BIN"
+./ports/verify.sh waos.app/jaq "$WAOS_BIN"
+./ports/verify.sh waos.app/ripgrep "$WAOS_BIN"
+./ports/verify.sh waos.app/lua "$WAOS_BIN"
+./ports/verify.sh waos.app/xh "$WAOS_BIN"
 ```
 
 The harness runs all five stages automatically: build → `waos pack` → `waos repo index` → SHA-256 verified `waos install` into a clean temp store → `test.sh`.

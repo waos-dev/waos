@@ -103,20 +103,41 @@ ports/waos.app/<slug>/
 ```
 
 Reference ports in this repository:
-- [ports/waos.app/ripgrep](file:///Users/mac/code/waos4/ports/waos.app/ripgrep/manifest.toml) — zero-patch Rust CLI.
-- [ports/waos.app/jaq](file:///Users/mac/code/waos4/ports/waos.app/jaq/manifest.toml) — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
-- [ports/waos.app/lua](file:///Users/mac/code/waos4/ports/waos.app/lua/manifest.toml) — pure ANSI C (`lua 5.4.7`) compiled via `wasi-sdk 34+` with standard Wasm EH `setjmp`/`longjmp` (`-mllvm -wasm-use-legacy-eh=false`).
-- [ports/waos.app/xh](file:///Users/mac/code/waos4/ports/waos.app/xh/manifest.toml) — synchronous HTTP/HTTPS CLI using the WaOS4 `reqwest` fork (`reqwest::blocking` + `multipart` over `wasi:http@0.3.0`), `ports/_patches/getrandom-0.2`, and pure-Rust `syntect` (`regex-fancy`).
+- [`ports/waos.app/brush`](../ports/waos.app/brush/manifest.toml) — Bash-compatible interactive shell (`waos-dev/brush`).
+- [`ports/waos.app/ripgrep`](../ports/waos.app/ripgrep/manifest.toml) — zero-patch Rust CLI.
+- [`ports/waos.app/jaq`](../ports/waos.app/jaq/manifest.toml) — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
+- [`ports/waos.app/lua`](../ports/waos.app/lua/manifest.toml) — pure ANSI C (`lua 5.4.7`) compiled via `wasi-sdk 34+` with standard Wasm EH `setjmp`/`longjmp` (`-mllvm -wasm-use-legacy-eh=false`).
+- [`ports/waos.app/xh`](../ports/waos.app/xh/manifest.toml) — synchronous HTTP/HTTPS CLI using the WaOS4 `reqwest` fork (`reqwest::blocking` + `multipart` over `wasi:http@0.3.0`), `ports/_patches/getrandom-0.2`, and pure-Rust `syntect` (`regex-fancy`).
+
+### Getting `waos` (Prebuilt CLI — Recommended for Porting Agents)
+
+You do **not** need to compile WaOS from source to port and verify packages. Download the prebuilt CLI from the latest GitHub release:
+
+```sh
+# Linux x86_64 (zero GUI dependencies, glibc >= 2.35 — works in cloud/CI containers)
+curl -fsSL https://waos.app/download/linux | tar -xz
+export WAOS_BIN="$PWD/waos"
+
+# macOS arm64 (via GitHub CLI)
+gh release download --repo waos-dev/waos -p 'WaOS-*-macos-arm64.tar.gz' -O - | tar -xz
+export WAOS_BIN="$PWD/waos"
+```
+
+Or build the headless CLI locally without GUI dependencies:
+
+```sh
+cargo build -p waos-cli --bin waos-headless
+export WAOS_BIN="$PWD/target/debug/waos-headless"
+```
 
 Run the single-command verification harness (builds, packs `.wapk`, indexes `index.json`, installs with SHA-256 verification into an isolated temp store, and executes `test.sh`):
 
 ```sh
-cargo build -p waos-app --bin waos
-
-./ports/verify.sh waos.app/ripgrep
-./ports/verify.sh waos.app/jaq
-./ports/verify.sh waos.app/lua
-./ports/verify.sh waos.app/xh
+./ports/verify.sh waos.app/brush "$WAOS_BIN"
+./ports/verify.sh waos.app/ripgrep "$WAOS_BIN"
+./ports/verify.sh waos.app/jaq "$WAOS_BIN"
+./ports/verify.sh waos.app/lua "$WAOS_BIN"
+./ports/verify.sh waos.app/xh "$WAOS_BIN"
 ```
 
 ### Direct `.wasm` Smoke Test
@@ -144,7 +165,7 @@ waos run target/wasm32-wasip3/release/my-tool.wasm \
 
 ## 5. Static Package Sources & Unified `waos install`
 
-A WaOS package source is any static folder or HTTP(S) endpoint serving `.wapk` files, extracted `icons/`, and `index.json`:
+A WaOS package source is any static folder or HTTP(S) endpoint serving `.wapk` files, optional extracted icon PNGs, and `index.json`:
 
 ```json
 {
