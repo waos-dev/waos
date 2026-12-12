@@ -9,12 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use waft_embedder::{
-    CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat,
-    HardwareBufferUsage,
+    CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferUsage,
 };
 use waos_bridge_waos_gpu::{Device, GpuObject, SurfaceFrame, SurfaceTarget};
 use wgpu_core::global::Global;
-use wgpu_core::id::{AdapterId, DeviceId, QueueId};
+use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
 use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
 use wgpu_types::{
     CompositeAlphaMode, DisplayHdrInfo, PollType, PresentMode, SurfaceCapabilities,
@@ -42,6 +41,8 @@ struct PoolSlot {
 
 struct AcquiredFrame {
     buffer: Arc<dyn HardwareBuffer>,
+    texture: Arc<GpuObject<TextureId>>,
+    usage: TextureUsages,
     in_use: Arc<AtomicBool>,
 }
 
@@ -89,7 +90,20 @@ impl CompositionSurfaceTarget {
             (frame, cfg.device_id, cfg.queue_id)
         };
 
-        let submission_index = self.instance.queue_submit(queue_id, &[]).ok();
+        let submission_index = match os::release_surface_texture(
+            &self.instance,
+            device_id,
+            queue_id,
+            frame.texture.id(),
+            frame.usage,
+        ) {
+            Ok(Some(idx)) => Some(idx),
+            Ok(None) => self.instance.queue_submit(queue_id, &[]).ok(),
+            Err(err) => {
+                tracing::warn!("surface texture handover release failed: {err}");
+                self.instance.queue_submit(queue_id, &[]).ok()
+            }
+        };
         let _ = self.instance.device_poll(
             device_id,
             PollType::Wait {
@@ -97,6 +111,7 @@ impl CompositionSurfaceTarget {
                 timeout: Some(Duration::from_secs(2)),
             },
         );
+        drop(frame.texture);
 
         let release_flag = frame.in_use;
         self.layer.present(
@@ -110,7 +125,7 @@ impl CompositionSurfaceTarget {
 impl SurfaceTarget for CompositionSurfaceTarget {
     fn capabilities(&self, _instance: &Global, _adapter: AdapterId) -> SurfaceCapabilities {
         SurfaceCapabilities {
-            formats: vec![TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb],
+            formats: os::surface_texture_formats().to_vec(),
             present_modes: vec![PresentMode::Fifo],
             alpha_modes: vec![
                 CompositeAlphaMode::PreMultiplied,
@@ -163,10 +178,11 @@ impl SurfaceTarget for CompositionSurfaceTarget {
             return Ok(Err(SurfaceError::Invalid));
         };
 
-        let (width, height, device_id, format, usage, view_formats) = (
+        let (width, height, device_id, queue_id, format, usage, view_formats) = (
             cfg.width,
             cfg.height,
             cfg.device_id,
+            cfg.queue_id,
             cfg.format,
             cfg.usage,
             cfg.view_formats.clone(),
@@ -197,11 +213,24 @@ impl SurfaceTarget for CompositionSurfaceTarget {
                     return Ok(Err(SurfaceError::Invalid));
                 }
             };
+        let texture = Arc::new(GpuObject::new(texture_id, &self.instance));
+        if let Err(err) =
+            os::acquire_surface_texture(&self.instance, device_id, queue_id, texture_id, usage)
+        {
+            in_use.store(false, Ordering::Release);
+            tracing::warn!("surface texture handover acquire failed: {err}");
+            return Ok(Err(SurfaceError::Invalid));
+        }
 
-        state.current = Some(AcquiredFrame { buffer, in_use });
+        state.current = Some(AcquiredFrame {
+            buffer,
+            texture: texture.clone(),
+            usage,
+            in_use,
+        });
         Ok(Ok(SurfaceFrame {
             status: SurfaceStatus::Good,
-            texture: Some(Arc::new(GpuObject::new(texture_id, &self.instance))),
+            texture: Some(texture),
         }))
     }
 
@@ -236,7 +265,7 @@ fn acquire_slot(
         .allocate(
             width,
             height,
-            HardwareBufferFormat::Bgra8,
+            os::surface_hardware_buffer_format(),
             HardwareBufferUsage::ALL,
         )
         .map_err(|e| e.to_string())?;

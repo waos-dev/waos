@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::logic::placement::LaunchContainer;
+
 /// Parsed startup configuration for `waos-app`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchConfig {
@@ -10,6 +12,8 @@ pub struct LaunchConfig {
     pub packages_dir: Option<PathBuf>,
     /// Optional `--open <app_id>` to immediately launch an installed app after the shell mounts.
     pub open_app: Option<String>,
+    /// Container mode for mobile / `--phone` shells (`Window` = Android multi-task, `Tab` = Deck).
+    pub phone_container: LaunchContainer,
 }
 
 /// What a desktop invocation of `waos-app` runs.
@@ -26,10 +30,14 @@ pub enum LaunchMode {
 impl LaunchConfig {
     /// Default configuration on mobile hosts (iOS / Android), where OS launch arguments may
     /// include system flags (such as `-AppleLanguages`); ignores unknown flags while still
-    /// honoring `--open <app_id>`.
-    pub fn from_mobile_args(args: impl IntoIterator<Item = String>) -> Self {
+    /// honoring `--open <app_id>`, `--tabs`, and `--multi-task`.
+    pub fn from_mobile_args(
+        args: impl IntoIterator<Item = String>,
+        default_container: LaunchContainer,
+    ) -> Self {
         let mut iter = args.into_iter();
         let mut open_app = None;
+        let mut phone_container = default_container;
         while let Some(arg) = iter.next() {
             if arg == "--open" {
                 if let Some(id) = iter.next()
@@ -41,29 +49,40 @@ impl LaunchConfig {
                 && !id.is_empty()
             {
                 open_app = Some(id.to_owned());
+            } else if arg == "--tabs" {
+                phone_container = LaunchContainer::Tab;
+            } else if arg == "--multi-task" {
+                phone_container = LaunchContainer::Window;
             }
         }
         Self {
             mode: LaunchMode::Phone,
             packages_dir: None,
             open_app,
+            phone_container,
         }
     }
 
     /// Parses command-line arguments (excluding argv[0]).
     ///
-    /// Supports `--phone` / `phone`, `--packages <dir>` / `--packages=<dir>`,
-    /// `--open <app_id>` / `--open=<app_id>`, and an optional positional `<target.wasm>`.
+    /// Supports `--phone` / `phone`, `--tabs`, `--multi-task`, `--packages <dir>` /
+    /// `--packages=<dir>`, `--open <app_id>` / `--open=<app_id>`, and an optional positional
+    /// `<target.wasm>`.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut iter = args.into_iter();
         let mut packages_dir = None;
         let mut open_app = None;
         let mut phone = false;
+        let mut phone_container = LaunchContainer::Tab;
         let mut target = None;
 
         while let Some(arg) = iter.next() {
             if arg == "--phone" || (arg == "phone" && target.is_none()) {
                 phone = true;
+            } else if arg == "--tabs" {
+                phone_container = LaunchContainer::Tab;
+            } else if arg == "--multi-task" {
+                phone_container = LaunchContainer::Window;
             } else if arg == "--packages" {
                 let dir = iter
                     .next()
@@ -118,6 +137,7 @@ impl LaunchConfig {
             mode,
             packages_dir,
             open_app,
+            phone_container,
         })
     }
 
@@ -237,17 +257,26 @@ mod tests {
             PathBuf::from("/var/mobile/Containers/Data/Application/UUID/Documents/WaOS")
         );
         assert_eq!(
-            LaunchConfig::from_mobile_args([
-                "-AppleLanguages".to_owned(),
-                "(en)".to_owned(),
-                "--open".to_owned(),
-                "zed".to_owned(),
-            ]),
+            LaunchConfig::from_mobile_args(
+                [
+                    "-AppleLanguages".to_owned(),
+                    "(en)".to_owned(),
+                    "--open".to_owned(),
+                    "zed".to_owned(),
+                ],
+                LaunchContainer::Window,
+            ),
             LaunchConfig {
                 mode: LaunchMode::Phone,
                 packages_dir: None,
                 open_app: Some("zed".to_owned()),
+                phone_container: LaunchContainer::Window,
             }
+        );
+        assert_eq!(
+            LaunchConfig::from_mobile_args(["--tabs".to_owned()], LaunchContainer::Window)
+                .phone_container,
+            LaunchContainer::Tab
         );
     }
 }

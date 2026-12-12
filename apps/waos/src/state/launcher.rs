@@ -65,13 +65,22 @@ impl LauncherState {
         project_launcher(&apps, &self.launching, self.error.as_ref())
     }
 
-    /// Looks up cached icon artwork bytes for an app ID (used by permission prompts & tabs).
+    /// Looks up cached icon artwork bytes for an app ID (used by permission prompts, tabs & tasks).
     pub fn icon_for(&self, app_id: &str) -> Option<Arc<[u8]>> {
         self.manager
             .apps()
             .into_iter()
             .find(|a| a.entry.id == app_id)
             .and_then(|a| a.icon_bytes)
+    }
+
+    /// Looks up the user-facing display name for an app ID.
+    pub fn display_name_for(&self, app_id: &str) -> Option<String> {
+        self.manager
+            .apps()
+            .into_iter()
+            .find(|a| a.entry.id == app_id)
+            .map(|a| a.entry.name)
     }
 
     pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
@@ -100,12 +109,12 @@ impl LauncherState {
                 FileType {
                     label: "WaOS App Package".to_owned(),
                     extensions: vec![WAPK_EXTENSION.to_owned()],
-                    mime_types: vec!["application/zip".to_owned()],
+                    mime_types: Vec::new(),
                 },
                 FileType {
                     label: "WebAssembly Component".to_owned(),
                     extensions: vec!["wasm".to_owned()],
-                    mime_types: vec!["application/wasm".to_owned()],
+                    mime_types: Vec::new(),
                 },
             ],
             ..OpenOptions::default()
@@ -149,9 +158,12 @@ impl LauncherState {
         }
 
         let id_task = app_id.clone();
-        let join = self
-            .runtime
-            .spawn(async move { manager.focus_or_launch(&id_task).await });
+        let join = self.runtime.spawn(async move {
+            if manager.apps().iter().all(|a| a.entry.id != id_task) {
+                let _ = manager.refresh_packages().await;
+            }
+            manager.focus_or_launch(&id_task).await
+        });
         let weak = cx.weak_entity();
         cx.spawn(async move |app_cx| {
             let outcome = match join.await {

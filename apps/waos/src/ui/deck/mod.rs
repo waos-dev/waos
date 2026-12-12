@@ -74,10 +74,19 @@ impl StatelessWidget for DeckReader {
                 (entry, handle)
             })
             .collect();
+        // Only render prompts here when the requesting app doesn't have its own native Task/window
+        // (embedded tabs on iOS, or background/CLI processes); apps with their own Android Task
+        // render their prompts directly over their own Activity so dialogs never duplicate.
         let active_prompt = self
             .prompt_overlay
             .read(app)
             .current()
+            .filter(|(_, m)| {
+                !self
+                    .guest_views
+                    .read(app)
+                    .has_native_window_for(&m.requester)
+            })
             .map(|(id, m)| (id, m.clone()));
 
         let add_launcher = self.launcher.clone();

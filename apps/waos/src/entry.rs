@@ -1,15 +1,18 @@
-//! Unified cross-platform entry point for `waos-app` powered by `#[waft::main]`.
+//! Unified cross-platform entry point for `waos-app`:
 //!
-//! Runs directly on `waft::Shell`:
-//! - Desktop multi-app Launcher (default, no arguments): `cargo run -p waos-app`
-//! - Desktop phone-deck preview: `cargo run -p waos-app -- --phone [--packages <dir>]`
-//! - Desktop direct single-app launch: `cargo run -p waos-app -- [--packages <dir>] <app.wasm>`
-//! - iOS / Android: boots directly into the Safari-style Deck on the OS's implicit primary view.
+//! - Desktop & iOS: driven by `#[waft::main]`
+//!   - Desktop Launcher (default): `cargo run -p waos-app`
+//!   - Desktop phone-deck preview: `cargo run -p waos-app -- --phone [--tabs|--multi-task]`
+//!   - Desktop direct single-app launch: `cargo run -p waos-app -- [--packages <dir>] <app.wasm>`
+//!   - iOS: boots directly into the Safari-style Deck on UIKit's implicit primary view.
+//! - Android: `android_main` captures `internal_data_path()` (`filesDir`) for WaOS's persistent
+//!   state root and boots in multi-task mode (each app in its own Recents `WaftDocumentActivity`),
+//!   while keeping Deck tab mode one `LaunchContainer` switch away (`--tabs`).
 
-// `#[waft::main]` emits `#[unsafe(no_mangle)]` on Android (`android_main`) and Web (`main`).
+// Android's `#[unsafe(no_mangle)] fn android_main` (and `#[waft::main]` on Web) export FFI entry symbols.
 #![cfg_attr(any(target_os = "android", target_arch = "wasm32"), allow(unsafe_code))]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use waos_boot::{AppCatalog, AppLaunch, AppManager, AppStorage, JsonCatalogStore, System};
@@ -25,7 +28,8 @@ use crate::host::{
     HostFontStore, PromptOverlay, WaftDisplayHub, WaftHost, start_host_capabilities,
 };
 use crate::logic::launch::{LaunchConfig, LaunchMode, default_state_root};
-use crate::logic::placement::PlacementPolicy;
+use crate::logic::placement::{LaunchContainer, PlacementPolicy};
+use crate::os;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViews, GuestViewsConfig};
 use crate::state::launcher::LauncherState;
@@ -33,9 +37,12 @@ use crate::ui::{self, ShellSurface};
 
 /// Process-lifetime Tokio runtime shared by the WaOS kernel and guest runners.
 ///
-/// Kept in a static because `#[waft::main]`'s setup callback returns as soon as the widget tree
-/// is mounted while the platform event loop keeps running.
+/// Kept in a static because Waft's setup callback returns as soon as the widget tree is mounted
+/// while the platform event loop keeps running.
 static TOKIO_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+static ANDROID_STATE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 fn tokio_handle() -> tokio::runtime::Handle {
     TOKIO_RUNTIME
@@ -49,10 +56,24 @@ fn tokio_handle() -> tokio::runtime::Handle {
         .clone()
 }
 
-fn resolve_launch_config() -> LaunchConfig {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+fn resolve_state_root() -> PathBuf {
+    #[cfg(target_os = "android")]
     {
-        LaunchConfig::from_mobile_args(std::env::args().skip(1))
+        if let Some(root) = ANDROID_STATE_ROOT.get() {
+            return root.clone();
+        }
+    }
+    default_state_root()
+}
+
+fn resolve_launch_config() -> LaunchConfig {
+    #[cfg(target_os = "android")]
+    {
+        LaunchConfig::from_mobile_args(std::env::args().skip(1), LaunchContainer::Window)
+    }
+    #[cfg(target_os = "ios")]
+    {
+        LaunchConfig::from_mobile_args(std::env::args().skip(1), LaunchContainer::Tab)
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
@@ -61,7 +82,7 @@ fn resolve_launch_config() -> LaunchConfig {
             Err(err) => {
                 eprintln!("waos-app: {err}");
                 eprintln!(
-                    "usage: waos-app [--phone] [--packages <dir>] [--open <app>] [<app.wasm>]"
+                    "usage: waos-app [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]"
                 );
                 std::process::exit(2);
             }
@@ -69,13 +90,34 @@ fn resolve_launch_config() -> LaunchConfig {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[waft::main]
 fn start(app: &mut waft::App) {
+    start_shell(app);
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(android_app: waft::AndroidApp) {
+    os::init_logging();
+    if let Some(files_dir) = android_app.internal_data_path() {
+        let _ = ANDROID_STATE_ROOT.set(files_dir.join("waos"));
+    }
+    waft::DefaultEmbedder::default()
+        .android_app(android_app)
+        .run(|platform| waft::Shell::new(platform, start_shell));
+}
+
+fn start_shell(app: &mut waft::App) {
     let config = resolve_launch_config();
-    let state_root = default_state_root();
+    let state_root = resolve_state_root();
     let packages_dir = config.resolve_packages_dir(&state_root);
 
-    let gpu = Arc::new(Gpu::host());
+    let mut host_gpu = Gpu::host();
+    if let Some(opener) = os::gpu_device_opener() {
+        host_gpu = host_gpu.with_device_opener(opener);
+    }
+    let gpu = Arc::new(host_gpu);
     let gpu_instance = gpu.instance().clone();
     let rt_handle = tokio_handle();
 
@@ -83,10 +125,12 @@ fn start(app: &mut waft::App) {
     let display_hub = host.display_hub.clone();
     let prompter = host.prompter.clone();
     let is_phone = matches!(config.mode, LaunchMode::Phone);
-    let policy = if is_phone {
-        PlacementPolicy::phone()
-    } else {
-        PlacementPolicy::desktop()
+    let policy = match config.mode {
+        LaunchMode::Phone => match config.phone_container {
+            LaunchContainer::Tab => PlacementPolicy::phone(),
+            LaunchContainer::Window => PlacementPolicy::android_multitask(),
+        },
+        LaunchMode::Launcher | LaunchMode::Direct { .. } => PlacementPolicy::desktop(),
     };
     let deck_state = is_phone.then(|| app.new_entity(|_| DeckState::new()));
     let guest_views = GuestViews::start(
@@ -124,6 +168,7 @@ fn start(app: &mut waft::App) {
                 &packages_dir,
                 rt_handle.clone(),
             );
+            guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
             let open_after = config.open_app.map(|id| (launcher.clone(), id));
             ui::mount_shell(
                 app,
@@ -145,6 +190,7 @@ fn start(app: &mut waft::App) {
                 &packages_dir,
                 rt_handle.clone(),
             );
+            guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
             let open_after = config.open_app.map(|id| (launcher.clone(), id));
             ui::mount_shell(
                 app,
@@ -156,6 +202,7 @@ fn start(app: &mut waft::App) {
                 guest_views,
                 prompter,
             );
+            os::prune_stale_restorable_tasks(&app.platform());
             if let Some((launcher, app_id)) = open_after {
                 schedule_auto_open(app, launcher, app_id);
             }

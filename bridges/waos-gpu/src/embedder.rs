@@ -23,26 +23,7 @@ pub trait AdapterChooser: Send + Sync {
     ) -> Option<wgpu_core::id::AdapterId>;
 }
 
-/// How an embedder opens a program's device in place of wgpu-core's `adapter_request_device`.
-/// An embedder whose frames the system compositor reads needs the device made with backend
-/// extensions wgpu-core does not enable, which only a device opened through the backend itself
-/// and handed to `Global::create_device_from_hal` can have.
-///
-/// The host has checked `descriptor`'s limits against the adapter's; its features it has not, and
-/// `create_device_from_hal` does not check them either, so an opener refuses a feature the adapter
-/// lacks with `RequestDeviceError::UnsupportedFeature`. Whatever the opener
-/// refuses reaches the program as `request-device`'s refusal.
-pub trait DeviceOpener: Send + Sync {
-    fn open(
-        &self,
-        instance: &wgpu_core::global::Global,
-        adapter: wgpu_core::id::AdapterId,
-        descriptor: &wgpu_types::DeviceDescriptor<wgpu_core::Label<'static>>,
-    ) -> Result<
-        (wgpu_core::id::DeviceId, wgpu_core::id::QueueId),
-        wgpu_core::instance::RequestDeviceError,
-    >;
-}
+pub use waos_cap_gpu::DeviceOpener;
 
 /// When a program may submit GPU work. A platform that refuses GPU work from an app in the
 /// background has its embedder hold a program's submissions while the program is held there;

@@ -22,10 +22,10 @@ use tokio::sync::mpsc;
 use waft::App;
 
 pub use clipboard::WaftClipboard;
-pub use convert::{from_gesture_pointer, from_waft_key};
 pub(crate) use convert::{
-    from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_window_config,
+    decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_window_config,
 };
+pub use convert::{from_gesture_pointer, from_waft_key};
 pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub};
 pub use file_picker::WaftFilePicker;
 pub use fonts::HostFontStore;

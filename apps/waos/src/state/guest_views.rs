@@ -19,13 +19,14 @@ use wgpu_core::global::Global;
 
 use crate::host::{
     CompositionSurfaceTarget, GuestViewCmd, MainThread, TextInputCmd, WaftDisplayHub, WaftView,
-    WaftWindow, WindowCaches, from_waft_metrics, from_waft_rect, snapshot_screens,
-    to_waft_window_config,
+    WaftWindow, WindowCaches, decode_icon_image, from_waft_metrics, from_waft_rect,
+    snapshot_screens, to_waft_window_config,
 };
 
 use crate::logic::deck::{TabEntry, tab_page_metrics_with_padding};
-use crate::logic::placement::{LaunchContainer, PlacementPolicy};
+use crate::logic::placement::{LaunchContainer, PlacementPolicy, WindowRestoration};
 use crate::state::deck::DeckState;
+use crate::state::launcher::LauncherState;
 
 /// View tag identifying the single Safari-style Deck window in `--phone` / iOS mode.
 pub const DECK_VIEW_TAG: &str = "waos:deck";
@@ -81,9 +82,13 @@ pub struct GuestViews {
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     policy: PlacementPolicy,
     deck: Option<Entity<DeckState>>,
+    launcher: Option<Entity<LauncherState>>,
     next_embedded_id: u64,
     pending: HashMap<WaftRequestId, PendingGuestView>,
     active: HashMap<WaftViewId, ActiveGuestView>,
+    /// Android Recents task views restored by the OS waiting for their relaunched app's first
+    /// `request_view` call.
+    restored_views: HashMap<String, ViewRef>,
 }
 
 /// Startup inputs for [`GuestViews::start`].
@@ -117,9 +122,11 @@ impl GuestViews {
             view_tx,
             policy,
             deck,
+            launcher: None,
             next_embedded_id: EMBEDDED_VIEW_ID_BASE,
             pending: HashMap::new(),
             active: HashMap::new(),
+            restored_views: HashMap::new(),
         });
 
         let observer = Rc::new(GuestViewsObserver {
@@ -138,6 +145,29 @@ impl GuestViews {
         });
 
         entity
+    }
+
+    /// Attaches [`LauncherState`] so native window/task requests carry app titles & icons and
+    /// Android Recents-restored task cards automatically relaunch their apps.
+    pub fn attach_launcher(&mut self, launcher: Entity<LauncherState>, cx: &mut Context<Self>) {
+        self.launcher = Some(launcher);
+        let existing: Vec<ViewRef> = cx.platform().views();
+        for view in existing {
+            self.handle_restored_task_view(&view, cx);
+        }
+    }
+
+    /// Returns the app ID owning `view_id` if active.
+    pub fn app_id_for(&self, view_id: WaftViewId) -> Option<&str> {
+        self.active.get(&view_id).map(|v| v.app_id.as_str())
+    }
+
+    /// Returns whether `app_id` currently owns at least one standalone native OS window / Android
+    /// Task (as opposed to an embedded Deck tab).
+    pub fn has_native_window_for(&self, app_id: &str) -> bool {
+        self.active
+            .values()
+            .any(|v| v.host == ViewHost::Window && v.app_id == app_id)
     }
 
     /// Returns the canvas handle for `view_id` if it belongs to a WaOS guest app.
@@ -236,21 +266,50 @@ impl GuestViews {
             return;
         }
 
-        let waft_cfg = to_waft_window_config(config.window);
-        match platform.request_view(waft_cfg, initial_data.clone()) {
+        let pending = PendingGuestView {
+            app_id: app_id.clone(),
+            request_id,
+            title: title.clone(),
+            initial_data: initial_data.clone(),
+            visible,
+            layer,
+            surface,
+        };
+
+        // If Android restored this app's Recents card before launching the app, bind directly
+        // onto that existing Activity view instead of spawning a duplicate task.
+        if let Some(restored_view) = self.restored_views.remove(&app_id) {
+            if let Some(w) = restored_view.window() {
+                if !title.is_empty() {
+                    w.set_title(&title);
+                }
+                if let Some(icon) = self.resolve_app_icon(&app_id, cx) {
+                    w.set_icon(Some(&icon));
+                }
+            }
+            self.bind_native_view(&restored_view, pending, cx);
+            return;
+        }
+
+        let mut waft_cfg = to_waft_window_config(config.window);
+        if waft_cfg.title.is_empty()
+            && let Some(name) = self.resolve_app_name(&app_id, cx)
+        {
+            waft_cfg.title = name;
+        }
+        if waft_cfg.icon.is_none() {
+            waft_cfg.icon = self.resolve_app_icon(&app_id, cx);
+        }
+
+        let is_first =
+            !self.has_views_for(&app_id) && !self.pending.values().any(|p| p.app_id == app_id);
+        let request_tag = initial_data
+            .clone()
+            .or_else(|| Some(WindowRestoration::encode(&app_id, is_first)));
+
+        match platform.request_view(waft_cfg, request_tag) {
             Ok(waft_req) => {
-                self.pending.insert(
-                    waft_req,
-                    PendingGuestView {
-                        app_id,
-                        request_id,
-                        title,
-                        initial_data,
-                        visible,
-                        layer,
-                        surface,
-                    },
-                );
+                self.pending.insert(waft_req, pending);
             }
             Err(err) => {
                 self.hub
@@ -258,6 +317,45 @@ impl GuestViews {
                     .fail_request(request_id, ViewError::Failed(err.to_string()));
             }
         }
+    }
+
+    fn resolve_app_icon(
+        &self,
+        app_id: &str,
+        cx: &Context<Self>,
+    ) -> Option<waft_embedder::IconImage> {
+        let bytes = self.launcher.as_ref()?.read(cx).icon_for(app_id)?;
+        decode_icon_image(&bytes)
+    }
+
+    fn resolve_app_name(&self, app_id: &str, cx: &Context<Self>) -> Option<String> {
+        self.launcher.as_ref()?.read(cx).display_name_for(app_id)
+    }
+
+    fn handle_restored_task_view(&mut self, waft_view: &ViewRef, cx: &mut Context<Self>) -> bool {
+        if waft_view.request_id().is_some() || self.active.contains_key(&waft_view.id()) {
+            return false;
+        }
+        let Some(restored) = waft_view
+            .initial_data()
+            .as_deref()
+            .and_then(WindowRestoration::parse)
+        else {
+            return false;
+        };
+        if !restored.is_primary {
+            if let Some(window) = waft_view.window() {
+                window.close();
+            }
+            return true;
+        }
+        if let Some(launcher) = self.launcher.clone() {
+            let app_id = restored.app_id;
+            self.restored_views
+                .insert(app_id.clone(), Rc::clone(waft_view));
+            launcher.update(cx, |s, cx| s.launch_or_focus(app_id, cx));
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -340,11 +438,21 @@ impl GuestViews {
             .request_id()
             .and_then(|req| self.pending.remove(&req))
         else {
+            self.handle_restored_task_view(waft_view, cx);
             return;
         };
 
+        self.bind_native_view(waft_view, pending, cx);
+    }
+
+    fn bind_native_view(
+        &mut self,
+        waft_view: &ViewRef,
+        pending: PendingGuestView,
+        cx: &mut Context<Self>,
+    ) {
         let id = waft_view.id();
-        let metrics = Arc::new(Mutex::new(from_waft_metrics(waft_view.metrics())));
+        let metrics = Arc::new(Mutex::new(guest_window_metrics_from_waft(waft_view)));
         let window_caches = snapshot_window_caches(waft_view);
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
@@ -398,6 +506,7 @@ impl GuestViews {
     }
 
     fn on_view_removed(&mut self, id: WaftViewId, cx: &mut Context<Self>) {
+        self.restored_views.retain(|_, view| view.id() != id);
         if let Some(removed) = self.active.remove(&id) {
             self.hub.unregister_window(id);
             self.hub
@@ -434,7 +543,7 @@ impl GuestViews {
             let Some(waft_view) = platform.view(id) else {
                 continue;
             };
-            let next_metrics = from_waft_metrics(waft_view.metrics());
+            let next_metrics = guest_window_metrics_from_waft(&waft_view);
             let metrics_changed = {
                 let mut guard = tracked.metrics.lock().unwrap_or_else(|p| p.into_inner());
                 let changed = *guard != next_metrics;
@@ -630,6 +739,38 @@ impl WidgetsBindingObserver for GuestViewsObserver {
 
     fn did_request_view_close(&self, app: &mut App, view: WaftViewId) -> bool {
         self.guest_views.read(app).on_view_close_requested(view)
+    }
+
+    fn did_pop_route(&self, app: &mut App, view: WaftViewId) -> bool {
+        // On Android multi-task activities, intercept Back so the guest receives `CloseRequested`
+        // and closes via `TaskWindow::close()` (`finishAndRemoveTask`) rather than leaving a
+        // finished document task card behind in Recents via bare `Activity.finish()`.
+        self.guest_views.read(app).on_view_close_requested(view)
+    }
+}
+
+/// Physical metrics for a standalone native guest window.
+///
+/// On Android, standalone guest activities render inside `SafeArea`, so physical dimensions are
+/// inset by the system bar `padding` to keep the guest's `AHardwareBuffer` 1:1 with its canvas.
+fn guest_window_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
+    let raw = from_waft_metrics(waft_view.metrics());
+    if cfg!(target_os = "android") {
+        let width = (f64::from(raw.width) - raw.padding.left - raw.padding.right)
+            .round()
+            .max(1.0) as u32;
+        let height = (f64::from(raw.height) - raw.padding.top - raw.padding.bottom)
+            .round()
+            .max(1.0) as u32;
+        ViewMetrics {
+            width,
+            height,
+            scale: raw.scale,
+            padding: Insets::default(),
+            view_insets: raw.view_insets,
+        }
+    } else {
+        raw
     }
 }
 

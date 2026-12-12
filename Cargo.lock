@@ -5396,7 +5396,10 @@ dependencies = [
 name = "waos-app"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "async-trait",
+ "image",
+ "ndk-sys",
  "objc2",
  "objc2-io-surface",
  "objc2-metal",
@@ -5406,6 +5409,7 @@ dependencies = [
  "waft",
  "waft-cupertino",
  "waft-embedder",
+ "waft-embedder-android",
  "waft-embedder-apple",
  "waft-scheduler",
  "waft-services",

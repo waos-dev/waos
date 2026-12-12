@@ -3,8 +3,8 @@
 
 use waft::PointerEvent as WaftPointerEvent;
 use waft_embedder::{
-    KeyData, KeyEventType, PlatformRef, PointerDeviceKind as WaftPointerDeviceKind, ViewPadding,
-    WindowConfig as WaftWindowConfig,
+    IconImage, KeyData, KeyEventType, PlatformRef, PointerDeviceKind as WaftPointerDeviceKind,
+    ViewPadding, WindowConfig as WaftWindowConfig,
 };
 use waft_services::{SystemMouseCursor, SystemMouseCursors};
 use waos_cap_views::{
@@ -75,6 +75,18 @@ pub(crate) fn to_waft_size(s: Size) -> waft_embedder::Size {
     waft_embedder::Size::new(s.width, s.height)
 }
 
+pub(crate) fn decode_icon_image(png_bytes: &[u8]) -> Option<IconImage> {
+    let img = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png).ok()?;
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(IconImage {
+        width,
+        height,
+        rgba: rgba.into_raw().into(),
+        template: false,
+    })
+}
+
 pub(crate) fn to_waft_window_config(cfg: Option<WindowConfig>) -> WaftWindowConfig {
     let mut out = WaftWindowConfig::default();
     if let Some(w) = cfg {
@@ -112,23 +124,24 @@ fn from_waft_device_kind(kind: WaftPointerDeviceKind) -> PointerDeviceKind {
 /// - `Scroll`: `scroll_dx`/`scroll_dy` are viewport deltas (`+dy` = scroll viewport down).
 /// - `PanZoomUpdate`: `pan_dx`/`pan_dy` are step deltas along finger/content movement.
 pub fn from_gesture_pointer(event: &WaftPointerEvent) -> Option<PointerEvent> {
-    let base = |phase, kind, device: i64, pos: waft::Offset, buttons: i64, ts: std::time::Duration| {
-        PointerEvent {
-            phase,
-            device_kind: from_waft_device_kind(kind),
-            pointer_id: device as u32,
-            x: pos.dx(),
-            y: pos.dy(),
-            buttons: buttons as u32,
-            scroll_dx: 0.0,
-            scroll_dy: 0.0,
-            pan_dx: 0.0,
-            pan_dy: 0.0,
-            scale: 1.0,
-            rotation: 0.0,
-            timestamp_ns: ts.as_nanos() as u64,
-        }
-    };
+    let base =
+        |phase, kind, device: i64, pos: waft::Offset, buttons: i64, ts: std::time::Duration| {
+            PointerEvent {
+                phase,
+                device_kind: from_waft_device_kind(kind),
+                pointer_id: device as u32,
+                x: pos.dx(),
+                y: pos.dy(),
+                buttons: buttons as u32,
+                scroll_dx: 0.0,
+                scroll_dy: 0.0,
+                pan_dx: 0.0,
+                pan_dy: 0.0,
+                scale: 1.0,
+                rotation: 0.0,
+                timestamp_ns: ts.as_nanos() as u64,
+            }
+        };
 
     let out = match event {
         WaftPointerEvent::Enter(e) => base(

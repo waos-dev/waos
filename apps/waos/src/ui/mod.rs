@@ -12,8 +12,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    App, BuildContext, Entity, IntoWidget, Listener, MultiViewApp, RouteSettingsRef,
-    StatelessWidget, ViewId, WidgetRef, WindowConfig, run_widget,
+    App, BoxDecoration, BuildContext, DecoratedBox, Entity, IntoWidget, Listener, MultiViewApp,
+    RouteSettingsRef, SafeArea, Stack, StackFit, StatelessWidget, ViewId, WidgetRef, WindowConfig,
+    run_widget,
 };
 use waft_cupertino::{CupertinoApp, CupertinoPageRoute, install_cupertino_icon_font};
 use waft_embedder::{MacosTitleBar, MacosWindowConfig, WindowBackground, WindowRef};
@@ -24,6 +25,7 @@ use crate::logic::deck::PHONE_WINDOW_SIZE;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
 use crate::state::launcher::LauncherState;
+use crate::ui::components::WaosTheme;
 use crate::ui::deck::DeckReader;
 use crate::ui::guest::ProgramCanvas;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
@@ -82,7 +84,12 @@ pub fn mount_shell(
             Some(launcher.clone())
         }
         ShellSurface::Phone { launcher, deck, .. } => {
-            if let Some(primary) = app.platform().views().into_iter().next() {
+            if let Some(primary) = app
+                .platform()
+                .views()
+                .into_iter()
+                .find(|v| v.initial_data().is_none() && v.request_id().is_none())
+            {
                 let metrics = deck_metrics_from_waft(&primary);
                 deck.update(app, |d, _| d.set_host_view(primary.id(), metrics));
             } else if cfg!(not(any(target_os = "ios", target_os = "android"))) {
@@ -174,13 +181,24 @@ pub fn mount_shell(
         }
 
         if guest_views.read(app).is_guest_view(view.id()) {
-            return Some(
-                GuestCanvasReader {
-                    guest_views: guest_views.clone(),
-                    view_id: view.id(),
-                }
-                .into_widget(),
-            );
+            let mobile_overlay = if cfg!(target_os = "android") {
+                phone_bundle.as_ref().map(|(launcher, _, prompt_overlay)| {
+                    (launcher.clone(), prompt_overlay.clone(), prompter.clone())
+                })
+            } else {
+                None
+            };
+            let reader = GuestCanvasReader {
+                guest_views: guest_views.clone(),
+                view_id: view.id(),
+                mobile_overlay,
+            }
+            .into_widget();
+            return Some(if cfg!(target_os = "android") {
+                themed_root(reader)
+            } else {
+                reader
+            });
         }
 
         None
@@ -278,9 +296,17 @@ impl StatelessWidget for LauncherReader {
 }
 
 /// Thin reactive bridge reading `Entity<GuestViews>` so cursor updates rebuild `ProgramCanvas`.
+///
+/// On Android multi-task activities, also wraps the canvas in `SafeArea` and overlays any active
+/// mobile permission prompt directly above the requesting app's Activity.
 struct GuestCanvasReader {
     guest_views: Entity<GuestViews>,
     view_id: ViewId,
+    mobile_overlay: Option<(
+        Entity<LauncherState>,
+        Entity<PromptOverlay>,
+        Arc<WaftPrompter>,
+    )>,
 }
 
 impl fmt::Debug for GuestCanvasReader {
@@ -292,10 +318,51 @@ impl fmt::Debug for GuestCanvasReader {
 }
 
 impl StatelessWidget for GuestCanvasReader {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
-        match self.guest_views.read(app).canvas(self.view_id) {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let canvas = match self.guest_views.read(app).canvas(self.view_id) {
             Some(handle) => ProgramCanvas::new(handle).into_widget(),
             None => waft::SizedBox::new().into_widget(),
+        };
+
+        let Some((launcher, prompt_overlay, prompter)) = &self.mobile_overlay else {
+            return canvas;
+        };
+
+        let owner_app_id = self
+            .guest_views
+            .read(app)
+            .app_id_for(self.view_id)
+            .map(str::to_owned);
+        let theme = WaosTheme::from_context(app, context);
+        let mut layers = vec![SafeArea::new(canvas).into_widget()];
+        if let Some((prompt_id, model)) = prompt_overlay
+            .read(app)
+            .current()
+            .filter(|(_, m)| owner_app_id.as_deref() == Some(m.requester.as_str()))
+            .map(|(id, m)| (id, m.clone()))
+        {
+            let icon_bytes = launcher.read(app).icon_for(&model.requester);
+            let allow_prompter = prompter.clone();
+            let deny_prompter = prompter.clone();
+            layers.push(
+                PermissionDialog {
+                    model,
+                    icon_bytes,
+                    presentation: PermissionPresentation::ModalOverlay,
+                    window: None,
+                    on_allow: Listener::new(move |app| {
+                        allow_prompter.resolve(prompt_id, Decision::Allow, app, None);
+                    }),
+                    on_deny: Listener::new(move |app| {
+                        deny_prompter.resolve(prompt_id, Decision::Deny, app, None);
+                    }),
+                }
+                .into_widget(),
+            );
         }
+
+        DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
+            .child(Stack::new().fit(StackFit::Expand).children(layers))
+            .into_widget()
     }
 }

@@ -37,8 +37,12 @@ mime_type = "application/wasm"
 [package.metadata.waft.ios]
 info_plist = "ios/Info.plist"
 
+[package.metadata.waft.android]
+manifest = "android/AndroidManifest.xml"
+
 [dependencies]
 async-trait.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing.workspace = true
 valo-fontmgr = "0.27"
@@ -77,6 +81,12 @@ waft-widgets = { path = "../../../waft/crates/waft-widgets", features = ["test-s
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
 workspace = true
 features = ["wgsl", "spirv", "glsl", "vulkan", "noop"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+ash = "0.38"
+ndk-sys = "0.6"
+waft-embedder-android = { path = "../../../waft/crates/waft-embedder-android" }
+wgpu-hal = { version = "30", features = ["vulkan"] }
 
 [target.'cfg(target_os = "windows")'.dependencies.wgpu-core]
 workspace = true

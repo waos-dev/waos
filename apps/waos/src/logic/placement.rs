@@ -39,6 +39,10 @@ impl PlacementPolicy {
         Self::new(None, LaunchContainer::Window)
     }
 
+    pub fn android_multitask() -> Self {
+        Self::new(None, LaunchContainer::Window)
+    }
+
     pub fn phone() -> Self {
         Self::new(Some(LaunchContainer::Tab), LaunchContainer::Tab)
     }
@@ -68,6 +72,40 @@ impl PlacementPolicy {
     }
 }
 
+const TASK_TAG_PREFIX: &str = "waos:task:";
+
+/// Metadata encoded into a native window/task's `initial_data` so Android can identify and
+/// restore an app's primary Recents card after process death while pruning stale extra cards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowRestoration {
+    pub app_id: String,
+    pub is_primary: bool,
+}
+
+impl WindowRestoration {
+    pub fn encode(app_id: &str, is_primary: bool) -> String {
+        let role = if is_primary { "first" } else { "extra" };
+        format!("{TASK_TAG_PREFIX}{app_id}:{role}")
+    }
+
+    pub fn parse(tag: &str) -> Option<Self> {
+        let rest = tag.strip_prefix(TASK_TAG_PREFIX)?;
+        let (app_id, role) = rest.rsplit_once(':')?;
+        if app_id.is_empty() {
+            return None;
+        }
+        let is_primary = match role {
+            "first" => true,
+            "extra" => false,
+            _ => return None,
+        };
+        Some(Self {
+            app_id: app_id.to_owned(),
+            is_primary,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,5 +132,30 @@ mod tests {
         let mut policy = PlacementPolicy::phone();
         policy.set_chosen(LaunchContainer::Window);
         assert_eq!(policy.container_for("zed"), LaunchContainer::Tab);
+    }
+
+    #[test]
+    fn window_restoration_roundtrips_first_and_extra_roles() {
+        let first = WindowRestoration::encode("zed", true);
+        assert_eq!(
+            WindowRestoration::parse(&first),
+            Some(WindowRestoration {
+                app_id: "zed".to_owned(),
+                is_primary: true,
+            })
+        );
+
+        let extra = WindowRestoration::encode("dev.example.notes", false);
+        assert_eq!(
+            WindowRestoration::parse(&extra),
+            Some(WindowRestoration {
+                app_id: "dev.example.notes".to_owned(),
+                is_primary: false,
+            })
+        );
+
+        assert_eq!(WindowRestoration::parse("waos:deck"), None);
+        assert_eq!(WindowRestoration::parse("waos:task::first"), None);
+        assert_eq!(WindowRestoration::parse("waos:task:zed:unknown"), None);
     }
 }

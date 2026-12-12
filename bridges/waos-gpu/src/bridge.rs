@@ -11,7 +11,7 @@ use wasmtime::component::{HasData, Linker, Resource, ResourceTable};
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, SurfaceId};
 
-use crate::{AdapterChooser, GpuCtx, HasGpuCtx, Surface, SurfaceTarget, wasdk};
+use crate::{AdapterChooser, DeviceOpener, GpuCtx, HasGpuCtx, Surface, SurfaceTarget, wasdk};
 
 /// Per-store private session holding this Wasm instance's `wasdk:gpu` protocol objects and
 /// the most recently resolved `wgpu_core::Global` instance handle.
@@ -19,6 +19,7 @@ use crate::{AdapterChooser, GpuCtx, HasGpuCtx, Surface, SurfaceTarget, wasdk};
 struct GpuSession {
     table: ResourceTable,
     instance: Option<Arc<Global>>,
+    device_opener: Option<Arc<dyn DeviceOpener>>,
 }
 
 /// Binds a `GpuHandle` capability at `/svc/gpu`.
@@ -60,14 +61,21 @@ fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
         .namespace()
         .get::<GpuHandle>(&Namespace::service_path(CAP_GPU));
 
-    match gpu_handle.and_then(|h| h.instance().ok().cloned()) {
-        Some(inst) => {
+    let resolved = gpu_handle.and_then(|h| {
+        let inst = h.instance().ok()?.clone();
+        let opener = h.device_opener().ok()?.cloned();
+        Some((inst, opener))
+    });
+
+    match resolved {
+        Some((inst, opener)) => {
             let instance = session.instance.insert(inst);
+            session.device_opener = opener;
             GpuCtx {
                 instance,
                 table: &mut session.table,
                 adapters: None,
-                device_opener: None,
+                device_opener: session.device_opener.as_deref(),
                 submissions: None,
                 devices: None,
             }
