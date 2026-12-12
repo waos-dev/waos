@@ -8,7 +8,10 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+hex = "0.4"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 toml = "1"
 waos-cap-files.workspace = true
 waos-cap-permissions.workspace = true

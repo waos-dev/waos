@@ -1,26 +1,38 @@
 [package]
 name = "waos-cli"
-description = "CLI frontend for WaOS: parses arguments, plugs host capabilities into waos-boot::System, and launches targets"
+description = "Headless CLI library and binary for WaOS: run, pack, install, package sources, and LAN repo server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "waos_cli"
+path = "src/lib.rs"
+
+# Lightweight headless binary for CI / cloud containers that do not need GUI dependencies.
 [[bin]]
-name = "waos"
+name = "waos-headless"
 path = "src/main.rs"
 
 [dependencies]
 async-trait.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
 waos-boot.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
+waos-cap-sockets.workspace = true
 waos-cap-terminal.workspace = true
 waos-kernel.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

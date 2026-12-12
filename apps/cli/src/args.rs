@@ -4,23 +4,88 @@ use std::path::PathBuf;
 
 use waos_cap_files::DirRights;
 
+/// Subcommands handled directly by the headless CLI without initializing GUI/Waft.
+pub const CLI_SUBCOMMANDS: &[&str] = &[
+    "run",
+    "pack",
+    "install",
+    "uninstall",
+    "list",
+    "source",
+    "repo",
+    "help",
+    "-h",
+    "--help",
+];
+
+/// Returns `true` when `first_arg` belongs to the headless CLI rather than GUI launch flags.
+pub fn is_cli_subcommand(first_arg: &str) -> bool {
+    CLI_SUBCOMMANDS.contains(&first_arg)
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
     Run(RunConfig),
     Pack(PackConfig),
+    Install(InstallConfig),
+    Uninstall(UninstallConfig),
+    List(ListConfig),
+    Source(SourceCommand),
+    Repo(RepoCommand),
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct PackConfig {
     pub src_dir: PathBuf,
     pub output: Option<PathBuf>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstallConfig {
+    pub target: String,
+    pub source: Option<String>,
+    pub packages_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct UninstallConfig {
+    pub id: String,
+    pub packages_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ListConfig {
+    pub packages_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SourceCommand {
+    List,
+    Add(String),
+    Remove(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepoCommand {
+    Index {
+        dir: PathBuf,
+    },
+    Serve {
+        dir: PathBuf,
+        bind: String,
+        port: u16,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct MountArg {
     pub guest_path: String,
     pub host_path: PathBuf,
     pub rights: DirRights,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct RunConfig {
     pub target: String,
     pub packages_dir: Option<PathBuf>,
@@ -36,12 +101,19 @@ pub fn print_usage() {
     eprintln!(
         "\
 Usage:
+  waos [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]
   waos run <component.wasm | pkg://id[#component]> [OPTIONS] [-- <guest-args>...]
   waos pack <package-dir> [-o <out.wapk>]
+  waos install <file.wapk | package-dir | url | pkg-id> [--source <url|dir>] [--packages <dir>]
+  waos uninstall <pkg-id> [--packages <dir>]
+  waos list [--packages <dir>]
+  waos source <list | add <url|dir> | remove <url|dir>>
+  waos repo index <repo-dir>
+  waos repo serve <repo-dir> [--port <port>] [--bind <ip>]
 
 Options (run):
-  --packages <dir>                Host directory of installed packages
-  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (repeatable)
+  --packages <dir>                Override installed packages directory (default: ~/.waos/packages)
+  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (e.g. sockets,packages.read)
   --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
   --rw <guest_path>=<host_path>   Mount host directory read-write (repeatable)
   --env <KEY=VALUE>               Pass environment variable (repeatable)
@@ -51,17 +123,22 @@ Options (run):
     );
 }
 
-pub fn parse() -> Result<Command, String> {
-    let mut args = std::env::args().skip(1);
+pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
+    let mut args = args.into_iter();
     let Some(subcommand) = args.next() else {
         return Ok(Command::Help);
     };
     match subcommand.as_str() {
-        "-h" | "--help" => Ok(Command::Help),
+        "-h" | "--help" | "help" => Ok(Command::Help),
         "run" => parse_run(args),
         "pack" => parse_pack(args),
+        "install" => parse_install(args),
+        "uninstall" => parse_uninstall(args),
+        "list" => parse_list(args),
+        "source" => parse_source(args),
+        "repo" => parse_repo(args),
         other => Err(format!(
-            "unknown subcommand `{other}` (expected `run` or `pack`)"
+            "unknown subcommand `{other}` (expected `run`, `pack`, `install`, `uninstall`, `list`, `source`, or `repo`)"
         )),
     }
 }
@@ -87,6 +164,139 @@ fn parse_pack(mut args: impl Iterator<Item = String>) -> Result<Command, String>
     }
     let src_dir = src_dir.ok_or("missing <package-dir> to pack")?;
     Ok(Command::Pack(PackConfig { src_dir, output }))
+}
+
+fn parse_install(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut target: Option<String> = None;
+    let mut source: Option<String> = None;
+    let mut packages_dir: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--source" => source = Some(next_value("--source", &mut args)?),
+            "--packages" => {
+                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            positional => {
+                if target.is_some() {
+                    return Err(format!("unexpected extra argument `{positional}`"));
+                }
+                target = Some(positional.to_owned());
+            }
+        }
+    }
+    let target = target.ok_or("missing <file.wapk | package-dir | url | pkg-id> to install")?;
+    Ok(Command::Install(InstallConfig {
+        target,
+        source,
+        packages_dir,
+    }))
+}
+
+fn parse_uninstall(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut id: Option<String> = None;
+    let mut packages_dir: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--packages" => {
+                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
+            positional => {
+                if id.is_some() {
+                    return Err(format!("unexpected extra argument `{positional}`"));
+                }
+                id = Some(positional.to_owned());
+            }
+        }
+    }
+    let id = id.ok_or("missing <pkg-id> to uninstall")?;
+    Ok(Command::Uninstall(UninstallConfig { id, packages_dir }))
+}
+
+fn parse_list(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut packages_dir: Option<PathBuf> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Command::Help),
+            "--packages" => {
+                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
+            }
+            other => return Err(format!("unexpected argument `{other}`")),
+        }
+    }
+    Ok(Command::List(ListConfig { packages_dir }))
+}
+
+fn parse_source(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let Some(action) = args.next() else {
+        return Ok(Command::Source(SourceCommand::List));
+    };
+    match action.as_str() {
+        "-h" | "--help" => Ok(Command::Help),
+        "list" => Ok(Command::Source(SourceCommand::List)),
+        "add" => {
+            let url = next_value("source add", &mut args)?;
+            Ok(Command::Source(SourceCommand::Add(url)))
+        }
+        "remove" | "rm" => {
+            let url = next_value("source remove", &mut args)?;
+            Ok(Command::Source(SourceCommand::Remove(url)))
+        }
+        other => Err(format!(
+            "unknown `source` subcommand `{other}` (expected `list`, `add`, or `remove`)"
+        )),
+    }
+}
+
+fn parse_repo(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let Some(action) = args.next() else {
+        return Err("missing `repo` subcommand (expected `index` or `serve`)".to_owned());
+    };
+    match action.as_str() {
+        "-h" | "--help" => Ok(Command::Help),
+        "index" => {
+            let dir = next_value("repo index", &mut args)?;
+            Ok(Command::Repo(RepoCommand::Index {
+                dir: PathBuf::from(dir),
+            }))
+        }
+        "serve" => {
+            let mut dir: Option<PathBuf> = None;
+            let mut bind = "0.0.0.0".to_owned();
+            let mut port: u16 = 8080;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--port" | "-p" => {
+                        let raw = next_value(&arg, &mut args)?;
+                        port = raw
+                            .parse::<u16>()
+                            .map_err(|_| format!("invalid port `{raw}`"))?;
+                    }
+                    "--bind" => {
+                        bind = next_value("--bind", &mut args)?;
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}`"));
+                    }
+                    positional => {
+                        if dir.is_some() {
+                            return Err(format!("unexpected extra argument `{positional}`"));
+                        }
+                        dir = Some(PathBuf::from(positional));
+                    }
+                }
+            }
+            let dir = dir.ok_or("missing <repo-dir> for `repo serve`")?;
+            Ok(Command::Repo(RepoCommand::Serve { dir, bind, port }))
+        }
+        other => Err(format!(
+            "unknown `repo` subcommand `{other}` (expected `index` or `serve`)"
+        )),
+    }
 }
 
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
@@ -207,4 +417,41 @@ fn split_pair(raw: &str, flag: &str) -> Result<(String, String), String> {
         return Err(format!("{flag} expects non-empty LEFT=RIGHT, got `{raw}`"));
     }
     Ok((left.to_owned(), right.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec_s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_install_source_and_repo_subcommands() {
+        assert_eq!(
+            parse_args(vec_s(&["install", "zed", "--source", "192.168.1.10:8080"])).unwrap(),
+            Command::Install(InstallConfig {
+                target: "zed".to_owned(),
+                source: Some("192.168.1.10:8080".to_owned()),
+                packages_dir: None,
+            })
+        );
+        assert_eq!(
+            parse_args(vec_s(&["source", "add", "list.waos.app"])).unwrap(),
+            Command::Source(SourceCommand::Add("list.waos.app".to_owned()))
+        );
+        assert_eq!(
+            parse_args(vec_s(&["repo", "serve", "dist", "--port", "9090"])).unwrap(),
+            Command::Repo(RepoCommand::Serve {
+                dir: PathBuf::from("dist"),
+                bind: "0.0.0.0".to_owned(),
+                port: 9090,
+            })
+        );
+        assert!(is_cli_subcommand("install"));
+        assert!(is_cli_subcommand("repo"));
+        assert!(!is_cli_subcommand("--phone"));
+        assert!(!is_cli_subcommand("dist/zed.wasm"));
+    }
 }

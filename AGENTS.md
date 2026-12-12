@@ -4,10 +4,10 @@ This document defines the architectural invariants and coding rules for this rep
 
 ## Workspace Layout
 
-- `crates/` — core runtime and binaries (`waos-kernel`, `waos-runner-wasm`, `waos-boot`, `waos-cli`, `waos-test-programs`).
+- `crates/` — core runtime (`waos-kernel`, `waos-runner-wasm`, `waos-boot`, `waos-test-programs`).
 - `capabilities/` — runner-agnostic capability crates (`waos-cap-*`). **Must have zero Wasmtime or WIT dependencies.**
 - `bridges/` — independent WIT bridges (`waos-bridge-*`) projecting capabilities onto `wasmtime::Store<ProcessHandle>`.
-- `apps/` — host shell applications (`apps/waos`, binary `waos-app`).
+- `apps/` — host shell and CLI (`apps/waos` producing the unified `waos` binary; `apps/cli` providing the reusable `waos-cli` library and standalone `waos-headless` binary).
 - `sdk/` — guest-side Rust SDKs and UI framework adapters (`wasdk`, `wasdk-adapter-*`).
 - `examples/` — standalone `wasm32-unknown-unknown` guest components built automatically by `crates/test-programs/build.rs`.
 

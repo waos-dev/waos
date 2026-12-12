@@ -11,7 +11,7 @@ description = "WaOS GUI application: Waft Shell host, CompositionLayer GPU surfa
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "waos-app"
+name = "waos"
 path = "src/main.rs"
 
 [package.metadata.waft]
@@ -66,6 +66,7 @@ waos-cap-opener.workspace = true
 waos-cap-packages.workspace = true
 waos-cap-permissions.workspace = true
 waos-cap-random.workspace = true
+waos-cap-sockets.workspace = true
 waos-cap-system.workspace = true
 waos-cap-views.workspace = true
 waos-kernel.workspace = true
@@ -77,6 +78,9 @@ wgpu-types.workspace = true
 [dev-dependencies]
 waft-test = { path = "../../../waft/crates/waft-test" }
 waft-widgets = { path = "../../../waft/crates/waft-widgets", features = ["test-support"] }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+waos-cli = { path = "../cli" }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
 workspace = true

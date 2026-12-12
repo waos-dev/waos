@@ -1,9 +1,11 @@
-//! Unified cross-platform entry point for `waos-app`:
+//! Unified cross-platform entry point for `waos`:
 //!
 //! - Desktop & iOS: driven by `#[waft::main]`
-//!   - Desktop Launcher (default): `cargo run -p waos-app`
-//!   - Desktop phone-deck preview: `cargo run -p waos-app -- --phone [--tabs|--multi-task]`
-//!   - Desktop direct single-app launch: `cargo run -p waos-app -- [--packages <dir>] <app.wasm>`
+//!   - Desktop Launcher (default): `waos` (or `cargo run -p waos-app`)
+//!   - Desktop phone-deck preview: `waos --phone [--tabs|--multi-task]`
+//!   - Desktop direct single-app launch: `waos [--packages <dir>] <app.wasm>`
+//!   - Desktop headless CLI (`run`, `pack`, `install`, `uninstall`, `list`, `source`, `repo`):
+//!     dispatched in `src/main.rs` before Waft initializes.
 //!   - iOS: boots directly into the Safari-style Deck on UIKit's implicit primary view.
 //! - Android: `android_main` captures `internal_data_path()` (`filesDir`) for WaOS's persistent
 //!   state root and boots in multi-task mode (each app in its own Recents `WaftDocumentActivity`),
@@ -22,6 +24,7 @@ use waos_cap_files::HostDirectory;
 use waos_cap_gpu::Gpu;
 use waos_cap_packages::DirPackageStore;
 use waos_cap_random::HostRandom;
+use waos_cap_sockets::HostSockets;
 use waos_kernel::ExitStatus;
 
 use crate::host::{
@@ -80,10 +83,11 @@ fn resolve_launch_config() -> LaunchConfig {
         match LaunchConfig::from_args(std::env::args().skip(1)) {
             Ok(cfg) => cfg,
             Err(err) => {
-                eprintln!("waos-app: {err}");
+                eprintln!("waos: {err}");
                 eprintln!(
-                    "usage: waos-app [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]"
+                    "usage: waos [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]"
                 );
+                eprintln!("run `waos --help` for CLI subcommands");
                 std::process::exit(2);
             }
         }
@@ -272,6 +276,7 @@ fn build_system(
         .with_prompter(host.prompter)
         .with_clocks(clock.clone(), clock)
         .with_random(Arc::new(HostRandom))
+        .with_sockets(Arc::new(HostSockets::new()))
         .with_display_factory(host.display_hub)
         .with_fonts(fonts)
         .with_gpu(gpu)

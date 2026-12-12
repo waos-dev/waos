@@ -96,6 +96,111 @@ pub fn pack_directory(src_dir: &Path, out_file: &Path) -> Result<PackageManifest
     Ok(manifest)
 }
 
+/// Parsed metadata and optional icon extracted from a `.wapk` archive without unpacking it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WapkMetadata {
+    pub manifest: PackageManifest,
+    pub icon_bytes: Option<Vec<u8>>,
+    pub icon_ext: Option<String>,
+}
+
+/// Reads and validates a `.wapk` archive's `manifest.toml` and optional declared icon bytes
+/// without extracting the archive to disk.
+pub fn inspect_wapk_file(archive_path: &Path) -> Result<WapkMetadata, PackageError> {
+    let file = File::open(archive_path).map_err(|e| PackageError::Io(e.to_string()))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|e| PackageError::InvalidManifest(format!("invalid .wapk archive: {e}")))?;
+
+    let manifest = {
+        let mut mf = archive.by_name(MANIFEST_FILE).map_err(|_| {
+            PackageError::InvalidManifest(format!("missing `{MANIFEST_FILE}` at archive root"))
+        })?;
+        let mut text = String::new();
+        mf.read_to_string(&mut text)
+            .map_err(|e| PackageError::InvalidManifest(format!("unreadable manifest: {e}")))?;
+        PackageManifest::parse(&text)?
+    };
+
+    let (icon_bytes, icon_ext) = match &manifest.icon {
+        Some(rel) => {
+            let mut entry = archive.by_name(rel).map_err(|_| {
+                PackageError::InvalidManifest(format!("declared icon `{rel}` missing from .wapk"))
+            })?;
+            let mut bytes = Vec::new();
+            copy_bounded(&mut entry, &mut bytes, 16 * 1024 * 1024)?;
+            let ext = Path::new(rel)
+                .extension()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("png")
+                .to_ascii_lowercase();
+            (Some(bytes), Some(ext))
+        }
+        None => (None, None),
+    };
+
+    Ok(WapkMetadata {
+        manifest,
+        icon_bytes,
+        icon_ext,
+    })
+}
+
+/// Validates and copies an unpacked package directory (`<src_dir>/manifest.toml` + assets/binaries)
+/// into `<packages_dir>/<id>/`.
+pub fn install_package_directory(
+    src_dir: &Path,
+    packages_dir: &Path,
+) -> Result<PackageManifest, PackageError> {
+    let manifest_path = src_dir.join(MANIFEST_FILE);
+    let manifest_text = fs::read_to_string(&manifest_path).map_err(|e| {
+        PackageError::InvalidManifest(format!("failed to read {}: {e}", manifest_path.display()))
+    })?;
+    let manifest = PackageManifest::parse(&manifest_text)?;
+
+    for (name, spec) in &manifest.components {
+        if !src_dir.join(&spec.entry).is_file() {
+            return Err(PackageError::InvalidManifest(format!(
+                "component `{name}` entry `{}` not found in {}",
+                spec.entry,
+                src_dir.display()
+            )));
+        }
+    }
+    if let Some(icon) = &manifest.icon
+        && !src_dir.join(icon).is_file()
+    {
+        return Err(PackageError::InvalidManifest(format!(
+            "declared icon `{icon}` not found in {}",
+            src_dir.display()
+        )));
+    }
+
+    let mut files = Vec::new();
+    collect_files_sorted(src_dir, src_dir, &mut files)?;
+
+    fs::create_dir_all(packages_dir).map_err(|e| PackageError::Io(e.to_string()))?;
+    let staging = make_staging_dir(packages_dir, &manifest.id)?;
+    let copy_res = (|| -> Result<(), PackageError> {
+        for (rel_path, abs_path) in &files {
+            let dest = staging.join(rel_path);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(|e| PackageError::Io(e.to_string()))?;
+            }
+            fs::copy(abs_path, &dest).map_err(|e| PackageError::Io(e.to_string()))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = copy_res {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+
+    commit_staging_dir(&staging, &packages_dir.join(&manifest.id))?;
+    Ok(manifest)
+}
+
 /// Validates and installs a `.wapk` archive from an on-disk file into `<packages_dir>/<id>/`.
 pub fn install_wapk_file(
     archive_path: &Path,

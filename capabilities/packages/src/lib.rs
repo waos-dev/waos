@@ -10,6 +10,7 @@ mod archive;
 mod bin_dir;
 mod manifest;
 mod resolver;
+mod source;
 mod store;
 
 use std::fmt;
@@ -21,12 +22,18 @@ use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, Permissio
 use waos_kernel::{Namespace, RevokeGate};
 
 pub use archive::{
-    WAPK_EXTENSION, install_bare_wasm_bytes, install_wapk_bytes, install_wapk_file, pack_directory,
+    WAPK_EXTENSION, WapkMetadata, inspect_wapk_file, install_bare_wasm_bytes,
+    install_package_directory, install_wapk_bytes, install_wapk_file, pack_directory,
     uninstall_package,
 };
 pub use bin_dir::{BIN_MOUNT_PATH, PackageBinDir, PackageBinResolver, list_commands};
 pub use manifest::{ComponentSpec, PackageManifest, Presentation};
 pub use resolver::{PackageResolver, PackageRunner};
+pub use source::{
+    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcePackage, build_source_index,
+    install_from_local_source, install_verified_wapk_bytes, resolve_relative_url,
+    resolve_source_location, sha256_hex,
+};
 pub use store::{DirPackageStore, Package, PackageStore, ScopedPackageStore};
 
 /// Permission capability identifier for reading/listing installed packages.
