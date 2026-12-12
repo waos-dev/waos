@@ -1,7 +1,7 @@
 import icon from '@/app/icon.svg';
 
 /**
- * WaOS's icon: a single sweeping ink-to-blue wave rising inside a porcelain tile.
+ * WaOS's icon: layered ink-to-blue waves rising inside a white tile.
  * The drawing is `app/icon.svg`, the browser tab's too, shown as an image so multiple instances
  * on a page never collide on SVG gradient IDs.
  */
