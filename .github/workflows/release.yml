@@ -251,5 +251,5 @@ jobs:
     needs: [linux-cli, macos-app, android-app, ports]
     uses: ./.github/workflows/mirror-release.yml
     with:
-      tag: ${{ env.TAG }}
+      tag: ${{ inputs.tag || github.ref_name }}
     secrets: inherit
