@@ -105,6 +105,10 @@ impl RunnerBuilder {
         config.wasm_component_model_async(true);
         config.wasm_component_model_threading(true);
         config.concurrency_support(true);
+        // Physical iOS devices enforce W^X without JIT entitlements; use Wasmtime's Pulley
+        // bytecode interpreter there until an AltStore/JIT signing path is added.
+        #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+        config.target("pulley64")?;
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
         for interface in &self.interfaces {

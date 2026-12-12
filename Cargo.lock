@@ -5407,7 +5407,6 @@ dependencies = [
  "waft-cupertino",
  "waft-embedder",
  "waft-embedder-apple",
- "waft-embedder-default",
  "waft-scheduler",
  "waft-services",
  "waft-test",

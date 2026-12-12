@@ -6,6 +6,37 @@ license.workspace = true
 publish.workspace = true
 description = "WaOS GUI application: Waft Shell host, CompositionLayer GPU surfaces, and multi-app launcher"
 
+# Library crate is loaded directly on Android (`cdylib`) and linked by the executable on Desktop/iOS.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "waos-app"
+path = "src/main.rs"
+
+[package.metadata.waft]
+identifier = "dev.waos.app"
+name = "WaOS"
+icon = "assets/icon.png"
+
+[[package.metadata.waft.file_associations]]
+extensions = ["wapk"]
+name = "WaOS App Package"
+owner = true
+role = "shell"
+identifier = "dev.waos.wapk"
+mime_type = "application/zip"
+
+[[package.metadata.waft.file_associations]]
+extensions = ["wasm"]
+name = "WebAssembly Component"
+owner = false
+role = "shell"
+mime_type = "application/wasm"
+
+[package.metadata.waft.ios]
+info_plist = "ios/Info.plist"
+
 [dependencies]
 async-trait.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
@@ -14,7 +45,6 @@ valo-fontmgr = "0.27"
 waft = { path = "../../../waft/crates/waft" }
 waft-cupertino = { path = "../../../waft/crates/waft-cupertino" }
 waft-embedder = { path = "../../../waft/crates/waft-embedder" }
-waft-embedder-default = { path = "../../../waft/crates/waft-embedder-default" }
 waft-scheduler = { path = "../../../waft/crates/waft-scheduler" }
 waft-services = { path = "../../../waft/crates/waft-services" }
 waft-widgets = { path = "../../../waft/crates/waft-widgets" }

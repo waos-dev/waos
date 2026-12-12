@@ -22,7 +22,7 @@ use waos_cap_permissions::Decision;
 use crate::host::{PromptOverlay, WaftPrompter};
 use crate::logic::deck::PHONE_WINDOW_SIZE;
 use crate::state::deck::DeckState;
-use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews};
+use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
 use crate::state::launcher::LauncherState;
 use crate::ui::deck::DeckReader;
 use crate::ui::guest::ProgramCanvas;
@@ -81,17 +81,22 @@ pub fn mount_shell(
             }
             Some(launcher.clone())
         }
-        ShellSurface::Phone { launcher, .. } => {
-            let config = WindowConfig {
-                title: "WaOS".to_owned(),
-                size: PHONE_WINDOW_SIZE,
-                ..WindowConfig::default()
-            };
-            if let Err(err) = app
-                .platform()
-                .request_view(config, Some(DECK_VIEW_TAG.to_owned()))
-            {
-                tracing::error!("failed to open phone deck window: {err}");
+        ShellSurface::Phone { launcher, deck, .. } => {
+            if let Some(primary) = app.platform().views().into_iter().next() {
+                let metrics = deck_metrics_from_waft(&primary);
+                deck.update(app, |d, _| d.set_host_view(primary.id(), metrics));
+            } else if cfg!(not(any(target_os = "ios", target_os = "android"))) {
+                let config = WindowConfig {
+                    title: "WaOS".to_owned(),
+                    size: PHONE_WINDOW_SIZE,
+                    ..WindowConfig::default()
+                };
+                if let Err(err) = app
+                    .platform()
+                    .request_view(config, Some(DECK_VIEW_TAG.to_owned()))
+                {
+                    tracing::error!("failed to open phone deck window: {err}");
+                }
             }
             Some(launcher.clone())
         }
@@ -124,7 +129,11 @@ pub fn mount_shell(
             ));
         }
 
-        if view.initial_data().as_deref() == Some(DECK_VIEW_TAG) {
+        let is_deck_view = view.initial_data().as_deref() == Some(DECK_VIEW_TAG)
+            || (phone_bundle.is_some()
+                && view.initial_data().is_none()
+                && view.request_id().is_none());
+        if is_deck_view {
             let (launcher, deck, prompt_overlay) = phone_bundle.as_ref()?;
             return Some(themed_root(
                 DeckReader {

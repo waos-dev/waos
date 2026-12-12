@@ -207,10 +207,24 @@ pub fn tab_page_logical_size(deck_width: f64, deck_height: f64) -> (f64, f64) {
 }
 
 /// Converts a Deck window's logical size and DPI scale into physical `ViewMetrics` for embedded
-/// guest tabs.
+/// guest tabs, assuming zero safe-area insets.
 pub fn tab_page_metrics(deck_width: f64, deck_height: f64, scale: f64) -> ViewMetrics {
+    tab_page_metrics_with_padding(deck_width, deck_height, scale, Insets::default())
+}
+
+/// Converts a Deck view's logical size, DPI scale, and logical safe-area `padding` into exact
+/// physical `ViewMetrics` for embedded guest tabs rendered inside `SafeArea(bottom: false)` above
+/// the `SafeArea(top: false)` bottom bar.
+pub fn tab_page_metrics_with_padding(
+    deck_width: f64,
+    deck_height: f64,
+    scale: f64,
+    padding: Insets,
+) -> ViewMetrics {
     let scale = scale.max(1.0);
-    let (logical_w, logical_h) = tab_page_logical_size(deck_width, deck_height);
+    let logical_w = (deck_width - padding.left - padding.right).max(MIN_PAGE_DIM);
+    let logical_h =
+        (deck_height - padding.top - padding.bottom - DECK_BAR_HEIGHT).max(MIN_PAGE_DIM);
     ViewMetrics {
         width: (logical_w * scale).round().max(1.0) as u32,
         height: (logical_h * scale).round().max(1.0) as u32,
@@ -303,11 +317,29 @@ mod tests {
     }
 
     #[test]
-    fn tab_page_metrics_reserves_bottom_bar_height() {
+    fn tab_page_metrics_reserves_bottom_bar_and_safe_area_insets() {
         let metrics = tab_page_metrics(393.0, 852.0, 2.0);
         assert_eq!(metrics.width, 786);
         assert_eq!(metrics.height, ((852.0 - DECK_BAR_HEIGHT) * 2.0) as u32);
         assert_eq!(metrics.scale, 2.0);
+
+        let ios = tab_page_metrics_with_padding(
+            393.0,
+            852.0,
+            3.0,
+            Insets {
+                top: 59.0,
+                right: 0.0,
+                bottom: 34.0,
+                left: 0.0,
+            },
+        );
+        assert_eq!(ios.width, 1179);
+        assert_eq!(
+            ios.height,
+            ((852.0 - 59.0 - 34.0 - DECK_BAR_HEIGHT) * 3.0) as u32
+        );
+        assert_eq!(ios.scale, 3.0);
     }
 
     #[test]

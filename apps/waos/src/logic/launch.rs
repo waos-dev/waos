@@ -8,6 +8,8 @@ pub struct LaunchConfig {
     pub mode: LaunchMode,
     /// Optional `--packages <dir>` override for the system package store.
     pub packages_dir: Option<PathBuf>,
+    /// Optional `--open <app_id>` to immediately launch an installed app after the shell mounts.
+    pub open_app: Option<String>,
 }
 
 /// What a desktop invocation of `waos-app` runs.
@@ -22,13 +24,40 @@ pub enum LaunchMode {
 }
 
 impl LaunchConfig {
+    /// Default configuration on mobile hosts (iOS / Android), where OS launch arguments may
+    /// include system flags (such as `-AppleLanguages`); ignores unknown flags while still
+    /// honoring `--open <app_id>`.
+    pub fn from_mobile_args(args: impl IntoIterator<Item = String>) -> Self {
+        let mut iter = args.into_iter();
+        let mut open_app = None;
+        while let Some(arg) = iter.next() {
+            if arg == "--open" {
+                if let Some(id) = iter.next()
+                    && !id.is_empty()
+                {
+                    open_app = Some(id);
+                }
+            } else if let Some(id) = arg.strip_prefix("--open=")
+                && !id.is_empty()
+            {
+                open_app = Some(id.to_owned());
+            }
+        }
+        Self {
+            mode: LaunchMode::Phone,
+            packages_dir: None,
+            open_app,
+        }
+    }
+
     /// Parses command-line arguments (excluding argv[0]).
     ///
-    /// Supports `--phone` / `phone`, `--packages <dir>` / `--packages=<dir>`, and an optional
-    /// positional `<target.wasm>`.
+    /// Supports `--phone` / `phone`, `--packages <dir>` / `--packages=<dir>`,
+    /// `--open <app_id>` / `--open=<app_id>`, and an optional positional `<target.wasm>`.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let mut iter = args.into_iter();
         let mut packages_dir = None;
+        let mut open_app = None;
         let mut phone = false;
         let mut target = None;
 
@@ -45,6 +74,16 @@ impl LaunchConfig {
                     return Err("missing directory after `--packages=`".to_owned());
                 }
                 packages_dir = Some(PathBuf::from(dir));
+            } else if arg == "--open" {
+                let id = iter
+                    .next()
+                    .ok_or_else(|| "missing app id after `--open`".to_owned())?;
+                open_app = Some(id);
+            } else if let Some(id) = arg.strip_prefix("--open=") {
+                if id.is_empty() {
+                    return Err("missing app id after `--open=`".to_owned());
+                }
+                open_app = Some(id.to_owned());
             } else if arg.starts_with('-') {
                 return Err(format!("unknown option `{arg}`"));
             } else if target.is_none() {
@@ -56,6 +95,9 @@ impl LaunchConfig {
 
         if phone && target.is_some() {
             return Err("`--phone` cannot be combined with a direct `.wasm` target".to_owned());
+        }
+        if open_app.is_some() && target.is_some() {
+            return Err("`--open` cannot be combined with a direct `.wasm` target".to_owned());
         }
 
         let mode = match (phone, target) {
@@ -72,7 +114,11 @@ impl LaunchConfig {
             }
         };
 
-        Ok(Self { mode, packages_dir })
+        Ok(Self {
+            mode,
+            packages_dir,
+            open_app,
+        })
     }
 
     /// Resolves the package store directory: `--packages` override or `<state_root>/packages`.
@@ -83,16 +129,29 @@ impl LaunchConfig {
     }
 }
 
-/// Resolves WaOS's persistent state directory (`~/.waos` or temp fallback).
+/// Resolves WaOS's persistent state directory:
+/// - iOS: `<container>/Documents/WaOS` so `packages/` is visible via Files / Finder file sharing.
+/// - Desktop & other targets: `~/.waos` (or `<temp>/waos` fallback).
 pub fn default_state_root() -> PathBuf {
-    state_root_from(
-        std::env::var_os("HOME").map(PathBuf::from),
-        std::env::temp_dir(),
-    )
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let temp = std::env::temp_dir();
+    #[cfg(target_os = "ios")]
+    {
+        ios_state_root_from(home, temp)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        state_root_from(home, temp)
+    }
 }
 
 pub fn state_root_from(home: Option<PathBuf>, temp_dir: PathBuf) -> PathBuf {
     home.map(|dir| dir.join(".waos"))
+        .unwrap_or_else(|| temp_dir.join("waos"))
+}
+
+pub fn ios_state_root_from(home: Option<PathBuf>, temp_dir: PathBuf) -> PathBuf {
+    home.map(|dir| dir.join("Documents").join("WaOS"))
         .unwrap_or_else(|| temp_dir.join("waos"))
 }
 
@@ -167,6 +226,28 @@ mod tests {
         assert_eq!(
             state_root_from(None, PathBuf::from("/tmp")),
             PathBuf::from("/tmp/waos")
+        );
+        assert_eq!(
+            ios_state_root_from(
+                Some(PathBuf::from(
+                    "/var/mobile/Containers/Data/Application/UUID"
+                )),
+                PathBuf::from("/tmp"),
+            ),
+            PathBuf::from("/var/mobile/Containers/Data/Application/UUID/Documents/WaOS")
+        );
+        assert_eq!(
+            LaunchConfig::from_mobile_args([
+                "-AppleLanguages".to_owned(),
+                "(en)".to_owned(),
+                "--open".to_owned(),
+                "zed".to_owned(),
+            ]),
+            LaunchConfig {
+                mode: LaunchMode::Phone,
+                packages_dir: None,
+                open_app: Some("zed".to_owned()),
+            }
         );
     }
 }

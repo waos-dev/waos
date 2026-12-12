@@ -439,7 +439,10 @@ fn build_page_layer(
     Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .children(vec![
-            Expanded::new(Stack::new().fit(StackFit::Expand).children(pages)).into_widget(),
+            Expanded::new(
+                SafeArea::new(Stack::new().fit(StackFit::Expand).children(pages)).bottom(false),
+            )
+            .into_widget(),
             build_bottom_bar(
                 w,
                 theme,
@@ -477,16 +480,13 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
     });
 
-    SafeArea::new(
-        Column::new()
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .children([
-                build_home_header(w, theme),
-                Expanded::new(grid).into_widget(),
-            ]),
-    )
-    .bottom(false)
-    .into_widget()
+    Column::new()
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .children([
+            build_home_header(w, theme),
+            Expanded::new(grid).into_widget(),
+        ])
+        .into_widget()
 }
 
 fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {

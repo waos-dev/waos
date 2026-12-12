@@ -13,7 +13,7 @@ use waft::{
 use waft_embedder::{RequestId as WaftRequestId, ViewError as WaftViewError, ViewFocusState};
 use waft_services::{SystemMouseCursor, SystemMouseCursors};
 use waos_cap_views::{
-    RequestId, View, ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
+    Insets, RequestId, View, ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
 };
 use wgpu_core::global::Global;
 
@@ -23,7 +23,7 @@ use crate::host::{
     to_waft_window_config,
 };
 
-use crate::logic::deck::{TabEntry, tab_page_metrics};
+use crate::logic::deck::{TabEntry, tab_page_metrics_with_padding};
 use crate::logic::placement::{LaunchContainer, PlacementPolicy};
 use crate::state::deck::DeckState;
 
@@ -323,13 +323,17 @@ impl GuestViews {
     }
 
     fn on_view_added(&mut self, waft_view: &ViewRef, cx: &mut Context<Self>) {
-        if waft_view.initial_data().as_deref() == Some(DECK_VIEW_TAG)
-            && let Some(deck) = self.deck.clone()
-        {
-            let page_metrics = deck_metrics_from_waft(waft_view);
-            deck.update(cx, |d, _| d.set_host_view(waft_view.id(), page_metrics));
-            self.push_embedded_metrics(page_metrics);
-            return;
+        if let Some(deck) = self.deck.clone() {
+            let is_tagged_deck = waft_view.initial_data().as_deref() == Some(DECK_VIEW_TAG);
+            let is_implicit_primary = waft_view.initial_data().is_none()
+                && waft_view.request_id().is_none()
+                && deck.read(cx).host_view_id().is_none();
+            if is_tagged_deck || is_implicit_primary {
+                let page_metrics = deck_metrics_from_waft(waft_view);
+                deck.update(cx, |d, _| d.set_host_view(waft_view.id(), page_metrics));
+                self.push_embedded_metrics(page_metrics);
+                return;
+            }
         }
 
         let Some(pending) = waft_view
@@ -629,12 +633,18 @@ impl WidgetsBindingObserver for GuestViewsObserver {
     }
 }
 
-fn deck_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
+pub(crate) fn deck_metrics_from_waft(waft_view: &ViewRef) -> ViewMetrics {
     let raw = from_waft_metrics(waft_view.metrics());
     let scale = raw.scale.max(1.0);
     let logical_w = f64::from(raw.width) / scale;
     let logical_h = f64::from(raw.height) / scale;
-    tab_page_metrics(logical_w, logical_h, scale)
+    let logical_padding = Insets {
+        top: raw.padding.top / scale,
+        right: raw.padding.right / scale,
+        bottom: raw.padding.bottom / scale,
+        left: raw.padding.left / scale,
+    };
+    tab_page_metrics_with_padding(logical_w, logical_h, scale, logical_padding)
 }
 
 fn snapshot_window_caches(waft_view: &ViewRef) -> WindowCaches {

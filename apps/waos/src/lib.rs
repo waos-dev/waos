@@ -6,14 +6,15 @@
 //! - `logic`: Pure-Rust shell rules and view-model projections (unit-tested without Waft UI).
 //! - `state`: Reactive Waft `Entity` stores (`LauncherState`, `GuestViews`).
 //! - `ui`: Pure Waft widgets (`LauncherPage`, `ProgramCanvas`) tested headlessly with `WidgetTester`.
-//! - `desktop_entry`: Desktop entry point (future `ios_entry` / `android_entry` plug in beside it).
+//! - `entry`: Unified cross-platform `#[waft::main]` entry point (Desktop, iOS, Android).
 #![feature(arbitrary_self_types)]
 
-pub mod desktop_entry;
+pub mod entry;
 pub mod host;
 pub mod logic;
 pub mod os;
 pub mod state;
 pub mod ui;
 
-pub use desktop_entry::main;
+#[cfg(not(target_os = "android"))]
+pub use entry::main;
