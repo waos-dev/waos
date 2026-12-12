@@ -25,7 +25,7 @@ use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
 use crate::logic::sources::StoreModel;
 use crate::ui::components::{AlertPresentation, AppGrid, RADIUS_BUTTON, WaosTheme, error_alert};
-use crate::ui::packages_sheet::{PackagesSheet, PackagesSheetPresentation, StoreActions};
+use crate::ui::packages::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 
 /// Unified macOS titlebar + toolbar height (matches Finder / Safari / System Settings).
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;

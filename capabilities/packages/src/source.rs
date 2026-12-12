@@ -162,12 +162,27 @@ pub enum PackageSourceLocation {
     Http { index_url: String, base_url: String },
 }
 
-/// Normalizes a source specifier into a [`PackageSourceLocation`]:
-/// - `file:///path/to/repo` or local path (`/path`, `./repo`, `../repo`) -> `LocalDir`
+type SourceRule = fn(&str) -> Option<PackageSourceLocation>;
+
+/// Ordered source-specifier resolution rules, from most explicit to most implicit.
+const SOURCE_RULES: &[SourceRule] = &[
+    parse_file_uri,
+    parse_github_releases,
+    parse_http_url,
+    parse_local_path,
+    parse_lan_host,
+    parse_well_known_domain,
+    parse_bare_https_path,
+];
+
+/// Normalizes a source specifier into a [`PackageSourceLocation`] by applying [`SOURCE_RULES`]:
+/// - `file:///path/to/repo` -> `LocalDir`
 /// - `github.com/<owner>/<repo>` -> GitHub Releases latest `index.json`
 /// - `http(s)://...` -> direct `index.json` or `<url>/index.json`
-/// - `host:port` / `localhost...` -> `http://<spec>/index.json`
-/// - `example.com` -> `https://example.com/.well-known/waos/index.json`
+/// - local path (`/path`, `./repo`, `../repo`, or existing path) -> `LocalDir`
+/// - `host:port` / `localhost` / IPv4 -> `http://<spec>/index.json`
+/// - bare domain (`list.waos.app`) -> `https://<domain>/.well-known/waos/index.json`
+/// - `domain/path` -> `https://<spec>/index.json`
 pub fn resolve_source_location(spec: &str) -> Result<PackageSourceLocation, PackageError> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
@@ -175,64 +190,74 @@ pub fn resolve_source_location(spec: &str) -> Result<PackageSourceLocation, Pack
             "package source cannot be empty".to_owned(),
         ));
     }
+    SOURCE_RULES
+        .iter()
+        .find_map(|rule| rule(trimmed))
+        .ok_or_else(|| PackageError::InvalidManifest(format!("invalid package source `{trimmed}`")))
+}
 
-    if let Some(path) = trimmed.strip_prefix("file://") {
-        let path = PathBuf::from(path);
-        let dir = if path.file_name().and_then(|n| n.to_str()) == Some(INDEX_FILE) {
-            path.parent().unwrap_or(Path::new("/")).to_path_buf()
-        } else {
-            path
-        };
-        return Ok(PackageSourceLocation::LocalDir(dir));
+fn parse_file_uri(spec: &str) -> Option<PackageSourceLocation> {
+    let path = spec.strip_prefix("file://")?;
+    Some(PackageSourceLocation::LocalDir(strip_index_filename(
+        PathBuf::from(path),
+        Path::new("/"),
+    )))
+}
+
+fn parse_github_releases(spec: &str) -> Option<PackageSourceLocation> {
+    let repo = parse_github_repo(spec)?;
+    Some(http_location_at_base(format!(
+        "https://github.com/{repo}/releases/latest/download/"
+    )))
+}
+
+fn parse_http_url(spec: &str) -> Option<PackageSourceLocation> {
+    is_http_url(spec).then(|| http_location_from_url(spec))
+}
+
+fn parse_local_path(spec: &str) -> Option<PackageSourceLocation> {
+    let path = Path::new(spec);
+    let looks_local = spec.starts_with('/')
+        || spec.starts_with("./")
+        || spec.starts_with("../")
+        || spec == "."
+        || path.exists();
+    looks_local.then(|| {
+        PackageSourceLocation::LocalDir(strip_index_filename(path.to_path_buf(), Path::new(".")))
+    })
+}
+
+fn parse_lan_host(spec: &str) -> Option<PackageSourceLocation> {
+    let trimmed = spec.trim_end_matches('/');
+    looks_like_lan_or_port(trimmed)
+        .then(|| http_location_from_url(&format!("http://{trimmed}/{INDEX_FILE}")))
+}
+
+fn parse_well_known_domain(spec: &str) -> Option<PackageSourceLocation> {
+    let trimmed = spec.trim_end_matches('/');
+    (!trimmed.contains('/'))
+        .then(|| http_location_at_base(format!("https://{trimmed}/.well-known/waos/")))
+}
+
+fn parse_bare_https_path(spec: &str) -> Option<PackageSourceLocation> {
+    let trimmed = spec.trim_end_matches('/');
+    Some(http_location_from_url(&format!("https://{trimmed}")))
+}
+
+fn strip_index_filename(path: PathBuf, fallback_parent: &Path) -> PathBuf {
+    if path.file_name().and_then(|n| n.to_str()) == Some(INDEX_FILE) {
+        path.parent().unwrap_or(fallback_parent).to_path_buf()
+    } else {
+        path
     }
+}
 
-    if let Some(gh) = parse_github_repo(trimmed) {
-        let base_url = format!("https://github.com/{gh}/releases/latest/download/");
-        let index_url = format!("{base_url}{INDEX_FILE}");
-        return Ok(PackageSourceLocation::Http {
-            index_url,
-            base_url,
-        });
+fn http_location_at_base(base_url: String) -> PackageSourceLocation {
+    let index_url = format!("{base_url}{INDEX_FILE}");
+    PackageSourceLocation::Http {
+        index_url,
+        base_url,
     }
-
-    if is_http_url(trimmed) {
-        return Ok(http_location_from_url(trimmed));
-    }
-
-    let as_path = Path::new(trimmed);
-    if trimmed.starts_with('/')
-        || trimmed.starts_with("./")
-        || trimmed.starts_with("../")
-        || trimmed == "."
-        || as_path.exists()
-    {
-        let dir = if as_path.file_name().and_then(|n| n.to_str()) == Some(INDEX_FILE) {
-            as_path.parent().unwrap_or(Path::new(".")).to_path_buf()
-        } else {
-            as_path.to_path_buf()
-        };
-        return Ok(PackageSourceLocation::LocalDir(dir));
-    }
-
-    // Bare host or host:port.
-    let without_trailing = trimmed.trim_end_matches('/');
-    if looks_like_lan_or_port(without_trailing) {
-        let url = format!("http://{without_trailing}/{INDEX_FILE}");
-        return Ok(http_location_from_url(&url));
-    }
-
-    // Bare domain follows RFC 8615 `.well-known/waos/index.json` (like `list.waos.app`).
-    if !without_trailing.contains('/') {
-        let base_url = format!("https://{without_trailing}/.well-known/waos/");
-        let index_url = format!("{base_url}{INDEX_FILE}");
-        return Ok(PackageSourceLocation::Http {
-            index_url,
-            base_url,
-        });
-    }
-
-    let url = format!("https://{without_trailing}");
-    Ok(http_location_from_url(&url))
 }
 
 /// Resolves a package or icon path relative to a source's `base_url`.

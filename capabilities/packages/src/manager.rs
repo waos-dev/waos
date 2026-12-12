@@ -21,8 +21,8 @@ use crate::archive::{
     uninstall_package,
 };
 use crate::source::{
-    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcesConfig, install_from_local_source,
-    install_verified_wapk_bytes, resolve_relative_url, resolve_source_location,
+    INDEX_FILE, PackageSourceLocation, SourceIndex, SourcesConfig, install_verified_wapk_bytes,
+    resolve_relative_url, resolve_source_location,
 };
 use crate::{PackageError, PackageManifest};
 
@@ -254,33 +254,13 @@ impl HostPackageManager {
         spec: &str,
         pkg_id: &str,
     ) -> Result<PackageManifest, PackageError> {
-        self.ensure_packages_dir()?;
-        match resolve_source_location(spec)? {
-            PackageSourceLocation::LocalDir(dir) => {
-                let manifest = install_from_local_source(&dir, pkg_id, &self.packages_dir)?;
-                self.notify_changed();
-                Ok(manifest)
-            }
-            PackageSourceLocation::Http {
-                index_url,
-                base_url,
-            } => {
-                let bytes = http_get_following_redirects(&*self.http, &index_url).await?;
-                let text = String::from_utf8(bytes).map_err(|e| {
-                    PackageError::InvalidManifest(format!("invalid UTF-8 in {index_url}: {e}"))
-                })?;
-                let index = SourceIndex::parse_json(&text)?;
-                let entry = index
-                    .find(pkg_id)
-                    .ok_or_else(|| PackageError::NotFound(pkg_id.to_owned()))?;
-                let wapk_url = resolve_relative_url(&base_url, &entry.package);
-                let wapk_bytes = http_get_following_redirects(&*self.http, &wapk_url).await?;
-                let manifest =
-                    install_verified_wapk_bytes(&wapk_bytes, &entry.sha256, &self.packages_dir)?;
-                self.notify_changed();
-                Ok(manifest)
-            }
-        }
+        let index = self.fetch_source(spec).await?;
+        let entry = index
+            .find(pkg_id)
+            .ok_or_else(|| PackageError::NotFound(pkg_id.to_owned()))?;
+        let wapk_bytes = self.fetch_source_asset(spec, &entry.package).await?;
+        self.install_verified_wapk_bytes(&wapk_bytes, &entry.sha256)
+            .await
     }
 }
 

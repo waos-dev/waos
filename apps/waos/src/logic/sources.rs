@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use waos_cap_packages::{PackageManifest, Presentation, SourcePackage};
+use waos_cap_packages::{
+    PackageManifest, PackageSourceLocation, Presentation, SourcePackage, resolve_source_location,
+};
 
 /// Fetch status of one configured package source.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,6 +181,124 @@ pub fn project_store(
     }
 }
 
+/// Filters packages by case-insensitive substring match across name, ID, and description.
+pub fn filter_store_packages(
+    packages: &[StorePackageModel],
+    query: &str,
+) -> Vec<StorePackageModel> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return packages.to_vec();
+    }
+    packages
+        .iter()
+        .filter(|pkg| {
+            pkg.name.to_ascii_lowercase().contains(&needle)
+                || pkg.id.to_ascii_lowercase().contains(&needle)
+                || pkg
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Splits packages into `(window_apps, command_line_tools)`.
+pub fn split_by_presentation(
+    packages: &[StorePackageModel],
+) -> (Vec<&StorePackageModel>, Vec<&StorePackageModel>) {
+    let mut apps = Vec::new();
+    let mut tools = Vec::new();
+    for pkg in packages {
+        match pkg.presentation {
+            Presentation::Window => apps.push(pkg),
+            Presentation::Terminal => tools.push(pkg),
+        }
+    }
+    (apps, tools)
+}
+
+/// Coarse origin category of a configured package source for UI presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    Local,
+    Lan,
+    GitHub,
+    Web,
+}
+
+/// Human-friendly title, kind label, and category for a configured package source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceDisplay {
+    pub title: String,
+    pub kind_label: String,
+    pub kind: SourceKind,
+}
+
+/// Formats a raw source specifier into a clean user-facing title and origin label.
+pub fn describe_source(spec: &str) -> SourceDisplay {
+    let trimmed = spec.trim();
+    if let Some(repo) = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("github.com/"))
+    {
+        let clean = repo.trim_end_matches('/');
+        if clean.split('/').count() == 2 {
+            return SourceDisplay {
+                title: clean.to_owned(),
+                kind_label: "GitHub Releases".to_owned(),
+                kind: SourceKind::GitHub,
+            };
+        }
+    }
+
+    match resolve_source_location(trimmed) {
+        Ok(PackageSourceLocation::LocalDir(dir)) => {
+            let title = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| dir.display().to_string());
+            SourceDisplay {
+                title,
+                kind_label: dir.display().to_string(),
+                kind: SourceKind::Local,
+            }
+        }
+        Ok(PackageSourceLocation::Http { index_url, .. }) => {
+            let is_http = index_url.starts_with("http://");
+            let stripped = trimmed
+                .strip_prefix("https://")
+                .or_else(|| trimmed.strip_prefix("http://"))
+                .unwrap_or(trimmed)
+                .trim_end_matches('/');
+            let kind = if is_http {
+                SourceKind::Lan
+            } else {
+                SourceKind::Web
+            };
+            let kind_label = if is_http {
+                "Local Network"
+            } else {
+                "HTTPS Source"
+            };
+            SourceDisplay {
+                title: stripped.to_owned(),
+                kind_label: kind_label.to_owned(),
+                kind,
+            }
+        }
+        Err(_) => SourceDisplay {
+            title: trimmed.to_owned(),
+            kind_label: "Source".to_owned(),
+            kind: SourceKind::Web,
+        },
+    }
+}
+
 /// Concise single-line subtitle for a package row (version + description, or fallback kind).
 pub fn package_subtitle(pkg: &StorePackageModel) -> String {
     let ver = pkg
@@ -194,12 +314,8 @@ pub fn package_subtitle(pkg: &StorePackageModel) -> String {
 
     match (ver, desc) {
         (Some(v), Some(d)) => format!("{v} · {d}"),
-        (Some(v), None) if pkg.presentation == Presentation::Terminal => {
-            format!("{v} · Terminal")
-        }
         (Some(v), None) => v,
         (None, Some(d)) => d.to_owned(),
-        (None, None) if pkg.presentation == Presentation::Terminal => "Terminal".to_owned(),
         (None, None) => pkg.id.clone(),
     }
 }
@@ -299,5 +415,29 @@ mod tests {
         );
         assert_eq!(model.packages[2].source_spec, None);
         assert_eq!(model.packages[3].state, PackageInstallState::Installing);
+
+        assert_eq!(filter_store_packages(&model.packages, "wg").len(), 1);
+        let (apps, tools) = split_by_presentation(&model.packages);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(tools.len(), 3);
+    }
+
+    #[test]
+    fn describes_github_lan_web_and_local_sources_cleanly() {
+        let gh = describe_source("github.com/waos-dev/zed");
+        assert_eq!(gh.title, "waos-dev/zed");
+        assert_eq!(gh.kind, SourceKind::GitHub);
+
+        let lan = describe_source("192.168.1.42:8080");
+        assert_eq!(lan.title, "192.168.1.42:8080");
+        assert_eq!(lan.kind, SourceKind::Lan);
+
+        let web = describe_source("list.waos.app");
+        assert_eq!(web.title, "list.waos.app");
+        assert_eq!(web.kind, SourceKind::Web);
+
+        let local = describe_source("file:///tmp/my-repo");
+        assert_eq!(local.title, "my-repo");
+        assert_eq!(local.kind, SourceKind::Local);
     }
 }

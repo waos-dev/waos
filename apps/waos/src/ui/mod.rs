@@ -5,7 +5,7 @@ pub mod components;
 pub mod deck;
 pub mod guest;
 pub mod launcher;
-pub mod packages_sheet;
+pub mod packages;
 pub mod permission_dialog;
 
 use std::fmt;
@@ -31,7 +31,7 @@ use crate::ui::components::WaosTheme;
 use crate::ui::deck::DeckReader;
 use crate::ui::guest::ProgramCanvas;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
-use crate::ui::packages_sheet::StoreActions;
+use crate::ui::packages::StoreActions;
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";

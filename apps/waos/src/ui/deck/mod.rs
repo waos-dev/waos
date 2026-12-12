@@ -35,7 +35,7 @@ use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
 use crate::ui::components::{AlertPresentation, AppGrid, WaosTheme, error_alert};
 use crate::ui::guest::ProgramCanvas;
-use crate::ui::packages_sheet::{PackagesSheet, PackagesSheetPresentation, StoreActions};
+use crate::ui::packages::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 use crate::ui::store_actions_for;
 
