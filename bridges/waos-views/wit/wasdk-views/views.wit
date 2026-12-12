@@ -245,6 +245,9 @@ interface views {
     text-input-closed,
     /// User asked to close the view or window.
     close-requested,
+    /// User asked to go back (e.g. Android Back button or gesture) while the view declared
+    /// `set-handles-back(true)`.
+    pop-route,
     /// Window chrome state (frame, maximized, fullscreen) changed.
     window-changed,
   }
@@ -277,6 +280,10 @@ interface views {
     request-frame: func();
     present: func();
     set-cursor: func(cursor: string);
+    /// Declares whether this view currently handles system Back navigation internally
+    /// (Flutter's `SystemNavigator.setFrameworkHandlesBack`). While `true`, Back presses arrive as
+    /// `view-event.pop-route`; while `false` (the default), the host handles Back directly.
+    set-handles-back: func(handles: bool);
     /// Platform IME / soft-keyboard controller for this view, or `none` if unavailable.
     text-input: func() -> option<text-input>;
   }

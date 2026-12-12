@@ -281,6 +281,9 @@ pub enum ViewEvent {
     TextInputClosed,
     /// User asked to close the view/window.
     CloseRequested,
+    /// User asked to go back (e.g. Android Back button or gesture) while this view declared
+    /// `set_handles_back(true)`.
+    PopRoute,
     /// Window chrome state (frame, maximized, fullscreen) changed.
     WindowChanged,
 }
@@ -346,6 +349,9 @@ pub trait View: Send + Sync + 'static {
 
     /// Sets the pointer cursor style using a CSS/W3C cursor name (e.g. `"default"`, `"pointer"`).
     fn set_cursor(&self, cursor: &str);
+
+    /// Declares whether this view currently handles system Back navigation internally.
+    fn set_handles_back(&self, _handles: bool) {}
 
     /// Platform IME / soft-keyboard controller for this view, if supported by the host.
     fn text_input(&self) -> Option<Arc<dyn TextInput>> {

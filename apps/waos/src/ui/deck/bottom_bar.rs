@@ -39,13 +39,12 @@ pub(super) fn build_bottom_bar(
         .height(DECK_BAR_HEIGHT)
         .child(Padding::new(EdgeInsets::symmetric(10.0, 14.0)).child(bar_content));
 
-    let inset_bar = if keyboard_bottom > 0.0 {
-        Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
-            .child(SafeArea::new(bar_body).top(false).bottom(false))
-            .into_widget()
-    } else {
-        SafeArea::new(bar_body).top(false).into_widget()
-    };
+    // `MediaQuery.padding` already subtracts `view_insets` (`clear_of(view_padding, view_insets)`),
+    // so `SafeArea` automatically yields to the keyboard while keeping the widget tree shape
+    // constant across keyboard transitions (preserving focus on `CupertinoSearchTextField`).
+    let inset_bar = Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
+        .child(SafeArea::new(bar_body).top(false))
+        .into_widget();
 
     DecoratedBox::new(
         BoxDecoration::new()

@@ -191,6 +191,12 @@ impl ViewHandle {
         Ok(())
     }
 
+    pub fn set_handles_back(&self, handles: bool) -> Result<(), ViewError> {
+        self.check_live()?;
+        self.inner.set_handles_back(handles);
+        Ok(())
+    }
+
     pub fn text_input(&self) -> Result<Option<TextInputHandle>, ViewError> {
         self.check_live()?;
         Ok(self

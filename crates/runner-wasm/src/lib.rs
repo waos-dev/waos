@@ -109,6 +109,13 @@ impl RunnerBuilder {
         // bytecode interpreter there until an AltStore/JIT signing path is added.
         #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
         config.target("pulley64")?;
+        // iOS grants only a few GiB of virtual address space per process, so avoid Wasmtime's
+        // default 4 GiB static reservation per linear memory (matches waos1).
+        #[cfg(target_os = "ios")]
+        {
+            config.memory_reservation(0);
+            config.memory_reservation_for_growth(256 << 20);
+        }
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
         for interface in &self.interfaces {

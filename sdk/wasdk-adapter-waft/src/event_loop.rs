@@ -45,6 +45,24 @@ pub(crate) struct EventLoop {
     had_views: bool,
 }
 
+pub(crate) struct GlobalStreams {
+    views: wasdk::StreamReader<ViewChange>,
+    screens: wasdk::StreamReader<()>,
+    system: wasdk::StreamReader<()>,
+    clipboard: wasdk::StreamReader<()>,
+}
+
+impl GlobalStreams {
+    pub(crate) fn open() -> Self {
+        Self {
+            views: wasdk::views::watch_views(),
+            screens: wasdk::screens::watch_screens(),
+            system: wasdk::system::watch_system(),
+            clipboard: wasdk::clipboard::watch_clipboard(),
+        }
+    }
+}
+
 impl EventLoop {
     pub(crate) fn new(
         platform: Rc<WasdkPlatform>,
@@ -64,10 +82,16 @@ impl EventLoop {
         }
     }
 
-    /// Spawns reader tasks for global `wasdk` watch streams and all initially attached views.
-    pub(crate) fn spawn_global_watchers(&self) {
+    /// Spawns reader tasks for global `wasdk` watch streams opened prior to `Shell::new`.
+    pub(crate) fn spawn_global_watchers(&self, streams: GlobalStreams) {
+        let GlobalStreams {
+            views: mut views_stream,
+            screens: mut screens_stream,
+            system: mut system_stream,
+            clipboard: mut clip_stream,
+        } = streams;
+
         let tx = self.tx.clone();
-        let mut views_stream = wasdk::views::watch_views();
         wasdk::spawn(async move {
             while let Some(change) = views_stream.next().await {
                 if tx.unbounded_send(Event::ViewChange(change)).is_err() {
@@ -77,7 +101,6 @@ impl EventLoop {
         });
 
         let tx = self.tx.clone();
-        let mut screens_stream = wasdk::screens::watch_screens();
         wasdk::spawn(async move {
             while screens_stream.next().await.is_some() {
                 if tx.unbounded_send(Event::ScreensChanged).is_err() {
@@ -87,7 +110,6 @@ impl EventLoop {
         });
 
         let tx = self.tx.clone();
-        let mut system_stream = wasdk::system::watch_system();
         wasdk::spawn(async move {
             while system_stream.next().await.is_some() {
                 if tx.unbounded_send(Event::SystemChanged).is_err() {
@@ -97,7 +119,6 @@ impl EventLoop {
         });
 
         let tx = self.tx.clone();
-        let mut clip_stream = wasdk::clipboard::watch_clipboard();
         wasdk::spawn(async move {
             while clip_stream.next().await.is_some() {
                 if tx.unbounded_send(Event::ClipboardChanged).is_err() {
@@ -206,6 +227,10 @@ impl EventLoop {
             }
             Event::ViewChange(change) => match change {
                 ViewChange::Added(raw) => {
+                    let raw_id = ViewId(raw.id());
+                    if self.platform.get_view(raw_id).is_some() {
+                        return ControlFlow::Continue(());
+                    }
                     let view = self.platform.add_view(wasdk::views::View::new(raw));
                     let id = ViewId(view.platform_view().id());
                     self.had_views = true;
@@ -312,6 +337,9 @@ impl EventLoop {
             }
             ViewEvent::CloseRequested => {
                 self.client.view_close_requested(id);
+            }
+            ViewEvent::PopRoute => {
+                let _ = self.client.pop_route(id);
             }
             ViewEvent::WindowChanged => {
                 self.client.window_changed(id);

@@ -1,7 +1,7 @@
 //! Deterministic in-memory `Display` / `View` / `Window` implementation for headless tests.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Notify, mpsc, watch};
@@ -163,6 +163,7 @@ struct SimulatedViewInner {
     initial_data: Option<String>,
     metrics: Mutex<ViewMetrics>,
     cursor: Mutex<String>,
+    handles_back: AtomicBool,
     frame_requests: AtomicU64,
     frame_notify: Notify,
     presents: AtomicU64,
@@ -219,6 +220,10 @@ impl View for SimulatedView {
 
     fn set_cursor(&self, cursor: &str) {
         *self.inner.cursor.lock().unwrap_or_else(|p| p.into_inner()) = cursor.to_owned();
+    }
+
+    fn set_handles_back(&self, handles: bool) {
+        self.inner.handles_back.store(handles, Ordering::Release);
     }
 
     fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
@@ -292,6 +297,10 @@ impl SimulatedViewControl {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone()
+    }
+
+    pub fn handles_back(&self) -> bool {
+        self.inner.handles_back.load(Ordering::Acquire)
     }
 
     pub fn window_snapshot(&self) -> Option<SimulatedWindowSnapshot> {
@@ -457,6 +466,7 @@ impl Display for SimulatedDisplay {
             initial_data: config.initial_data,
             metrics: Mutex::new(metrics),
             cursor: Mutex::new("default".to_owned()),
+            handles_back: AtomicBool::new(false),
             frame_requests: AtomicU64::new(0),
             frame_notify: Notify::new(),
             presents: AtomicU64::new(0),

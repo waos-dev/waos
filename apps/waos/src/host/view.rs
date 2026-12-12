@@ -125,6 +125,12 @@ impl View for WaftView {
             .send(GuestViewCmd::SetCursor(self.waft_id, parse_cursor(cursor)));
     }
 
+    fn set_handles_back(&self, handles: bool) {
+        let _ = self
+            .view_tx
+            .send(GuestViewCmd::SetHandlesBack(self.waft_id, handles));
+    }
+
     fn text_input(&self) -> Option<Arc<dyn TextInput>> {
         Some(Arc::new(WaftTextInput::new(
             self.waft_id,

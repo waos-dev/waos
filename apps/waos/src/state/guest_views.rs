@@ -24,7 +24,7 @@ use crate::host::{
     snapshot_screens, to_waft_window_config,
 };
 
-use crate::logic::deck::{TabEntry, tab_page_metrics_with_padding};
+use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_padding};
 use crate::logic::placement::{LaunchContainer, PlacementPolicy, WindowRestoration};
 use crate::state::deck::DeckState;
 use crate::state::launcher::LauncherState;
@@ -71,6 +71,7 @@ struct ActiveGuestView {
     host: ViewHost,
     layer: Arc<dyn CompositionLayer>,
     cursor: SystemMouseCursor,
+    handles_back: bool,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
     events_taken: Arc<AtomicBool>,
     text_input_tx: mpsc::UnboundedSender<TextInputCmd>,
@@ -221,6 +222,7 @@ impl GuestViews {
             } => self.request_view(app_id, request_id, config, cx),
             GuestViewCmd::RequestFrame(id) => self.schedule_guest_frame(id, cx),
             GuestViewCmd::SetCursor(id, cursor) => self.set_cursor(id, cursor, cx),
+            GuestViewCmd::SetHandlesBack(id, handles) => self.set_handles_back(id, handles),
             GuestViewCmd::TextInput(id, cmd) => {
                 if let Some(tracked) = self.active.get(&id) {
                     let _ = tracked.text_input_tx.send(cmd);
@@ -404,6 +406,7 @@ impl GuestViews {
                 host: ViewHost::Embedded,
                 layer,
                 cursor: SystemMouseCursors::BASIC,
+                handles_back: false,
                 events_tx,
                 events_taken: events_taken.clone(),
                 text_input_tx,
@@ -494,6 +497,7 @@ impl GuestViews {
                 host: ViewHost::Window,
                 layer: pending.layer,
                 cursor: SystemMouseCursors::BASIC,
+                handles_back: false,
                 events_tx,
                 events_taken: events_taken.clone(),
                 text_input_tx,
@@ -649,6 +653,51 @@ impl GuestViews {
         }
     }
 
+    fn set_handles_back(&mut self, id: WaftViewId, handles: bool) {
+        if let Some(tracked) = self.active.get_mut(&id) {
+            tracked.handles_back = handles;
+        }
+    }
+
+    fn on_pop_route(&mut self, id: WaftViewId, cx: &mut Context<Self>) -> bool {
+        if let Some(tracked) = self.active.get(&id) {
+            // Forward Back to guests that declared `set_handles_back(true)` (e.g. a Waft
+            // `Navigator` with routes to pop). At root (`handles_back == false`), deliver
+            // `CloseRequested` on Android multi-task activities so the guest closes via
+            // `TaskWindow::close()` (`finishAndRemoveTask`) rather than leaving a dead task card
+            // behind in Recents via bare `Activity.finish()`.
+            let event = if tracked.handles_back {
+                ViewEvent::PopRoute
+            } else {
+                ViewEvent::CloseRequested
+            };
+            let _ = tracked.events_tx.send(event);
+            return true;
+        }
+
+        if let Some(deck) = self.deck.clone()
+            && deck.read(cx).host_view_id() == Some(id)
+        {
+            let model = deck.read(cx).model().clone();
+            if model.mode == DeckMode::Overview {
+                deck.update(cx, |d, cx| d.close_overview(cx));
+                return true;
+            }
+            if let DeckPage::Tab(tab_id) = model.active {
+                if let Some(tab) = self.active.get(&tab_id)
+                    && tab.handles_back
+                {
+                    let _ = tab.events_tx.send(ViewEvent::PopRoute);
+                    return true;
+                }
+                deck.update(cx, |d, cx| d.select_page(DeckPage::Home, cx));
+                return true;
+            }
+        }
+
+        false
+    }
+
     fn focus_view(&self, id: WaftViewId, cx: &mut Context<Self>) {
         let Some(tracked) = self.active.get(&id) else {
             return;
@@ -767,10 +816,8 @@ impl WidgetsBindingObserver for GuestViewsObserver {
     }
 
     fn did_pop_route(&self, app: &mut App, view: WaftViewId) -> bool {
-        // On Android multi-task activities, intercept Back so the guest receives `CloseRequested`
-        // and closes via `TaskWindow::close()` (`finishAndRemoveTask`) rather than leaving a
-        // finished document task card behind in Recents via bare `Activity.finish()`.
-        self.guest_views.read(app).on_view_close_requested(view)
+        self.guest_views
+            .update(app, |views, cx| views.on_pop_route(view, cx))
     }
 }
 

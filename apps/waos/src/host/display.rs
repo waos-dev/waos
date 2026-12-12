@@ -27,6 +27,7 @@ pub enum GuestViewCmd {
     },
     RequestFrame(WaftViewId),
     SetCursor(WaftViewId, SystemMouseCursor),
+    SetHandlesBack(WaftViewId, bool),
     TextInput(WaftViewId, TextInputCmd),
     FocusView(WaftViewId),
     CloseView(WaftViewId),
@@ -57,7 +58,16 @@ impl ScreensState {
 pub struct SharedViewsState {
     next_request_id: AtomicU64,
     active_views: Mutex<Vec<(ViewId, Arc<dyn View>)>>,
-    change_subscribers: Mutex<Vec<mpsc::UnboundedSender<ViewChange>>>,
+    changes: Mutex<ChangeBus>,
+}
+
+#[derive(Default)]
+struct ChangeBus {
+    subscribers: Vec<mpsc::UnboundedSender<ViewChange>>,
+    /// `Added` / `RequestFailed` outcomes emitted before any subscriber attached (e.g. a guest
+    /// calling `request_view()` during setup before `watch_views()`), drained into the first
+    /// subscriber so fast synchronous hosts (embedded iOS/Deck tabs) never drop startup views.
+    pending_before_subscriber: Vec<ViewChange>,
 }
 
 impl SharedViewsState {
@@ -65,7 +75,7 @@ impl SharedViewsState {
         Self {
             next_request_id: AtomicU64::new(1),
             active_views: Mutex::new(Vec::new()),
-            change_subscribers: Mutex::new(Vec::new()),
+            changes: Mutex::new(ChangeBus::default()),
         }
     }
 
@@ -73,20 +83,19 @@ impl SharedViewsState {
         RequestId::new(self.next_request_id.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn emit_change(&self, make: impl Fn() -> ViewChange) {
-        let mut subs = self
-            .change_subscribers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        subs.retain(|tx| tx.send(make()).is_ok());
-    }
-
     pub fn add_view(&self, view: Arc<dyn View>) {
         self.active_views
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push((view.id(), view.clone()));
-        self.emit_change(|| ViewChange::Added(view.clone()));
+        let mut bus = self.changes.lock().unwrap_or_else(|p| p.into_inner());
+        bus.subscribers.retain(|tx| !tx.is_closed());
+        if bus.subscribers.is_empty() {
+            bus.pending_before_subscriber.push(ViewChange::Added(view));
+        } else {
+            bus.subscribers
+                .retain(|tx| tx.send(ViewChange::Added(view.clone())).is_ok());
+        }
     }
 
     pub fn remove_view(&self, id: ViewId) {
@@ -94,14 +103,44 @@ impl SharedViewsState {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .retain(|(vid, _)| *vid != id);
-        self.emit_change(|| ViewChange::Removed(id));
+        let mut bus = self.changes.lock().unwrap_or_else(|p| p.into_inner());
+        bus.subscribers.retain(|tx| !tx.is_closed());
+        if bus.subscribers.is_empty() {
+            // Cancel any queued `Added` for this view rather than leaking a stale `Removed`
+            // into a future launch of the same app.
+            bus.pending_before_subscriber
+                .retain(|change| !matches!(change, ViewChange::Added(v) if v.id() == id));
+        } else {
+            bus.subscribers
+                .retain(|tx| tx.send(ViewChange::Removed(id)).is_ok());
+        }
     }
 
     pub fn fail_request(&self, request_id: RequestId, error: ViewError) {
-        self.emit_change(|| ViewChange::RequestFailed {
-            request_id,
-            error: error.clone(),
-        });
+        let mut bus = self.changes.lock().unwrap_or_else(|p| p.into_inner());
+        bus.subscribers.retain(|tx| !tx.is_closed());
+        if bus.subscribers.is_empty() {
+            bus.pending_before_subscriber
+                .push(ViewChange::RequestFailed { request_id, error });
+        } else {
+            bus.subscribers.retain(|tx| {
+                tx.send(ViewChange::RequestFailed {
+                    request_id,
+                    error: error.clone(),
+                })
+                .is_ok()
+            });
+        }
+    }
+
+    fn subscribe(&self) -> mpsc::UnboundedReceiver<ViewChange> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut bus = self.changes.lock().unwrap_or_else(|p| p.into_inner());
+        for pending in bus.pending_before_subscriber.drain(..) {
+            let _ = tx.send(pending);
+        }
+        bus.subscribers.push(tx);
+        rx
     }
 }
 
@@ -270,13 +309,7 @@ impl Display for WaftDisplay {
     }
 
     fn subscribe_view_changes(&self) -> mpsc::UnboundedReceiver<ViewChange> {
-        let (tx, rx) = mpsc::unbounded_channel();
-        self.shared
-            .change_subscribers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(tx);
-        rx
+        self.shared.subscribe()
     }
 
     fn screens(&self) -> Vec<ScreenInfo> {
@@ -289,5 +322,55 @@ impl Display for WaftDisplay {
 
     fn subscribe_screen_changes(&self) -> watch::Receiver<u64> {
         self.screens.tx.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use waos_cap_views::{ViewMetrics, Window};
+
+    use super::*;
+
+    struct DummyView(ViewId);
+
+    impl View for DummyView {
+        fn id(&self) -> ViewId {
+            self.0
+        }
+        fn request_id(&self) -> RequestId {
+            RequestId::new(1)
+        }
+        fn metrics(&self) -> ViewMetrics {
+            ViewMetrics::default()
+        }
+        fn window(&self) -> Option<Arc<dyn Window>> {
+            None
+        }
+        fn request_frame(&self) {}
+        fn present(&self) {}
+        fn set_cursor(&self, _cursor: &str) {}
+        fn take_events(&self) -> Option<mpsc::UnboundedReceiver<waos_cap_views::ViewEvent>> {
+            None
+        }
+    }
+
+    #[test]
+    fn shared_views_state_buffers_pre_subscriber_added_and_cancels_on_remove() {
+        let state = SharedViewsState::new();
+        let v1 = Arc::new(DummyView(ViewId::new(10)));
+        let v2 = Arc::new(DummyView(ViewId::new(20)));
+
+        state.add_view(v1);
+        state.add_view(v2);
+        // Removing v1 before any subscriber connects cancels its pending Added instead of
+        // leaking a stale Removed event into a future subscriber.
+        state.remove_view(ViewId::new(10));
+
+        let mut rx = state.subscribe();
+        match rx.try_recv() {
+            Ok(ViewChange::Added(v)) => assert_eq!(v.id(), ViewId::new(20)),
+            other => panic!("expected buffered Added(20), got {:?}", other.is_ok()),
+        }
+        assert!(rx.try_recv().is_err());
     }
 }

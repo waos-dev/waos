@@ -4,14 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use waft::{
-    BlurStyle, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration, BoxShadow, Center,
-    ClipRSuperellipse, Color, Column, CompositionLayerView, CrossAxisAlignment, CustomScrollView,
-    DecoratedBox, DecorationPosition, DismissDirection, Dismissible, EdgeInsets,
-    EdgeInsetsGeometry, Expanded, FontWeight, GestureDetector, HitTestBehavior, Icon,
-    IgnorePointer, IntoWidget, LayoutBuilder, Listener, MainAxisAlignment, MouseRegion, Offset,
-    Padding, RoundedSuperellipseBorder, Row, SafeArea, ShapeDecoration, SizedBox,
-    SliverChildListDelegate, SliverList, SliverPadding, Text, TextOverflow, TextStyle, ValueKey,
-    WidgetRef,
+    AlignmentGeometry, BlurStyle, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
+    BoxFit, BoxShadow, Center, Clip, ClipRSuperellipse, Color, Column, CompositionLayerView,
+    CrossAxisAlignment, CustomScrollView, DecoratedBox, DecorationPosition, DismissDirection,
+    Dismissible, EdgeInsets, EdgeInsetsGeometry, Expanded, FittedBox, FontWeight, GestureDetector,
+    HitTestBehavior, Icon, IgnorePointer, IntoWidget, LayoutBuilder, Listener, MainAxisAlignment,
+    MouseRegion, Offset, Padding, RoundedSuperellipseBorder, Row, SafeArea, ShapeDecoration,
+    SizedBox, SliverChildListDelegate, SliverList, SliverPadding, Text, TextOverflow, TextStyle,
+    ValueKey, WidgetRef,
 };
 use waft_cupertino::{CupertinoButton, CupertinoIcons, CupertinoScrollbar};
 use waft_services::SystemMouseCursors;
@@ -222,10 +222,34 @@ fn build_overview_card(
     );
 
     let preview_content = match handle {
-        Some(h) => IgnorePointer::new()
-            .ignoring(true)
-            .child(CompositionLayerView::new(h.layer.clone()))
-            .into_widget(),
+        Some(h) => {
+            // Lay the guest composition layer out at its full logical page size and uniformly
+            // scale it down to fit the card width (`BoxFit::Cover`, top-aligned) via `FittedBox`'s
+            // composited `TransformLayer` instead of cropping the surface 1:1.
+            let (page_w, page_h) = {
+                let m = h.metrics.lock().unwrap_or_else(|p| p.into_inner());
+                let scale = m.scale.max(1.0);
+                (
+                    (f64::from(m.width.max(1)) / scale).max(1.0),
+                    (f64::from(m.height.max(1)) / scale).max(1.0),
+                )
+            };
+            IgnorePointer::new()
+                .ignoring(true)
+                .child(
+                    FittedBox::new()
+                        .fit(BoxFit::Cover)
+                        .alignment(AlignmentGeometry::TOP_CENTER)
+                        .clip_behavior(Clip::HardEdge)
+                        .child(
+                            SizedBox::new()
+                                .width(page_w)
+                                .height(page_h)
+                                .child(CompositionLayerView::new(h.layer.clone())),
+                        ),
+                )
+                .into_widget()
+        }
         None => DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg))
             .child(SizedBox::expand())
             .into_widget(),

@@ -283,6 +283,7 @@ pub fn to_wit_event(
         }
         ViewEvent::TextInputClosed => views::ViewEvent::TextInputClosed,
         ViewEvent::CloseRequested => views::ViewEvent::CloseRequested,
+        ViewEvent::PopRoute => views::ViewEvent::PopRoute,
         ViewEvent::WindowChanged => views::ViewEvent::WindowChanged,
     })
 }

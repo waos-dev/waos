@@ -8,9 +8,9 @@ use std::sync::Arc;
 use futures::channel::mpsc::UnboundedSender;
 use waft_embedder::valo_images::open_image_codec;
 use waft_embedder::{
-    AppExit, Brightness, Clipboard, Dispatcher, FileDialogs, FontSource, ImageCodecFuture, Locale,
-    Opener, Picture, Platform, RequestId, Screens, TargetPlatform, ViewError, ViewId, ViewRef,
-    WindowBackground, WindowConfig, default_font_families,
+    AppExit, AppLifecycleState, Brightness, Clipboard, Dispatcher, FileDialogs, FontSource,
+    ImageCodecFuture, Locale, Opener, Picture, Platform, RequestId, Screens, TargetPlatform,
+    ViewError, ViewId, ViewRef, WindowBackground, WindowConfig, default_font_families,
 };
 use wasdk::{system, views};
 use web_time::Instant;
@@ -209,6 +209,12 @@ impl Platform for WasdkPlatform {
 
     fn platform_brightness(&self) -> Brightness {
         self.brightness.get()
+    }
+
+    /// Report `Resumed` on startup so `WidgetsApp` treats the app as active and forwards
+    /// `NavigationNotification::can_handle_pop` to `ViewHost::set_framework_handles_back`.
+    fn initial_lifecycle_state(&self) -> Option<AppLifecycleState> {
+        Some(AppLifecycleState::Resumed)
     }
 
     fn font_source(&self) -> Option<Box<dyn FontSource>> {

@@ -299,6 +299,7 @@ impl WindowShared {
                     self.close_system_window();
                 }
             }
+            ViewEvent::PopRoute => {}
             ViewEvent::WindowChanged => {
                 let moved = {
                     let view_guard = self.view.borrow();

@@ -274,13 +274,12 @@ impl State for PackagesSheetState {
                 let keyboard_bottom = MediaQuery::maybe_view_insets_of(app, context)
                     .map_or(0.0, |insets| insets.bottom)
                     .max(0.0);
-                let safe = if keyboard_bottom > 0.0 {
-                    Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
-                        .child(SafeArea::new(content).bottom(false))
-                        .into_widget()
-                } else {
-                    SafeArea::new(content).into_widget()
-                };
+                // `MediaQuery.padding` already subtracts `view_insets`, so `SafeArea` stays
+                // enabled unconditionally while `Padding` lifts above the keyboard without
+                // changing widget tree shape (preserving focus on `TextField`).
+                let safe = Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
+                    .child(SafeArea::new(content))
+                    .into_widget();
                 GestureDetector::new()
                     .behavior(HitTestBehavior::Translucent)
                     .on_tap(Listener::new(|app| {

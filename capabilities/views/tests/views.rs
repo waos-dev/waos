@@ -56,6 +56,9 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     let window = view.window().unwrap().expect("desktop window");
     window.set_title("Renamed").unwrap();
     view.set_cursor("pointer").unwrap();
+    assert!(!ctrl.handles_back());
+    view.set_handles_back(true).unwrap();
+    assert!(ctrl.handles_back());
     view.request_frame().unwrap();
     view.present().unwrap();
 
@@ -85,12 +88,14 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     };
     ctrl.send_event(ViewEvent::Pointer(ptr));
     ctrl.send_event(ViewEvent::Frame { timestamp_ns: 200 });
+    ctrl.send_event(ViewEvent::PopRoute);
 
     assert!(matches!(events.next().await, Some(ViewEvent::Pointer(p)) if p == ptr));
     assert!(matches!(
         events.next().await,
         Some(ViewEvent::Frame { timestamp_ns: 200 })
     ));
+    assert!(matches!(events.next().await, Some(ViewEvent::PopRoute)));
 
     // Updating screens notifies `ScreenChangesStream` (coalescing multiple rapid updates).
     simulated.set_screens(vec![]);

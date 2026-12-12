@@ -140,6 +140,10 @@ impl ViewHost for WasdkView {
 
     fn request_focus_change(&self, _state: ViewFocusState, _direction: ViewFocusDirection) {}
 
+    fn set_framework_handles_back(&self, handles: bool) {
+        self.view.set_handles_back(handles);
+    }
+
     fn system_bars(&self) -> Option<&dyn SystemBars> {
         None
     }

@@ -495,6 +495,15 @@ impl views::HostView for ViewsView<'_> {
         Ok(())
     }
 
+    fn set_handles_back(
+        &mut self,
+        view: Resource<ViewObject>,
+        handles: bool,
+    ) -> wasmtime::Result<()> {
+        let _ = self.get_handle(&view)?.set_handles_back(handles);
+        Ok(())
+    }
+
     fn text_input(
         &mut self,
         view: Resource<ViewObject>,

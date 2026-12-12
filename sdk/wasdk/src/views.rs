@@ -77,6 +77,10 @@ impl View {
         self.raw.set_cursor(cursor);
     }
 
+    pub fn set_handles_back(&self, handles: bool) {
+        self.raw.set_handles_back(handles);
+    }
+
     pub fn text_input(&self) -> Option<TextInput> {
         self.raw.text_input()
     }

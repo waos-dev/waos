@@ -14,14 +14,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use waft::{
-    AnimatedOpacity, AnimatedScale, App, Border, BorderSide, BorderStyle, BoxDecoration,
-    BuildContext, Center, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsets, Entity,
-    Expanded, FocusManager, FontWeight, FrameCallback, GestureDetector, Handle, HitTestBehavior,
-    Icon, IgnorePointer, IntoWidget, KeyedSubtree, LayoutBuilder, Listenable, Listener,
-    MainAxisAlignment, MediaQuery, Offstage, Padding, Ref, Row, SafeArea, SchedulerBinding,
-    SizedBox, Stack, StackFit, State, StateData, StatefulWidget, StatelessWidget, Text,
-    TextEditingController, TextEditingControllerLeaf, TextStyle, UnfocusDisposition, ValueKey,
-    ViewId as WaftViewId, WidgetRef,
+    AnimatedScale, App, Border, BorderSide, BorderStyle, BoxDecoration, BuildContext, Center,
+    Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsets, Entity, Expanded, FocusManager,
+    FontWeight, FrameCallback, GestureDetector, Handle, HitTestBehavior, Icon, IgnorePointer,
+    IntoWidget, KeyedSubtree, LayoutBuilder, Listenable, Listener, MainAxisAlignment, MediaQuery,
+    Offstage, Padding, Ref, Row, SafeArea, SchedulerBinding, SizedBox, Stack, StackFit, State,
+    StateData, StatefulWidget, StatelessWidget, Text, TextEditingController,
+    TextEditingControllerLeaf, TextStyle, UnfocusDisposition, ValueKey, ViewId as WaftViewId,
+    WidgetRef,
 };
 use waft_cupertino::{CupertinoButton, CupertinoIcons};
 use waos_cap_permissions::Decision;
@@ -213,7 +213,6 @@ impl StatefulWidget for DeckView {
             search_controller: None,
             pill_drag_dx: 0.0,
             pill_drag_dy: 0.0,
-            overview_mounted: in_overview,
             overview_visible: in_overview,
         }
     }
@@ -224,7 +223,6 @@ pub struct DeckViewState {
     search_controller: Option<Ref<TextEditingController>>,
     pub(super) pill_drag_dx: f64,
     pub(super) pill_drag_dy: f64,
-    overview_mounted: bool,
     overview_visible: bool,
 }
 
@@ -278,30 +276,20 @@ impl State for DeckViewState {
         let was_overview = old_widget.deck.mode == DeckMode::Overview;
         let is_overview = self.widget(app).deck.mode == DeckMode::Overview;
         if !was_overview && is_overview {
-            let already_mounted = app.get(self).overview_mounted;
-            if already_mounted {
-                self.set_state(app, |s| {
-                    s.overview_visible = true;
-                    s.pill_drag_dx = 0.0;
-                    s.pill_drag_dy = 0.0;
-                });
-            } else {
-                self.set_state(app, |s| {
-                    s.overview_mounted = true;
-                    s.overview_visible = false;
-                    s.pill_drag_dx = 0.0;
-                    s.pill_drag_dy = 0.0;
-                });
-                SchedulerBinding::add_post_frame_callback(
-                    app,
-                    FrameCallback::new(move |app, _| {
-                        if self.mounted(app) && self.widget(app).deck.mode == DeckMode::Overview {
-                            self.set_state(app, |s| s.overview_visible = true);
-                        }
-                    }),
-                    None,
-                );
-            }
+            self.set_state(app, |s| {
+                s.overview_visible = false;
+                s.pill_drag_dx = 0.0;
+                s.pill_drag_dy = 0.0;
+            });
+            SchedulerBinding::add_post_frame_callback(
+                app,
+                FrameCallback::new(move |app, _| {
+                    if self.mounted(app) && self.widget(app).deck.mode == DeckMode::Overview {
+                        self.set_state(app, |s| s.overview_visible = true);
+                    }
+                }),
+                None,
+            );
         } else if was_overview && !is_overview {
             self.set_state(app, |s| s.overview_visible = false);
         }
@@ -318,7 +306,7 @@ impl State for DeckViewState {
         let keyboard_bottom = MediaQuery::maybe_view_insets_of(app, context)
             .map_or(0.0, |insets| insets.bottom)
             .max(0.0);
-        let (controller, pill_drag_dx, pill_drag_dy, overview_mounted, overview_visible) = {
+        let (controller, pill_drag_dx, pill_drag_dy, overview_visible) = {
             let st = app.get(self);
             (
                 st.search_controller
@@ -327,7 +315,6 @@ impl State for DeckViewState {
                     .erase(),
                 st.pill_drag_dx,
                 st.pill_drag_dy,
-                st.overview_mounted,
                 st.overview_visible,
             )
         };
@@ -359,31 +346,15 @@ impl State for DeckViewState {
                 .into_widget(),
         );
 
-        if overview_mounted {
+        if in_overview {
             let overview = build_overview_layer(w, &theme);
-            let animated_overview = IgnorePointer::new()
-                .ignoring(!in_overview)
-                .child(
-                    AnimatedOpacity::new(
-                        if overview_visible { 1.0 } else { 0.0 },
-                        OVERVIEW_ANIM_DURATION,
-                    )
-                    .curve(Curves::fast_ease_in_to_slow_ease_out())
-                    .on_end(Listener::new(move |app| {
-                        if self.mounted(app) && self.widget(app).deck.mode != DeckMode::Overview {
-                            self.set_state(app, |s| s.overview_mounted = false);
-                        }
-                    }))
-                    .child(
-                        AnimatedScale::new(
-                            if overview_visible { 1.0 } else { 0.94 },
-                            OVERVIEW_ANIM_DURATION,
-                        )
-                        .curve(Curves::fast_ease_in_to_slow_ease_out())
-                        .child(overview),
-                    ),
-                )
-                .into_widget();
+            let animated_overview = AnimatedScale::new(
+                if overview_visible { 1.0 } else { 0.94 },
+                OVERVIEW_ANIM_DURATION,
+            )
+            .curve(Curves::fast_ease_in_to_slow_ease_out())
+            .child(overview)
+            .into_widget();
             layers.push(animated_overview);
         }
 
@@ -872,6 +843,11 @@ mod tests {
             left: 0.0,
         });
         tester.pump();
+        assert_eq!(
+            primary_focus(&mut tester.cell.borrow_mut()),
+            Some(search_focus),
+            "lifting the search bar for keyboard insets must keep focus on the search field"
+        );
         let lifted_y = tester.get_center(search).dy();
         assert!(
             (rest_y - lifted_y - 300.0).abs() < 1.0,
@@ -885,6 +861,99 @@ mod tests {
             primary_focus(&mut tester.cell.borrow_mut()),
             Some(search_focus),
             "tapping blank space on Home should unfocus the search field"
+        );
+    }
+
+    #[test]
+    fn overview_scales_tab_composition_layer_instead_of_cropping() {
+        use std::sync::Mutex;
+        use std::sync::atomic::AtomicBool;
+        use waft_embedder::{slices, test_support::idle_layer};
+        use waos_cap_clocks::HostClock;
+        use waos_cap_views::ViewMetrics;
+
+        use crate::host::EventClock;
+
+        let tab_id = WaftViewId(99);
+        let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_ti_tx, ti_rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = GuestViewHandle {
+            view_id: tab_id,
+            layer: idle_layer(),
+            cursor: waft_services::SystemMouseCursors::BASIC,
+            events_tx,
+            events_taken: Arc::new(AtomicBool::new(true)),
+            metrics: Arc::new(Mutex::new(ViewMetrics {
+                width: 1179,
+                height: 2262,
+                scale: 3.0,
+                ..ViewMetrics::default()
+            })),
+            text_input_rx: Arc::new(Mutex::new(Some(ti_rx))),
+            clock: Arc::new(HostClock::new()),
+            pointer_clock: Arc::new(EventClock::new()),
+            key_clock: Arc::new(EventClock::new()),
+        };
+        let entry = TabEntry {
+            view_id: tab_id,
+            app_id: "waos.app/cupertino-gallery".to_owned(),
+            title: "Cupertino Gallery".to_owned(),
+        };
+        let mut deck = DeckModel::default();
+        deck.open_tab(entry.clone());
+        deck.open_overview();
+
+        let mut tester = WidgetTester::with_view(
+            TestPlatform::new().on(TargetPlatform::IOS),
+            TestView::new(393.0, 852.0),
+        );
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(DeckView {
+                    launcher: sample_launcher(),
+                    store: StoreModel::default(),
+                    store_actions: StoreActions::default(),
+                    deck,
+                    search_query: String::new(),
+                    tabs: vec![(entry, Some(handle))],
+                    active_prompt: None,
+                    on_add_wasm: Listener::new(|_| {}),
+                    on_launch_or_focus: Rc::new(|_, _| {}),
+                    on_stop: Rc::new(|_, _| {}),
+                    on_remove: Rc::new(|_, _| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                    on_search_changed: Rc::new(|_, _| {}),
+                    on_select_page: Rc::new(|_, _| {}),
+                    on_step_strip: Rc::new(|_, _| {}),
+                    on_open_overview: Listener::new(|_| {}),
+                    on_close_overview: Listener::new(|_| {}),
+                    on_close_tab: Rc::new(|_, _| {}),
+                    on_resolve_prompt: Rc::new(|_, _, _| {}),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+
+        let scene = tester.view().last_scene().expect("overview renders scene");
+        let s = slices(&scene, |_| None);
+        let placements: Vec<_> = s.composition_layers().map(|(_, p)| p.clone()).collect();
+        assert_eq!(placements.len(), 1, "overview should place the tab layer");
+        let p = &placements[0];
+        // The composition layer itself is laid out at the full logical page size (393x754)
+        // and scaled down uniformly via `FittedBox`'s transform so the full screen width fits
+        // inside the card rather than cropping at 1:1.
+        assert!(
+            (p.rect.width() - 393.0).abs() < 1.0,
+            "expected full logical page width 393, got {}",
+            p.rect.width()
+        );
+        let m = p.transform().to_flutter_array();
+        assert!(
+            m[0] > 0.25 && m[0] < 0.65 && (m[0] - m[5]).abs() < 1e-4,
+            "expected uniform downscale transform in overview card, got sx={} sy={}",
+            m[0],
+            m[5]
         );
     }
 }
