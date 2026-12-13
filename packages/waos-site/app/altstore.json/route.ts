@@ -31,7 +31,7 @@ export async function GET() {
         developerName: 'WaOS',
         subtitle: 'WebAssembly apps, natively on iOS',
         localizedDescription:
-          'WaOS runs WASI 0.3 WebAssembly (.wapk) apps natively on iOS with hardware Metal/WebGPU, Web Audio, and live-revocable permissions.\n\nConnect your SideStore / AltStore signing certificate inside WaOS to enable native ARM64 AOT execution.',
+          'WaOS runs WASI 0.3 WebAssembly (.wapk) apps natively on iOS with hardware Metal/WebGPU, Web Audio, and live-revocable permissions.\n\nConnect your AltStore signing certificate inside WaOS to enable native ARM64 AOT execution.',
         iconURL: `${origin}/images/icon.png`,
         tintColor: '#007AFF',
         category: 'utilities',

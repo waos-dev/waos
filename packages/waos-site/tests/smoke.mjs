@@ -23,6 +23,7 @@ const ROUTES = [
   ['/images/icons/ruffle.png', null],
   ['/images/icons/hummingbird.png', null],
   ['/images/icon.png', null],
+  ['/ios', 'Add to AltStore'],
   ['/altstore.json', 'dev.waos.app'],
   ['/docs', 'WaOS'],
   ['/docs/start', 'wasm32-wasip3'],

@@ -54,8 +54,8 @@ const byId: Record<Platform, PlatformInfo> = {
   ios: {
     id: 'ios',
     name: 'iOS',
-    detail: 'IPA · SideStore / AltStore',
-    href: downloadPath('ios'),
+    detail: 'AltStore',
+    href: '/ios',
   },
   android: {
     id: 'android',
@@ -73,11 +73,8 @@ export const platformList: readonly PlatformInfo[] = [
   byId.android,
 ];
 
-/** Public URL of WaOS's AltStore / SideStore source JSON. */
+/** Public URL of WaOS's AltStore source JSON. */
 export const altStoreSourceUrl = 'https://waos.app/altstore.json';
-
-/** One-tap deep link to add WaOS's source into SideStore. */
-export const sideStoreSourceHref = `sidestore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
 
 /** One-tap deep link to add WaOS's source into AltStore. */
 export const altStoreSourceHref = `altstore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
