@@ -18,7 +18,7 @@ export default function IosInstallPage() {
   return (
     <main className="mx-auto flex w-full max-w-[680px] flex-1 flex-col px-6 py-14 sm:py-20">
       <div className="flex flex-col items-center text-center">
-        <WaosIcon size={52} className="rounded-[13px] shadow-sm ring-1 ring-black/8 dark:ring-white/10" />
+        <WaosIcon size={52} className="rounded-[12px] shadow-sm" />
         <h1 className="mt-5 text-3xl font-semibold tracking-tight sm:text-4xl">Install WaOS on iOS</h1>
         <p className="mt-3 max-w-[480px] text-sm leading-relaxed text-fd-muted-foreground sm:text-base">
           WaOS for iPhone and iPad is distributed through AltStore Classic so updates arrive automatically.

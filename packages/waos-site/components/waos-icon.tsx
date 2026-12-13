@@ -1,9 +1,9 @@
 import icon from '@/app/icon.svg';
 
 /**
- * WaOS's icon: layered ink-to-blue waves rising inside a white tile.
+ * WaOS's icon: opposing-phase blue and deep-navy tide waves on a light surface.
  * The drawing is `app/icon.svg`, the browser tab's too, shown as an image so multiple instances
- * on a page never collide on SVG gradient IDs.
+ * on a page never collide on SVG clipPath IDs.
  */
 export function WaosIcon({ size, className }: { size: number; className?: string }) {
   // eslint-disable-next-line @next/next/no-img-element -- a vector, which nothing would resize

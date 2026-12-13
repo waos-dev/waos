@@ -55,7 +55,7 @@ export default async function HomePage() {
       {/* 1. Hero + Real Shell Preview */}
       <section className="mx-auto w-full max-w-[1040px] px-6 pt-14 pb-20 sm:pt-20 sm:pb-24">
         <div className="mx-auto flex max-w-[660px] flex-col items-center text-center">
-          <WaosIcon size={52} className="rounded-[13px] shadow-sm ring-1 ring-black/8 dark:ring-white/10" />
+          <WaosIcon size={52} className="rounded-[12px] shadow-sm" />
           <h1 className="mt-5 text-4xl leading-[1.08] font-semibold tracking-tight sm:text-6xl">
             {headline[0]}
             <br />

@@ -1,17 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-label="WaOS">
   <defs>
-    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1E293B"/>
-      <stop offset="68%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#0A84FF"/>
-    </linearGradient>
-    <clipPath id="tile"><rect x="6" y="6" width="108" height="108" rx="25"/></clipPath>
+    <clipPath id="waos-tile">
+      <path d="M300 0H700C805 0 856 5 906 39C929 55 945 71 961 94C995 144 1000 195 1000 300V700C1000 805 995 856 961 906C945 929 929 945 906 961C856 995 805 1000 700 1000H300C195 1000 144 995 94 961C71 945 55 929 39 906C5 856 0 805 0 700V300C0 195 5 144 39 94C55 71 71 55 94 39C144 5 195 0 300 0Z"/>
+    </clipPath>
   </defs>
-  <rect x="6" y="6" width="108" height="108" rx="25" fill="#FFFFFF"/>
-  <g clip-path="url(#tile)">
-    <path fill="#0F172A" opacity="0.10" d="M0 54 C 24 34, 48 64, 74 44 C 94 29, 108 32, 120 38 V120 H0 Z"/>
-    <path fill="#0F172A" opacity="0.28" d="M0 70 C 26 50, 50 80, 76 58 C 96 42, 109 46, 120 52 V120 H0 Z"/>
-    <path fill="url(#wave)" d="M0 86 C 28 66, 52 96, 78 73 C 97 57, 110 61, 120 67 V120 H0 Z"/>
+  <g clip-path="url(#waos-tile)">
+    <rect width="1000" height="1000" fill="#F7F8FA"/>
+    <path fill="#007AFF" d="M0 468C390 199 590 650 1000 495V1000H0Z"/>
+    <path fill="#0B1D3A" d="M0 766C355 828 536 436 1000 606V1000H0Z"/>
   </g>
-  <rect x="6.5" y="6.5" width="107" height="107" rx="24.5" fill="none" stroke="#000000" stroke-opacity="0.07" stroke-width="1"/>
+  <path d="M300 8H700C802 8 851 13 900 46C922 61 939 78 954 100C987 149 992 198 992 300V700C992 802 987 851 954 900C939 922 922 939 900 954C851 987 802 992 700 992H300C198 992 149 987 100 954C78 939 61 922 46 900C13 851 8 802 8 700V300C8 198 13 149 46 100C61 78 78 61 100 46C149 13 198 8 300 8Z" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="16"/>
 </svg>
