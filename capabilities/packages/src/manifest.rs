@@ -62,6 +62,10 @@ pub struct PackageManifest {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Canonical package IDs that must be installed alongside this package (e.g.
+    /// `["waos.app/brush", "waos.app/coreutils"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
     pub components: BTreeMap<String, ComponentSpec>,
 }
 
@@ -196,6 +200,15 @@ impl PackageManifest {
             return Err(PackageError::InvalidManifest(format!(
                 "`default` component `{default_name}` is not declared"
             )));
+        }
+        for dep in &self.dependencies {
+            validate_package_id(dep)?;
+            if dep == &self.id {
+                return Err(PackageError::InvalidManifest(format!(
+                    "package `{}` cannot depend on itself",
+                    self.id
+                )));
+            }
         }
         Ok(())
     }

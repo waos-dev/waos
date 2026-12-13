@@ -6,14 +6,15 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::time::Duration;
 
 use waft::{
-    App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext, Center,
-    Column, CrossAxisAlignment, DecoratedBox, EdgeInsetsGeometry, Expanded, FontWeight,
-    GestureDetector, GlobalKey, Handle, IntoWidget, KeyRef, KeyedSubtree, LayoutBuilder, Listener,
-    MainAxisSize, MouseRegion, Navigator, Padding, Row, SizedBox, SliverChildListDelegate,
-    SliverList, SliverPadding, State, StateData, StatefulWidget, StatelessWidget, Text, TextAlign,
-    TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
+    AnimatedScale, App, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BuildContext,
+    Center, Column, CrossAxisAlignment, Curves, DecoratedBox, EdgeInsetsGeometry, Expanded,
+    FontWeight, GestureDetector, GlobalKey, Handle, IntoWidget, KeyRef, KeyedSubtree,
+    LayoutBuilder, Listener, MainAxisSize, MouseRegion, Navigator, Padding, Row, SizedBox,
+    SliverChildListDelegate, SliverList, SliverPadding, State, StateData, StatefulWidget,
+    StatelessWidget, Text, TextAlign, TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
 };
 use waft_cupertino::{
     CupertinoActionSheet, CupertinoActionSheetAction, CupertinoButton, CupertinoButtonSize,
@@ -42,7 +43,8 @@ pub struct AppGrid {
     pub on_open: ValueChanged<String>,
     pub on_stop: ValueChanged<String>,
     pub on_remove: ValueChanged<String>,
-    pub on_add_wasm: Option<Listener>,
+    /// Primary CTA in the empty grid state (opens the Packages store).
+    pub on_get_apps: Option<Listener>,
     pub on_columns_measured: Option<ColumnsCallback>,
 }
 
@@ -60,7 +62,7 @@ impl StatelessWidget for AppGrid {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let theme = WaosTheme::from_context(app, context);
         if self.rows.is_empty() {
-            return empty_grid_state(&theme, self.is_filtered, self.on_add_wasm.clone());
+            return empty_grid_state(&theme, self.is_filtered, self.on_get_apps.clone());
         }
 
         let rows = self.rows.clone();
@@ -148,13 +150,13 @@ impl StatelessWidget for AppGrid {
 fn empty_grid_state(
     theme: &WaosTheme,
     is_filtered: bool,
-    on_add_wasm: Option<Listener>,
+    on_get_apps: Option<Listener>,
 ) -> WidgetRef {
     let mut children: Vec<WidgetRef> = vec![
         Text::new(if is_filtered {
             "No matching apps"
         } else {
-            "No apps registered yet"
+            "No apps installed yet"
         })
         .style(
             TextStyle::new()
@@ -168,7 +170,7 @@ fn empty_grid_state(
         Text::new(if is_filtered {
             "Try a different search term."
         } else {
-            "Add a WebAssembly app to run it in its own sandboxed window."
+            "Browse the package store to install apps and command-line tools."
         })
         .style(
             TextStyle::new()
@@ -180,12 +182,12 @@ fn empty_grid_state(
         .into_widget(),
     ];
 
-    if !is_filtered && let Some(on_add) = on_add_wasm {
+    if !is_filtered && let Some(on_get) = on_get_apps {
         children.push(
             Padding::new(EdgeInsetsGeometry::only(10.0, 0.0, 0.0, 0.0))
                 .child(
                     CupertinoButton::filled(
-                        Text::new("Add App...")
+                        Text::new("Get Apps")
                             .style(
                                 TextStyle::new()
                                     .font_size(13.0)
@@ -193,7 +195,7 @@ fn empty_grid_state(
                                     .letter_spacing(0.0),
                             )
                             .into_widget(),
-                        Some(on_add),
+                        Some(on_get),
                     )
                     .size_style(CupertinoButtonSize::Small),
                 )
@@ -247,6 +249,7 @@ impl StatefulWidget for AppTile {
         AppTileState {
             state: StateData::new(),
             hovered: false,
+            pressed: false,
         }
     }
 }
@@ -254,6 +257,7 @@ impl StatefulWidget for AppTile {
 pub struct AppTileState {
     state: StateData<AppTile>,
     hovered: bool,
+    pressed: bool,
 }
 
 impl State for AppTileState {
@@ -262,7 +266,10 @@ impl State for AppTileState {
 
     fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
         let theme = WaosTheme::from_context(app, context);
-        let hovered = app.get(self).hovered;
+        let (hovered, pressed) = {
+            let st = app.get(self);
+            (st.hovered, st.pressed)
+        };
         let w = self.widget(app);
         let row = w.row.clone();
         let icon_size = w.icon_size;
@@ -339,6 +346,21 @@ impl State for AppTileState {
         let long_remove = on_remove;
 
         let gesture = GestureDetector::new()
+            .on_tap_down(Rc::new(move |app, _| {
+                if !app.get(self).pressed {
+                    self.set_state(app, |s| s.pressed = true);
+                }
+            }))
+            .on_tap_up(Rc::new(move |app, _| {
+                if app.get(self).pressed {
+                    self.set_state(app, |s| s.pressed = false);
+                }
+            }))
+            .on_tap_cancel(Listener::new(move |app| {
+                if app.get(self).pressed {
+                    self.set_state(app, |s| s.pressed = false);
+                }
+            }))
             .on_tap(Listener::new(move |app| {
                 tap_open(app, open_id.clone());
             }))
@@ -362,7 +384,11 @@ impl State for AppTileState {
                     long_remove.clone(),
                 );
             }))
-            .child(content);
+            .child(
+                AnimatedScale::new(if pressed { 0.94 } else { 1.0 }, Duration::from_millis(120))
+                    .curve(Curves::ease_out())
+                    .child(content),
+            );
 
         MouseRegion::new()
             .cursor(SystemMouseCursors::CLICK.into())

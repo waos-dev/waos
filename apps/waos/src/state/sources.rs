@@ -17,7 +17,6 @@ pub struct SourcesState {
     packages: Arc<dyn PackageManager>,
     manager: Arc<AppManager>,
     runtime: tokio::runtime::Handle,
-    open: bool,
     loaded_once: bool,
     fetched: Vec<FetchedSource>,
     remote_icons: HashMap<String, Arc<[u8]>>,
@@ -58,7 +57,6 @@ impl SourcesState {
             packages,
             manager,
             runtime,
-            open: false,
             loaded_once: false,
             fetched: Vec::new(),
             remote_icons: HashMap::new(),
@@ -76,7 +74,6 @@ impl SourcesState {
             .filter_map(|a| a.icon_bytes.map(|b| (a.entry.id, b)))
             .collect();
         project_store(
-            self.open,
             &self.fetched,
             &installed,
             &installed_icons,
@@ -86,19 +83,11 @@ impl SourcesState {
         )
     }
 
-    pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.open = true;
+    /// Triggers an initial source index fetch the first time a Packages screen opens.
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
         self.error = None;
-        cx.notify();
         if !self.loaded_once {
             self.refresh_all(cx);
-        }
-    }
-
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open {
-            self.open = false;
-            cx.notify();
         }
     }
 

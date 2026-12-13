@@ -135,6 +135,9 @@ pub struct SourcePackage {
     /// CLI command names exposed in `/bin` by this package (e.g. `["rg"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
+    /// Canonical IDs of packages required by this package.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
     /// Optional relative path or URL to an extracted icon image (e.g. `waos.app-zed.png`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
@@ -234,6 +237,9 @@ impl SourceIndex {
                     "source entry `{}` has invalid sha256 `{}`",
                     pkg.id, pkg.sha256
                 )));
+            }
+            for dep in &pkg.dependencies {
+                crate::manifest::validate_package_id(dep)?;
             }
         }
         Ok(())
@@ -496,6 +502,7 @@ pub fn build_source_index(repo_dir: &Path) -> Result<SourceIndex, PackageError> 
             license: meta.manifest.license,
             presentation,
             commands,
+            dependencies: meta.manifest.dependencies,
             icon,
             package: file_name,
             size: Some(bytes.len() as u64),

@@ -30,19 +30,17 @@ use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
 use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
 use crate::logic::ios_signing::{IosSigningModel, SigningStatus};
 use crate::logic::launcher::{LauncherModel, filter_launcher_rows};
-use crate::logic::sources::StoreModel;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViewHandle, GuestViews};
 use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
 use crate::ui::components::{
-    AlertAction, AlertPresentation, AppGrid, WaosAlert, WaosTheme, error_alert,
+    AlertAction, AlertPresentation, AppGrid, PageChrome, WaosAlert, WaosTheme, error_alert,
 };
 use crate::ui::guest::ProgramCanvas;
-use crate::ui::packages::{PackagesSheet, PackagesSheetPresentation, StoreActions};
+use crate::ui::packages::{StoreRouteContext, push_packages_page};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
-use crate::ui::store_actions_for;
 
 use self::bottom_bar::build_bottom_bar;
 use self::overview::build_overview_layer;
@@ -70,10 +68,8 @@ impl fmt::Debug for DeckReader {
 }
 
 impl StatelessWidget for DeckReader {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let launcher_model = self.launcher.read(app).model();
-        let store_model = self.sources.read(app).model();
-        let store_actions = store_actions_for(&self.sources);
         let (deck_model, search_query) = {
             let d = self.deck.read(app);
             (d.model().clone(), d.search_query().to_owned())
@@ -105,6 +101,7 @@ impl StatelessWidget for DeckReader {
         let add_launcher = self.launcher.clone();
         let host_view_id = self.host_view_id;
         let launch_launcher = self.launcher.clone();
+        let launch_from_store = self.launcher.clone();
         let stop_launcher = self.launcher.clone();
         let remove_launcher = self.launcher.clone();
         let dismiss_launcher = self.launcher.clone();
@@ -116,6 +113,17 @@ impl StatelessWidget for DeckReader {
         let close_guests = self.guest_views.clone();
         let allow_prompter = self.prompter.clone();
         let deny_prompter = self.prompter.clone();
+
+        let store_ctx = StoreRouteContext {
+            sources: self.sources.clone(),
+            chrome: PageChrome::Mobile,
+            on_open_app: Rc::new(move |app, id| {
+                launch_from_store.update(app, |s, cx| s.launch_or_focus(id, cx));
+            }),
+            on_install_file: Listener::new(move |app| {
+                add_launcher.update(app, |s, cx| s.pick_and_add_wasm(Some(host_view_id), cx));
+            }),
+        };
 
         let ios_signing_model = self.ios_signing.as_ref().map(|s| s.read(app).model());
         let ios_signing_actions = match &self.ios_signing {
@@ -142,16 +150,14 @@ impl StatelessWidget for DeckReader {
 
         DeckView {
             launcher: launcher_model,
-            store: store_model,
-            store_actions,
             ios_signing: ios_signing_model,
             ios_signing_actions,
             deck: deck_model,
             search_query,
             tabs,
             active_prompt,
-            on_add_wasm: Listener::new(move |app| {
-                add_launcher.update(app, |s, cx| s.pick_and_add_wasm(Some(host_view_id), cx));
+            on_open_packages: Listener::new(move |app| {
+                push_packages_page(app, context, store_ctx.clone());
             }),
             on_launch_or_focus: Rc::new(move |app, id| {
                 launch_launcher.update(app, |s, cx| s.launch_or_focus(id, cx));
@@ -224,15 +230,14 @@ impl Default for IosSigningActions {
 /// Safari-style Deck widget taking view-models and host callbacks.
 pub struct DeckView {
     pub launcher: LauncherModel,
-    pub store: StoreModel,
-    pub store_actions: StoreActions,
     pub ios_signing: Option<IosSigningModel>,
     pub ios_signing_actions: IosSigningActions,
     pub deck: DeckModel,
     pub search_query: String,
     pub tabs: Vec<(TabEntry, Option<GuestViewHandle>)>,
     pub active_prompt: Option<(u64, PermissionPromptModel)>,
-    pub on_add_wasm: Listener,
+    /// Primary action opening the Packages store via Waft's `Navigator`.
+    pub on_open_packages: Listener,
     pub on_launch_or_focus: StringCallback,
     pub on_stop: StringCallback,
     pub on_remove: StringCallback,
@@ -410,29 +415,6 @@ impl State for DeckViewState {
             layers.push(animated_overview);
         }
 
-        if w.store.open {
-            let close_on_open = w.store_actions.on_close.clone();
-            let launch_cb = w.on_launch_or_focus.clone();
-            layers.push(
-                PackagesSheet {
-                    model: w.store.clone(),
-                    presentation: PackagesSheetPresentation::MobileFullScreen,
-                    on_close: w.store_actions.on_close.clone(),
-                    on_refresh: w.store_actions.on_refresh.clone(),
-                    on_add_source: w.store_actions.on_add_source.clone(),
-                    on_remove_source: w.store_actions.on_remove_source.clone(),
-                    on_install: w.store_actions.on_install.clone(),
-                    on_uninstall: w.store_actions.on_uninstall.clone(),
-                    on_open_app: Rc::new(move |app, id| {
-                        close_on_open.call(app);
-                        (launch_cb)(app, id);
-                    }),
-                    on_dismiss_error: w.store_actions.on_dismiss_error.clone(),
-                }
-                .into_widget(),
-            );
-        }
-
         if let Some((prompt_id, model)) = &w.active_prompt {
             let prompt_id = *prompt_id;
             let on_allow_cb = w.on_resolve_prompt.clone();
@@ -534,7 +516,7 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
     let on_open = w.on_launch_or_focus.clone();
     let on_stop = w.on_stop.clone();
     let on_remove = w.on_remove.clone();
-    let on_add_wasm = w.on_add_wasm.clone();
+    let on_open_packages = w.on_open_packages.clone();
 
     let grid = LayoutBuilder::new(move |_app, _ctx, constraints| {
         AppGrid {
@@ -546,7 +528,7 @@ fn build_home_body(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
             on_open: on_open.clone(),
             on_stop: on_stop.clone(),
             on_remove: on_remove.clone(),
-            on_add_wasm: Some(on_add_wasm.clone()),
+            on_get_apps: Some(on_open_packages.clone()),
             on_columns_measured: None,
         }
         .into_widget()
@@ -585,12 +567,11 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
 
     let packages_btn = bar_icon_button(
         CupertinoIcons::cube_box(),
-        21.0,
+        22.0,
         theme,
-        w.store_actions.on_open.clone(),
+        w.on_open_packages.clone(),
     );
-    let add_btn = bar_icon_button(CupertinoIcons::add(), 22.0, theme, w.on_add_wasm.clone());
-    let mut actions = Vec::with_capacity(3);
+    let mut actions = Vec::with_capacity(2);
     if let Some(signing) = &w.ios_signing {
         let (icon, color) = if signing.is_ready() {
             (CupertinoIcons::bolt_fill(), theme.accent)
@@ -605,7 +586,6 @@ fn build_home_header(w: &DeckView, theme: &WaosTheme) -> WidgetRef {
         ));
     }
     actions.push(packages_btn);
-    actions.push(add_btn);
 
     Padding::new(EdgeInsets::from_ltrb(20.0, 14.0, 12.0, 4.0))
         .child(
@@ -822,8 +802,6 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: None,
                     ios_signing_actions: IosSigningActions::default(),
                     deck,
@@ -844,7 +822,7 @@ mod tests {
                             reason: Some("Run brush shell".to_owned()),
                         },
                     )),
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(move |_, id| launched_cb.borrow_mut().push(id)),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),
@@ -906,8 +884,6 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: None,
                     ios_signing_actions: IosSigningActions::default(),
                     deck,
@@ -921,7 +897,7 @@ mod tests {
                         None,
                     )],
                     active_prompt: None,
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(|_, _| {}),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),
@@ -969,15 +945,13 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: None,
                     ios_signing_actions: IosSigningActions::default(),
                     deck: DeckModel::default(),
                     search_query: String::new(),
                     tabs: Vec::new(),
                     active_prompt: None,
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(|_, _| {}),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),
@@ -1079,15 +1053,13 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: None,
                     ios_signing_actions: IosSigningActions::default(),
                     deck,
                     search_query: String::new(),
                     tabs: vec![(entry, Some(handle))],
                     active_prompt: None,
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(|_, _| {}),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),
@@ -1141,8 +1113,6 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: Some(IosSigningModel {
                         status: SigningStatus::NotConfigured,
                         sheet_open: true,
@@ -1157,7 +1127,7 @@ mod tests {
                     search_query: String::new(),
                     tabs: Vec::new(),
                     active_prompt: None,
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(|_, _| {}),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),
@@ -1185,8 +1155,6 @@ mod tests {
                 .debug_show_checked_mode_banner(false)
                 .home(DeckView {
                     launcher: sample_launcher(),
-                    store: StoreModel::default(),
-                    store_actions: StoreActions::default(),
                     ios_signing: Some(IosSigningModel {
                         status: SigningStatus::Ready(SigningCertInfo {
                             subject: "Apple Development: Alice".to_owned(),
@@ -1200,7 +1168,7 @@ mod tests {
                     search_query: String::new(),
                     tabs: Vec::new(),
                     active_prompt: None,
-                    on_add_wasm: Listener::new(|_| {}),
+                    on_open_packages: Listener::new(|_| {}),
                     on_launch_or_focus: Rc::new(|_, _| {}),
                     on_stop: Rc::new(|_, _| {}),
                     on_remove: Rc::new(|_, _| {}),

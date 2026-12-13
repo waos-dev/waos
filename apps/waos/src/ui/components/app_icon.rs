@@ -1,14 +1,16 @@
-//! Apple continuous-superellipse app icon artwork with deterministic fallback gradient, running
-//! status dot, and launching spinner overlay.
+//! Apple continuous-superellipse app icon artwork with classic iOS/macOS blueprint placeholder
+//! geometry for iconless packages, running status dot, and launching spinner overlay.
 
+use std::any::Any;
 use std::sync::Arc;
 
+use waft::ui::{FillRule, PaintStyle, PathBuilder, rrect_radii_elliptical};
 use waft::{
-    Alignment, AlignmentGeometry, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
-    BorderSide, BorderStyle, BoxDecoration, BoxFit, BoxShadow, Brightness, Center, Clip,
-    ClipRSuperellipse, Color, DecoratedBox, DecorationPosition, FontWeight, Image, IntoWidget,
-    LinearGradient, Offset, Positioned, RoundedSuperellipseBorder, ShapeDecoration, SizedBox,
-    Stack, Text, TextAlign, TextStyle, WidgetRef,
+    Alignment, AlignmentGeometry, App, BlurStyle, Border, BorderRadius, BorderRadiusGeometry,
+    BorderSide, BorderStyle, BoxDecoration, BoxFit, BoxShadow, Brightness, Canvas, Center, Clip,
+    ClipRSuperellipse, Color, CustomPaint, CustomPainter, DecoratedBox, DecorationPosition, Image,
+    IntoWidget, LinearGradient, Offset, Paint, Positioned, RRect, Radius, Rect,
+    RoundedSuperellipseBorder, ShapeDecoration, Size, SizedBox, Stack, Stroke, WidgetRef,
 };
 use waft_cupertino::CupertinoActivityIndicator;
 
@@ -17,53 +19,122 @@ use crate::ui::components::theme::WaosTheme;
 /// Apple continuous squircle corner ratio (`13.5 / 60` on iOS/macOS app icons).
 const ICON_CORNER_SHARE: f64 = 0.225;
 
-/// Deterministic top/bottom gradient pair for an app icon squircle based on its `app_id`.
-fn app_icon_gradient(app_id: &str) -> (Color, Color) {
-    const PALETTE: [(Color, Color); 8] = [
-        (
-            Color::from_argb(255, 46, 154, 255),
-            Color::from_argb(255, 0, 106, 235),
-        ), // Blue
-        (
-            Color::from_argb(255, 118, 116, 245),
-            Color::from_argb(255, 76, 74, 212),
-        ), // Indigo
-        (
-            Color::from_argb(255, 206, 114, 250),
-            Color::from_argb(255, 162, 64, 224),
-        ), // Purple
-        (
-            Color::from_argb(255, 255, 92, 124),
-            Color::from_argb(255, 224, 36, 76),
-        ), // Pink
-        (
-            Color::from_argb(255, 255, 179, 48),
-            Color::from_argb(255, 236, 130, 0),
-        ), // Orange
-        (
-            Color::from_argb(255, 68, 220, 108),
-            Color::from_argb(255, 34, 176, 72),
-        ), // Green
-        (
-            Color::from_argb(255, 76, 202, 234),
-            Color::from_argb(255, 26, 158, 194),
-        ), // Teal
-        (
-            Color::from_argb(255, 92, 112, 134),
-            Color::from_argb(255, 58, 72, 90),
-        ), // Slate
-    ];
-    let mut hash: usize = 2166136261;
-    for byte in app_id.as_bytes() {
-        hash ^= usize::from(*byte);
-        hash = hash.wrapping_mul(16777619);
+/// Vector painter rendering the classic Apple iOS/macOS blueprint default app icon grid
+/// (concentric keyline circles, central rounded keyline square, 45° diagonals, and orthogonal
+/// drafting lines) crisp at any logical size and Retina scale.
+struct BlueprintIconPainter {
+    brightness: Brightness,
+}
+
+impl BlueprintIconPainter {
+    fn stroke_paint(color: Color, width: f64) -> Paint {
+        let mut paint = Paint::from_color(color.into());
+        paint.style = PaintStyle::Stroke(Stroke::new(width as f32));
+        paint
     }
-    PALETTE[hash % PALETTE.len()]
+
+    fn line(canvas: &mut Canvas, a: Offset, b: Offset, paint: &Paint) {
+        let mut path = PathBuilder::new();
+        path.move_to(a);
+        path.line_to(b);
+        canvas.draw_path(&path.build(), FillRule::NonZero, paint);
+    }
+
+    fn circle(canvas: &mut Canvas, center: Offset, radius: f64, paint: &Paint) {
+        let rect = Rect::from_ltwh(
+            center.dx() - radius,
+            center.dy() - radius,
+            radius * 2.0,
+            radius * 2.0,
+        );
+        let r = radius as f32;
+        canvas.draw_rrect_radii_elliptical(rect, [[r, r]; 4], paint);
+    }
+
+    fn rounded_square(canvas: &mut Canvas, center: Offset, side: f64, radius: f64, paint: &Paint) {
+        let half = side / 2.0;
+        let rrect = RRect::from_rect_and_radius(
+            Rect::from_ltwh(center.dx() - half, center.dy() - half, side, side),
+            Radius::circular(radius),
+        );
+        canvas.draw_rrect_radii_elliptical(
+            rrect.outer_rect(),
+            rrect_radii_elliptical(rrect),
+            paint,
+        );
+    }
+}
+
+impl CustomPainter for BlueprintIconPainter {
+    fn paint(&self, _app: &mut App, canvas: &mut Canvas, size: Size) {
+        let w = size.width();
+        let h = size.height();
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let s = w.min(h);
+        let cx = w / 2.0;
+        let cy = h / 2.0;
+        let center = Offset::new(cx, cy);
+
+        let (fine_color, keyline_color, wash_color) = match self.brightness {
+            Brightness::Light => (
+                Color::from_argb(64, 118, 148, 192),
+                Color::from_argb(122, 86, 126, 184),
+                Color::from_argb(18, 90, 140, 212),
+            ),
+            Brightness::Dark => (
+                Color::from_argb(54, 130, 172, 232),
+                Color::from_argb(114, 150, 194, 248),
+                Color::from_argb(22, 120, 170, 242),
+            ),
+        };
+
+        let fine_width = (s * 0.014).clamp(0.55, 0.95);
+        let keyline_width = (s * 0.017).clamp(0.7, 1.15);
+        let fine = Self::stroke_paint(fine_color, fine_width);
+        let keyline = Self::stroke_paint(keyline_color, keyline_width);
+        let wash = Paint::from_color(wash_color.into());
+
+        // Soft blueprint circular tint wash inside the main template circle.
+        Self::circle(canvas, center, s * 0.395, &wash);
+
+        // 45° diagonals spanning corner to corner.
+        Self::line(canvas, Offset::new(0.0, 0.0), Offset::new(w, h), &fine);
+        Self::line(canvas, Offset::new(w, 0.0), Offset::new(0.0, h), &fine);
+
+        // Orthogonal center crosshairs & outer golden-ratio grid lines (Apple icon template).
+        let outer = s * 0.105;
+        let inner = s * 0.275;
+        for pos in [outer, inner, s - inner, s - outer] {
+            Self::line(canvas, Offset::new(pos, 0.0), Offset::new(pos, h), &fine);
+            Self::line(canvas, Offset::new(0.0, pos), Offset::new(w, pos), &fine);
+        }
+        Self::line(canvas, Offset::new(cx, 0.0), Offset::new(cx, h), &fine);
+        Self::line(canvas, Offset::new(0.0, cy), Offset::new(w, cy), &fine);
+
+        // Keyline concentric circles & centered rounded square (classic iOS default icon).
+        Self::rounded_square(canvas, center, s * 0.62, s * 0.075, &keyline);
+        Self::circle(canvas, center, s * 0.395, &keyline);
+        Self::circle(canvas, center, s * 0.225, &keyline);
+        Self::circle(canvas, center, s * 0.085, &fine);
+    }
+
+    fn should_repaint(&self, _app: &App, old_delegate: &dyn CustomPainter) -> bool {
+        old_delegate
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_none_or(|prev| prev.brightness != self.brightness)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 /// Builds an Apple-style continuous superellipse app icon (rendered from package `icon_bytes` when
-/// provided, falling back to a deterministic vertical gradient + initial letter) with soft drop
-/// shadow, hairline rim, and optional live running status dot.
+/// provided, falling back to the vector Apple blueprint template icon) with soft drop shadow,
+/// hairline rim, and optional live running status dot.
 pub fn app_icon_squircle(
     name: &str,
     app_id: &str,
@@ -78,8 +149,8 @@ pub fn app_icon_squircle(
 /// Full-status app icon superellipse supporting package image artwork, running indicator dot, and
 /// launching spinner overlay.
 pub fn app_icon_squircle_with_status(
-    name: &str,
-    app_id: &str,
+    _name: &str,
+    _app_id: &str,
     icon_bytes: Option<Arc<[u8]>>,
     size: f64,
     running: bool,
@@ -88,41 +159,39 @@ pub fn app_icon_squircle_with_status(
 ) -> WidgetRef {
     let corners = BorderRadiusGeometry::circular(size * ICON_CORNER_SHARE);
 
-    let fill: WidgetRef = if let Some(bytes) = icon_bytes {
-        DecoratedBox::new(BoxDecoration::new().color(theme.surface))
-            .child(
-                Image::memory(bytes)
-                    .width(size)
-                    .height(size)
-                    .fit(BoxFit::Cover),
-            )
-            .into_widget()
-    } else {
-        let initial = name
-            .chars()
-            .find(|c| !c.is_whitespace())
-            .or_else(|| app_id.chars().next())
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_else(|| "A".to_owned());
-        let (top_color, bottom_color) = app_icon_gradient(app_id);
-        let gradient = LinearGradient::new(vec![top_color, bottom_color])
-            .begin(AlignmentGeometry::Alignment(Alignment::TOP_CENTER))
-            .end(AlignmentGeometry::Alignment(Alignment::BOTTOM_CENTER));
-        let glyph = Center::new().child(
-            Text::new(initial)
-                .style(
-                    TextStyle::new()
-                        .color(Color::from_argb(255, 255, 255, 255))
-                        .font_size((size * 0.44).round())
-                        .font_weight(FontWeight::W600)
-                        .letter_spacing(0.0),
+    let fill: WidgetRef =
+        if let Some(bytes) = icon_bytes {
+            DecoratedBox::new(BoxDecoration::new().color(theme.surface))
+                .child(
+                    Image::memory(bytes)
+                        .width(size)
+                        .height(size)
+                        .fit(BoxFit::Cover),
                 )
-                .text_align(TextAlign::Center),
-        );
-        DecoratedBox::new(BoxDecoration::new().gradient(gradient))
-            .child(SizedBox::new().width(size).height(size).child(glyph))
-            .into_widget()
-    };
+                .into_widget()
+        } else {
+            let (top_color, bottom_color) = match theme.brightness {
+                Brightness::Light => (
+                    Color::from_argb(255, 252, 253, 255),
+                    Color::from_argb(255, 236, 242, 250),
+                ),
+                Brightness::Dark => (
+                    Color::from_argb(255, 42, 50, 65),
+                    Color::from_argb(255, 28, 34, 46),
+                ),
+            };
+            let gradient = LinearGradient::new(vec![top_color, bottom_color])
+                .begin(AlignmentGeometry::Alignment(Alignment::TOP_CENTER))
+                .end(AlignmentGeometry::Alignment(Alignment::BOTTOM_CENTER));
+
+            DecoratedBox::new(BoxDecoration::new().gradient(gradient))
+                .child(CustomPaint::new().size(Size::new(size, size)).painter(
+                    BlueprintIconPainter {
+                        brightness: theme.brightness,
+                    },
+                ))
+                .into_widget()
+        };
 
     let artwork: WidgetRef = if launching {
         SizedBox::new()
@@ -165,9 +234,9 @@ pub fn app_icon_squircle_with_status(
     .child(clipped);
 
     let shadow = BoxShadow::new(
-        Color::from_argb(46, 0, 0, 0),
+        Color::from_argb(38, 0, 0, 0),
         Offset::new(0.0, size * 0.03),
-        size * 0.09,
+        size * 0.08,
         0.0,
         BlurStyle::Normal,
     );

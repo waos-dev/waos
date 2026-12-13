@@ -62,7 +62,13 @@ pub struct StorePackageModel {
     pub version: Option<String>,
     pub installed_version: Option<String>,
     pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub repository: Option<String>,
+    pub license: Option<String>,
     pub presentation: Presentation,
+    pub commands: Vec<String>,
+    pub dependencies: Vec<String>,
+    pub size: Option<u64>,
     pub icon_bytes: Option<Arc<[u8]>>,
     /// Source specifier providing this package (`None` for locally-installed-only packages).
     pub source_spec: Option<String>,
@@ -72,10 +78,15 @@ pub struct StorePackageModel {
     pub state: PackageInstallState,
 }
 
-/// Complete view model rendered by the Packages / Sources sheet.
+impl StorePackageModel {
+    pub fn is_installed(&self) -> bool {
+        matches!(self.state, PackageInstallState::Installed { .. })
+    }
+}
+
+/// Complete view model rendered by the Packages / Sources screens.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreModel {
-    pub open: bool,
     pub refreshing: bool,
     pub sources: Vec<SourceEntryModel>,
     pub packages: Vec<StorePackageModel>,
@@ -93,7 +104,6 @@ pub struct FetchedSource {
 /// Projects configured sources, installed package manifests, cached icons, and active installs
 /// into a deterministic [`StoreModel`].
 pub fn project_store(
-    open: bool,
     fetched_sources: &[FetchedSource],
     installed: &[PackageManifest],
     installed_icons: &HashMap<String, Arc<[u8]>>,
@@ -147,7 +157,30 @@ pub fn project_store(
                 version: pkg.version.clone(),
                 installed_version: local.and_then(|m| m.version.clone()),
                 description: pkg.description.clone(),
+                homepage: pkg
+                    .homepage
+                    .clone()
+                    .or_else(|| local.and_then(|m| m.homepage.clone())),
+                repository: pkg
+                    .repository
+                    .clone()
+                    .or_else(|| local.and_then(|m| m.repository.clone())),
+                license: pkg
+                    .license
+                    .clone()
+                    .or_else(|| local.and_then(|m| m.license.clone())),
                 presentation: pkg.presentation,
+                commands: if !pkg.commands.is_empty() {
+                    pkg.commands.clone()
+                } else {
+                    local.map(|m| m.command_names()).unwrap_or_default()
+                },
+                dependencies: if !pkg.dependencies.is_empty() {
+                    pkg.dependencies.clone()
+                } else {
+                    local.map(|m| m.dependencies.clone()).unwrap_or_default()
+                },
+                size: pkg.size,
                 icon_bytes,
                 source_spec: Some(src.spec.clone()),
                 package_ref: Some(pkg.package.clone()),
@@ -181,7 +214,13 @@ pub fn project_store(
             version: manifest.version.clone(),
             installed_version: manifest.version.clone(),
             description: manifest.description.clone(),
+            homepage: manifest.homepage.clone(),
+            repository: manifest.repository.clone(),
+            license: manifest.license.clone(),
             presentation,
+            commands: manifest.command_names(),
+            dependencies: manifest.dependencies.clone(),
+            size: None,
             icon_bytes: installed_icons.get(&manifest.id).cloned(),
             source_spec: None,
             package_ref: None,
@@ -201,11 +240,55 @@ pub fn project_store(
     });
 
     StoreModel {
-        open,
         refreshing,
         sources,
         packages,
         error,
+    }
+}
+
+/// Filters packages to installed (or actively installing) entries matching `query`.
+pub fn filter_installed_packages(
+    packages: &[StorePackageModel],
+    query: &str,
+) -> Vec<StorePackageModel> {
+    let installed: Vec<StorePackageModel> = packages
+        .iter()
+        .filter(|pkg| {
+            matches!(
+                pkg.state,
+                PackageInstallState::Installed { .. } | PackageInstallState::Installing { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    filter_store_packages(&installed, query)
+}
+
+/// Counts installed packages that have a newer version available from a configured source.
+pub fn updatable_count(packages: &[StorePackageModel]) -> usize {
+    packages
+        .iter()
+        .filter(|pkg| {
+            matches!(
+                pkg.state,
+                PackageInstallState::Installed { updatable: true }
+            )
+        })
+        .count()
+}
+
+/// Formats a byte size cleanly for package detail views (e.g. `7.3 MB`, `320 KB`).
+pub fn format_package_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -381,6 +464,7 @@ mod tests {
             license: None,
             icon: None,
             default: Some("main".to_owned()),
+            dependencies: Vec::new(),
             components,
         }
     }
@@ -401,6 +485,7 @@ mod tests {
                 Presentation::Terminal
             },
             commands: Vec::new(),
+            dependencies: Vec::new(),
             icon: None,
             package: format!("{id}.wapk"),
             size: None,
@@ -434,7 +519,6 @@ mod tests {
         );
 
         let model = project_store(
-            true,
             &sources,
             &installed,
             &HashMap::new(),
@@ -443,8 +527,9 @@ mod tests {
             None,
         );
 
-        assert!(model.open);
         assert!(!model.refreshing);
+        assert_eq!(updatable_count(&model.packages), 1);
+        assert_eq!(filter_installed_packages(&model.packages, "").len(), 4);
         // Window apps come first, then terminal tools sorted by name.
         let ids: Vec<&str> = model.packages.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["zed", "brush", "coreutils", "wget"]);

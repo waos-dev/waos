@@ -1,138 +1,758 @@
-//! `Packages` browse tab: clean search bar, grouped `APPS` & `TOOLS` sections, and Apple App
-//! Store-style tinted action pills (`Get`, `Update`, `Open`, `Remove`).
+//! Primary App Store-inspired `Packages` screen:
+//! - Spring-sliding `Discover` | `Installed` switcher + `Sources` / `Refresh` nav actions.
+//! - Scalable `Discover` layout: scrollbar-free category chips (`All`, `Apps`, `CLI Tools`),
+//!   horizontal Spotlight carousel (`PageView` with animated dots on phone, free-gliding shelf on
+//!   desktop), and `See All`-capped sections adapting between 1-column (phone) and 2-column (desktop).
+//! - Smooth `AnimatedSwitcher` cross-fades across segment/category/search transitions and `Hero`
+//!   icon flight into `PackageDetailPage`.
 
+use std::fmt;
 use std::rc::Rc;
+use std::time::Duration;
 
 use waft::{
-    BorderRadius, Center, Column, CrossAxisAlignment, EdgeInsetsGeometry, Expanded, FontWeight,
-    IntoWidget, Listener, MainAxisSize, Padding, Row, SizedBox, SliverChildListDelegate,
-    SliverList, SliverPadding, Text, TextAlign, TextEditingControllerRef, TextOverflow, TextStyle,
-    ValueChanged, WidgetRef,
+    AnimatedSwitcher, App, Axis, BorderRadius, BuildContext, Center, Column, CrossAxisAlignment,
+    Curves, EdgeInsetsGeometry, Expanded, FontWeight, GestureDetector, Handle, HitTestBehavior,
+    IntoWidget, KeyedSubtree, LayoutBuilder, Listenable, Listener, MainAxisSize, MouseRegion,
+    Padding, Ref, Row, ScrollBehaviorRef, ScrollConfiguration, SingleChildScrollView, SizedBox,
+    SliverChildListDelegate, SliverList, SliverPadding, State, StateData, StatefulWidget, Text,
+    TextAlign, TextEditingController, TextEditingControllerLeaf, TextEditingControllerRef,
+    TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
 };
-use waft_cupertino::{CupertinoIcons, CupertinoSearchTextField};
-use waos_cap_packages::Presentation;
+use waft_cupertino::{CupertinoActivityIndicator, CupertinoIcons, CupertinoSearchTextField};
+use waft_services::SystemMouseCursors;
 
 use crate::logic::sources::{
-    PackageInstallState, StoreModel, StorePackageModel, filter_store_packages, package_subtitle,
-    split_by_presentation,
+    PackageInstallState, SourceStatus, StoreModel, StorePackageModel, filter_installed_packages,
+    filter_store_packages, package_subtitle, split_by_presentation, updatable_count,
 };
-use crate::ui::components::{WaosScrollView, WaosTheme, app_icon_squircle};
+use crate::ui::components::{
+    PageChrome, PageScaffoldSpec, WaosScrollView, WaosTheme, app_icon_squircle, pop_page,
+};
 
 use super::controls::{
-    PillStyle, action_pill_button, glyph_tile, grouped_card, install_progress_pill, pill_button,
-    section_header, trash_icon_button,
+    PillStyle, filter_chip, glyph_tile, grouped_card, inline_error_banner, nav_icon_button,
+    nav_row, no_scrollbar_behavior, package_action_controls, package_icon_hero, pill_button,
+    segmented_switcher, store_section_header, tinted_glyph_tile,
 };
+use super::spotlight::build_spotlight_shelf;
+
+/// Breakpoint switching package lists from single-column (phone) to 2-column (desktop/tablet).
+const TWO_COLUMN_BREAKPOINT: f64 = 560.0;
+/// Maximum items previewed per section in `Discover -> All` before revealing `See All`.
+const ALL_SECTION_PREVIEW_LIMIT: usize = 4;
+/// Maximum GUI apps highlighted in the horizontal Featured Spotlight shelf.
+const SPOTLIGHT_CARD_LIMIT: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BrowseSegment {
+    Discover,
+    Installed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DiscoverCategory {
+    All,
+    Apps,
+    CliTools,
+}
+
+#[derive(Clone)]
+pub(super) struct RowActions {
+    pub(super) on_install: ValueChanged<String>,
+    pub(super) on_uninstall: ValueChanged<String>,
+    pub(super) on_open_app: ValueChanged<String>,
+    pub(super) on_select_package: ValueChanged<String>,
+}
+
+/// Primary package management screen pushed from Home via `CupertinoPageRoute`.
+pub struct PackagesPage {
+    pub model: StoreModel,
+    pub chrome: PageChrome,
+    pub on_refresh: Listener,
+    pub on_install: ValueChanged<String>,
+    pub on_uninstall: ValueChanged<String>,
+    pub on_open_app: ValueChanged<String>,
+    pub on_select_package: ValueChanged<String>,
+    pub on_open_sources: Listener,
+    pub on_install_file: Listener,
+    pub on_dismiss_error: Listener,
+}
+
+impl fmt::Debug for PackagesPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PackagesPage")
+            .field("packages", &self.model.packages.len())
+            .field("sources", &self.model.sources.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatefulWidget for PackagesPage {
+    type State = PackagesPageState;
+
+    fn create_state(&self) -> PackagesPageState {
+        PackagesPageState {
+            state: StateData::new(),
+            segment: BrowseSegment::Discover,
+            category: DiscoverCategory::All,
+            search_controller: None,
+            search_query: String::new(),
+        }
+    }
+}
+
+pub struct PackagesPageState {
+    state: StateData<PackagesPage>,
+    segment: BrowseSegment,
+    category: DiscoverCategory,
+    search_controller: Option<Ref<TextEditingController>>,
+    search_query: String,
+}
+
+impl PackagesPageState {
+    fn on_search_typed(self: Handle<Self>, app: &mut App) {
+        let next = app
+            .get(self)
+            .search_controller
+            .as_ref()
+            .map(|c| c.text_value(app).to_owned())
+            .unwrap_or_default();
+        if app.get(self).search_query != next {
+            self.set_state(app, |s| s.search_query = next);
+        }
+    }
+
+    fn select_segment(self: Handle<Self>, app: &mut App, segment: BrowseSegment) {
+        if app.get(self).segment != segment {
+            self.set_state(app, |s| s.segment = segment);
+        }
+    }
+
+    fn select_category(self: Handle<Self>, app: &mut App, category: DiscoverCategory) {
+        if app.get(self).category != category {
+            self.set_state(app, |s| s.category = category);
+        }
+    }
+
+    fn handle_escape(self: Handle<Self>, app: &mut App, context: BuildContext) {
+        if !app.get(self).search_query.is_empty() {
+            if let Some(ctrl) = app.get(self).search_controller.clone() {
+                ctrl.clear(app);
+            }
+            self.set_state(app, |s| s.search_query.clear());
+            return;
+        }
+        if app.get(self).segment == BrowseSegment::Discover
+            && app.get(self).category != DiscoverCategory::All
+        {
+            self.set_state(app, |s| s.category = DiscoverCategory::All);
+            return;
+        }
+        pop_page(app, context);
+    }
+}
+
+impl State for PackagesPageState {
+    type Widget = PackagesPage;
+    waft::state_accessors!();
+
+    fn init_state(self: Handle<Self>, app: &mut App) {
+        let ctrl = TextEditingController::new(app);
+        ctrl.add_listener(app, Listener::new(move |app| self.on_search_typed(app)));
+        app.get_mut(self).search_controller = Some(ctrl);
+    }
+
+    fn dispose(self: Handle<Self>, app: &mut App) {
+        if let Some(ctrl) = app.get_mut(self).search_controller.take() {
+            ctrl.dispose(app);
+        }
+    }
+
+    fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
+        let theme = WaosTheme::from_context(app, context);
+        let no_scrollbars = no_scrollbar_behavior(app, context);
+        let w = self.widget(app);
+        let model = w.model.clone();
+        let chrome = w.chrome.clone();
+        let on_refresh = w.on_refresh.clone();
+        let on_install = w.on_install.clone();
+        let on_uninstall = w.on_uninstall.clone();
+        let on_open_app = w.on_open_app.clone();
+        let on_select_package = w.on_select_package.clone();
+        let on_open_sources = w.on_open_sources.clone();
+        let on_install_file = w.on_install_file.clone();
+        let on_dismiss_error = w.on_dismiss_error.clone();
+
+        let (segment, category, query, search_ctrl) = {
+            let st = app.get(self);
+            (
+                st.segment,
+                st.category,
+                st.search_query.clone(),
+                st.search_controller
+                    .as_ref()
+                    .expect("initialized in init_state")
+                    .erase(),
+            )
+        };
+
+        let any_source_error = model
+            .sources
+            .iter()
+            .any(|s| matches!(s.status, SourceStatus::Error(_)));
+        let has_updates = updatable_count(&model.packages) > 0;
+
+        let switcher = segmented_switcher(
+            "Discover",
+            "Installed",
+            segment == BrowseSegment::Installed,
+            has_updates.then_some(theme.accent),
+            &theme,
+            Listener::new(move |app| self.select_segment(app, BrowseSegment::Discover)),
+            Listener::new(move |app| self.select_segment(app, BrowseSegment::Installed)),
+        );
+
+        let trailing = build_trailing_actions(
+            model.refreshing,
+            any_source_error,
+            &theme,
+            on_open_sources.clone(),
+            on_refresh,
+        );
+
+        let mut sections: Vec<WidgetRef> = Vec::new();
+        if let Some(err) = &model.error {
+            sections.push(inline_error_banner(err, &theme, on_dismiss_error));
+        }
+
+        let on_select_category: ValueChanged<DiscoverCategory> =
+            Rc::new(move |app, next| self.select_category(app, next));
+
+        let list_body = build_browse_body(
+            &model,
+            segment,
+            category,
+            &query,
+            search_ctrl,
+            &theme,
+            no_scrollbars,
+            on_select_category,
+            on_install,
+            on_uninstall,
+            on_open_app,
+            on_select_package,
+            on_open_sources,
+            on_install_file,
+        );
+        sections.push(Expanded::new(list_body).into_widget());
+
+        let body = Column::new()
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .children(sections)
+            .into_widget();
+
+        chrome.build_page(
+            app,
+            context,
+            PageScaffoldSpec {
+                title: "Packages".to_owned(),
+                previous_title: Some("WaOS".to_owned()),
+                middle: Some(switcher),
+                trailing: Some(trailing),
+                body,
+                on_escape: Some(Listener::new(move |app| self.handle_escape(app, context))),
+            },
+        )
+    }
+}
+
+fn build_trailing_actions(
+    refreshing: bool,
+    source_error: bool,
+    theme: &WaosTheme,
+    on_open_sources: Listener,
+    on_refresh: Listener,
+) -> WidgetRef {
+    let sources_btn = nav_icon_button(
+        CupertinoIcons::square_stack_3d_up(),
+        source_error,
+        theme,
+        on_open_sources,
+    );
+
+    let refresh_btn: WidgetRef = if refreshing {
+        SizedBox::new()
+            .width(30.0)
+            .height(30.0)
+            .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.0)))
+            .into_widget()
+    } else {
+        nav_icon_button(CupertinoIcons::arrow_clockwise(), false, theme, on_refresh)
+    };
+
+    Row::new()
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Center)
+        .spacing(4.0)
+        .children([sources_btn, refresh_btn])
+        .into_widget()
+}
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_packages_tab(
+fn build_browse_body(
     model: &StoreModel,
+    segment: BrowseSegment,
+    category: DiscoverCategory,
     query: &str,
     search_controller: TextEditingControllerRef,
     theme: &WaosTheme,
+    no_scrollbars: ScrollBehaviorRef,
+    on_select_category: ValueChanged<DiscoverCategory>,
     on_install: ValueChanged<String>,
     on_uninstall: ValueChanged<String>,
     on_open_app: ValueChanged<String>,
-    on_switch_to_sources: Listener,
+    on_select_package: ValueChanged<String>,
+    on_open_sources: Listener,
+    on_install_file: Listener,
 ) -> WidgetRef {
-    if model.packages.is_empty() {
-        return build_empty_packages(model.sources.is_empty(), theme, on_switch_to_sources);
+    if segment == BrowseSegment::Discover && model.packages.is_empty() {
+        return build_empty_discover(
+            model.sources.is_empty(),
+            theme,
+            on_open_sources,
+            on_install_file,
+        );
     }
 
+    let search_bar = build_search_bar(search_controller, theme);
+    let actions = RowActions {
+        on_install,
+        on_uninstall,
+        on_open_app,
+        on_select_package,
+    };
+
+    let model_owned = model.clone();
+    let query_owned = query.to_owned();
+    let theme_copy = *theme;
+    let is_searching = !query.trim().is_empty();
+    let transition_key = format!("{segment:?}:{category:?}:{is_searching}");
+
+    let scroll_area = LayoutBuilder::new(move |_app, _ctx, constraints| {
+        let two_columns = constraints.max_width >= TWO_COLUMN_BREAKPOINT;
+        let items = match segment {
+            BrowseSegment::Discover => build_discover_sections(
+                &model_owned,
+                category,
+                &query_owned,
+                two_columns,
+                &theme_copy,
+                &no_scrollbars,
+                &on_select_category,
+                &actions,
+            ),
+            BrowseSegment::Installed => build_installed_sections(
+                &model_owned,
+                &query_owned,
+                two_columns,
+                &theme_copy,
+                &actions,
+                on_install_file.clone(),
+            ),
+        };
+
+        let content: WidgetRef = if items.is_empty() {
+            Center::new()
+                .child(
+                    Text::new(if query_owned.trim().is_empty() {
+                        "No packages installed yet"
+                    } else {
+                        "No matching packages"
+                    })
+                    .style(
+                        TextStyle::new()
+                            .font_size(13.5)
+                            .letter_spacing(0.0)
+                            .color(theme_copy.text_secondary),
+                    ),
+                )
+                .into_widget()
+        } else {
+            WaosScrollView::new([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
+                0.0, 0.0, 0.0, 24.0,
+            ))
+            .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
+                items,
+            ))))
+            .into_widget()])
+            .into_widget()
+        };
+
+        AnimatedSwitcher::new(Duration::from_millis(200))
+            .switch_in_curve(Curves::ease_out_cubic())
+            .switch_out_curve(Curves::ease_in_cubic())
+            .child(KeyedSubtree::new(content).key(ValueKey::new(transition_key.clone()).into()))
+            .into_widget()
+    });
+
+    Column::new()
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .children([search_bar, Expanded::new(scroll_area).into_widget()])
+        .into_widget()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_discover_sections(
+    model: &StoreModel,
+    category: DiscoverCategory,
+    query: &str,
+    two_columns: bool,
+    theme: &WaosTheme,
+    no_scrollbars: &ScrollBehaviorRef,
+    on_select_category: &ValueChanged<DiscoverCategory>,
+    actions: &RowActions,
+) -> Vec<WidgetRef> {
     let filtered = filter_store_packages(&model.packages, query);
-    let search_bar = Padding::new(EdgeInsetsGeometry::from_ltrb(16.0, 10.0, 16.0, 4.0))
+
+    if !query.trim().is_empty() {
+        if filtered.is_empty() {
+            return Vec::new();
+        }
+        let count_label = count_caption(filtered.len(), "result", "results");
+        let refs: Vec<&StorePackageModel> = filtered.iter().collect();
+        return vec![
+            store_section_header("Results", None, Some(count_label), theme),
+            build_package_grid(&refs, false, two_columns, theme, actions),
+        ];
+    }
+
+    let (apps, tools) = split_by_presentation(&filtered);
+    let mut items: Vec<WidgetRef> = Vec::new();
+
+    items.push(build_category_bar(
+        category,
+        theme,
+        no_scrollbars,
+        on_select_category,
+    ));
+
+    match category {
+        DiscoverCategory::All => {
+            if !apps.is_empty() {
+                let see_all = {
+                    let cb = Rc::clone(on_select_category);
+                    Some((
+                        "See All",
+                        Listener::new(move |app| cb(app, DiscoverCategory::Apps)),
+                    ))
+                };
+                items.push(store_section_header("Apps", see_all, None, theme));
+                let featured: Vec<&StorePackageModel> =
+                    apps.iter().copied().take(SPOTLIGHT_CARD_LIMIT).collect();
+                items.push(build_spotlight_shelf(
+                    &featured,
+                    two_columns,
+                    theme,
+                    no_scrollbars,
+                    actions,
+                ));
+            }
+            if !tools.is_empty() {
+                let see_all = (tools.len() > ALL_SECTION_PREVIEW_LIMIT).then(|| {
+                    let cb = Rc::clone(on_select_category);
+                    (
+                        "See All",
+                        Listener::new(move |app| cb(app, DiscoverCategory::CliTools)),
+                    )
+                });
+                let preview: Vec<&StorePackageModel> = tools
+                    .iter()
+                    .copied()
+                    .take(ALL_SECTION_PREVIEW_LIMIT)
+                    .collect();
+                let caption = see_all
+                    .is_none()
+                    .then(|| count_caption(tools.len(), "tool", "tools"));
+                items.push(store_section_header(
+                    "Command-Line Tools",
+                    see_all,
+                    caption,
+                    theme,
+                ));
+                items.push(build_package_grid(
+                    &preview,
+                    false,
+                    two_columns,
+                    theme,
+                    actions,
+                ));
+            }
+        }
+        DiscoverCategory::Apps => {
+            if !apps.is_empty() {
+                items.push(store_section_header(
+                    "Apps",
+                    None,
+                    Some(count_caption(apps.len(), "app", "apps")),
+                    theme,
+                ));
+                items.push(build_package_grid(
+                    &apps,
+                    false,
+                    two_columns,
+                    theme,
+                    actions,
+                ));
+            }
+        }
+        DiscoverCategory::CliTools => {
+            if !tools.is_empty() {
+                items.push(store_section_header(
+                    "Command-Line Tools",
+                    None,
+                    Some(count_caption(tools.len(), "tool", "tools")),
+                    theme,
+                ));
+                items.push(build_package_grid(
+                    &tools,
+                    false,
+                    two_columns,
+                    theme,
+                    actions,
+                ));
+            }
+        }
+    }
+
+    items
+}
+
+fn build_installed_sections(
+    model: &StoreModel,
+    query: &str,
+    two_columns: bool,
+    theme: &WaosTheme,
+    actions: &RowActions,
+    on_install_file: Listener,
+) -> Vec<WidgetRef> {
+    let filtered = filter_installed_packages(&model.packages, query);
+    let mut items: Vec<WidgetRef> = Vec::new();
+
+    if query.trim().is_empty() {
+        let updatable: Vec<&StorePackageModel> = filtered
+            .iter()
+            .filter(|p| matches!(p.state, PackageInstallState::Installed { updatable: true }))
+            .collect();
+        let rest: Vec<StorePackageModel> = filtered
+            .iter()
+            .filter(|p| !matches!(p.state, PackageInstallState::Installed { updatable: true }))
+            .cloned()
+            .collect();
+
+        if !updatable.is_empty() {
+            let update_ids: Vec<String> = updatable.iter().map(|p| p.id.clone()).collect();
+            let install_cb = actions.on_install.clone();
+            let update_all = (
+                "Update All",
+                Listener::new(move |app| {
+                    for id in &update_ids {
+                        install_cb(app, id.clone());
+                    }
+                }),
+            );
+            items.push(store_section_header(
+                "Updates",
+                Some(update_all),
+                None,
+                theme,
+            ));
+            items.push(build_package_grid(
+                &updatable,
+                true,
+                two_columns,
+                theme,
+                actions,
+            ));
+        }
+
+        let (apps, tools) = split_by_presentation(&rest);
+        if !apps.is_empty() {
+            items.push(store_section_header(
+                "Apps",
+                None,
+                Some(count_caption(apps.len(), "app", "apps")),
+                theme,
+            ));
+            items.push(build_package_grid(&apps, true, two_columns, theme, actions));
+        }
+        if !tools.is_empty() {
+            items.push(store_section_header(
+                "Command-Line Tools",
+                None,
+                Some(count_caption(tools.len(), "tool", "tools")),
+                theme,
+            ));
+            items.push(build_package_grid(
+                &tools,
+                true,
+                two_columns,
+                theme,
+                actions,
+            ));
+        }
+
+        items.push(store_section_header("Local Package", None, None, theme));
+        items.push(grouped_card(
+            vec![nav_row(
+                tinted_glyph_tile(
+                    CupertinoIcons::tray_arrow_down(),
+                    32.0,
+                    16.0,
+                    theme.accent,
+                    theme.accent_tint,
+                ),
+                "Install from File...",
+                Some("Sideload a local .wapk or .wasm package"),
+                None,
+                theme,
+                on_install_file,
+            )],
+            56.0,
+            theme,
+        ));
+    } else if !filtered.is_empty() {
+        let count_label = count_caption(filtered.len(), "result", "results");
+        let refs: Vec<&StorePackageModel> = filtered.iter().collect();
+        items.push(store_section_header(
+            "Results",
+            None,
+            Some(count_label),
+            theme,
+        ));
+        items.push(build_package_grid(&refs, true, two_columns, theme, actions));
+    }
+
+    items
+}
+
+fn build_category_bar(
+    active: DiscoverCategory,
+    theme: &WaosTheme,
+    no_scrollbars: &ScrollBehaviorRef,
+    on_select: &ValueChanged<DiscoverCategory>,
+) -> WidgetRef {
+    let entries = [
+        ("All", DiscoverCategory::All),
+        ("Apps", DiscoverCategory::Apps),
+        ("CLI Tools", DiscoverCategory::CliTools),
+    ];
+    let chips: Vec<WidgetRef> = entries
+        .into_iter()
+        .map(|(label, cat)| {
+            let cb = Rc::clone(on_select);
+            filter_chip(
+                label,
+                active == cat,
+                theme,
+                Listener::new(move |app| cb(app, cat)),
+            )
+        })
+        .collect();
+
+    Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 8.0, 0.0, 2.0))
+        .child(ScrollConfiguration::new(
+            no_scrollbars.clone(),
+            SingleChildScrollView::new()
+                .scroll_direction(Axis::Horizontal)
+                .padding(EdgeInsetsGeometry::from_ltrb(16.0, 0.0, 16.0, 0.0))
+                .child(
+                    Row::new()
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .spacing(8.0)
+                        .children(chips),
+                ),
+        ))
+        .into_widget()
+}
+
+/// Renders packages as a single-column grouped card on compact widths, or a balanced 2-column
+/// App Store grid inside a grouped card on desktop/tablet widths.
+fn build_package_grid(
+    packages: &[&StorePackageModel],
+    allow_cli_remove: bool,
+    two_columns: bool,
+    theme: &WaosTheme,
+    actions: &RowActions,
+) -> WidgetRef {
+    if !two_columns {
+        let rows: Vec<WidgetRef> = packages
+            .iter()
+            .map(|pkg| build_package_row(pkg, allow_cli_remove, theme, actions))
+            .collect();
+        return grouped_card(rows, 68.0, theme);
+    }
+
+    let mut paired_rows: Vec<WidgetRef> = Vec::with_capacity(packages.len().div_ceil(2));
+    for chunk in packages.chunks(2) {
+        let left = Expanded::new(build_package_row(
+            chunk[0],
+            allow_cli_remove,
+            theme,
+            actions,
+        ))
+        .into_widget();
+        let right = if let Some(second) = chunk.get(1) {
+            Expanded::new(build_package_row(second, allow_cli_remove, theme, actions)).into_widget()
+        } else {
+            Expanded::new(SizedBox::new()).into_widget()
+        };
+        paired_rows.push(
+            Row::new()
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .spacing(6.0)
+                .children([left, right])
+                .into_widget(),
+        );
+    }
+    grouped_card(paired_rows, 14.0, theme)
+}
+
+fn build_search_bar(search_controller: TextEditingControllerRef, theme: &WaosTheme) -> WidgetRef {
+    Padding::new(EdgeInsetsGeometry::from_ltrb(16.0, 10.0, 16.0, 4.0))
         .child(
-            SizedBox::new().height(32.0).child(
+            SizedBox::new().height(34.0).child(
                 CupertinoSearchTextField::new()
                     .controller(search_controller)
                     .placeholder("Search packages")
                     .style(
                         TextStyle::new()
-                            .font_size(13.0)
+                            .font_size(13.5)
                             .letter_spacing(0.0)
                             .color(theme.text_primary),
                     )
                     .placeholder_style(
                         TextStyle::new()
-                            .font_size(13.0)
+                            .font_size(13.5)
                             .letter_spacing(0.0)
                             .color(theme.text_tertiary),
                     )
-                    .item_size(14.0)
-                    .border_radius(BorderRadius::circular(8.0))
+                    .item_size(14.5)
+                    .border_radius(BorderRadius::circular(9.0))
                     .padding(EdgeInsetsGeometry::from_ltrb(4.0, 5.0, 6.0, 5.0))
                     .prefix_insets(EdgeInsetsGeometry::from_ltrb(8.0, 0.0, 2.0, 0.0))
                     .suffix_insets(EdgeInsetsGeometry::from_ltrb(0.0, 0.0, 6.0, 0.0)),
             ),
         )
-        .into_widget();
-
-    let body = if filtered.is_empty() {
-        Center::new()
-            .child(
-                Text::new("No matching packages").style(
-                    TextStyle::new()
-                        .font_size(13.5)
-                        .letter_spacing(0.0)
-                        .color(theme.text_secondary),
-                ),
-            )
-            .into_widget()
-    } else {
-        let (apps, tools) = split_by_presentation(&filtered);
-        let mut items: Vec<WidgetRef> = Vec::new();
-        if !apps.is_empty() {
-            items.push(section_header("APPS", theme));
-            let rows = apps
-                .into_iter()
-                .map(|pkg| {
-                    build_package_row(
-                        pkg,
-                        theme,
-                        on_install.clone(),
-                        on_uninstall.clone(),
-                        on_open_app.clone(),
-                    )
-                })
-                .collect();
-            items.push(grouped_card(rows, 66.0, theme));
-        }
-        if !tools.is_empty() {
-            items.push(section_header("COMMAND-LINE TOOLS", theme));
-            let rows = tools
-                .into_iter()
-                .map(|pkg| {
-                    build_package_row(
-                        pkg,
-                        theme,
-                        on_install.clone(),
-                        on_uninstall.clone(),
-                        on_open_app.clone(),
-                    )
-                })
-                .collect();
-            items.push(grouped_card(rows, 66.0, theme));
-        }
-
-        WaosScrollView::new([SliverPadding::new(EdgeInsetsGeometry::from_ltrb(
-            0.0, 0.0, 0.0, 16.0,
-        ))
-        .sliver(SliverList::new(Rc::new(SliverChildListDelegate::new(
-            items,
-        ))))
-        .into_widget()])
-        .into_widget()
-    };
-
-    Column::new()
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .children([search_bar, Expanded::new(body).into_widget()])
         .into_widget()
 }
 
-fn build_empty_packages(
+fn build_empty_discover(
     no_sources: bool,
     theme: &WaosTheme,
-    on_switch_to_sources: Listener,
+    on_open_sources: Listener,
+    on_install_file: Listener,
 ) -> WidgetRef {
     let title = if no_sources {
         "No Package Sources"
@@ -140,46 +760,10 @@ fn build_empty_packages(
         "No Packages Found"
     };
     let subtitle = if no_sources {
-        "Add a source to browse and install apps or command-line tools."
+        "Add a package source or install a local .wapk file."
     } else {
         "Configured sources did not return any packages."
     };
-
-    let mut items = vec![
-        glyph_tile(CupertinoIcons::cube_box(), 48.0, 22.0, theme),
-        SizedBox::new().height(4.0).into_widget(),
-        Text::new(title)
-            .text_align(TextAlign::Center)
-            .style(
-                TextStyle::new()
-                    .font_size(14.5)
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(-0.1)
-                    .color(theme.text_primary),
-            )
-            .into_widget(),
-        Text::new(subtitle)
-            .text_align(TextAlign::Center)
-            .style(
-                TextStyle::new()
-                    .font_size(12.5)
-                    .letter_spacing(0.0)
-                    .color(theme.text_secondary),
-            )
-            .into_widget(),
-    ];
-    if no_sources {
-        items.push(
-            Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 8.0, 0.0, 0.0))
-                .child(pill_button(
-                    "Add Source...",
-                    PillStyle::TintedAccent,
-                    theme,
-                    on_switch_to_sources,
-                ))
-                .into_widget(),
-        );
-    }
 
     Center::new()
         .child(
@@ -188,7 +772,50 @@ fn build_empty_packages(
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .spacing(6.0)
-                    .children(items),
+                    .children([
+                        glyph_tile(CupertinoIcons::cube_box(), 48.0, 22.0, theme),
+                        SizedBox::new().height(4.0).into_widget(),
+                        Text::new(title)
+                            .text_align(TextAlign::Center)
+                            .style(
+                                TextStyle::new()
+                                    .font_size(14.5)
+                                    .font_weight(FontWeight::W600)
+                                    .letter_spacing(-0.1)
+                                    .color(theme.text_primary),
+                            )
+                            .into_widget(),
+                        Text::new(subtitle)
+                            .text_align(TextAlign::Center)
+                            .style(
+                                TextStyle::new()
+                                    .font_size(12.5)
+                                    .letter_spacing(0.0)
+                                    .color(theme.text_secondary),
+                            )
+                            .into_widget(),
+                        Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 10.0, 0.0, 0.0))
+                            .child(
+                                Row::new()
+                                    .main_axis_size(MainAxisSize::Min)
+                                    .spacing(8.0)
+                                    .children([
+                                        pill_button(
+                                            "Manage Sources",
+                                            PillStyle::TintedAccent,
+                                            theme,
+                                            on_open_sources,
+                                        ),
+                                        pill_button(
+                                            "Install from File...",
+                                            PillStyle::NeutralMuted,
+                                            theme,
+                                            on_install_file,
+                                        ),
+                                    ]),
+                            )
+                            .into_widget(),
+                    ]),
             ),
         )
         .into_widget()
@@ -196,137 +823,101 @@ fn build_empty_packages(
 
 fn build_package_row(
     pkg: &StorePackageModel,
+    allow_cli_remove: bool,
     theme: &WaosTheme,
-    on_install: ValueChanged<String>,
-    on_uninstall: ValueChanged<String>,
-    on_open_app: ValueChanged<String>,
+    actions: &RowActions,
 ) -> WidgetRef {
-    let icon = match pkg.presentation {
-        Presentation::Window => app_icon_squircle(
+    let icon = package_icon_hero(
+        &pkg.id,
+        app_icon_squircle(
             &pkg.name,
             &pkg.id,
             pkg.icon_bytes.clone(),
-            40.0,
+            42.0,
             false,
             theme,
         ),
-        Presentation::Terminal => glyph_tile(
-            CupertinoIcons::chevron_left_slash_chevron_right(),
-            40.0,
-            17.0,
-            theme,
-        ),
-    };
+    );
 
-    let subtitle = package_subtitle(pkg);
+    let info_id = pkg.id.clone();
+    let on_select_info = actions.on_select_package.clone();
     let info = Expanded::new(
-        Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .spacing(2.0)
-            .children([
-                Text::new(&pkg.name)
-                    .max_lines(1)
-                    .overflow(TextOverflow::Ellipsis)
-                    .style(
-                        TextStyle::new()
-                            .font_size(13.5)
-                            .font_weight(FontWeight::W600)
-                            .letter_spacing(0.0)
-                            .color(theme.text_primary),
-                    )
-                    .into_widget(),
-                Text::new(subtitle)
-                    .max_lines(1)
-                    .overflow(TextOverflow::Ellipsis)
-                    .style(
-                        TextStyle::new()
-                            .font_size(11.5)
-                            .letter_spacing(0.0)
-                            .color(theme.text_secondary),
-                    )
-                    .into_widget(),
-            ]),
+        MouseRegion::new()
+            .cursor(SystemMouseCursors::CLICK.into())
+            .child(
+                GestureDetector::new()
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(Listener::new(move |app| {
+                        on_select_info(app, info_id.clone());
+                    }))
+                    .child(
+                        Column::new()
+                            .main_axis_size(MainAxisSize::Min)
+                            .cross_axis_alignment(CrossAxisAlignment::Start)
+                            .spacing(2.0)
+                            .children([
+                                Text::new(&pkg.name)
+                                    .max_lines(1)
+                                    .overflow(TextOverflow::Ellipsis)
+                                    .style(
+                                        TextStyle::new()
+                                            .font_size(14.0)
+                                            .font_weight(FontWeight::W600)
+                                            .letter_spacing(-0.1)
+                                            .color(theme.text_primary),
+                                    )
+                                    .into_widget(),
+                                Text::new(package_subtitle(pkg))
+                                    .max_lines(1)
+                                    .overflow(TextOverflow::Ellipsis)
+                                    .style(
+                                        TextStyle::new()
+                                            .font_size(12.0)
+                                            .letter_spacing(0.0)
+                                            .color(theme.text_secondary),
+                                    )
+                                    .into_widget(),
+                            ]),
+                    ),
+            ),
     )
     .into_widget();
 
-    let id = pkg.id.clone();
-    let trailing: WidgetRef = match pkg.state {
-        PackageInstallState::Available => {
-            let install_cb = on_install;
-            action_pill_button(
-                "Get",
-                PillStyle::TintedAccent,
-                theme,
-                Listener::new(move |app| (install_cb)(app, id.clone())),
-            )
-        }
-        PackageInstallState::Installing { progress_permille } => {
-            install_progress_pill(progress_permille, theme)
-        }
-        PackageInstallState::Installed { updatable: true } => {
-            let install_cb = on_install;
-            let uninstall_cb = on_uninstall;
-            let id_up = id.clone();
-            Row::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .spacing(6.0)
-                .children([
-                    trash_icon_button(
-                        theme,
-                        Listener::new(move |app| (uninstall_cb)(app, id.clone())),
-                    ),
-                    action_pill_button(
-                        "Update",
-                        PillStyle::TintedAccent,
-                        theme,
-                        Listener::new(move |app| (install_cb)(app, id_up.clone())),
-                    ),
-                ])
-                .into_widget()
-        }
-        PackageInstallState::Installed { updatable: false } => match pkg.presentation {
-            Presentation::Window => {
-                let open_cb = on_open_app;
-                let uninstall_cb = on_uninstall;
-                let id_open = id.clone();
-                Row::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Center)
-                    .spacing(6.0)
-                    .children([
-                        trash_icon_button(
-                            theme,
-                            Listener::new(move |app| (uninstall_cb)(app, id.clone())),
-                        ),
-                        action_pill_button(
-                            "Open",
-                            PillStyle::NeutralAccent,
-                            theme,
-                            Listener::new(move |app| (open_cb)(app, id_open.clone())),
-                        ),
-                    ])
-                    .into_widget()
-            }
-            Presentation::Terminal => {
-                let uninstall_cb = on_uninstall;
-                action_pill_button(
-                    "Remove",
-                    PillStyle::NeutralMuted,
-                    theme,
-                    Listener::new(move |app| (uninstall_cb)(app, id.clone())),
-                )
-            }
-        },
-    };
+    let action = package_action_controls(
+        pkg,
+        allow_cli_remove,
+        theme,
+        actions.on_install.clone(),
+        actions.on_uninstall.clone(),
+        actions.on_open_app.clone(),
+        Some(actions.on_select_package.clone()),
+    );
+
+    let tap_icon_id = pkg.id.clone();
+    let on_select_icon = actions.on_select_package.clone();
+    let leading = MouseRegion::new()
+        .cursor(SystemMouseCursors::CLICK.into())
+        .child(
+            GestureDetector::new()
+                .behavior(HitTestBehavior::Opaque)
+                .on_tap(Listener::new(move |app| {
+                    on_select_icon(app, tap_icon_id.clone());
+                }))
+                .child(icon),
+        )
+        .into_widget();
 
     Padding::new(EdgeInsetsGeometry::from_ltrb(14.0, 10.0, 14.0, 10.0))
         .child(
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .spacing(12.0)
-                .children([icon, info, trailing]),
+                .children([leading, info, action]),
         )
         .into_widget()
+}
+
+fn count_caption(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
 }

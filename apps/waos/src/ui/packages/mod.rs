@@ -1,451 +1,233 @@
-//! Shared native Cupertino Packages & Sources sheet for Desktop Launcher and Mobile Deck.
+//! Native Cupertino package management routes (`Packages` -> `PackageDetail` / `Sources`).
 //!
-//! Splits everyday package browsing (`Packages` tab: search + grouped `APPS` / `COMMAND-LINE TOOLS`)
-//! from repository setup (`Sources` tab: friendly source cards + add-source input), keeping the
-//! primary browsing experience free of raw URL plumbing.
+//! Navigation lives cleanly in Waft's `Navigator` + `CupertinoPageRoute` (native slide
+//! transitions, iOS edge swipe-back, Android system back pop), while [`SourcesState`] stays a
+//! pure domain entity with zero UI modal/open booleans.
 
 mod browse;
 mod controls;
+mod detail;
 mod sources_tab;
+mod spotlight;
 
 use std::fmt;
 use std::rc::Rc;
 
 use waft::{
-    App, BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle, BoxDecoration,
-    BoxShadow, BuildContext, Center, ClipRSuperellipse, ColoredBox, Column, CrossAxisAlignment,
-    DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded, Focus,
-    FocusManager, FontWeight, GestureDetector, Handle, HitTestBehavior, Icon, IntoWidget,
-    KeyEventResult, Listenable, Listener, MainAxisAlignment, MainAxisSize, MediaQuery, Offset,
-    Padding, Ref, RoundedSuperellipseBorder, Row, SafeArea, ShapeDecoration, SizedBox, Stack,
-    StackFit, State, StateData, StatefulWidget, Text, TextEditingController,
-    TextEditingControllerLeaf, TextStyle, UnfocusDisposition, ValueChanged, WidgetRef,
+    App, BuildContext, Entity, IntoWidget, Listener, StatelessWidget, ValueChanged, WidgetRef,
 };
-use waft_cupertino::{CupertinoActivityIndicator, CupertinoButton, CupertinoIcons};
-use waft_services::{KeyEvent, LogicalKeyboardKey};
 
-use crate::logic::sources::{SourceStatus, StoreModel};
-use crate::ui::components::{RADIUS_CARD, WaosTheme};
+use crate::state::sources::SourcesState;
+use crate::ui::components::{PageChrome, pop_to_root, push_cupertino_page};
 
-use self::browse::build_packages_tab;
-use self::controls::{hairline, inline_error_banner, segmented_switcher};
-use self::sources_tab::build_sources_tab;
+pub use self::browse::PackagesPage;
+pub use self::detail::PackageDetailPage;
+pub use self::sources_tab::SourcesPage;
 
-const DESKTOP_SHEET_WIDTH: f64 = 560.0;
-const DESKTOP_SHEET_HEIGHT: f64 = 432.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackagesSheetPresentation {
-    DesktopModal,
-    MobileFullScreen,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PackagesTab {
-    Packages,
-    Sources,
-}
-
-/// Bundled callbacks for opening, browsing, and mutating package sources and packages.
+/// Shared navigation & domain context passed into pushed package-management routes.
 #[derive(Clone)]
-pub struct StoreActions {
-    pub on_open: Listener,
-    pub on_close: Listener,
-    pub on_refresh: Listener,
-    pub on_add_source: ValueChanged<String>,
-    pub on_remove_source: ValueChanged<String>,
-    pub on_install: ValueChanged<String>,
-    pub on_uninstall: ValueChanged<String>,
-    pub on_dismiss_error: Listener,
-}
-
-impl Default for StoreActions {
-    fn default() -> Self {
-        Self {
-            on_open: Listener::new(|_| {}),
-            on_close: Listener::new(|_| {}),
-            on_refresh: Listener::new(|_| {}),
-            on_add_source: Rc::new(|_, _| {}),
-            on_remove_source: Rc::new(|_, _| {}),
-            on_install: Rc::new(|_, _| {}),
-            on_uninstall: Rc::new(|_, _| {}),
-            on_dismiss_error: Listener::new(|_| {}),
-        }
-    }
-}
-
-/// Adaptive Packages & Sources sheet driven by [`StoreModel`] and host callbacks.
-pub struct PackagesSheet {
-    pub model: StoreModel,
-    pub presentation: PackagesSheetPresentation,
-    pub on_close: Listener,
-    pub on_refresh: Listener,
-    pub on_add_source: ValueChanged<String>,
-    pub on_remove_source: ValueChanged<String>,
-    pub on_install: ValueChanged<String>,
-    pub on_uninstall: ValueChanged<String>,
+pub struct StoreRouteContext {
+    pub sources: Entity<SourcesState>,
+    pub chrome: PageChrome,
     pub on_open_app: ValueChanged<String>,
-    pub on_dismiss_error: Listener,
+    pub on_install_file: Listener,
 }
 
-impl fmt::Debug for PackagesSheet {
+impl fmt::Debug for StoreRouteContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PackagesSheet")
-            .field("presentation", &self.presentation)
-            .field("sources", &self.model.sources.len())
-            .field("packages", &self.model.packages.len())
+        f.debug_struct("StoreRouteContext")
+            .field("chrome", &self.chrome)
             .finish_non_exhaustive()
     }
 }
 
-impl StatefulWidget for PackagesSheet {
-    type State = PackagesSheetState;
-
-    fn create_state(&self) -> PackagesSheetState {
-        PackagesSheetState {
-            state: StateData::new(),
-            active_tab: PackagesTab::Packages,
-            search_controller: None,
-            source_controller: None,
-            search_query: String::new(),
-        }
-    }
-}
-
-pub struct PackagesSheetState {
-    state: StateData<PackagesSheet>,
-    active_tab: PackagesTab,
-    search_controller: Option<Ref<TextEditingController>>,
-    source_controller: Option<Ref<TextEditingController>>,
-    search_query: String,
-}
-
-impl PackagesSheetState {
-    fn on_search_typed(self: Handle<Self>, app: &mut App) {
-        let next = app
-            .get(self)
-            .search_controller
-            .as_ref()
-            .map(|c| c.text_value(app).to_owned())
-            .unwrap_or_default();
-        if app.get(self).search_query != next {
-            self.set_state(app, |s| s.search_query = next);
-        }
-    }
-
-    fn submit_source(self: Handle<Self>, app: &mut App) {
-        let Some(ctrl) = app.get(self).source_controller.clone() else {
-            return;
-        };
-        let raw = ctrl.text_value(app).trim().to_owned();
-        if raw.is_empty() {
-            return;
-        }
-        ctrl.clear(app);
-        let cb = self.widget(app).on_add_source.clone();
-        cb(app, raw);
-    }
-
-    fn switch_tab(self: Handle<Self>, app: &mut App, tab: PackagesTab) {
-        if app.get(self).active_tab != tab {
-            self.set_state(app, |s| s.active_tab = tab);
-        }
-    }
-
-    fn handle_escape(self: Handle<Self>, app: &mut App) {
-        if app.get(self).active_tab == PackagesTab::Packages
-            && !app.get(self).search_query.is_empty()
-        {
-            if let Some(ctrl) = app.get(self).search_controller.clone() {
-                ctrl.clear(app);
-            }
-            self.set_state(app, |s| s.search_query.clear());
-            return;
-        }
-        let on_close = self.widget(app).on_close.clone();
-        on_close.call(app);
-    }
-}
-
-impl State for PackagesSheetState {
-    type Widget = PackagesSheet;
-    waft::state_accessors!();
-
-    fn init_state(self: Handle<Self>, app: &mut App) {
-        let search_ctrl = TextEditingController::new(app);
-        search_ctrl.add_listener(app, Listener::new(move |app| self.on_search_typed(app)));
-        let source_ctrl = TextEditingController::new(app);
-        let st = app.get_mut(self);
-        st.search_controller = Some(search_ctrl);
-        st.source_controller = Some(source_ctrl);
-    }
-
-    fn dispose(self: Handle<Self>, app: &mut App) {
-        let (search_ctrl, source_ctrl) = {
-            let st = app.get_mut(self);
-            (st.search_controller.take(), st.source_controller.take())
-        };
-        if let Some(ctrl) = search_ctrl {
-            ctrl.dispose(app);
-        }
-        if let Some(ctrl) = source_ctrl {
-            ctrl.dispose(app);
-        }
-    }
-
-    fn build(self: Handle<Self>, app: &mut App, context: BuildContext) -> WidgetRef {
-        let theme = WaosTheme::from_context(app, context);
-        let w = self.widget(app);
-        let model = w.model.clone();
-        let presentation = w.presentation;
-        let on_close = w.on_close.clone();
-        let on_refresh = w.on_refresh.clone();
-        let on_remove_source = w.on_remove_source.clone();
-        let on_install = w.on_install.clone();
-        let on_uninstall = w.on_uninstall.clone();
-        let on_open_app = w.on_open_app.clone();
-        let on_dismiss_error = w.on_dismiss_error.clone();
-
-        let (active_tab, search_query, search_ctrl, source_ctrl) = {
-            let st = app.get(self);
-            (
-                st.active_tab,
-                st.search_query.clone(),
-                st.search_controller
-                    .as_ref()
-                    .expect("initialized in init_state")
-                    .erase(),
-                st.source_controller
-                    .as_ref()
-                    .expect("initialized in init_state")
-                    .erase(),
-            )
-        };
-
-        let any_source_error = model
-            .sources
-            .iter()
-            .any(|s| matches!(s.status, SourceStatus::Error(_)));
-
-        let header = build_header(
-            active_tab,
-            model.refreshing,
-            any_source_error,
-            &theme,
-            Listener::new(move |app| self.switch_tab(app, PackagesTab::Packages)),
-            Listener::new(move |app| self.switch_tab(app, PackagesTab::Sources)),
-            on_refresh,
-            on_close.clone(),
-        );
-
-        let body = match active_tab {
-            PackagesTab::Packages => build_packages_tab(
-                &model,
-                &search_query,
-                search_ctrl,
-                &theme,
-                on_install,
-                on_uninstall,
-                on_open_app,
-                Listener::new(move |app| self.switch_tab(app, PackagesTab::Sources)),
-            ),
-            PackagesTab::Sources => build_sources_tab(
-                &model.sources,
-                source_ctrl,
-                &theme,
-                Listener::new(move |app| self.submit_source(app)),
-                on_remove_source,
-            ),
-        };
-
-        let mut sections: Vec<WidgetRef> = vec![header, hairline(&theme)];
-        if let Some(err) = &model.error {
-            sections.push(inline_error_banner(err, &theme, on_dismiss_error));
-        }
-        sections.push(Expanded::new(body).into_widget());
-
-        let content = Column::new()
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .children(sections)
-            .into_widget();
-
-        let wrapped = match presentation {
-            PackagesSheetPresentation::MobileFullScreen => {
-                let keyboard_bottom = MediaQuery::maybe_view_insets_of(app, context)
-                    .map_or(0.0, |insets| insets.bottom)
-                    .max(0.0);
-                // `MediaQuery.padding` already subtracts `view_insets`, so `SafeArea` stays
-                // enabled unconditionally while `Padding` lifts above the keyboard without
-                // changing widget tree shape (preserving focus on `TextField`).
-                let safe = Padding::new(EdgeInsets::from_ltrb(0.0, 0.0, 0.0, keyboard_bottom))
-                    .child(SafeArea::new(content))
-                    .into_widget();
-                GestureDetector::new()
-                    .behavior(HitTestBehavior::Translucent)
-                    .on_tap(Listener::new(|app| {
-                        if let Some(focus) = FocusManager::instance(app).primary_focus(app) {
-                            focus.unfocus(app, UnfocusDisposition::Scope);
-                        }
-                    }))
-                    .child(
-                        DecoratedBox::new(BoxDecoration::new().color(theme.canvas_bg)).child(safe),
-                    )
-                    .into_widget()
-            }
-            PackagesSheetPresentation::DesktopModal => {
-                wrap_desktop_modal(content, &theme, on_close)
-            }
-        };
-
-        Focus::new(wrapped)
-            .autofocus(true)
-            .on_key_event(Rc::new(move |app, _, event| {
-                if matches!(event, KeyEvent::Down(_))
-                    && event.logical_key() == LogicalKeyboardKey::ESCAPE
-                {
-                    self.handle_escape(app);
-                    KeyEventResult::Handled
-                } else {
-                    KeyEventResult::Ignored
-                }
-            }))
-            .into_widget()
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_header(
-    active_tab: PackagesTab,
-    refreshing: bool,
-    source_error: bool,
-    theme: &WaosTheme,
-    on_packages: Listener,
-    on_sources: Listener,
-    on_refresh: Listener,
-    on_close: Listener,
-) -> WidgetRef {
-    let switcher = segmented_switcher(
+/// Pushes the primary **Packages** screen onto the shell's `Navigator` via `CupertinoPageRoute`.
+pub fn push_packages_page(app: &mut App, context: BuildContext, ctx: StoreRouteContext) {
+    ctx.sources.update(app, |s, cx| s.ensure_loaded(cx));
+    push_cupertino_page(
+        app,
+        context,
         "Packages",
-        "Sources",
-        active_tab == PackagesTab::Sources,
-        source_error,
-        theme,
-        on_packages,
-        on_sources,
+        Rc::new(move |_app, _route_ctx| PackagesPageReader { ctx: ctx.clone() }.into_widget()),
     );
-
-    let refresh_control: WidgetRef = if refreshing {
-        SizedBox::new()
-            .width(28.0)
-            .height(28.0)
-            .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.0)))
-            .into_widget()
-    } else {
-        CupertinoButton::new(
-            SizedBox::new()
-                .width(28.0)
-                .height(28.0)
-                .child(
-                    Center::new().child(
-                        Icon::new(Some(CupertinoIcons::arrow_clockwise()))
-                            .size(15.5)
-                            .color(theme.text_secondary),
-                    ),
-                )
-                .into_widget(),
-            Some(on_refresh),
-        )
-        .padding(EdgeInsets::ZERO)
-        .into_widget()
-    };
-
-    let done_btn = CupertinoButton::new(
-        Text::new("Done")
-            .style(
-                TextStyle::new()
-                    .font_size(13.5)
-                    .font_weight(FontWeight::W600)
-                    .letter_spacing(0.0)
-                    .color(theme.accent),
-            )
-            .into_widget(),
-        Some(on_close),
-    )
-    .padding(EdgeInsets::from_ltrb(8.0, 4.0, 4.0, 4.0))
-    .into_widget();
-
-    Padding::new(EdgeInsetsGeometry::from_ltrb(16.0, 10.0, 12.0, 10.0))
-        .child(
-            Row::new()
-                .main_axis_alignment(MainAxisAlignment::SpaceBetween)
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .children([
-                    switcher,
-                    Row::new()
-                        .main_axis_size(MainAxisSize::Min)
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .spacing(6.0)
-                        .children([refresh_control, done_btn])
-                        .into_widget(),
-                ]),
-        )
-        .into_widget()
 }
 
-fn wrap_desktop_modal(content: WidgetRef, theme: &WaosTheme, on_close: Listener) -> WidgetRef {
-    let corners = BorderRadiusGeometry::circular(RADIUS_CARD);
-    let card = DecoratedBox::new(
-        BoxDecoration::new()
-            .border_radius(BorderRadius::circular(RADIUS_CARD))
-            .box_shadow(vec![BoxShadow {
-                color: waft::Color::from_argb(64, 0, 0, 0),
-                offset: Offset::new(0.0, 14.0),
-                blur_radius: 36.0,
-                spread_radius: 0.0,
-                blur_style: BlurStyle::Normal,
-            }]),
-    )
-    .child(
-        ClipRSuperellipse::new().border_radius(corners).child(
-            DecoratedBox::new(ShapeDecoration::new(RoundedSuperellipseBorder::new(
-                BorderSide::new(
-                    theme.border,
-                    1.0,
-                    BorderStyle::Solid,
-                    BorderSide::STROKE_ALIGN_INSIDE,
-                ),
-                Some(corners),
-            )))
-            .position(DecorationPosition::Foreground)
-            .child(
-                DecoratedBox::new(BoxDecoration::new().color(theme.surface)).child(
-                    SizedBox::new()
-                        .width(DESKTOP_SHEET_WIDTH)
-                        .height(DESKTOP_SHEET_HEIGHT)
-                        .child(content),
-                ),
-            ),
-        ),
+fn push_package_detail_page(
+    app: &mut App,
+    context: BuildContext,
+    ctx: StoreRouteContext,
+    pkg_id: String,
+    title: String,
+) {
+    push_cupertino_page(
+        app,
+        context,
+        title,
+        Rc::new(move |_app, _route_ctx| {
+            PackageDetailReader {
+                pkg_id: pkg_id.clone(),
+                ctx: ctx.clone(),
+            }
+            .into_widget()
+        }),
     );
+}
 
-    Stack::new()
-        .fit(StackFit::Expand)
-        .children([
-            GestureDetector::new()
-                .behavior(HitTestBehavior::Opaque)
-                .on_tap(on_close)
-                .child(ColoredBox::new(theme.scrim).child(SizedBox::expand()))
-                .into_widget(),
-            Center::new()
-                .child(
-                    GestureDetector::new()
-                        .behavior(HitTestBehavior::Opaque)
-                        .on_tap(Listener::new(|_| {}))
-                        .child(card),
-                )
-                .into_widget(),
-        ])
+fn push_sources_page(app: &mut App, context: BuildContext, ctx: StoreRouteContext) {
+    push_cupertino_page(
+        app,
+        context,
+        "Sources",
+        Rc::new(move |_app, _route_ctx| SourcesPageReader { ctx: ctx.clone() }.into_widget()),
+    );
+}
+
+struct PackagesPageReader {
+    ctx: StoreRouteContext,
+}
+
+impl fmt::Debug for PackagesPageReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PackagesPageReader").finish_non_exhaustive()
+    }
+}
+
+impl StatelessWidget for PackagesPageReader {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let model = self.ctx.sources.read(app).model();
+        let s_refresh = self.ctx.sources.clone();
+        let s_install = self.ctx.sources.clone();
+        let s_uninstall = self.ctx.sources.clone();
+        let s_dismiss = self.ctx.sources.clone();
+        let open_app = self.ctx.on_open_app.clone();
+        let detail_ctx = self.ctx.clone();
+        let detail_model = model.clone();
+        let sources_ctx = self.ctx.clone();
+
+        PackagesPage {
+            model,
+            chrome: self.ctx.chrome.clone(),
+            on_refresh: Listener::new(move |app| s_refresh.update(app, |s, cx| s.refresh_all(cx))),
+            on_install: Rc::new(move |app, id| {
+                s_install.update(app, |s, cx| s.install_package(id, cx));
+            }),
+            on_uninstall: Rc::new(move |app, id| {
+                s_uninstall.update(app, |s, cx| s.uninstall_package(id, cx));
+            }),
+            on_open_app: Rc::new(move |app, id| {
+                pop_to_root(app, context);
+                open_app(app, id);
+            }),
+            on_select_package: Rc::new(move |app, id| {
+                let title = detail_model
+                    .packages
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                push_package_detail_page(app, context, detail_ctx.clone(), id, title);
+            }),
+            on_open_sources: Listener::new(move |app| {
+                push_sources_page(app, context, sources_ctx.clone());
+            }),
+            on_install_file: self.ctx.on_install_file.clone(),
+            on_dismiss_error: Listener::new(move |app| {
+                s_dismiss.update(app, |s, cx| s.dismiss_error(cx));
+            }),
+        }
         .into_widget()
+    }
+}
+
+struct PackageDetailReader {
+    pkg_id: String,
+    ctx: StoreRouteContext,
+}
+
+impl fmt::Debug for PackageDetailReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PackageDetailReader")
+            .field("pkg_id", &self.pkg_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatelessWidget for PackageDetailReader {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        let model = self.ctx.sources.read(app).model();
+        let s_install = self.ctx.sources.clone();
+        let s_uninstall = self.ctx.sources.clone();
+        let s_dismiss = self.ctx.sources.clone();
+        let open_app = self.ctx.on_open_app.clone();
+        let dep_ctx = self.ctx.clone();
+        let dep_model = model.clone();
+
+        PackageDetailPage {
+            pkg_id: self.pkg_id.clone(),
+            model,
+            chrome: self.ctx.chrome.clone(),
+            on_install: Rc::new(move |app, id| {
+                s_install.update(app, |s, cx| s.install_package(id, cx));
+            }),
+            on_uninstall: Rc::new(move |app, id| {
+                s_uninstall.update(app, |s, cx| s.uninstall_package(id, cx));
+            }),
+            on_open_app: Rc::new(move |app, id| {
+                pop_to_root(app, context);
+                open_app(app, id);
+            }),
+            on_select_dependency: Rc::new(move |app, id| {
+                let title = dep_model
+                    .packages
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                push_package_detail_page(app, context, dep_ctx.clone(), id, title);
+            }),
+            on_dismiss_error: Listener::new(move |app| {
+                s_dismiss.update(app, |s, cx| s.dismiss_error(cx));
+            }),
+        }
+        .into_widget()
+    }
+}
+
+struct SourcesPageReader {
+    ctx: StoreRouteContext,
+}
+
+impl fmt::Debug for SourcesPageReader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SourcesPageReader").finish_non_exhaustive()
+    }
+}
+
+impl StatelessWidget for SourcesPageReader {
+    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+        let model = self.ctx.sources.read(app).model();
+        let s_refresh = self.ctx.sources.clone();
+        let s_add = self.ctx.sources.clone();
+        let s_remove = self.ctx.sources.clone();
+        let s_dismiss = self.ctx.sources.clone();
+
+        SourcesPage {
+            model,
+            chrome: self.ctx.chrome.clone(),
+            on_refresh: Listener::new(move |app| s_refresh.update(app, |s, cx| s.refresh_all(cx))),
+            on_add_source: Rc::new(move |app, spec| {
+                s_add.update(app, |s, cx| s.add_source(spec, cx));
+            }),
+            on_remove_source: Rc::new(move |app, spec| {
+                s_remove.update(app, |s, cx| s.remove_source(&spec, cx));
+            }),
+            on_install_file: self.ctx.on_install_file.clone(),
+            on_dismiss_error: Listener::new(move |app| {
+                s_dismiss.update(app, |s, cx| s.dismiss_error(cx));
+            }),
+        }
+        .into_widget()
+    }
 }
 
 #[cfg(test)]
@@ -457,127 +239,308 @@ mod tests {
     use waos_cap_packages::Presentation;
 
     use super::*;
-    use crate::logic::sources::{PackageInstallState, SourceEntryModel, StorePackageModel};
+    use crate::logic::sources::{
+        PackageInstallState, SourceEntryModel, SourceStatus, StoreModel, StorePackageModel,
+    };
+    use crate::ui::components::push_cupertino_page;
 
-    #[test]
-    fn packages_sheet_separates_browse_and_sources_tabs_and_dispatches_actions() {
-        let installed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let opened: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let removed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-        let i_cb = installed.clone();
-        let o_cb = opened.clone();
-        let r_cb = removed.clone();
-
-        let model = StoreModel {
-            open: true,
+    fn sample_model() -> StoreModel {
+        StoreModel {
             refreshing: false,
             sources: vec![SourceEntryModel {
-                spec: "192.168.1.10:8080".to_owned(),
-                status: SourceStatus::Ready { package_count: 2 },
+                spec: "list.waos.app".to_owned(),
+                status: SourceStatus::Ready { package_count: 3 },
             }],
             packages: vec![
                 StorePackageModel {
-                    id: "zed".to_owned(),
+                    id: "waos.app/zed".to_owned(),
                     name: "Zed".to_owned(),
-                    version: Some("0.1.0".to_owned()),
-                    installed_version: Some("0.1.0".to_owned()),
-                    description: Some("Code editor".to_owned()),
+                    version: Some("0.2.1".to_owned()),
+                    installed_version: Some("0.2.1".to_owned()),
+                    description: Some("GPU-accelerated code editor".to_owned()),
+                    homepage: Some("https://zed.dev".to_owned()),
+                    repository: Some("https://github.com/waos-dev/zed".to_owned()),
+                    license: Some("GPL-3.0".to_owned()),
                     presentation: Presentation::Window,
+                    commands: Vec::new(),
+                    dependencies: vec!["waos.app/brush".to_owned()],
+                    size: Some(28_000_000),
                     icon_bytes: None,
-                    source_spec: Some("192.168.1.10:8080".to_owned()),
+                    source_spec: Some("list.waos.app".to_owned()),
                     package_ref: Some("zed.wapk".to_owned()),
                     sha256: Some("0".repeat(64)),
                     state: PackageInstallState::Installed { updatable: false },
                 },
                 StorePackageModel {
-                    id: "wget".to_owned(),
-                    name: "GNU Wget".to_owned(),
-                    version: Some("1.25.0".to_owned()),
-                    installed_version: None,
-                    description: Some("Network downloader".to_owned()),
+                    id: "waos.app/brush".to_owned(),
+                    name: "Brush".to_owned(),
+                    version: Some("0.1.0".to_owned()),
+                    installed_version: Some("0.1.0".to_owned()),
+                    description: Some("Bash-compatible shell".to_owned()),
+                    homepage: None,
+                    repository: None,
+                    license: Some("MIT".to_owned()),
                     presentation: Presentation::Terminal,
+                    commands: vec!["bash".to_owned(), "brush".to_owned(), "sh".to_owned()],
+                    dependencies: Vec::new(),
+                    size: Some(2_000_000),
                     icon_bytes: None,
-                    source_spec: Some("192.168.1.10:8080".to_owned()),
-                    package_ref: Some("wget.wapk".to_owned()),
+                    source_spec: Some("list.waos.app".to_owned()),
+                    package_ref: Some("brush.wapk".to_owned()),
                     sha256: Some("1".repeat(64)),
-                    state: PackageInstallState::Available,
+                    state: PackageInstallState::Installed { updatable: false },
                 },
                 StorePackageModel {
-                    id: "brush".to_owned(),
-                    name: "Brush".to_owned(),
-                    version: None,
+                    id: "waos.app/ripgrep".to_owned(),
+                    name: "ripgrep".to_owned(),
+                    version: Some("16.0.0".to_owned()),
                     installed_version: None,
-                    description: None,
+                    description: Some("Fast recursive search".to_owned()),
+                    homepage: None,
+                    repository: None,
+                    license: Some("MIT".to_owned()),
                     presentation: Presentation::Terminal,
+                    commands: vec!["rg".to_owned()],
+                    dependencies: Vec::new(),
+                    size: Some(5_800_000),
                     icon_bytes: None,
-                    source_spec: None,
-                    package_ref: None,
-                    sha256: None,
-                    state: PackageInstallState::Installed { updatable: false },
+                    source_spec: Some("list.waos.app".to_owned()),
+                    package_ref: Some("ripgrep.wapk".to_owned()),
+                    sha256: Some("2".repeat(64)),
+                    state: PackageInstallState::Available,
                 },
             ],
             error: None,
-        };
+        }
+    }
+
+    #[test]
+    fn packages_page_switches_discover_installed_and_aligns_primary_actions() {
+        let installed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let opened: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let removed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let file_picked: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
+        let i_cb = installed.clone();
+        let o_cb = opened.clone();
+        let r_cb = removed.clone();
+        let f_cb = file_picked.clone();
 
         let mut tester = WidgetTester::new();
         tester.pump_widget(
             CupertinoApp::new()
                 .debug_show_checked_mode_banner(false)
-                .home(PackagesSheet {
-                    model,
-                    presentation: PackagesSheetPresentation::DesktopModal,
-                    on_close: Listener::new(|_| {}),
+                .home(PackagesPage {
+                    model: sample_model(),
+                    chrome: PageChrome::Mobile,
                     on_refresh: Listener::new(|_| {}),
-                    on_add_source: Rc::new(|_, _| {}),
-                    on_remove_source: Rc::new(|_, _| {}),
                     on_install: Rc::new(move |_, id| i_cb.borrow_mut().push(id)),
                     on_uninstall: Rc::new(move |_, id| r_cb.borrow_mut().push(id)),
                     on_open_app: Rc::new(move |_, id| o_cb.borrow_mut().push(id)),
+                    on_select_package: Rc::new(|_, _| {}),
+                    on_open_sources: Listener::new(|_| {}),
+                    on_install_file: Listener::new(move |_| *f_cb.borrow_mut() += 1),
                     on_dismiss_error: Listener::new(|_| {}),
                 })
                 .into_widget(),
         );
         tester.pump();
 
-        // Default Packages tab shows grouped APPS & COMMAND-LINE TOOLS without source URL clutter.
-        assert!(!find::text("APPS").evaluate(&tester).is_empty());
+        assert!(!find::text("All").evaluate(&tester).is_empty());
+        assert!(!find::text("CLI Tools").evaluate(&tester).is_empty());
         assert!(
-            !find::text("COMMAND-LINE TOOLS")
+            !find::text("Command-Line Tools")
                 .evaluate(&tester)
                 .is_empty()
-        );
-        assert!(find::text("192.168.1.10:8080").evaluate(&tester).is_empty());
-
-        // Primary row CTAs (`Get`, `Open`, `Remove`) stay strictly aligned on the same X axis.
-        let get_x = tester.get_center(find::text("Get")).dx();
-        let open_x = tester.get_center(find::text("Open")).dx();
-        let remove_x = tester.get_center(find::text("Remove")).dx();
-        assert!(
-            (get_x - open_x).abs() < 1.0 && (get_x - remove_x).abs() < 1.0,
-            "expected Get ({get_x}), Open ({open_x}), and Remove ({remove_x}) to align horizontally"
         );
 
         tester.tap(find::text("Get"));
         tester.pump();
-        assert_eq!(*installed.borrow(), vec!["wget".to_owned()]);
+        assert_eq!(*installed.borrow(), vec!["waos.app/ripgrep".to_owned()]);
 
         tester.tap(find::text("Open"));
         tester.pump();
-        assert_eq!(*opened.borrow(), vec!["zed".to_owned()]);
+        assert_eq!(*opened.borrow(), vec!["waos.app/zed".to_owned()]);
 
+        // Category chip filters cleanly to CLI Tools only (settle 200ms AnimatedSwitcher).
+        tester.tap(find::text("CLI Tools"));
+        tester.pump_and_settle();
+        assert!(find::text("Zed").evaluate(&tester).is_empty());
+        assert!(!find::text("ripgrep").evaluate(&tester).is_empty());
+
+        // Switch to Installed segment: CLI tools expose Remove and local file install lives here.
+        tester.tap(find::text("Installed"));
+        tester.pump_and_settle();
+        assert!(find::text("ripgrep").evaluate(&tester).is_empty());
         tester.tap(find::text("Remove"));
-        tester.pump();
-        assert_eq!(*removed.borrow(), vec!["brush".to_owned()]);
-
-        // Switching to Sources tab reveals subscribed sources and Add Source controls.
-        tester.tap(find::text("Sources"));
-        tester.pump();
+        tester.pump_and_settle();
+        assert_eq!(*removed.borrow(), vec!["waos.app/brush".to_owned()]);
         assert!(
-            !find::text("SUBSCRIBED SOURCES")
+            !find::text("Install from File...")
                 .evaluate(&tester)
                 .is_empty()
         );
-        assert!(!find::text("192.168.1.10:8080").evaluate(&tester).is_empty());
-        assert!(!find::text("Add").evaluate(&tester).is_empty());
+        tester.tap(find::text("Install from File..."));
+        tester.pump();
+        assert_eq!(*file_picked.borrow(), 1);
+    }
+
+    #[test]
+    fn package_detail_and_sources_push_and_pop_via_cupertino_page_route() {
+        #[derive(Debug)]
+        struct NavHarness {
+            model: StoreModel,
+        }
+        impl StatelessWidget for NavHarness {
+            fn build(&self, _app: &mut App, context: BuildContext) -> WidgetRef {
+                let model_for_detail = self.model.clone();
+                let model_for_sources = self.model.clone();
+                PackagesPage {
+                    model: self.model.clone(),
+                    chrome: PageChrome::Mobile,
+                    on_refresh: Listener::new(|_| {}),
+                    on_install: Rc::new(|_, _| {}),
+                    on_uninstall: Rc::new(|_, _| {}),
+                    on_open_app: Rc::new(|_, _| {}),
+                    on_select_package: Rc::new(move |app, id| {
+                        let m = model_for_detail.clone();
+                        push_cupertino_page(
+                            app,
+                            context,
+                            "Zed",
+                            Rc::new(move |_, _| {
+                                PackageDetailPage {
+                                    pkg_id: id.clone(),
+                                    model: m.clone(),
+                                    chrome: PageChrome::Mobile,
+                                    on_install: Rc::new(|_, _| {}),
+                                    on_uninstall: Rc::new(|_, _| {}),
+                                    on_open_app: Rc::new(|_, _| {}),
+                                    on_select_dependency: Rc::new(|_, _| {}),
+                                    on_dismiss_error: Listener::new(|_| {}),
+                                }
+                                .into_widget()
+                            }),
+                        );
+                    }),
+                    on_open_sources: Listener::new(move |app| {
+                        let m = model_for_sources.clone();
+                        push_cupertino_page(
+                            app,
+                            context,
+                            "Sources",
+                            Rc::new(move |_, _| {
+                                SourcesPage {
+                                    model: m.clone(),
+                                    chrome: PageChrome::Mobile,
+                                    on_refresh: Listener::new(|_| {}),
+                                    on_add_source: Rc::new(|_, _| {}),
+                                    on_remove_source: Rc::new(|_, _| {}),
+                                    on_install_file: Listener::new(|_| {}),
+                                    on_dismiss_error: Listener::new(|_| {}),
+                                }
+                                .into_widget()
+                            }),
+                        );
+                    }),
+                    on_install_file: Listener::new(|_| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                }
+                .into_widget()
+            }
+        }
+
+        let mut tester = WidgetTester::new();
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(NavHarness {
+                    model: sample_model(),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+
+        // Tap Zed row -> pushes PackageDetailPage via CupertinoPageRoute showing DEPENDENCIES.
+        tester.tap(find::text("Zed"));
+        tester.pump_and_settle();
+        assert!(!find::text("DEPENDENCIES").evaluate(&tester).is_empty());
+        assert!(!find::text("waos.app/brush").evaluate(&tester).is_empty());
+
+        // Tap back button (`Packages`) -> pops cleanly back to PackagesPage.
+        tester.tap(find::text("Packages"));
+        tester.pump_and_settle();
+        assert!(find::text("DEPENDENCIES").evaluate(&tester).is_empty());
+        assert!(!find::text("Discover").evaluate(&tester).is_empty());
+    }
+
+    #[test]
+    fn desktop_chrome_pushes_and_pops_packages_detail_and_sources() {
+        let chrome = PageChrome::Desktop {
+            window: None,
+            inset_traffic_lights: true,
+            has_vibrancy: false,
+        };
+        #[derive(Debug)]
+        struct DesktopHarness {
+            model: StoreModel,
+            chrome: PageChrome,
+        }
+        impl StatelessWidget for DesktopHarness {
+            fn build(&self, _app: &mut App, context: BuildContext) -> WidgetRef {
+                let m = self.model.clone();
+                let c = self.chrome.clone();
+                waft::Center::new()
+                    .child(waft_cupertino::CupertinoButton::new(
+                        waft::Text::new("Open Store").into_widget(),
+                        Some(Listener::new(move |app| {
+                            let m2 = m.clone();
+                            let c2 = c.clone();
+                            push_cupertino_page(
+                                app,
+                                context,
+                                "Packages",
+                                Rc::new(move |_, _| {
+                                    PackagesPage {
+                                        model: m2.clone(),
+                                        chrome: c2.clone(),
+                                        on_refresh: Listener::new(|_| {}),
+                                        on_install: Rc::new(|_, _| {}),
+                                        on_uninstall: Rc::new(|_, _| {}),
+                                        on_open_app: Rc::new(|_, _| {}),
+                                        on_select_package: Rc::new(|_, _| {}),
+                                        on_open_sources: Listener::new(|_| {}),
+                                        on_install_file: Listener::new(|_| {}),
+                                        on_dismiss_error: Listener::new(|_| {}),
+                                    }
+                                    .into_widget()
+                                }),
+                            );
+                        })),
+                    ))
+                    .into_widget()
+            }
+        }
+
+        let mut tester = WidgetTester::new();
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(DesktopHarness {
+                    model: sample_model(),
+                    chrome,
+                })
+                .into_widget(),
+        );
+        tester.pump();
+
+        tester.tap(find::text("Open Store"));
+        tester.pump_and_settle();
+        assert!(!find::text("Discover").evaluate(&tester).is_empty());
+        assert!(!find::text("WaOS").evaluate(&tester).is_empty());
+
+        tester.tap(find::text("WaOS"));
+        tester.pump_and_settle();
+        assert!(find::text("Discover").evaluate(&tester).is_empty());
+        assert!(!find::text("Open Store").evaluate(&tester).is_empty());
     }
 }

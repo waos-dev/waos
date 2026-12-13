@@ -1,0 +1,321 @@
+id = "waos.app/coreutils"
+slug = "coreutils"
+name = "Coreutils"
+version = "0.13.0"
+description = "Cross-platform GNU coreutils multicall binary (ls, cat, cp, mv, rm, mkdir, and 60+ more)"
+homepage = "https://uutils.github.io/coreutils/"
+repository = "https://github.com/waos-dev/coreutils"
+license = "MIT"
+default = "coreutils"
+
+[components.coreutils]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.arch]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.b2sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.base32]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.base64]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.basename]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.basenc]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.cat]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.cksum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.comm]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.cp]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.csplit]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.cut]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.date]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.dd]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.dir]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.dircolors]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.dirname]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.echo]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.expand]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.expr]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.factor]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.false]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.fmt]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.fold]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.head]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.hostid]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.join]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.link]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.ln]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.ls]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.md5sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.mkdir]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.mktemp]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.mv]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.nl]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.numfmt]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.od]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.paste]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.pathchk]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.pr]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.printenv]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.printf]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.ptx]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.pwd]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.readlink]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.realpath]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.rm]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.rmdir]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.seq]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sha1sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sha224sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sha256sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sha384sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sha512sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.shred]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.shuf]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sleep]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sort]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.split]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.sum]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tac]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tail]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tee]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.test]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.touch]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tr]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.true]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.truncate]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tsort]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.tty]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.uname]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.unexpand]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.uniq]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.unlink]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.vdir]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.wc]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.yes]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"

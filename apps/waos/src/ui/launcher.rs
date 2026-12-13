@@ -23,28 +23,25 @@ use waft_embedder::{TitleBarAction, WindowRef};
 use waft_services::{KeyEvent, LogicalKeyboardKey, SystemMouseCursors};
 
 use crate::logic::launcher::{GridStep, LauncherModel, filter_launcher_rows, step_grid_selection};
-use crate::logic::sources::StoreModel;
 use crate::ui::components::{AlertPresentation, AppGrid, RADIUS_BUTTON, WaosTheme, error_alert};
-use crate::ui::packages::{PackagesSheet, PackagesSheetPresentation, StoreActions};
 
 /// Unified macOS titlebar + toolbar height (matches Finder / Safari / System Settings).
 pub const UNIFIED_TOOLBAR_HEIGHT: f64 = 52.0;
 
 /// Horizontal clearance on macOS for the traffic-light buttons inside the 52pt titlebar band.
-const MACOS_TRAFFIC_LIGHTS_INSET: f64 = 92.0;
+pub const MACOS_TRAFFIC_LIGHTS_INSET: f64 = 92.0;
 
 /// Stateful Desktop Launcher view driven by [`LauncherModel`] and host callbacks.
 pub struct LauncherPage {
     pub model: LauncherModel,
-    pub store: StoreModel,
-    pub store_actions: StoreActions,
     /// Native window handle when running on desktop (drives unified titlebar drag & double-click).
     pub window: Option<WindowRef>,
     /// True when native OS vibrancy/blur is active behind this window.
     pub has_vibrancy: bool,
     /// True when the macOS traffic-light buttons sit inside the top unified toolbar band.
     pub inset_traffic_lights: bool,
-    pub on_add_wasm: Listener,
+    /// Primary action opening the Packages store via Waft's `Navigator`.
+    pub on_open_packages: Listener,
     pub on_launch_or_focus: ValueChanged<String>,
     pub on_stop: ValueChanged<String>,
     pub on_remove: ValueChanged<String>,
@@ -242,12 +239,10 @@ impl State for LauncherPageState {
         let theme = WaosTheme::from_context(app, context);
         let widget = self.widget(app);
         let model = widget.model.clone();
-        let store = widget.store.clone();
-        let store_actions = widget.store_actions.clone();
         let window = widget.window.clone();
         let has_vibrancy = widget.has_vibrancy;
         let inset_traffic_lights = widget.inset_traffic_lights;
-        let on_add_wasm = widget.on_add_wasm.clone();
+        let on_open_packages = widget.on_open_packages.clone();
         let on_launch_or_focus = widget.on_launch_or_focus.clone();
         let on_stop = widget.on_stop.clone();
         let on_remove = widget.on_remove.clone();
@@ -284,11 +279,9 @@ impl State for LauncherPageState {
             Rc::new(move |app, _| {
                 self.open_selected_or_first(app);
             }),
-            store_actions.on_open.clone(),
-            on_add_wasm.clone(),
+            on_open_packages.clone(),
         );
 
-        let on_open_from_store = on_launch_or_focus.clone();
         let cols_ref = grid_cols;
         let grid = AppGrid {
             rows: visible_rows,
@@ -299,7 +292,7 @@ impl State for LauncherPageState {
             on_open: on_launch_or_focus,
             on_stop,
             on_remove,
-            on_add_wasm: Some(on_add_wasm),
+            on_get_apps: Some(on_open_packages),
             on_columns_measured: Some(Rc::new(move |cols| cols_ref.set(cols))),
         };
 
@@ -324,27 +317,7 @@ impl State for LauncherPageState {
                 }))
                 .into_widget(),
         ];
-        if store.open {
-            let close_on_open = store_actions.on_close.clone();
-            layers.push(
-                PackagesSheet {
-                    model: store,
-                    presentation: PackagesSheetPresentation::DesktopModal,
-                    on_close: store_actions.on_close,
-                    on_refresh: store_actions.on_refresh,
-                    on_add_source: store_actions.on_add_source,
-                    on_remove_source: store_actions.on_remove_source,
-                    on_install: store_actions.on_install,
-                    on_uninstall: store_actions.on_uninstall,
-                    on_open_app: Rc::new(move |app, id| {
-                        close_on_open.call(app);
-                        (on_open_from_store)(app, id);
-                    }),
-                    on_dismiss_error: store_actions.on_dismiss_error,
-                }
-                .into_widget(),
-            );
-        } else if let Some(error) = &model.error {
+        if let Some(error) = &model.error {
             let icon_bytes = error.app_id.as_deref().and_then(|id| {
                 model
                     .rows
@@ -377,7 +350,6 @@ fn unified_toolbar(
     search_focus: waft::FocusNodeRef,
     on_search_submitted: ValueChanged<String>,
     on_open_packages: Listener,
-    on_add_wasm: Listener,
 ) -> WidgetRef {
     let left_pad = if inset_traffic_lights {
         MACOS_TRAFFIC_LIGHTS_INSET
@@ -431,12 +403,6 @@ fn unified_toolbar(
     }
     .into_widget();
 
-    let add_button = ToolbarIconButton {
-        icon: CupertinoIcons::add(),
-        on_tap: on_add_wasm,
-    }
-    .into_widget();
-
     let drag_window = window.clone();
     let dbl_window = window;
     let drag_spacer = Expanded::new(
@@ -464,7 +430,7 @@ fn unified_toolbar(
         .main_axis_alignment(MainAxisAlignment::SpaceBetween)
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .spacing(8.0)
-        .children([title, drag_spacer, search, packages_button, add_button]);
+        .children([title, drag_spacer, search, packages_button]);
 
     DecoratedBox::new(BoxDecoration::new().color(theme.toolbar_tint))
         .child(SizedBox::new().height(UNIFIED_TOOLBAR_HEIGHT).child(
@@ -525,14 +491,18 @@ impl State for ToolbarIconButtonState {
                 self.set_state(app, |s| s.hovered = false);
             }))
             .child(
-                GestureDetector::new().on_tap(on_tap).child(
-                    DecoratedBox::new(deco).child(
-                        SizedBox::new().width(30.0).height(28.0).child(
-                            Center::new()
-                                .child(Icon::new(Some(icon)).size(18.0).color(theme.text_primary)),
+                GestureDetector::new()
+                    .behavior(HitTestBehavior::Opaque)
+                    .on_tap(on_tap)
+                    .child(
+                        DecoratedBox::new(deco).child(
+                            SizedBox::new().width(30.0).height(28.0).child(
+                                Center::new().child(
+                                    Icon::new(Some(icon)).size(18.0).color(theme.text_primary),
+                                ),
+                            ),
                         ),
                     ),
-                ),
             )
             .into_widget()
     }
@@ -557,19 +527,17 @@ mod tests {
     }
 
     #[test]
-    fn empty_state_renders_and_add_button_fires_callback() {
+    fn empty_state_renders_and_get_apps_button_opens_packages() {
         let mut tester = WidgetTester::new();
-        let added = Rc::new(Cell::new(0usize));
-        let added_cb = added.clone();
+        let opened_packages = Rc::new(Cell::new(0usize));
+        let opened_cb = opened_packages.clone();
 
         tester.pump_widget(test_app(LauncherPage {
             model: LauncherModel::default(),
-            store: StoreModel::default(),
-            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,
-            on_add_wasm: Listener::new(move |_| added_cb.set(added_cb.get() + 1)),
+            on_open_packages: Listener::new(move |_| opened_cb.set(opened_cb.get() + 1)),
             on_launch_or_focus: Rc::new(|_, _| {}),
             on_stop: Rc::new(|_, _| {}),
             on_remove: Rc::new(|_, _| {}),
@@ -577,13 +545,18 @@ mod tests {
         }));
 
         assert!(
-            !find::text("No apps registered yet")
+            !find::text("No apps installed yet")
                 .evaluate(&tester)
                 .is_empty()
         );
-        tester.tap(find::text("Add App..."));
+        tester.tap(find::text("Get Apps"));
         tester.pump();
-        assert_eq!(added.get(), 1);
+        assert_eq!(opened_packages.get(), 1);
+
+        // Toolbar packages box button also opens Packages directly.
+        tester.tap(find::by_type::<ToolbarIconButton>());
+        tester.pump();
+        assert_eq!(opened_packages.get(), 2);
     }
 
     #[test]
@@ -624,12 +597,10 @@ mod tests {
 
         tester.pump_widget(test_app(LauncherPage {
             model,
-            store: StoreModel::default(),
-            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,
-            on_add_wasm: Listener::new(|_| {}),
+            on_open_packages: Listener::new(|_| {}),
             on_launch_or_focus: Rc::new(move |_, id| l.borrow_mut().push(id)),
             on_stop: Rc::new(|_, _| {}),
             on_remove: Rc::new(|_, _| {}),
@@ -669,12 +640,10 @@ mod tests {
                 running_count: 0,
                 error: None,
             },
-            store: StoreModel::default(),
-            store_actions: StoreActions::default(),
             window: None,
             has_vibrancy: false,
             inset_traffic_lights: false,
-            on_add_wasm: Listener::new(|_| {}),
+            on_open_packages: Listener::new(|_| {}),
             on_launch_or_focus: Rc::new(move |_, id| l2.borrow_mut().push(id)),
             on_stop: Rc::new(|_, _| {}),
             on_remove: Rc::new(|_, _| {}),

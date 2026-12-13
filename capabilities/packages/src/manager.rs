@@ -5,6 +5,7 @@
 //! discovery (`packages.read`). Both host frontends (CLI, Desktop Launcher, Mobile Deck) and
 //! future sandboxed guest package-manager CLIs share this single implementation.
 
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +21,7 @@ use crate::archive::{
     install_bare_wasm_bytes, install_package_directory, install_wapk_bytes, install_wapk_file,
     uninstall_package,
 };
+use crate::manifest::MANIFEST_FILE;
 use crate::source::{
     INDEX_FILE, PackageSourceLocation, SourceIndex, SourcesConfig, direct_source_for_package_id,
     install_verified_wapk_bytes, install_verified_wapk_bytes_for, resolve_relative_url,
@@ -276,6 +278,49 @@ impl HostPackageManager {
         self.changes_tx.send_modify(|rev| *rev += 1);
     }
 
+    fn read_installed_manifest(&self, pkg_id: &str) -> Option<PackageManifest> {
+        let path = self.packages_dir.join(pkg_id).join(MANIFEST_FILE);
+        let text = fs::read_to_string(path).ok()?;
+        PackageManifest::parse(&text).ok()
+    }
+
+    /// Recursively installs any missing packages declared in `root.dependencies` (and their
+    /// transitive dependencies) using an explicit BFS queue with cycle protection.
+    ///
+    /// Dependencies prefer `source_override` when supplied, then fall back to all configured
+    /// sources and Go-style direct publisher IDs (so a GitHub/local app depending on
+    /// `waos.app/brush` resolves cleanly from the default official catalog).
+    async fn install_missing_dependencies(
+        &self,
+        root: &PackageManifest,
+        source_override: Option<&str>,
+    ) -> Result<(), PackageError> {
+        if root.dependencies.is_empty() {
+            return Ok(());
+        }
+        let mut visited: HashSet<String> = HashSet::new();
+        visited.insert(root.id.clone());
+        let mut queue: VecDeque<String> = root.dependencies.iter().cloned().collect();
+
+        while let Some(dep_id) = queue.pop_front() {
+            if !visited.insert(dep_id.clone()) {
+                continue;
+            }
+            let dep_manifest = if let Some(existing) = self.read_installed_manifest(&dep_id) {
+                existing
+            } else {
+                self.install_single_from_sources(&dep_id, source_override, true, None)
+                    .await?
+            };
+            for transitive in dep_manifest.dependencies {
+                if !visited.contains(&transitive) {
+                    queue.push_back(transitive);
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn install_from_single_source(
         &self,
         spec: &str,
@@ -348,21 +393,28 @@ impl HostPackageManager {
         }
     }
 
-    async fn install_from_sources_inner(
+    async fn install_single_from_sources(
         &self,
         pkg_id: &str,
         source_override: Option<&str>,
+        fallback_to_configured: bool,
         on_progress: Option<&ProgressCallback>,
     ) -> Result<PackageManifest, PackageError> {
-        let mut sources: Vec<String> = match source_override {
-            Some(spec) => vec![spec.to_owned()],
-            None => SourcesConfig::load(&self.state_root)?.sources,
-        };
-        if source_override.is_none()
-            && let Some(direct) = direct_source_for_package_id(pkg_id)
-            && !sources.iter().any(|s| s == &direct)
-        {
-            sources.push(direct);
+        let mut sources: Vec<String> = Vec::new();
+        if let Some(spec) = source_override {
+            sources.push(spec.to_owned());
+        }
+        if source_override.is_none() || fallback_to_configured {
+            for spec in SourcesConfig::load(&self.state_root)?.sources {
+                if !sources.iter().any(|s| s == &spec) {
+                    sources.push(spec);
+                }
+            }
+            if let Some(direct) = direct_source_for_package_id(pkg_id)
+                && !sources.iter().any(|s| s == &direct)
+            {
+                sources.push(direct);
+            }
         }
         if sources.is_empty() {
             return Err(PackageError::Io(format!(
@@ -384,6 +436,20 @@ impl HostPackageManager {
             "{pkg_id} ({})",
             errors.join("; ")
         )))
+    }
+
+    async fn install_from_sources_inner(
+        &self,
+        pkg_id: &str,
+        source_override: Option<&str>,
+        on_progress: Option<&ProgressCallback>,
+    ) -> Result<PackageManifest, PackageError> {
+        let manifest = self
+            .install_single_from_sources(pkg_id, source_override, false, on_progress)
+            .await?;
+        self.install_missing_dependencies(&manifest, source_override)
+            .await?;
+        Ok(manifest)
     }
 }
 
@@ -477,6 +543,7 @@ impl PackageManager for HostPackageManager {
         let bytes = http_get_following_redirects(&*self.http, url).await?;
         let manifest = install_wapk_bytes(&bytes, &self.packages_dir)?;
         self.notify_changed();
+        self.install_missing_dependencies(&manifest, None).await?;
         Ok(manifest)
     }
 
@@ -484,6 +551,7 @@ impl PackageManager for HostPackageManager {
         self.ensure_packages_dir()?;
         let manifest = install_wapk_file(path, &self.packages_dir)?;
         self.notify_changed();
+        self.install_missing_dependencies(&manifest, None).await?;
         Ok(manifest)
     }
 
@@ -491,6 +559,7 @@ impl PackageManager for HostPackageManager {
         self.ensure_packages_dir()?;
         let manifest = install_wapk_bytes(bytes, &self.packages_dir)?;
         self.notify_changed();
+        self.install_missing_dependencies(&manifest, None).await?;
         Ok(manifest)
     }
 
@@ -502,6 +571,7 @@ impl PackageManager for HostPackageManager {
         self.ensure_packages_dir()?;
         let manifest = install_verified_wapk_bytes(bytes, expected_sha256, &self.packages_dir)?;
         self.notify_changed();
+        self.install_missing_dependencies(&manifest, None).await?;
         Ok(manifest)
     }
 
@@ -520,6 +590,7 @@ impl PackageManager for HostPackageManager {
         self.ensure_packages_dir()?;
         let manifest = install_package_directory(src_dir, &self.packages_dir)?;
         self.notify_changed();
+        self.install_missing_dependencies(&manifest, None).await?;
         Ok(manifest)
     }
 
@@ -701,6 +772,7 @@ presentation = "terminal"
                 license: None,
                 presentation: Presentation::Terminal,
                 commands: vec!["wget".to_owned()],
+                dependencies: Vec::new(),
                 icon: None,
                 package: "wget.wapk".to_owned(),
                 size: Some(wapk_bytes.len() as u64),
@@ -778,5 +850,76 @@ presentation = "terminal"
 
         gate.revoke();
         assert_eq!(handle.list_sources().await, Err(PackageError::Revoked));
+    }
+
+    #[tokio::test]
+    async fn installs_transitive_and_cyclic_dependencies_recursively() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_dir = tmp.path().join("repo");
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        let make_pkg = |id: &str, comp: &str, deps: &[&str]| {
+            let dir = tmp.path().join(format!("src-{}", id.replace('/', "-")));
+            fs::create_dir_all(dir.join("bin")).unwrap();
+            let deps_toml = if deps.is_empty() {
+                String::new()
+            } else {
+                let items: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+                format!("dependencies = [{}]\n", items.join(", "))
+            };
+            fs::write(
+                dir.join("manifest.toml"),
+                format!(
+                    "id = \"{id}\"\nname = \"{comp}\"\nversion = \"1.0.0\"\ndefault = \"{comp}\"\n{deps_toml}\n[components.{comp}]\nentry = \"bin/{comp}.wasm\"\npresentation = \"terminal\"\n"
+                ),
+            )
+            .unwrap();
+            fs::write(dir.join(format!("bin/{comp}.wasm")), b"\0asm\x01\0\0\0").unwrap();
+            let out = repo_dir.join(format!("{}.wapk", id.replace('/', "-")));
+            pack_directory(&dir, &out).unwrap();
+            out
+        };
+
+        // Transitive chain + cycle: zed -> brush -> coreutils -> brush
+        let _coreutils = make_pkg("waos.app/coreutils", "ls", &["waos.app/brush"]);
+        let _brush = make_pkg("waos.app/brush", "brush", &["waos.app/coreutils"]);
+        let zed_wapk = make_pkg("waos.app/zed", "zed", &["waos.app/brush"]);
+        crate::source::build_source_index(&repo_dir).unwrap();
+
+        let sim = Arc::new(SimulatedHttp::new(|_| {
+            Ok(HttpResponse::new(
+                404,
+                HttpFields::from_host_immutable(Vec::new()),
+                HttpBody::empty(),
+            ))
+        }));
+        let state_root = tmp.path().join("state");
+        let packages_dir = state_root.join("packages");
+        let mgr = HostPackageManager::new(&state_root, &packages_dir, sim);
+        mgr.add_source(repo_dir.to_str().unwrap()).await.unwrap();
+
+        // Installing from source pulls zed -> brush -> coreutils without looping on the cycle.
+        let installed = mgr.install_from_source("zed", None).await.unwrap();
+        assert_eq!(installed.dependencies, vec!["waos.app/brush"]);
+        assert!(packages_dir.join("waos.app/zed/bin/zed.wasm").is_file());
+        assert!(packages_dir.join("waos.app/brush/bin/brush.wasm").is_file());
+        assert!(
+            packages_dir
+                .join("waos.app/coreutils/bin/ls.wasm")
+                .is_file()
+        );
+
+        // Installing a local .wapk file also installs its missing dependencies from sources.
+        mgr.uninstall("waos.app/zed").await.unwrap();
+        mgr.uninstall("waos.app/brush").await.unwrap();
+        mgr.uninstall("waos.app/coreutils").await.unwrap();
+        mgr.install_wapk_file(&zed_wapk).await.unwrap();
+        assert!(packages_dir.join("waos.app/zed/bin/zed.wasm").is_file());
+        assert!(packages_dir.join("waos.app/brush/bin/brush.wasm").is_file());
+        assert!(
+            packages_dir
+                .join("waos.app/coreutils/bin/ls.wasm")
+                .is_file()
+        );
     }
 }

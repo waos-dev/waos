@@ -28,11 +28,11 @@ use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waf
 use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
-use crate::ui::components::WaosTheme;
+use crate::ui::components::{PageChrome, WaosTheme};
 use crate::ui::deck::DeckReader;
 use crate::ui::guest::ProgramCanvas;
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
-use crate::ui::packages::StoreActions;
+use crate::ui::packages::{StoreRouteContext, push_packages_page};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 
 const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
@@ -249,13 +249,15 @@ pub fn mount_shell(
 
 /// Wraps a top-level view in `CupertinoApp` with `fullscreen_dialog(true)` on its root route so
 /// `CupertinoPageRoute`'s translucent transition barrier (`0x18000000`) is not painted behind
-/// transparent or macOS vibrancy windows.
+/// transparent or macOS vibrancy windows, and sets the root route title (`"WaOS"`) so pushed
+/// pages automatically show `< WaOS` in their Cupertino back button.
 fn themed_root(child: WidgetRef) -> WidgetRef {
     CupertinoApp::new()
         .debug_show_checked_mode_banner(false)
         .on_generate_route(move |app, settings| {
             let content = child.clone();
             let route = CupertinoPageRoute::new(app, Rc::new(move |_, _| content.clone()))
+                .title(app, "WaOS".to_owned())
                 .fullscreen_dialog(app, true)
                 .settings(app, RouteSettingsRef::Settings(settings.clone()));
             Some(route.into_erased())
@@ -263,40 +265,9 @@ fn themed_root(child: WidgetRef) -> WidgetRef {
         .into_widget()
 }
 
-/// Helper binding `Entity<SourcesState>` into [`StoreActions`] for both Desktop and Mobile.
-pub(crate) fn store_actions_for(sources: &Entity<SourcesState>) -> StoreActions {
-    let s_open = sources.clone();
-    let s_close = sources.clone();
-    let s_refresh = sources.clone();
-    let s_add = sources.clone();
-    let s_remove = sources.clone();
-    let s_install = sources.clone();
-    let s_uninstall = sources.clone();
-    let s_dismiss = sources.clone();
-    StoreActions {
-        on_open: Listener::new(move |app| s_open.update(app, |s, cx| s.open(cx))),
-        on_close: Listener::new(move |app| s_close.update(app, |s, cx| s.close(cx))),
-        on_refresh: Listener::new(move |app| s_refresh.update(app, |s, cx| s.refresh_all(cx))),
-        on_add_source: Rc::new(move |app, spec| {
-            s_add.update(app, |s, cx| s.add_source(spec, cx));
-        }),
-        on_remove_source: Rc::new(move |app, spec| {
-            s_remove.update(app, |s, cx| s.remove_source(&spec, cx));
-        }),
-        on_install: Rc::new(move |app, id| {
-            s_install.update(app, |s, cx| s.install_package(id, cx));
-        }),
-        on_uninstall: Rc::new(move |app, id| {
-            s_uninstall.update(app, |s, cx| s.uninstall_package(id, cx));
-        }),
-        on_dismiss_error: Listener::new(move |app| {
-            s_dismiss.update(app, |s, cx| s.dismiss_error(cx));
-        }),
-    }
-}
-
-/// Thin reactive bridge reading `Entity<LauncherState>` and `Entity<SourcesState>` and feeding
-/// values + callbacks into [`LauncherPage`].
+/// Thin reactive bridge reading `Entity<LauncherState>` and feeding values + callbacks into
+/// [`LauncherPage`]. Secondary routes (`Packages`, `PackageDetail`, `Sources`) push through
+/// Waft's `Navigator` rather than layering modal booleans inside `LauncherPage`.
 struct LauncherReader {
     state: Entity<LauncherState>,
     sources: Entity<SourcesState>,
@@ -313,26 +284,38 @@ impl fmt::Debug for LauncherReader {
 }
 
 impl StatelessWidget for LauncherReader {
-    fn build(&self, app: &mut App, _context: BuildContext) -> WidgetRef {
+    fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
         let model = self.state.read(app).model();
-        let store = self.sources.read(app).model();
-        let store_actions = store_actions_for(&self.sources);
         let add_state = self.state.clone();
         let view_id = self.view_id;
         let launch_state = self.state.clone();
+        let launch_from_store = self.state.clone();
         let stop_state = self.state.clone();
         let remove_state = self.state.clone();
         let dismiss_state = self.state.clone();
 
+        let store_ctx = StoreRouteContext {
+            sources: self.sources.clone(),
+            chrome: PageChrome::Desktop {
+                window: self.window.clone(),
+                inset_traffic_lights: self.inset_traffic_lights,
+                has_vibrancy: self.has_vibrancy,
+            },
+            on_open_app: Rc::new(move |app, id| {
+                launch_from_store.update(app, |s, cx| s.launch_or_focus(id, cx));
+            }),
+            on_install_file: Listener::new(move |app| {
+                add_state.update(app, |s, cx| s.pick_and_add_wasm(Some(view_id), cx));
+            }),
+        };
+
         LauncherPage {
             model,
-            store,
-            store_actions,
             window: self.window.clone(),
             has_vibrancy: self.has_vibrancy,
             inset_traffic_lights: self.inset_traffic_lights,
-            on_add_wasm: Listener::new(move |app| {
-                add_state.update(app, |s, cx| s.pick_and_add_wasm(Some(view_id), cx));
+            on_open_packages: Listener::new(move |app| {
+                push_packages_page(app, context, store_ctx.clone());
             }),
             on_launch_or_focus: Rc::new(move |app, id| {
                 launch_state.update(app, |s, cx| s.launch_or_focus(id, cx));

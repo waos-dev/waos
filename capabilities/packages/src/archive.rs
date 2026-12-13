@@ -384,6 +384,7 @@ pub fn install_bare_wasm_bytes(
         license: None,
         icon: None,
         default: Some("main".to_owned()),
+        dependencies: Vec::new(),
         components,
     };
     let manifest_toml = manifest.to_toml_string()?;
