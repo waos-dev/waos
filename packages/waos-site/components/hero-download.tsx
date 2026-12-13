@@ -54,15 +54,22 @@ export function HeroDownload({ startUrl }: { startUrl: string }) {
         </Link>
       </div>
 
-      <p id="downloads" className="text-xs text-fd-muted-foreground">
+      <p
+        id="downloads"
+        className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs text-fd-muted-foreground"
+      >
         {current ? (
           <>
-            {current.name} ({current.detail}) · Also for <PlatformLinks items={others} />
+            <span>{current.detail}</span>
+            <span aria-hidden className="inline-block h-2.5 w-px bg-fd-border" />
+            <span>
+              Also for <PlatformLinks items={others} />
+            </span>
           </>
         ) : (
-          <>
+          <span>
             Available for <PlatformLinks items={others} />
-          </>
+          </span>
         )}
       </p>
     </div>
@@ -72,26 +79,27 @@ export function HeroDownload({ startUrl }: { startUrl: string }) {
 function PlatformLinks({ items }: { items: readonly PlatformInfo[] }) {
   return (
     <>
-      {items.map((item, index) => (
-        <Fragment key={item.id}>
-          {index > 0 && ' · '}
-          {item.href.startsWith('/ios') ? (
-            <Link
-              href={item.href}
-              className="text-fd-foreground/85 underline decoration-fd-border underline-offset-4 transition-colors hover:text-fd-primary hover:decoration-fd-primary"
-            >
-              {item.name}
-            </Link>
-          ) : (
-            <a
-              href={item.href}
-              className="text-fd-foreground/85 underline decoration-fd-border underline-offset-4 transition-colors hover:text-fd-primary hover:decoration-fd-primary"
-            >
-              {item.name}
-            </a>
-          )}
-        </Fragment>
-      ))}
+      {items.map((item, index) => {
+        const isLast = index === items.length - 1;
+        const separator =
+          index === 0 ? null : isLast ? (items.length === 2 ? ' and ' : ', and ') : ', ';
+        const className =
+          'font-medium text-fd-foreground/80 underline-offset-3 transition-colors hover:text-fd-primary hover:underline';
+        return (
+          <Fragment key={item.id}>
+            {separator}
+            {item.href.startsWith('/ios') ? (
+              <Link href={item.href} className={className}>
+                {item.name}
+              </Link>
+            ) : (
+              <a href={item.href} className={className}>
+                {item.name}
+              </a>
+            )}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
