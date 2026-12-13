@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use waft::ui::{Matrix4, Rect};
-use waft::{App, BuildContext, Handle, OptionRetained, Ref, Size, ViewId};
+use waft::{App, BuildContext, Handle, OptionRetained, Ref, Size, View, ViewId};
 use waft_services::{
     TextEditingValue as WaftEditingValue, TextInput, TextInputAction as WaftAction,
     TextInputClient, TextInputConnection,
@@ -88,15 +88,26 @@ impl ProgramTextInput {
         }
     }
 
+    /// Resolves the real enclosing Waft host `ViewId` (for embedded mobile Deck tabs, the guest
+    /// handle carries a synthetic `EMBEDDED_VIEW_ID_BASE` ID that overflows `i32` and does not
+    /// exist in `Platform::view`, whereas OS IME / soft-keyboard calls must target the enclosing
+    /// host `WaftView`).
+    fn host_view_id(self: Handle<Self>, app: &mut App) -> ViewId {
+        let canvas = app.get(self).canvas;
+        View::maybe_of(app, canvas)
+            .map(|view| view.id())
+            .unwrap_or_else(|| app.get(self).view_id)
+    }
+
     fn set_client(self: Handle<Self>, app: &mut App, config: &TextInputConfiguration) {
-        let view_id = app.get(self).view_id;
+        let view_id = self.host_view_id(app);
         let waft_cfg = to_waft_configuration(config, view_id);
         let connection = TextInput::attach(app, self.as_text_input_client(), waft_cfg);
         app.get_mut(self).connection = Some(connection);
     }
 
     fn update_config(self: Handle<Self>, app: &mut App, config: &TextInputConfiguration) {
-        let view_id = app.get(self).view_id;
+        let view_id = self.host_view_id(app);
         let waft_cfg = to_waft_configuration(config, view_id);
         if let Some(connection) = self.attached_connection(app) {
             connection.update_config(app, waft_cfg);
@@ -136,7 +147,7 @@ impl ProgramTextInput {
     }
 
     fn hide(self: Handle<Self>, app: &mut App) {
-        let view_id = app.get(self).view_id;
+        let view_id = self.host_view_id(app);
         if let Some(view) = app.platform().view(view_id)
             && let Some(text_input) = view.host().text_input()
         {
