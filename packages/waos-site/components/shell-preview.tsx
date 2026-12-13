@@ -48,15 +48,16 @@ export function ShellPreview() {
         {mode === 'desktop' ? (
           <figure className="w-full max-w-[760px]">
             <div className="relative overflow-hidden rounded-2xl border bg-[#f2f2f5] shadow-xl ring-1 ring-black/5 dark:ring-white/10">
-              {/* macOS traffic lights aligned with WaOS's 52pt unified titlebar clearance */}
-              <div
+              {/* macOS traffic lights in screenshot coordinates (1440x960, 104px titlebar) so they scale proportionally on mobile */}
+              <svg
                 aria-hidden
-                className="pointer-events-none absolute top-[21px] left-[20px] z-10 flex items-center gap-[8px]"
+                viewBox="0 0 1440 960"
+                className="pointer-events-none absolute inset-0 z-10 size-full"
               >
-                <span className="size-[12px] rounded-full bg-[#ff5f57] ring-1 ring-black/10" />
-                <span className="size-[12px] rounded-full bg-[#febc2e] ring-1 ring-black/10" />
-                <span className="size-[12px] rounded-full bg-[#28c840] ring-1 ring-black/10" />
-              </div>
+                <circle cx="48" cy="52" r="11" fill="#ff5f57" stroke="rgba(0,0,0,0.12)" strokeWidth="1.5" />
+                <circle cx="86" cy="52" r="11" fill="#febc2e" stroke="rgba(0,0,0,0.12)" strokeWidth="1.5" />
+                <circle cx="124" cy="52" r="11" fill="#28c840" stroke="rgba(0,0,0,0.12)" strokeWidth="1.5" />
+              </svg>
               {/* eslint-disable-next-line @next/next/no-img-element -- static local screenshot */}
               <img
                 src="/images/screenshots/launcher-desktop.png"

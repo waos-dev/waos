@@ -18,7 +18,7 @@ export function CopyCommand({ command, label = 'Copy command', compact = false, 
 
   return (
     <div
-      className={`flex items-center justify-between gap-2 rounded-lg border bg-fd-background font-mono text-fd-foreground ${
+      className={`flex min-w-0 max-w-full items-center justify-between gap-2 rounded-lg border bg-fd-background font-mono text-fd-foreground ${
         compact ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2.5 text-sm'
       } ${className}`}
     >

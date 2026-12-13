@@ -1,7 +1,7 @@
 export const appName = 'WaOS';
-export const headline = ['Real desktop apps.', 'On your terms.'] as const;
+export const headline = ['Run anywhere.', 'Own your permissions.'] as const;
 export const subtitle =
-  'Run editors, emulators, and utilities at native speed from a single .wapk file—across macOS, Windows, Linux, iOS, and Android, with permissions you control live.';
+  'One portable app across macOS, Windows, Linux, iOS, and Android—native speed, no installers, and no app store gatekeepers.';
 export const tagline = headline.join(' ');
 export const description = subtitle;
 

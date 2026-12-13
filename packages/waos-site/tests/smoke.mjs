@@ -13,7 +13,7 @@ const PORT = Number(process.env.WAOS_SITE_PORT ?? 3312);
 const BASE = SITE_URL ?? `http://127.0.0.1:${PORT}`;
 
 const ROUTES = [
-  ['/', 'Real desktop apps.'],
+  ['/', 'Run anywhere.'],
   ['/', 'Software shouldn'],
   ['/', 'waos.app/ripgrep'],
   ['/', '/images/screenshots/launcher-desktop.png'],

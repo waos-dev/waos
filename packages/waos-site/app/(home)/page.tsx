@@ -12,23 +12,23 @@ import { guideTopics } from '@/lib/source';
 const pillars = [
   {
     icon: ShieldCheck,
-    title: 'Permissions you control live',
-    body: 'Grant one folder or capability on demand. Revoke it anytime.',
+    title: 'Live permissions',
+    body: 'Grant a folder or capability on demand. Revoke it anytime without restarting.',
   },
   {
     icon: Cpu,
-    title: 'Native speed, not a wrapper',
-    body: 'Hardware WebGPU, native windows, and AOT WebAssembly.',
+    title: 'Native speed',
+    body: 'Hardware WebGPU, real OS windows, and AOT-compiled WebAssembly.',
   },
   {
     icon: Layers,
-    title: 'One .wapk, every device',
-    body: 'Same file on macOS, Windows, Linux, iOS, and Android.',
+    title: 'One .wapk file',
+    body: 'The same package runs on desktop and mobile—no installers, no leftover files.',
   },
   {
     icon: Package,
-    title: 'Open by default',
-    body: 'Install from list.waos.app, a local .wapk, or github.com/owner/repo.',
+    title: 'Open distribution',
+    body: 'Install from list.waos.app, a local .wapk, or any github.com/owner/repo.',
   },
 ] as const;
 
@@ -51,7 +51,7 @@ export default async function HomePage() {
   const prompt = agentPrompt(siteOrigin());
 
   return (
-    <main className="flex flex-1 flex-col">
+    <main className="flex flex-1 flex-col overflow-x-clip">
       {/* 1. Hero + Real Shell Preview */}
       <section className="mx-auto w-full max-w-[1040px] px-6 pt-14 pb-20 sm:pt-20 sm:pb-24">
         <div className="mx-auto flex max-w-[660px] flex-col items-center text-center">
@@ -75,7 +75,7 @@ export default async function HomePage() {
             <div>
               <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Apps &amp; packages</h2>
               <p className="mt-1.5 text-sm text-fd-muted-foreground">
-                Full GPU apps and fast CLI tools—cleanly sandboxed, zero system clutter.
+                Editors, emulators, and CLI tools—sandboxed by default, clean removal.
               </p>
             </div>
             <Link
@@ -101,7 +101,7 @@ export default async function HomePage() {
               Software shouldn&apos;t own your machine.
             </h2>
             <p className="mt-2 text-sm text-fd-muted-foreground sm:text-base">
-              Desktop power, mobile-grade permissions, zero gatekeepers.
+              Native performance, live-revocable permissions, zero lock-in.
             </p>
           </div>
           <div className="mt-8 grid gap-px overflow-hidden rounded-xl border bg-fd-border sm:grid-cols-2 lg:grid-cols-4">
@@ -120,7 +120,7 @@ export default async function HomePage() {
       <section className="border-t">
         <div className="mx-auto w-full max-w-[1040px] px-6 py-16 sm:py-20">
           <div className="grid gap-10 lg:grid-cols-12">
-            <div className="lg:col-span-6">
+            <div className="min-w-0 lg:col-span-6">
               <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">One CLI. Agent-ready.</h2>
               <p className="mt-2.5 text-sm leading-relaxed text-fd-muted-foreground">
                 Run headless tools, open GUI apps, or hand{' '}
@@ -161,7 +161,7 @@ export default async function HomePage() {
               </div>
             </div>
 
-            <div className="lg:col-span-6">
+            <div className="min-w-0 lg:col-span-6">
               <h3 className="text-sm font-semibold tracking-tight">Documentation</h3>
               <ul className="mt-3.5 grid gap-3 sm:grid-cols-2">
                 {docLinks.map((item) => (

@@ -64,7 +64,9 @@ export function PackageCatalog({ packages }: { packages: readonly CatalogPackage
 
       <div className="mt-5 flex flex-col gap-2 rounded-xl border bg-fd-card/60 px-4 py-3 text-xs text-fd-muted-foreground sm:flex-row sm:items-center sm:justify-between">
         <span>No central gatekeeping—install directly from any GitHub repo or domain.</span>
-        <code className="shrink-0 font-mono text-fd-foreground">waos install github.com/owner/repo</code>
+        <code className="max-w-full overflow-x-auto font-mono text-fd-foreground sm:shrink-0">
+          waos install github.com/owner/repo
+        </code>
       </div>
     </div>
   );
@@ -76,10 +78,10 @@ function PackageCard({ pkg }: { pkg: CatalogPackage }) {
   const link = pkg.homepage ?? pkg.repository;
 
   return (
-    <article className="flex flex-col justify-between rounded-xl border bg-fd-card p-5 transition-colors hover:border-fd-primary/40">
+    <article className="flex min-w-0 flex-col justify-between rounded-xl border bg-fd-card p-5 transition-colors hover:border-fd-primary/40">
       <div>
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <PackageIcon name={pkg.name} iconUrl={pkg.iconUrl} />
             <div className="min-w-0">
               <div className="flex items-baseline gap-2">
