@@ -198,7 +198,7 @@ fn start_shell(app: &mut waft::App) {
         rt_handle.clone(),
         host,
         gpu,
-        lifecycle_registry,
+        lifecycle_registry.clone(),
         http,
         package_manager,
         signed_code_loader,
@@ -212,6 +212,14 @@ fn start_shell(app: &mut waft::App) {
             return;
         }
     };
+
+    crate::ext::register_waos_extensions(
+        app,
+        system.clone(),
+        display_hub.clone(),
+        lifecycle_registry,
+        rt_handle.clone(),
+    );
 
     match config.mode {
         LaunchMode::Direct { target, app_id } => {

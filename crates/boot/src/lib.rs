@@ -6,6 +6,7 @@
 //!   so `capabilities/packages` stays completely free of Wasmtime dependencies.
 
 mod app;
+mod logs;
 mod manager;
 mod system;
 
@@ -43,6 +44,7 @@ pub use waos_runner_wasm::SignedCodeLoader;
 use waos_runner_wasm::{Program, Runner};
 
 pub use app::{AppContainer, AppLaunch, AppSession, AppStorage, JsonMountStore};
+pub use logs::{DEFAULT_APP_LOG_CAPACITY, LogRegistry};
 pub use manager::{
     AppCatalog, AppEntry, AppManager, AppRunState, AppSource, AppStatus, CatalogStore,
     JsonCatalogStore,

@@ -7900,6 +7900,7 @@ dependencies = [
  "pkcs12",
  "pkcs5",
  "pkcs8",
+ "serde_json",
  "sha2",
  "tokio",
  "tracing",
@@ -8453,8 +8454,10 @@ name = "waos-cli"
 version = "0.1.4"
 dependencies = [
  "async-trait",
+ "serde_json",
  "tempfile",
  "tokio",
+ "waft-service-protocol",
  "waos-boot",
  "waos-cap-clocks",
  "waos-cap-files",

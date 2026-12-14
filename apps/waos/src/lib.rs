@@ -10,6 +10,7 @@
 #![feature(arbitrary_self_types)]
 
 pub mod entry;
+pub mod ext;
 pub mod host;
 pub mod logic;
 pub mod os;

@@ -5,6 +5,7 @@
 //! with a CLI subcommand) and also exposed standalone as `waos-headless` for pure-CLI CI containers.
 
 mod args;
+mod ext;
 mod packages;
 mod prompter;
 mod runner;
@@ -73,6 +74,7 @@ pub async fn run_args(args: impl IntoIterator<Item = String>) -> ExitCode {
         args::Command::Repo(args::RepoCommand::Serve { dir, bind, port }) => {
             report_unit(serve::serve_repo(&dir, &bind, port).await)
         }
+        args::Command::Ext(cmd) => report_unit(ext::ext_command(cmd)),
     }
 }
 

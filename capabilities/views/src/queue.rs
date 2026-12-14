@@ -148,6 +148,11 @@ impl ViewEventSender {
     pub fn has_pending_frame(&self) -> bool {
         self.shared.lock().pending_frame.is_some()
     }
+
+    /// Returns the number of currently queued ordered input/state events.
+    pub fn queued_len(&self) -> usize {
+        self.shared.lock().ordered.len()
+    }
 }
 
 /// Guest-side stream draining [`ViewEvent`]s while enforcing ordering barriers and at-most-one

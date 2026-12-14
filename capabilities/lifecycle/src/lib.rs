@@ -407,6 +407,14 @@ impl LifecycleHandle {
     }
 }
 
+/// Read-only point-in-time snapshot of a tracked app's lifecycle state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LifecycleSnapshot {
+    pub app_id: String,
+    pub state: LifecycleState,
+    pub is_suspended: bool,
+}
+
 /// Host-side registry mapping each running `app_id` to its shared [`Lifecycle`].
 pub struct LifecycleRegistry {
     clock: Arc<dyn MonotonicClock>,
@@ -486,6 +494,23 @@ impl LifecycleRegistry {
         for lc in all {
             lc.apply_policy(policy);
         }
+    }
+
+    /// Returns a read-only snapshot of all tracked apps without waking suspended jobs.
+    pub fn snapshot(&self) -> Vec<LifecycleSnapshot> {
+        let mut out: Vec<LifecycleSnapshot> = self
+            .apps
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|(app_id, lc)| LifecycleSnapshot {
+                app_id: app_id.clone(),
+                state: lc.state(),
+                is_suspended: lc.is_suspended(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.app_id.cmp(&b.app_id));
+        out
     }
 }
 

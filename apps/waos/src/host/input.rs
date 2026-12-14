@@ -21,6 +21,10 @@ use waos_cap_views::{
 
 use super::convert::{EventClock, from_gesture_pointer, from_waft_device_kind, from_waft_key};
 
+/// Raw device token reserved for synthetic mouse events injected via `ext.waos.input` so they
+/// allocate a distinct app-scoped opaque `u32` ID and never collide with physical pointers.
+const SYNTHETIC_MOUSE_DEVICE: i64 = i64::MIN;
+
 /// Shared monotonic host clock and timestamp rebasing domains for pointer and key events.
 pub struct InputClocks {
     host: Arc<HostClock>,
@@ -246,6 +250,85 @@ impl InputRouter {
 
     pub fn text_input_closed(&self) {
         let _ = self.events_tx.send(ViewEvent::TextInputClosed);
+    }
+
+    /// Injects a synthetic mouse pointer event through the same app-scoped pointer ID allocator,
+    /// contact tracker, and host clock domain as physical input. Returns `false` if the stream is
+    /// closed.
+    pub fn inject_pointer(
+        &self,
+        phase: PointerPhase,
+        x: f64,
+        y: f64,
+        buttons: u32,
+        scroll_dx: f64,
+        scroll_dy: f64,
+    ) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let pointer_id =
+            self.pointer_ids
+                .resolve(PointerDeviceKind::Mouse, SYNTHETIC_MOUSE_DEVICE, phase);
+        let event = PointerEvent {
+            phase,
+            device_kind: PointerDeviceKind::Mouse,
+            pointer_id,
+            x,
+            y,
+            buttons,
+            scroll_dx,
+            scroll_dy,
+            pan_dx: 0.0,
+            pan_dy: 0.0,
+            scale: 1.0,
+            rotation: 0.0,
+            timestamp_ns: self.clocks.now_nanos(),
+        };
+        update_active_contacts(&mut state.active_contacts, &event);
+        self.events_tx.send(ViewEvent::Pointer(event)).is_ok()
+    }
+
+    /// Injects a key tap (`Down` followed by `Up`) through this view's input router, keeping
+    /// modifier tracking and monotonic host timestamps consistent. Returns `false` if the stream
+    /// is closed.
+    pub fn inject_key_tap(
+        &self,
+        physical: u64,
+        logical: u64,
+        character: Option<String>,
+        synthesized: bool,
+    ) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let down_ts = self.clocks.now_nanos();
+        if self
+            .events_tx
+            .send(ViewEvent::Key(KeyInput::unheard(KeyEvent {
+                kind: KeyKind::Down,
+                physical,
+                logical,
+                character,
+                synthesized,
+                timestamp_ns: down_ts,
+            })))
+            .is_err()
+        {
+            return false;
+        }
+        let up_ts = self.clocks.now_nanos().max(down_ts);
+        let ok = self
+            .events_tx
+            .send(ViewEvent::Key(KeyInput::unheard(KeyEvent {
+                kind: KeyKind::Up,
+                physical,
+                logical,
+                character: None,
+                synthesized,
+                timestamp_ns: up_ts,
+            })))
+            .is_ok();
+        if is_modifier_logical(logical) {
+            state.held_modifiers.remove(&physical);
+        }
+        ok
     }
 
     fn reconcile_modifiers(
@@ -500,5 +583,45 @@ mod tests {
             Some(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == cmd_log
         ));
         assert!(matches!(rx.try_recv(), Some(ViewEvent::Focus(false))));
+    }
+
+    #[test]
+    fn synthetic_pointer_uses_distinct_id_and_tracks_active_contacts() {
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (router, mut rx) = test_router(true, alloc);
+
+        let physical_down = WaftPointerEvent::Down(PointerDownEvent {
+            time_stamp: Duration::from_millis(1),
+            pointer: 1,
+            kind: WaftKind::Mouse,
+            device: 0,
+            position: Offset::new(10.0, 10.0),
+            buttons: 1,
+            ..Default::default()
+        });
+        router.pointer(&physical_down, &BTreeMap::new());
+        let phys_id = match rx.try_recv() {
+            Some(ViewEvent::Pointer(p)) => p.pointer_id,
+            other => panic!("expected physical pointer down, got {other:?}"),
+        };
+
+        assert!(router.inject_pointer(PointerPhase::Down, 25.0, 35.0, 1, 0.0, 0.0));
+        let synth_id = match rx.try_recv() {
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down => p.pointer_id,
+            other => panic!("expected synthetic pointer down, got {other:?}"),
+        };
+        assert_ne!(phys_id, synth_id);
+
+        // Detach cancels both the physical and the injected active contacts.
+        router.detach();
+        let mut cancelled = Vec::new();
+        while let Some(ViewEvent::Pointer(p)) = rx.try_recv() {
+            assert_eq!(p.phase, PointerPhase::Cancel);
+            cancelled.push(p.pointer_id);
+        }
+        cancelled.sort();
+        let mut expected = vec![phys_id, synth_id];
+        expected.sort();
+        assert_eq!(cancelled, expected);
     }
 }

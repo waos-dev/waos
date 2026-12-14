@@ -26,6 +26,19 @@ use super::surface::CompositionSurfaceTarget;
 /// [`VsyncWaiter`].
 pub type FallbackFrameTicker = Arc<dyn Fn(FrameScheduler) + Send + Sync>;
 
+/// Read-only point-in-time diagnostic snapshot of one live guest view.
+#[derive(Clone, Debug)]
+pub struct ViewSnapshot {
+    pub view_id: ViewId,
+    pub app_id: String,
+    pub title: String,
+    pub focused: bool,
+    pub in_sight: bool,
+    pub metrics: ViewMetrics,
+    pub queued_input: usize,
+    pub pending_frame: bool,
+}
+
 /// Host-owned per-view frame scheduler enforcing level-triggered demand, visibility gating,
 /// screen-migration generation safety, and at-most-one queued `ViewEvent::Frame`.
 #[derive(Clone)]
@@ -150,6 +163,14 @@ impl FrameScheduler {
         st.active_ticket = None;
         st.fallback_armed = false;
         st.generation = st.generation.wrapping_add(1);
+    }
+
+    pub fn is_in_sight(&self) -> bool {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .in_sight
     }
 
     /// Fires one frame delivery using the current clock (fallback ticker on headless hosts).
@@ -330,6 +351,19 @@ impl ViewRecord {
         self.frame_scheduler
             .set_visibility(in_sight, host_suspended, screen_id);
     }
+
+    pub fn snapshot(&self) -> ViewSnapshot {
+        ViewSnapshot {
+            view_id: self.id,
+            app_id: self.app_id.clone(),
+            title: self.title(),
+            focused: self.is_focused(),
+            in_sight: self.frame_scheduler.is_in_sight(),
+            metrics: *self.metrics.lock().unwrap_or_else(|p| p.into_inner()),
+            queued_input: self.events_tx.queued_len(),
+            pending_frame: self.events_tx.has_pending_frame(),
+        }
+    }
 }
 
 /// Authoritative `Send + Sync` registry minting logical WaOS [`ViewId`]s and indexing live
@@ -387,6 +421,31 @@ impl ViewRegistry {
             .unwrap_or_else(|p| p.into_inner())
             .get(&id)
             .cloned()
+    }
+
+    pub fn by_app(&self, app_id: &str) -> Vec<Arc<ViewRecord>> {
+        let mut out: Vec<Arc<ViewRecord>> = self
+            .views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .filter(|r| r.app_id == app_id)
+            .cloned()
+            .collect();
+        out.sort_by_key(|r| r.id.raw());
+        out
+    }
+
+    pub fn snapshots(&self) -> Vec<ViewSnapshot> {
+        let mut list: Vec<ViewSnapshot> = self
+            .views
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .map(|r| r.snapshot())
+            .collect();
+        list.sort_by_key(|s| s.view_id.raw());
+        list
     }
 
     pub fn set_title(&self, id: ViewId, title: String) {

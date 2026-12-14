@@ -48,6 +48,7 @@ background = "#F7F8FA"
 [dependencies]
 async-trait.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing.workspace = true
 valo-fontmgr = "0.27"

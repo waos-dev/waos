@@ -62,7 +62,7 @@ use waos_kernel::{
 };
 use waos_runner_wasm::{Runner, SignedCodeLoader};
 
-use crate::{AppContainer, AppLaunch, AppSession, AppStorage, package_resolver};
+use crate::{AppContainer, AppLaunch, AppSession, AppStorage, LogRegistry, package_resolver};
 
 /// Standard I/O streams attached to a launched process.
 pub struct Stdio {
@@ -573,6 +573,7 @@ impl SystemBuilder {
             broker,
             default_broker,
             lifecycle_registry,
+            logs: Arc::new(LogRegistry::default()),
             storage: self.storage,
         })
     }
@@ -591,6 +592,7 @@ pub struct System {
     broker: Option<Arc<dyn PermissionBroker>>,
     default_broker: Option<Arc<DefaultPermissionBroker>>,
     lifecycle_registry: Arc<LifecycleRegistry>,
+    logs: Arc<LogRegistry>,
     storage: AppStorage,
 }
 
@@ -608,6 +610,11 @@ impl System {
     /// Returns the shared [`LifecycleRegistry`] tracking running apps.
     pub fn lifecycle_registry(&self) -> &Arc<LifecycleRegistry> {
         &self.lifecycle_registry
+    }
+
+    /// Returns the bounded per-app stdout/stderr [`LogRegistry`].
+    pub fn logs(&self) -> &Arc<LogRegistry> {
+        &self.logs
     }
 }
 
@@ -649,8 +656,17 @@ impl System {
         let executable = self.resolve_executable(target).await?;
         let container = AppContainer::open(&self.storage, &app_id)?;
 
+        let identity = executable
+            .identity()
+            .map(str::to_owned)
+            .unwrap_or_else(|| app_id.clone());
+        let stdio = Stdio {
+            stdin: launch.stdio.stdin,
+            stdout: self.logs.tee_writer(&identity, launch.stdio.stdout),
+            stderr: self.logs.tee_writer(&identity, launch.stdio.stderr),
+        };
         let mut spec = LaunchSpec::new(&app_id)
-            .with_stdio(launch.stdio)
+            .with_stdio(stdio)
             .with_mount_table(container.mounts.clone());
         for (guest_path, dir) in container.storage_mounts {
             spec = spec.with_mount(guest_path, dir);
@@ -665,10 +681,6 @@ impl System {
             spec = spec.with_arg(arg);
         }
 
-        let identity = executable
-            .identity()
-            .map(str::to_owned)
-            .unwrap_or_else(|| app_id.clone());
         let lifecycle = self.lifecycle_registry.get_or_create(&identity);
         let lifecycle_handle = Arc::new(LifecycleHandle::new(
             lifecycle.clone(),

@@ -39,7 +39,9 @@ pub use input::{InputClocks, InputRouter, PointerIdAllocator};
 pub use main_thread::MainThread;
 pub use opener::WaftOpener;
 pub use prompter::{PermissionPromptModel, PromptOverlay, WaftPrompter};
-pub use registry::{FallbackFrameTicker, FrameScheduler, ViewRecord, ViewRecordSpec, ViewRegistry};
+pub use registry::{
+    FallbackFrameTicker, FrameScheduler, ViewRecord, ViewRecordSpec, ViewRegistry, ViewSnapshot,
+};
 pub use surface::CompositionSurfaceTarget;
 pub use system::WaftSystem;
 pub use text_input::{TextInputCmd, WaftTextInput};

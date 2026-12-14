@@ -1,5 +1,6 @@
 //! Command-line argument parsing for `waos`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use waos_cap_files::DirRights;
@@ -13,6 +14,7 @@ pub const CLI_SUBCOMMANDS: &[&str] = &[
     "list",
     "source",
     "repo",
+    "ext",
     "help",
     "-h",
     "--help",
@@ -23,7 +25,7 @@ pub fn is_cli_subcommand(first_arg: &str) -> bool {
     CLI_SUBCOMMANDS.contains(&first_arg)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Command {
     Help,
     Run(RunConfig),
@@ -33,6 +35,69 @@ pub enum Command {
     List(ListConfig),
     Source(SourceCommand),
     Repo(RepoCommand),
+    Ext(ExtCommand),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ExtCommand {
+    List {
+        json: bool,
+    },
+    Call {
+        pid: Option<u32>,
+        method: String,
+        params: BTreeMap<String, String>,
+    },
+    Ps {
+        pid: Option<u32>,
+        app: Option<String>,
+        json: bool,
+    },
+    Logs {
+        pid: Option<u32>,
+        app: String,
+        tail: Option<usize>,
+        json: bool,
+    },
+    Screenshot {
+        pid: Option<u32>,
+        app: Option<String>,
+        view_id: Option<u64>,
+        out: PathBuf,
+    },
+    Input {
+        pid: Option<u32>,
+        app: Option<String>,
+        view_id: Option<u64>,
+        action: ExtInputAction,
+    },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ExtInputAction {
+    Focus,
+    Close,
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Click {
+        x: f64,
+        y: f64,
+    },
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    },
+    Key {
+        logical: String,
+        text: Option<String>,
+    },
+    Type {
+        text: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -110,6 +175,12 @@ Usage:
   waos source <list | add <url|dir> | remove <url|dir>>
   waos repo index <repo-dir>
   waos repo serve <repo-dir> [--port <port>] [--bind <ip>]
+  waos ext list [--json]
+  waos ext ps [--app <id>] [--pid <pid>] [--json]
+  waos ext logs <app> [--tail <bytes>] [--pid <pid>] [--json]
+  waos ext screenshot [<app>] [--view <id>] --out <file.png> [--pid <pid>]
+  waos ext input [<app>] [--view <id>] <click <x> <y> | move <x> <y> | scroll <x> <y> <dx> <dy> | key <logical> | type <text> | focus | close>
+  waos ext call <ext.method> [key=value ...] [--pid <pid>]
 
 Options (run):
   --packages <dir>                Override installed packages directory (default: ~/.waos/packages)
@@ -137,8 +208,9 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, Str
         "list" => parse_list(args),
         "source" => parse_source(args),
         "repo" => parse_repo(args),
+        "ext" => parse_ext(args),
         other => Err(format!(
-            "unknown subcommand `{other}` (expected `run`, `pack`, `install`, `uninstall`, `list`, `source`, or `repo`)"
+            "unknown subcommand `{other}` (expected `run`, `pack`, `install`, `uninstall`, `list`, `source`, `repo`, or `ext`)"
         )),
     }
 }
@@ -299,6 +371,256 @@ fn parse_repo(mut args: impl Iterator<Item = String>) -> Result<Command, String>
     }
 }
 
+fn parse_ext(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let Some(action) = args.next() else {
+        return Ok(Command::Ext(ExtCommand::List { json: false }));
+    };
+    match action.as_str() {
+        "-h" | "--help" => Ok(Command::Help),
+        "list" => {
+            let mut json = false;
+            for arg in args {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--json" => json = true,
+                    other => return Err(format!("unexpected option `{other}` for `ext list`")),
+                }
+            }
+            Ok(Command::Ext(ExtCommand::List { json }))
+        }
+        "call" => {
+            let mut pid = None;
+            let mut method: Option<String> = None;
+            let mut params = BTreeMap::new();
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--pid" => {
+                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}`"));
+                    }
+                    positional => {
+                        if method.is_none() {
+                            method = Some(positional.to_owned());
+                        } else {
+                            let (k, v) = split_pair(positional, "ext call")?;
+                            params.insert(k, v);
+                        }
+                    }
+                }
+            }
+            let method = method.ok_or("missing <ext.method> for `ext call`")?;
+            Ok(Command::Ext(ExtCommand::Call {
+                pid,
+                method,
+                params,
+            }))
+        }
+        "ps" => {
+            let mut pid = None;
+            let mut app = None;
+            let mut json = false;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--pid" => {
+                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
+                    }
+                    "--app" => app = Some(next_value("--app", &mut args)?),
+                    "--json" => json = true,
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}`"));
+                    }
+                    positional => {
+                        if app.is_some() {
+                            return Err(format!("unexpected extra argument `{positional}`"));
+                        }
+                        app = Some(positional.to_owned());
+                    }
+                }
+            }
+            Ok(Command::Ext(ExtCommand::Ps { pid, app, json }))
+        }
+        "logs" => {
+            let mut pid = None;
+            let mut app = None;
+            let mut tail = None;
+            let mut json = false;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--pid" => {
+                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
+                    }
+                    "--tail" => {
+                        let raw = next_value("--tail", &mut args)?;
+                        tail = Some(
+                            raw.parse::<usize>()
+                                .map_err(|_| format!("invalid byte count `{raw}`"))?,
+                        );
+                    }
+                    "--json" => json = true,
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}`"));
+                    }
+                    positional => {
+                        if app.is_some() {
+                            return Err(format!("unexpected extra argument `{positional}`"));
+                        }
+                        app = Some(positional.to_owned());
+                    }
+                }
+            }
+            let app = app.ok_or("missing <app> for `ext logs`")?;
+            Ok(Command::Ext(ExtCommand::Logs {
+                pid,
+                app,
+                tail,
+                json,
+            }))
+        }
+        "screenshot" => {
+            let mut pid = None;
+            let mut app = None;
+            let mut view_id = None;
+            let mut out: Option<PathBuf> = None;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "-h" | "--help" => return Ok(Command::Help),
+                    "--pid" => {
+                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
+                    }
+                    "--view" => {
+                        view_id = Some(parse_u64("--view", &next_value("--view", &mut args)?)?);
+                    }
+                    "-o" | "--out" => {
+                        out = Some(PathBuf::from(next_value(&arg, &mut args)?));
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("unknown option `{other}`"));
+                    }
+                    positional => {
+                        if app.is_some() {
+                            return Err(format!("unexpected extra argument `{positional}`"));
+                        }
+                        app = Some(positional.to_owned());
+                    }
+                }
+            }
+            if app.is_none() && view_id.is_none() {
+                return Err("`ext screenshot` requires <app> or --view <id>".to_owned());
+            }
+            let out = out.ok_or("missing --out <file.png> for `ext screenshot`")?;
+            Ok(Command::Ext(ExtCommand::Screenshot {
+                pid,
+                app,
+                view_id,
+                out,
+            }))
+        }
+        "input" => parse_ext_input(args),
+        other => Err(format!(
+            "unknown `ext` subcommand `{other}` (expected `list`, `call`, `ps`, `logs`, `screenshot`, or `input`)"
+        )),
+    }
+}
+
+fn parse_ext_input(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut pid = None;
+    let mut app = None;
+    let mut view_id = None;
+    let mut rest = Vec::new();
+    while let Some(arg) = args.next() {
+        if rest.is_empty() {
+            match arg.as_str() {
+                "-h" | "--help" => return Ok(Command::Help),
+                "--pid" => {
+                    pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
+                    continue;
+                }
+                "--view" => {
+                    view_id = Some(parse_u64("--view", &next_value("--view", &mut args)?)?);
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        rest.push(arg);
+    }
+
+    let mut it = rest.into_iter().peekable();
+    if view_id.is_none() {
+        let first = it
+            .next()
+            .ok_or("`ext input` requires <app> (or --view <id>) and an action")?;
+        app = Some(first);
+    }
+    let kind = it.next().ok_or(
+        "missing input action (`click`, `move`, `scroll`, `key`, `type`, `focus`, `close`)",
+    )?;
+    let action = match kind.as_str() {
+        "focus" => ExtInputAction::Focus,
+        "close" => ExtInputAction::Close,
+        "move" => {
+            let x = parse_f64("x", &next_value("move x", &mut it)?)?;
+            let y = parse_f64("y", &next_value("move y", &mut it)?)?;
+            ExtInputAction::Move { x, y }
+        }
+        "click" => {
+            let x = parse_f64("x", &next_value("click x", &mut it)?)?;
+            let y = parse_f64("y", &next_value("click y", &mut it)?)?;
+            ExtInputAction::Click { x, y }
+        }
+        "scroll" => {
+            let x = parse_f64("x", &next_value("scroll x", &mut it)?)?;
+            let y = parse_f64("y", &next_value("scroll y", &mut it)?)?;
+            let dx = parse_f64("dx", &next_value("scroll dx", &mut it)?)?;
+            let dy = parse_f64("dy", &next_value("scroll dy", &mut it)?)?;
+            ExtInputAction::Scroll { x, y, dx, dy }
+        }
+        "key" => {
+            let logical = next_value("key", &mut it)?;
+            let mut text = None;
+            while let Some(opt) = it.next() {
+                if opt == "--text" {
+                    text = Some(next_value("--text", &mut it)?);
+                } else {
+                    return Err(format!("unexpected option `{opt}` for `ext input key`"));
+                }
+            }
+            ExtInputAction::Key { logical, text }
+        }
+        "type" => {
+            let text = next_value("type", &mut it)?;
+            ExtInputAction::Type { text }
+        }
+        other => return Err(format!("unknown input action `{other}`")),
+    };
+    Ok(Command::Ext(ExtCommand::Input {
+        pid,
+        app,
+        view_id,
+        action,
+    }))
+}
+
+fn parse_u32(flag: &str, raw: &str) -> Result<u32, String> {
+    raw.parse::<u32>()
+        .map_err(|_| format!("invalid integer for {flag}: `{raw}`"))
+}
+
+fn parse_u64(flag: &str, raw: &str) -> Result<u64, String> {
+    raw.parse::<u64>()
+        .map_err(|_| format!("invalid integer for {flag}: `{raw}`"))
+}
+
+fn parse_f64(name: &str, raw: &str) -> Result<f64, String> {
+    raw.parse::<f64>()
+        .map_err(|_| format!("invalid number for {name}: `{raw}`"))
+}
+
 fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut builder = RunConfigBuilder::default();
     while let Some(arg) = args.next() {
@@ -451,7 +773,38 @@ mod tests {
         );
         assert!(is_cli_subcommand("install"));
         assert!(is_cli_subcommand("repo"));
+        assert!(is_cli_subcommand("ext"));
         assert!(!is_cli_subcommand("--phone"));
         assert!(!is_cli_subcommand("dist/zed.wasm"));
+
+        assert_eq!(
+            parse_args(vec_s(&["ext", "list", "--json"])).unwrap(),
+            Command::Ext(ExtCommand::List { json: true })
+        );
+        assert_eq!(
+            parse_args(vec_s(&[
+                "ext",
+                "screenshot",
+                "zed",
+                "--out",
+                "/tmp/zed.png"
+            ]))
+            .unwrap(),
+            Command::Ext(ExtCommand::Screenshot {
+                pid: None,
+                app: Some("zed".to_owned()),
+                view_id: None,
+                out: PathBuf::from("/tmp/zed.png"),
+            })
+        );
+        assert_eq!(
+            parse_args(vec_s(&["ext", "input", "zed", "click", "120", "240"])).unwrap(),
+            Command::Ext(ExtCommand::Input {
+                pid: None,
+                app: Some("zed".to_owned()),
+                view_id: None,
+                action: ExtInputAction::Click { x: 120.0, y: 240.0 },
+            })
+        );
     }
 }
