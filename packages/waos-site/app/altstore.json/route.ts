@@ -45,8 +45,12 @@ export async function GET() {
           size: entry.download.size,
           minOSVersion: '15.0',
         })),
+        // Must list every entitlement the .ipa is signed with and every `NS*UsageDescription` in
+        // its Info.plist, or AltStore warns that the app asks for permissions the source doesn't
+        // name. The entitlements are `apps/waos/ios/app.entitlements` plus `get-task-allow`,
+        // which `cargo waft build ipa --no-codesign` adds as a development profile would.
         appPermissions: {
-          entitlements: ['com.apple.developer.kernel.increased-memory-limit'],
+          entitlements: ['com.apple.developer.kernel.increased-memory-limit', 'get-task-allow'],
           privacy: {},
         },
       },
