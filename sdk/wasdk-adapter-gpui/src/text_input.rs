@@ -3,7 +3,8 @@
 //! Pushes a window (`±CONTEXT_UNITS` UTF-16 code units) of the focused document around the
 //! selection after frames when it changes, and turns incoming `TextEditingValue` updates from the
 //! host OS IME into GPUI edits (`replace_and_mark_text_in_range` / `replace_text_in_range` /
-//! `unmark_text`).
+//! `unmark_text`). A `Some` replacement range goes only to a handler with no marked text
+//! ([`input_handler_calls`]).
 //!
 //! For inputs without a document (such as a terminal, where `text_for_range` returns `None`),
 //! maintains an internal `Scratch` buffer so CJK/dead-key IME composition still works seamlessly:
@@ -33,17 +34,7 @@ struct DocumentCopy {
 
 impl DocumentCopy {
     fn same_as(&self, other: &DocumentCopy) -> bool {
-        let sel = |c: &DocumentCopy| {
-            c.value
-                .selection
-                .as_ref()
-                .map(|s| (s.base_offset, s.extent_offset))
-        };
-        let comp = |c: &DocumentCopy| c.value.composing.as_ref().map(|r| (r.start, r.end));
-        self.start == other.start
-            && self.value.text == other.value.text
-            && sel(self) == sel(other)
-            && comp(self) == comp(other)
+        self.start == other.start && same_value(&self.value, &other.value)
     }
 }
 
@@ -230,44 +221,13 @@ impl TextInputBridge {
         let Some(old) = self.copy.take() else {
             return Vec::new();
         };
-        let start = old.start;
-        let old_text = utf16(&old.value.text);
-        let new_text = utf16(&value.text);
-        let caret = old.value.selection.as_ref().map_or(old_text.len(), |s| {
-            s.base_offset.min(s.extent_offset) as usize
-        });
-        let (prefix, old_end, new_end) = changed_span(&old_text, &new_text, caret);
-        let replaced = start + prefix..start + old_end;
-        let inserted = String::from_utf16_lossy(&new_text[prefix..new_end]);
-
-        match (&old.value.composing, &value.composing) {
-            (_, Some(composing)) => {
-                let comp_start = (composing.start as usize).min(new_text.len());
-                let comp_end = (composing.end as usize).clamp(comp_start, new_text.len());
-                let marked = String::from_utf16_lossy(&new_text[comp_start..comp_end]);
-                let marked_range = match &old.value.composing {
-                    Some(old_comp) => {
-                        start + old_comp.start as usize..start + old_comp.end as usize
-                    }
-                    None => start + prefix..start + old_end,
-                };
-                let selection = value.selection.as_ref().map(|s| {
-                    let base = comp_start;
-                    (s.base_offset as usize).saturating_sub(base)
-                        ..(s.extent_offset as usize).saturating_sub(base)
-                });
-                handler.replace_and_mark_text_in_range(Some(marked_range), &marked, selection);
-            }
-            (Some(_), None) => {
-                handler.replace_text_in_range(Some(replaced), &inserted);
-                handler.unmark_text();
-            }
-            (None, None) if old_text != new_text => {
-                handler.replace_text_in_range(Some(replaced), &inserted);
-            }
-            (None, None) => {}
+        for call in input_handler_calls(&old, handler.marked_text_range(), &value) {
+            call.perform(handler);
         }
-        self.copy = Some(DocumentCopy { start, value });
+        self.copy = Some(DocumentCopy {
+            start: old.start,
+            value,
+        });
         Vec::new()
     }
 
@@ -393,18 +353,446 @@ fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-fn changed_span(old: &[u16], new: &[u16], caret: usize) -> (usize, usize, usize) {
-    let prefix = old
-        .iter()
-        .zip(new)
-        .take_while(|(a, b)| a == b)
-        .count()
-        .min(caret);
-    let suffix = old[prefix..]
-        .iter()
-        .rev()
-        .zip(new[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    (prefix, old.len() - suffix, new.len() - suffix)
+/// A replacement in a `DocumentCopy`, in UTF-16 code units from the copy's start: `start..old_end`
+/// of the copy's text became `start..new_end` of the incoming text; the text around it is the same
+/// in both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ChangedSpan {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+}
+
+impl ChangedSpan {
+    /// The span between the common prefix and the common suffix of `old` and `new`, its start at
+    /// most `caret`, so that a repeated character counts as typed at the caret.
+    fn between(old: &[u16], new: &[u16], caret: usize) -> Self {
+        let start = old
+            .iter()
+            .zip(new)
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(caret);
+        let suffix = old[start..]
+            .iter()
+            .rev()
+            .zip(new[start..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        Self {
+            start,
+            old_end: old.len() - suffix,
+            new_end: new.len() - suffix,
+        }
+    }
+
+    /// Widens the span over `range` of the old text.
+    fn cover_old(&mut self, range: &Range<usize>) {
+        let growth = range.end.saturating_sub(self.old_end);
+        self.start = self.start.min(range.start);
+        self.old_end += growth;
+        self.new_end += growth;
+    }
+
+    /// Widens the span over `range` of the new text.
+    fn cover_new(&mut self, range: &Range<usize>) {
+        let growth = range.end.saturating_sub(self.new_end);
+        self.start = self.start.min(range.start);
+        self.old_end += growth;
+        self.new_end += growth;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.start == self.old_end && self.start == self.new_end
+    }
+
+    fn new_range(&self) -> Range<usize> {
+        self.start..self.new_end
+    }
+}
+
+/// One `PlatformInputHandler` call, its ranges in UTF-16 document offsets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InputHandlerCall {
+    ReplaceTextInRange {
+        range: Option<Range<usize>>,
+        text: String,
+    },
+    ReplaceAndMarkTextInRange {
+        range: Option<Range<usize>>,
+        text: String,
+        selected_range: Option<Range<usize>>,
+    },
+    UnmarkText,
+}
+
+impl InputHandlerCall {
+    fn perform(self, handler: &mut PlatformInputHandler) {
+        match self {
+            InputHandlerCall::ReplaceTextInRange { range, text } => {
+                handler.replace_text_in_range(range, &text)
+            }
+            InputHandlerCall::ReplaceAndMarkTextInRange {
+                range,
+                text,
+                selected_range,
+            } => handler.replace_and_mark_text_in_range(range, &text, selected_range),
+            InputHandlerCall::UnmarkText => handler.unmark_text(),
+        }
+    }
+}
+
+/// The `PlatformInputHandler` calls that take a handler holding `old`, with `marked_text_range`
+/// marked, to `new`.
+///
+/// A `Some` replacement range goes only to a handler with no marked text. While text is marked,
+/// GPUI's handlers read a `Some` range differently (Zed's `Editor` relative to the marked text,
+/// GPUI's `examples/input.rs` as document offsets), and agree only on `None`: the marked text. So an
+/// update of the marked text replaces it with a `None` range, as AppKit's
+/// `setMarkedText:selectedRange:replacementRange:` passes `NSNotFound` during composition, and the
+/// replaced span always covers the marked text, which a handler replaces as a whole.
+fn input_handler_calls(
+    old: &DocumentCopy,
+    marked_text_range: Option<Range<usize>>,
+    new: &TextEditingValue,
+) -> Vec<InputHandlerCall> {
+    if same_value(&old.value, new) {
+        return Vec::new();
+    }
+    let old_text = utf16(&old.value.text);
+    let new_text = utf16(&new.text);
+    let composing = composing_of(new);
+    let span = replaced_span(old, &old_text, &new_text, &marked_text_range, &composing);
+    if span.is_empty() {
+        return marked_text_range
+            .map(|_| InputHandlerCall::UnmarkText)
+            .into_iter()
+            .collect();
+    }
+    let replaced = old.start + span.start..old.start + span.old_end;
+    let mut calls = Vec::new();
+    let range = match marked_text_range {
+        Some(marked) if marked == replaced => None,
+        Some(_) => {
+            calls.push(InputHandlerCall::UnmarkText);
+            Some(replaced)
+        }
+        None => Some(replaced),
+    };
+    let inserted = String::from_utf16_lossy(&new_text[span.new_range()]);
+    match composing {
+        Some(composing) if composing == span.new_range() => {
+            calls.push(InputHandlerCall::ReplaceAndMarkTextInRange {
+                range,
+                text: inserted,
+                selected_range: selected_range_in(new, &composing),
+            });
+        }
+        Some(composing) => {
+            calls.push(InputHandlerCall::ReplaceTextInRange {
+                range,
+                text: inserted,
+            });
+            calls.push(InputHandlerCall::ReplaceAndMarkTextInRange {
+                range: Some(old.start + composing.start..old.start + composing.end),
+                text: String::from_utf16_lossy(&new_text[composing.clone()]),
+                selected_range: selected_range_in(new, &composing),
+            });
+        }
+        None => calls.push(InputHandlerCall::ReplaceTextInRange {
+            range,
+            text: inserted,
+        }),
+    }
+    calls
+}
+
+/// The span `new` replaces in `old`, widened over the handler's marked text and over the new
+/// `TextEditingValue::composing`, in UTF-16 code units from `old.start`.
+fn replaced_span(
+    old: &DocumentCopy,
+    old_text: &[u16],
+    new_text: &[u16],
+    marked_text_range: &Option<Range<usize>>,
+    composing: &Option<Range<usize>>,
+) -> ChangedSpan {
+    let caret = old.value.selection.as_ref().map_or(old_text.len(), |s| {
+        s.base_offset.min(s.extent_offset) as usize
+    });
+    let mut span = ChangedSpan::between(old_text, new_text, caret);
+    let marked = marked_text_range
+        .as_ref()
+        .and_then(|marked| local_range(marked, old.start, old_text.len()));
+    if let Some(marked) = &marked {
+        span.cover_old(marked);
+    }
+    if let Some(composing) = composing {
+        span.cover_new(composing);
+    }
+    span
+}
+
+/// `range` of the document in UTF-16 code units from `start`, if it lies in the `length` units
+/// from there.
+fn local_range(range: &Range<usize>, start: usize, length: usize) -> Option<Range<usize>> {
+    let local = range.start.checked_sub(start)?..range.end.checked_sub(start)?;
+    (local.end <= length).then_some(local)
+}
+
+/// `value`'s selection relative to the start of `composing`, as
+/// `replace_and_mark_text_in_range` takes its `new_selected_range`; `None` for a selection outside
+/// the composing text.
+fn selected_range_in(value: &TextEditingValue, composing: &Range<usize>) -> Option<Range<usize>> {
+    let selection = value.selection.as_ref()?;
+    let base = selection.base_offset as usize;
+    let extent = selection.extent_offset as usize;
+    let (start, end) = (base.min(extent), base.max(extent));
+    (composing.start <= start && end <= composing.end)
+        .then(|| start - composing.start..end - composing.start)
+}
+
+fn same_value(a: &TextEditingValue, b: &TextEditingValue) -> bool {
+    let selection = |v: &TextEditingValue| {
+        v.selection
+            .as_ref()
+            .map(|s| (s.base_offset, s.extent_offset))
+    };
+    let composing = |v: &TextEditingValue| v.composing.as_ref().map(|r| (r.start, r.end));
+    a.text == b.text && selection(a) == selection(b) && composing(a) == composing(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A document behind a `PlatformInputHandler`, as `NSTextInputClient` defines one: a `None`
+    /// replacement range is the marked text, else the selection.
+    struct Document {
+        text: Vec<u16>,
+        selection: Range<usize>,
+        marked_text_range: Option<Range<usize>>,
+        copy_start: usize,
+    }
+
+    impl Document {
+        fn with_caret_at_end(text: &str) -> Self {
+            Self::with_copy_start(text, 0)
+        }
+
+        /// A document whose `DocumentCopy` starts `copy_start` UTF-16 code units into it.
+        fn with_copy_start(text: &str, copy_start: usize) -> Self {
+            let text = utf16(text);
+            let end = text.len();
+            Self {
+                text,
+                selection: end..end,
+                marked_text_range: None,
+                copy_start,
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf16_lossy(&self.text)
+        }
+
+        fn copy(&self) -> DocumentCopy {
+            let local = |offset: usize| (offset - self.copy_start) as u32;
+            DocumentCopy {
+                start: self.copy_start,
+                value: TextEditingValue {
+                    text: String::from_utf16_lossy(&self.text[self.copy_start..]),
+                    selection: Some(TextSelection {
+                        base_offset: local(self.selection.start),
+                        extent_offset: local(self.selection.end),
+                        affinity: TextAffinity::Downstream,
+                        is_directional: false,
+                    }),
+                    composing: self.marked_text_range.as_ref().map(|m| TextRange {
+                        start: local(m.start),
+                        end: local(m.end),
+                    }),
+                },
+            }
+        }
+
+        fn receive(&mut self, value: TextEditingValue) {
+            for call in input_handler_calls(&self.copy(), self.marked_text_range.clone(), &value) {
+                self.perform(call);
+            }
+        }
+
+        fn perform(&mut self, call: InputHandlerCall) {
+            match call {
+                InputHandlerCall::ReplaceTextInRange { range, text } => {
+                    let inserted = self.replace(range, &text);
+                    self.selection = inserted.end..inserted.end;
+                    self.marked_text_range = None;
+                }
+                InputHandlerCall::ReplaceAndMarkTextInRange {
+                    range,
+                    text,
+                    selected_range,
+                } => {
+                    let inserted = self.replace(range, &text);
+                    self.selection = selected_range.map_or(inserted.end..inserted.end, |s| {
+                        inserted.start + s.start..inserted.start + s.end
+                    });
+                    self.marked_text_range = (!text.is_empty()).then_some(inserted);
+                }
+                InputHandlerCall::UnmarkText => self.marked_text_range = None,
+            }
+        }
+
+        fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Range<usize> {
+            assert!(
+                range.is_none() || self.marked_text_range.is_none(),
+                "a `Some` replacement range {range:?} reached a handler with marked text"
+            );
+            let replaced = range
+                .or(self.marked_text_range.clone())
+                .unwrap_or(self.selection.clone());
+            let text = utf16(text);
+            let inserted = replaced.start..replaced.start + text.len();
+            self.text.splice(replaced, text);
+            inserted
+        }
+    }
+
+    /// The value an IME composing `composing` after `committed` sends, its caret at the end.
+    fn composing_after(committed: &str, composing: &str) -> TextEditingValue {
+        let start = committed.encode_utf16().count() as u32;
+        let end = start + composing.encode_utf16().count() as u32;
+        TextEditingValue {
+            text: format!("{committed}{composing}"),
+            selection: Some(caret_at(end)),
+            composing: Some(TextRange { start, end }),
+        }
+    }
+
+    /// The value an IME sends once `text` holds no composing text, its caret at the end.
+    fn committed(text: &str) -> TextEditingValue {
+        TextEditingValue {
+            text: text.to_owned(),
+            selection: Some(caret_at(text.encode_utf16().count() as u32)),
+            composing: None,
+        }
+    }
+
+    fn document_composing(committed: &str, composing: &str) -> Document {
+        let mut document = Document::with_caret_at_end(committed);
+        document.receive(composing_after(committed, composing));
+        document
+    }
+
+    #[test]
+    fn pinyin_composition_after_committed_cjk_holds_only_the_marked_text() {
+        let mut document = Document::with_caret_at_end("萨达");
+        for pinyin in ["a", "as", "as d", "as da", "as da s"] {
+            document.receive(composing_after("萨达", pinyin));
+        }
+        assert_eq!(document.text(), "萨达as da s");
+        assert_eq!(document.marked_text_range, Some(2..9));
+    }
+
+    #[test]
+    fn an_update_of_the_marked_text_replaces_it_with_a_none_range() {
+        let document = document_composing("萨达", "a");
+        let calls = input_handler_calls(
+            &document.copy(),
+            document.marked_text_range.clone(),
+            &composing_after("萨达", "as"),
+        );
+        assert_eq!(
+            calls,
+            [InputHandlerCall::ReplaceAndMarkTextInRange {
+                range: None,
+                text: "as".to_owned(),
+                selected_range: Some(2..2),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_composition_starts_at_the_caret_in_document_offsets() {
+        let document = Document::with_caret_at_end("萨达");
+        let calls = input_handler_calls(&document.copy(), None, &composing_after("萨达", "a"));
+        assert_eq!(
+            calls,
+            [InputHandlerCall::ReplaceAndMarkTextInRange {
+                range: Some(2..2),
+                text: "a".to_owned(),
+                selected_range: Some(1..1),
+            }]
+        );
+    }
+
+    #[test]
+    fn choosing_a_candidate_replaces_the_marked_text() {
+        let mut document = document_composing("萨达", "as da");
+        document.receive(committed("萨达萨达"));
+        assert_eq!(document.text(), "萨达萨达");
+        assert_eq!(document.marked_text_range, None);
+        assert_eq!(document.selection, 4..4);
+    }
+
+    #[test]
+    fn committing_the_composing_text_unchanged_keeps_it() {
+        let mut document = document_composing("萨达", "ni");
+        document.receive(committed("萨达ni"));
+        assert_eq!(document.text(), "萨达ni");
+        assert_eq!(document.marked_text_range, None);
+    }
+
+    #[test]
+    fn backspace_during_composition_shortens_the_marked_text() {
+        let mut document = document_composing("萨达", "as da");
+        document.receive(composing_after("萨达", "as d"));
+        assert_eq!(document.text(), "萨达as d");
+        assert_eq!(document.marked_text_range, Some(2..6));
+    }
+
+    #[test]
+    fn cancelling_the_composition_removes_the_marked_text() {
+        let mut document = document_composing("萨达", "as da");
+        document.receive(committed("萨达"));
+        assert_eq!(document.text(), "萨达");
+        assert_eq!(document.marked_text_range, None);
+    }
+
+    #[test]
+    fn the_value_the_handler_already_holds_takes_no_call() {
+        let document = document_composing("萨达", "as");
+        let copy = document.copy();
+        let calls = input_handler_calls(&copy, document.marked_text_range.clone(), &copy.value);
+        assert_eq!(calls, []);
+    }
+
+    #[test]
+    fn a_change_beside_the_marked_text_unmarks_it_before_a_some_range() {
+        let mut document = document_composing("萨达", "as");
+        let calls = input_handler_calls(
+            &document.copy(),
+            document.marked_text_range.clone(),
+            &composing_after("萨", "as"),
+        );
+        assert_eq!(calls[0], InputHandlerCall::UnmarkText);
+        for call in calls {
+            document.perform(call);
+        }
+        assert_eq!(document.text(), "萨as");
+        assert_eq!(document.marked_text_range, Some(1..3));
+    }
+
+    #[test]
+    fn a_copy_of_a_window_of_the_document_edits_at_document_offsets() {
+        let earlier = "x".repeat(CONTEXT_UNITS);
+        let mut document = Document::with_copy_start(&format!("{earlier}萨达"), 200);
+        let window = &earlier[200..];
+        for pinyin in ["a", "as", "as d"] {
+            document.receive(composing_after(&format!("{window}萨达"), pinyin));
+        }
+        document.receive(committed(&format!("{window}萨达撒的")));
+        assert_eq!(document.text(), format!("{earlier}萨达撒的"));
+        assert_eq!(document.marked_text_range, None);
+    }
 }
