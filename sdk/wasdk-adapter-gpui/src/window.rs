@@ -714,8 +714,20 @@ impl PlatformWindow for WasdkWindow {
     }
 
     fn draw(&self, scene: &Scene) {
-        if let Some(attached) = self.shared.view.borrow().as_ref() {
-            attached.renderer.borrow_mut().draw(scene);
+        let drawn = {
+            let view = self.shared.view.borrow();
+            match view.as_ref() {
+                Some(attached) => attached.renderer.borrow_mut().draw(scene),
+                None => return,
+            }
+        };
+        if !drawn {
+            // GPUI clears `dirty` before calling `draw()`. Preserve `force_render` and ask the
+            // host for another frame opportunity so a transient `Timeout` / `Outdated` surface
+            // failure cannot leave a stale frame on screen. (When the view is occluded, the host's
+            // visibility gate parks the request until visible again, preventing spin.)
+            self.shared.force_render.set(true);
+            self.shared.request_frame();
         }
     }
 

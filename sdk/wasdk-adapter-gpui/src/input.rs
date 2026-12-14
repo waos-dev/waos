@@ -9,8 +9,8 @@
 
 use gpui::{
     CursorStyle, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
-    ScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
+    MouseUpEvent, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource,
+    TouchEvent, TouchId, TouchPhase, point, px,
 };
 use wasdk::views::{PointerDeviceKind, PointerEvent, PointerPhase};
 

@@ -11,7 +11,7 @@ use waft_embedder::{
 };
 use wasdk::views::{self, Insets, Metrics};
 
-use crate::renderer::Renderer;
+use crate::renderer::{DrawOutcome, Renderer};
 use crate::text_input::WasdkTextInput;
 use crate::windows::WasdkWindow;
 
@@ -103,12 +103,18 @@ impl View for WasdkView {
         let width = size.width().round().max(1.0) as u32;
         let height = size.height().round().max(1.0) as u32;
         let picture = slices(&scene, |_| None).picture_with_room();
-        if let Some(frame) =
-            self.renderer
-                .draw(&picture, &self.surface, [width, height], self.clear)
+        match self
+            .renderer
+            .draw(&picture, &self.surface, [width, height], self.clear)
         {
-            self.renderer.present(frame);
-            self.view.present();
+            DrawOutcome::Ready(frame) => {
+                // `queue.present(frame)` already invokes `wasdk-wgpu`'s `view.present()`.
+                self.renderer.present(frame);
+            }
+            DrawOutcome::Retry => {
+                self.request_frame();
+            }
+            DrawOutcome::Skip => {}
         }
     }
 

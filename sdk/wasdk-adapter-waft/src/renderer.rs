@@ -20,6 +20,16 @@ pub(crate) struct Renderer {
     image_loader: ImageLoader,
 }
 
+/// Outcome of attempting to acquire a surface drawable and render a frame into it.
+pub(crate) enum DrawOutcome {
+    Ready(wgpu::SurfaceTexture),
+    /// Transient backpressure (`Timeout`) or reconfigured surface (`Outdated`/`Lost`): schedule a
+    /// retry frame.
+    Retry,
+    /// View is occluded or surface failed validation: do not spin.
+    Skip,
+}
+
 impl Renderer {
     pub(crate) async fn new() -> Self {
         let instance = wasdk_wgpu::instance();
@@ -128,17 +138,28 @@ impl Renderer {
         surface: &wgpu::Surface<'_>,
         size: [u32; 2],
         clear: valo::Color,
-    ) -> Option<wgpu::SurfaceTexture> {
+    ) -> DrawOutcome {
         let width = size[0].max(1);
         let height = size[1].max(1);
         self.configure_at(surface, [width, height]);
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            _ => return None,
+            wgpu::CurrentSurfaceTexture::Occluded => return DrawOutcome::Skip,
+            wgpu::CurrentSurfaceTexture::Timeout => return DrawOutcome::Retry,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                if let Some(config) = surface.get_configuration() {
+                    surface.configure(&self.device, &config);
+                }
+                return DrawOutcome::Retry;
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                eprintln!("wasdk-adapter-waft: surface validation error acquiring frame");
+                return DrawOutcome::Skip;
+            }
         };
         self.render(picture, &frame.texture, clear);
-        Some(frame)
+        DrawOutcome::Ready(frame)
     }
 
     pub(crate) fn present(&self, frame: wgpu::SurfaceTexture) {
