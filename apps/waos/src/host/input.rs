@@ -1,0 +1,503 @@
+//! Per-view guest input router owning all host-to-guest input protocol state.
+//!
+//! Keeps durable protocol state (opaque pointer IDs, active contacts, held modifiers, timestamp
+//! calibration) attached to the logical guest view rather than to a disposable UI widget mount.
+//! That guarantees consistent contact/modifier lifecycles across widget remounts, multiple windows
+//! of the same app, and future synthetic injection.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use waft::PointerEvent as WaftPointerEvent;
+use waft_embedder::KeyData;
+use waft_services::LogicalKeyboardKey;
+use waos_cap_clocks::{HostClock, MonotonicClock};
+use waos_cap_views::{
+    KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, PointerDeviceKind, PointerEvent,
+    PointerPhase, TextEditingValue, TextInputAction, ViewEvent,
+};
+
+use super::convert::{EventClock, from_gesture_pointer, from_waft_device_kind, from_waft_key};
+
+/// Shared monotonic host clock and timestamp rebasing domains for pointer and key events.
+pub struct InputClocks {
+    host: Arc<HostClock>,
+    pointer: EventClock,
+    key: EventClock,
+}
+
+impl InputClocks {
+    pub fn new(host: Arc<HostClock>) -> Self {
+        Self {
+            host,
+            pointer: EventClock::new(),
+            key: EventClock::new(),
+        }
+    }
+
+    pub fn now_nanos(&self) -> u64 {
+        self.host.now_nanos()
+    }
+
+    fn pointer_nanos(&self, raw: Duration) -> u64 {
+        self.pointer.to_host_nanos(raw, self.host.now_nanos())
+    }
+
+    fn key_nanos(&self, raw: Duration) -> u64 {
+        self.key.to_host_nanos(raw, self.host.now_nanos())
+    }
+}
+
+/// App-scoped allocator translating raw platform device/contact tokens (such as 64-bit iOS
+/// `UITouch*` heap pointers) into opaque, collision-free `u32` pointer IDs.
+///
+/// Scoped per receiving app rather than per view so multi-window guests whose framework shares a
+/// single pointer converter (e.g., Waft's `PointerDataPacketConverter`) never collide on ID `1`.
+#[derive(Default)]
+pub struct PointerIdAllocator {
+    inner: Mutex<PointerIdTable>,
+}
+
+#[derive(Default)]
+struct PointerIdTable {
+    next_id: u32,
+    active: HashMap<(PointerDeviceKind, i64), u32>,
+}
+
+impl PointerIdAllocator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves `(kind, raw_device)` to an opaque non-zero `u32`, releasing transient touch
+    /// contacts once their `Up` / `Cancel` event completes.
+    pub fn resolve(&self, kind: PointerDeviceKind, raw_device: i64, phase: PointerPhase) -> u32 {
+        let mut table = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let key = (kind, raw_device);
+        let id = if let Some(&existing) = table.active.get(&key) {
+            existing
+        } else {
+            let mut candidate = table.next_id.max(1);
+            while table.active.values().any(|&v| v == candidate) {
+                candidate = candidate.wrapping_add(1).max(1);
+            }
+            table.next_id = candidate.wrapping_add(1).max(1);
+            table.active.insert(key, candidate);
+            candidate
+        };
+        if kind == PointerDeviceKind::Touch
+            && matches!(phase, PointerPhase::Up | PointerPhase::Cancel)
+        {
+            table.active.remove(&key);
+        }
+        id
+    }
+
+    /// Releases an opaque touch contact ID after a synthesized cancel.
+    fn release_touch(&self, pointer_id: u32) {
+        let mut table = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        table
+            .active
+            .retain(|&(kind, _), &mut id| !(kind == PointerDeviceKind::Touch && id == pointer_id));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ActiveContact {
+    device_kind: PointerDeviceKind,
+    x: f64,
+    y: f64,
+}
+
+#[derive(Default)]
+struct RouterState {
+    /// Modifier keys `(physical_usage -> logical_key_id)` currently believed held by the guest.
+    held_modifiers: BTreeMap<u64, u64>,
+    /// Contacts that received `Down` on this view without a matching `Up` or `Cancel`.
+    active_contacts: HashMap<u32, ActiveContact>,
+}
+
+/// Authoritative per-view input router converting host input into WaOS [`ViewEvent`]s.
+pub struct InputRouter {
+    events_tx: mpsc::UnboundedSender<ViewEvent>,
+    events_taken: Arc<AtomicBool>,
+    clocks: Arc<InputClocks>,
+    pointer_ids: Arc<PointerIdAllocator>,
+    state: Mutex<RouterState>,
+}
+
+impl InputRouter {
+    pub fn new(
+        events_tx: mpsc::UnboundedSender<ViewEvent>,
+        events_taken: Arc<AtomicBool>,
+        clocks: Arc<InputClocks>,
+        pointer_ids: Arc<PointerIdAllocator>,
+    ) -> Self {
+        Self {
+            events_tx,
+            events_taken,
+            clocks,
+            pointer_ids,
+            state: Mutex::new(RouterState::default()),
+        }
+    }
+
+    /// Reconciles unseen modifier changes and delivers one Waft pointer event to the guest.
+    pub fn pointer(&self, event: &WaftPointerEvent, live_modifiers: &BTreeMap<u64, u64>) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.reconcile_modifiers(&mut state, live_modifiers, None);
+
+        let kind = from_waft_device_kind(event.kind());
+        let phase = match event {
+            WaftPointerEvent::Down(_) => PointerPhase::Down,
+            WaftPointerEvent::Up(_) => PointerPhase::Up,
+            WaftPointerEvent::Cancel(_) => PointerPhase::Cancel,
+            _ => PointerPhase::Move,
+        };
+        let pointer_id = self.pointer_ids.resolve(kind, event.device(), phase);
+        let Some(mut guest_event) = from_gesture_pointer(event, pointer_id) else {
+            return;
+        };
+        guest_event.timestamp_ns = self.clocks.pointer_nanos(event.time_stamp());
+        update_active_contacts(&mut state.active_contacts, &guest_event);
+        let _ = self.events_tx.send(ViewEvent::Pointer(guest_event));
+    }
+
+    /// Delivers a host key event to the guest and returns a future resolving to whether the guest
+    /// handled it, or `None` if the guest has not subscribed to events.
+    pub fn key(
+        &self,
+        data: KeyData,
+        live_modifiers: &BTreeMap<u64, u64>,
+    ) -> Option<KeyHandledFuture> {
+        if !self.events_taken.load(Ordering::Acquire) {
+            return None;
+        }
+        let raw_ts = data.time_stamp;
+        let mut key = from_waft_key(data);
+        key.timestamp_ns = self.clocks.key_nanos(raw_ts);
+
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let skip = is_modifier_logical(key.logical).then_some(key.physical);
+        self.reconcile_modifiers(&mut state, live_modifiers, skip);
+        if is_modifier_logical(key.logical) {
+            if key.kind == KeyKind::Up {
+                state.held_modifiers.remove(&key.physical);
+            } else {
+                state.held_modifiers.insert(key.physical, key.logical);
+            }
+        }
+        let (reply, handled) = KeyReply::awaited();
+        let _ = self
+            .events_tx
+            .send(ViewEvent::Key(KeyInput::new(key, reply)));
+        Some(handled)
+    }
+
+    /// Delivers a focus transition, syncing held modifiers on focus gain and releasing any held
+    /// modifiers before focus loss so every guest framework sees a consistent keyboard state.
+    pub fn focus(&self, focused: bool, live_modifiers: &BTreeMap<u64, u64>) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if focused {
+            self.reconcile_modifiers(&mut state, live_modifiers, None);
+        } else {
+            self.release_held_modifiers(&mut state);
+        }
+        let _ = self.events_tx.send(ViewEvent::Focus(focused));
+    }
+
+    /// Cancels all active pointer contacts and releases any held modifiers when the canvas
+    /// detaches or the view is removed, preventing stuck touches or modifiers across remounts.
+    pub fn detach(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let now_ns = self.clocks.now_nanos();
+        for (pointer_id, contact) in state.active_contacts.drain() {
+            let _ = self.events_tx.send(ViewEvent::Pointer(PointerEvent {
+                phase: PointerPhase::Cancel,
+                device_kind: contact.device_kind,
+                pointer_id,
+                x: contact.x,
+                y: contact.y,
+                buttons: 0,
+                scroll_dx: 0.0,
+                scroll_dy: 0.0,
+                pan_dx: 0.0,
+                pan_dy: 0.0,
+                scale: 1.0,
+                rotation: 0.0,
+                timestamp_ns: now_ns,
+            }));
+            if contact.device_kind == PointerDeviceKind::Touch {
+                self.pointer_ids.release_touch(pointer_id);
+            }
+        }
+        self.release_held_modifiers(&mut state);
+    }
+
+    pub fn text_input_editing_value(&self, value: TextEditingValue) {
+        let _ = self.events_tx.send(ViewEvent::TextInputEditingValue(value));
+    }
+
+    pub fn text_input_action(&self, action: TextInputAction) {
+        let _ = self.events_tx.send(ViewEvent::TextInputAction(action));
+    }
+
+    pub fn text_input_closed(&self) {
+        let _ = self.events_tx.send(ViewEvent::TextInputClosed);
+    }
+
+    fn reconcile_modifiers(
+        &self,
+        state: &mut RouterState,
+        live: &BTreeMap<u64, u64>,
+        skip_physical: Option<u64>,
+    ) {
+        if state.held_modifiers.is_empty() && live.is_empty() {
+            return;
+        }
+        if state.held_modifiers == *live {
+            return;
+        }
+        let now_ns = self.clocks.now_nanos();
+        for (&physical, &logical) in &state.held_modifiers {
+            if Some(physical) != skip_physical && !live.contains_key(&physical) {
+                let _ = self
+                    .events_tx
+                    .send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
+                        KeyKind::Up,
+                        physical,
+                        logical,
+                        now_ns,
+                    ))));
+            }
+        }
+        for (&physical, &logical) in live {
+            if Some(physical) != skip_physical && !state.held_modifiers.contains_key(&physical) {
+                let _ = self
+                    .events_tx
+                    .send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
+                        KeyKind::Down,
+                        physical,
+                        logical,
+                        now_ns,
+                    ))));
+            }
+        }
+        state.held_modifiers.clone_from(live);
+    }
+
+    fn release_held_modifiers(&self, state: &mut RouterState) {
+        if state.held_modifiers.is_empty() {
+            return;
+        }
+        let now_ns = self.clocks.now_nanos();
+        for (physical, logical) in std::mem::take(&mut state.held_modifiers) {
+            let _ = self
+                .events_tx
+                .send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
+                    KeyKind::Up,
+                    physical,
+                    logical,
+                    now_ns,
+                ))));
+        }
+    }
+}
+
+fn update_active_contacts(active: &mut HashMap<u32, ActiveContact>, event: &PointerEvent) {
+    match event.phase {
+        PointerPhase::Down => {
+            active.insert(
+                event.pointer_id,
+                ActiveContact {
+                    device_kind: event.device_kind,
+                    x: event.x,
+                    y: event.y,
+                },
+            );
+        }
+        PointerPhase::Move => {
+            if let Some(contact) = active.get_mut(&event.pointer_id) {
+                contact.x = event.x;
+                contact.y = event.y;
+            }
+        }
+        PointerPhase::Up | PointerPhase::Cancel => {
+            active.remove(&event.pointer_id);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn is_modifier_logical(key_id: u64) -> bool {
+    matches!(
+        key_id,
+        id if id == LogicalKeyboardKey::CONTROL_LEFT.key_id
+            || id == LogicalKeyboardKey::CONTROL_RIGHT.key_id
+            || id == LogicalKeyboardKey::SHIFT_LEFT.key_id
+            || id == LogicalKeyboardKey::SHIFT_RIGHT.key_id
+            || id == LogicalKeyboardKey::ALT_LEFT.key_id
+            || id == LogicalKeyboardKey::ALT_RIGHT.key_id
+            || id == LogicalKeyboardKey::META_LEFT.key_id
+            || id == LogicalKeyboardKey::META_RIGHT.key_id
+    )
+}
+
+fn synthesized_key(kind: KeyKind, physical: u64, logical: u64, timestamp_ns: u64) -> KeyEvent {
+    KeyEvent {
+        timestamp_ns,
+        kind,
+        physical,
+        logical,
+        character: None,
+        synthesized: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use waft::{Offset, PointerDownEvent};
+    use waft_embedder::{KeyEventType, PointerDeviceKind as WaftKind};
+    use waft_services::PhysicalKeyboardKey;
+
+    use super::*;
+
+    fn test_router(
+        taken: bool,
+        alloc: Arc<PointerIdAllocator>,
+    ) -> (InputRouter, mpsc::UnboundedReceiver<ViewEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let clocks = Arc::new(InputClocks::new(Arc::new(HostClock::new())));
+        let router = InputRouter::new(tx, Arc::new(AtomicBool::new(taken)), clocks, alloc);
+        (router, rx)
+    }
+
+    #[test]
+    fn pointer_id_allocator_prevents_collisions_across_views_and_raw_addresses() {
+        let alloc = PointerIdAllocator::new();
+        // Two 64-bit UITouch addresses sharing the same low 32 bits must get distinct opaque IDs.
+        let touch_a = alloc.resolve(
+            PointerDeviceKind::Touch,
+            0x0001_0000_1234_5678,
+            PointerPhase::Down,
+        );
+        let touch_b = alloc.resolve(
+            PointerDeviceKind::Touch,
+            0x0002_0000_1234_5678,
+            PointerPhase::Down,
+        );
+        assert_ne!(touch_a, touch_b);
+        assert_ne!(touch_a, 0x1234_5678);
+
+        // Same touch keeps its ID during Move and Up, then releases its entry.
+        assert_eq!(
+            alloc.resolve(
+                PointerDeviceKind::Touch,
+                0x0001_0000_1234_5678,
+                PointerPhase::Move
+            ),
+            touch_a
+        );
+        assert_eq!(
+            alloc.resolve(
+                PointerDeviceKind::Touch,
+                0x0001_0000_1234_5678,
+                PointerPhase::Up
+            ),
+            touch_a
+        );
+        let touch_c = alloc.resolve(
+            PointerDeviceKind::Touch,
+            0x0001_0000_1234_5678,
+            PointerPhase::Down,
+        );
+        assert_ne!(touch_c, touch_a);
+
+        // Mouse device stays stable across events.
+        let mouse = alloc.resolve(PointerDeviceKind::Mouse, 0, PointerPhase::Move);
+        assert_eq!(
+            alloc.resolve(PointerDeviceKind::Mouse, 0, PointerPhase::Down),
+            mouse
+        );
+    }
+
+    #[test]
+    fn detach_cancels_active_contacts_and_releases_held_modifiers() {
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (router, mut rx) = test_router(true, alloc);
+
+        let shift_phys = PhysicalKeyboardKey::SHIFT_LEFT.usb_hid_usage;
+        let shift_log = LogicalKeyboardKey::SHIFT_LEFT.key_id;
+        let mods = BTreeMap::from([(shift_phys, shift_log)]);
+
+        let down = WaftPointerEvent::Down(PointerDownEvent {
+            time_stamp: Duration::from_millis(10),
+            pointer: 1,
+            kind: WaftKind::Touch,
+            device: 0x0001_dead_beef,
+            position: Offset::new(40.0, 50.0),
+            buttons: 1,
+            ..Default::default()
+        });
+        router.pointer(&down, &mods);
+
+        // Drain initial Shift Down + Pointer Down.
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == shift_log
+        ));
+        let assigned_id = match rx.try_recv() {
+            Ok(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down => p.pointer_id,
+            other => panic!("expected Pointer Down, got {other:?}"),
+        };
+
+        // Detaching must cancel the active touch and release Shift.
+        router.detach();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Cancel && p.pointer_id == assigned_id
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == shift_log
+        ));
+    }
+
+    #[test]
+    fn blur_releases_held_modifiers_and_unsubscribed_keys_are_ignored() {
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (router, mut rx) = test_router(false, alloc.clone());
+        let key_data = KeyData {
+            time_stamp: Duration::from_millis(5),
+            event_type: KeyEventType::Down,
+            physical: PhysicalKeyboardKey::KEY_A.usb_hid_usage,
+            logical: LogicalKeyboardKey::KEY_A.key_id,
+            character: Some("a".to_owned()),
+            synthesized: false,
+            device_type: waft_embedder::KeyEventDeviceType::Keyboard,
+        };
+        assert!(router.key(key_data, &BTreeMap::new()).is_none());
+        assert!(rx.try_recv().is_err());
+
+        let (router, mut rx) = test_router(true, alloc);
+        let cmd_phys = PhysicalKeyboardKey::META_LEFT.usb_hid_usage;
+        let cmd_log = LogicalKeyboardKey::META_LEFT.key_id;
+        let mods = BTreeMap::from([(cmd_phys, cmd_log)]);
+        router.focus(true, &mods);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == cmd_log
+        ));
+        assert!(matches!(rx.try_recv(), Ok(ViewEvent::Focus(true))));
+
+        router.focus(false, &BTreeMap::new());
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == cmd_log
+        ));
+        assert!(matches!(rx.try_recv(), Ok(ViewEvent::Focus(false))));
+    }
+}

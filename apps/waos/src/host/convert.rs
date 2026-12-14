@@ -107,7 +107,7 @@ pub(crate) fn to_waft_window_config(cfg: Option<WindowConfig>) -> WaftWindowConf
     out
 }
 
-fn from_waft_device_kind(kind: WaftPointerDeviceKind) -> PointerDeviceKind {
+pub(crate) fn from_waft_device_kind(kind: WaftPointerDeviceKind) -> PointerDeviceKind {
     match kind {
         WaftPointerDeviceKind::Mouse => PointerDeviceKind::Mouse,
         WaftPointerDeviceKind::Touch => PointerDeviceKind::Touch,
@@ -142,7 +142,8 @@ impl EventClock {
     }
 }
 
-/// Translates a Waft widget-local [`WaftPointerEvent`] into a WaOS [`PointerEvent`].
+/// Translates a Waft widget-local [`WaftPointerEvent`] into a WaOS [`PointerEvent`] using the
+/// caller-assigned opaque `pointer_id`.
 ///
 /// Uses `local_position` (logical pixels relative to the guest canvas widget), so coordinates stay
 /// accurate both in standalone windows and when composed inside a larger shell layout.
@@ -150,121 +151,49 @@ impl EventClock {
 /// Preserves Flutter/Waft sign conventions without framework-specific flipping:
 /// - `Scroll`: `scroll_dx`/`scroll_dy` are viewport deltas (`+dy` = scroll viewport down).
 /// - `PanZoomUpdate`: `pan_dx`/`pan_dy` are step deltas along finger/content movement.
-pub fn from_gesture_pointer(event: &WaftPointerEvent) -> Option<PointerEvent> {
-    let base =
-        |phase, kind, device: i64, pos: waft::Offset, buttons: i64, ts: std::time::Duration| {
-            PointerEvent {
-                phase,
-                device_kind: from_waft_device_kind(kind),
-                pointer_id: device as u32,
-                x: pos.dx(),
-                y: pos.dy(),
-                buttons: buttons as u32,
-                scroll_dx: 0.0,
-                scroll_dy: 0.0,
-                pan_dx: 0.0,
-                pan_dy: 0.0,
-                scale: 1.0,
-                rotation: 0.0,
-                timestamp_ns: ts.as_nanos() as u64,
-            }
-        };
+pub fn from_gesture_pointer(event: &WaftPointerEvent, pointer_id: u32) -> Option<PointerEvent> {
+    let device_kind = from_waft_device_kind(event.kind());
+    let timestamp_ns = event.time_stamp().as_nanos() as u64;
+    let base = |phase, pos: waft::Offset, buttons: i64| PointerEvent {
+        phase,
+        device_kind,
+        pointer_id,
+        x: pos.dx(),
+        y: pos.dy(),
+        buttons: buttons as u32,
+        scroll_dx: 0.0,
+        scroll_dy: 0.0,
+        pan_dx: 0.0,
+        pan_dy: 0.0,
+        scale: 1.0,
+        rotation: 0.0,
+        timestamp_ns,
+    };
 
     let out = match event {
-        WaftPointerEvent::Enter(e) => base(
-            PointerPhase::Enter,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Exit(e) => base(
-            PointerPhase::Leave,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Hover(e) => base(
-            PointerPhase::Move,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Move(e) => base(
-            PointerPhase::Move,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Down(e) => base(
-            PointerPhase::Down,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Up(e) => base(
-            PointerPhase::Up,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
-        WaftPointerEvent::Cancel(e) => base(
-            PointerPhase::Cancel,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
+        WaftPointerEvent::Enter(e) => base(PointerPhase::Enter, e.local_position(), e.buttons),
+        WaftPointerEvent::Exit(e) => base(PointerPhase::Leave, e.local_position(), e.buttons),
+        WaftPointerEvent::Hover(e) => base(PointerPhase::Move, e.local_position(), e.buttons),
+        WaftPointerEvent::Move(e) => base(PointerPhase::Move, e.local_position(), e.buttons),
+        WaftPointerEvent::Down(e) => base(PointerPhase::Down, e.local_position(), e.buttons),
+        WaftPointerEvent::Up(e) => base(PointerPhase::Up, e.local_position(), e.buttons),
+        WaftPointerEvent::Cancel(e) => base(PointerPhase::Cancel, e.local_position(), e.buttons),
         WaftPointerEvent::Scroll(e) => {
-            let mut ev = base(
-                PointerPhase::Scroll,
-                e.kind,
-                e.device,
-                e.local_position(),
-                e.buttons,
-                e.time_stamp,
-            );
+            let mut ev = base(PointerPhase::Scroll, e.local_position(), e.buttons);
             ev.scroll_dx = e.scroll_delta.dx();
             ev.scroll_dy = e.scroll_delta.dy();
             ev
         }
         WaftPointerEvent::ScrollInertiaCancel(e) => base(
             PointerPhase::ScrollInertiaCancel,
-            e.kind,
-            e.device,
             e.local_position(),
             e.buttons,
-            e.time_stamp,
         ),
-        WaftPointerEvent::PanZoomStart(e) => base(
-            PointerPhase::PanZoomStart,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
+        WaftPointerEvent::PanZoomStart(e) => {
+            base(PointerPhase::PanZoomStart, e.local_position(), e.buttons)
+        }
         WaftPointerEvent::PanZoomUpdate(e) => {
-            let mut ev = base(
-                PointerPhase::PanZoomUpdate,
-                e.kind,
-                e.device,
-                e.local_position(),
-                e.buttons,
-                e.time_stamp,
-            );
+            let mut ev = base(PointerPhase::PanZoomUpdate, e.local_position(), e.buttons);
             let pan_delta = e.local_pan_delta();
             ev.pan_dx = pan_delta.dx();
             ev.pan_dy = pan_delta.dy();
@@ -272,14 +201,9 @@ pub fn from_gesture_pointer(event: &WaftPointerEvent) -> Option<PointerEvent> {
             ev.rotation = e.rotation;
             ev
         }
-        WaftPointerEvent::PanZoomEnd(e) => base(
-            PointerPhase::PanZoomEnd,
-            e.kind,
-            e.device,
-            e.local_position(),
-            e.buttons,
-            e.time_stamp,
-        ),
+        WaftPointerEvent::PanZoomEnd(e) => {
+            base(PointerPhase::PanZoomEnd, e.local_position(), e.buttons)
+        }
         _ => return None,
     };
 
@@ -375,14 +299,15 @@ mod tests {
             scroll_delta: Offset::new(0.0, 40.0),
             ..Default::default()
         };
-        let ev = from_gesture_pointer(&WaftPointerEvent::Scroll(wheel)).unwrap();
+        let ev = from_gesture_pointer(&WaftPointerEvent::Scroll(wheel), 1).unwrap();
         assert_eq!(ev.phase, PointerPhase::Scroll);
         assert_eq!(ev.device_kind, PointerDeviceKind::Mouse);
         assert_eq!((ev.scroll_dx, ev.scroll_dy), (0.0, 40.0));
 
-        let start = from_gesture_pointer(&WaftPointerEvent::PanZoomStart(
-            PointerPanZoomStartEvent::default(),
-        ))
+        let start = from_gesture_pointer(
+            &WaftPointerEvent::PanZoomStart(PointerPanZoomStartEvent::default()),
+            1,
+        )
         .unwrap();
         assert_eq!(start.phase, PointerPhase::PanZoomStart);
         assert_eq!(start.device_kind, PointerDeviceKind::Trackpad);
@@ -394,22 +319,24 @@ mod tests {
             rotation: 0.5,
             ..Default::default()
         };
-        let ev = from_gesture_pointer(&WaftPointerEvent::PanZoomUpdate(update)).unwrap();
+        let ev = from_gesture_pointer(&WaftPointerEvent::PanZoomUpdate(update), 1).unwrap();
         assert_eq!(ev.phase, PointerPhase::PanZoomUpdate);
         assert_eq!(ev.device_kind, PointerDeviceKind::Trackpad);
         assert_eq!((ev.pan_dx, ev.pan_dy), (4.0, -12.0));
         assert_eq!(ev.scale, 1.25);
         assert_eq!(ev.rotation, 0.5);
 
-        let end = from_gesture_pointer(&WaftPointerEvent::PanZoomEnd(
-            PointerPanZoomEndEvent::default(),
-        ))
+        let end = from_gesture_pointer(
+            &WaftPointerEvent::PanZoomEnd(PointerPanZoomEndEvent::default()),
+            1,
+        )
         .unwrap();
         assert_eq!(end.phase, PointerPhase::PanZoomEnd);
 
-        let cancel = from_gesture_pointer(&WaftPointerEvent::ScrollInertiaCancel(
-            PointerScrollInertiaCancelEvent::default(),
-        ))
+        let cancel = from_gesture_pointer(
+            &WaftPointerEvent::ScrollInertiaCancel(PointerScrollInertiaCancelEvent::default()),
+            1,
+        )
         .unwrap();
         assert_eq!(cancel.phase, PointerPhase::ScrollInertiaCancel);
     }

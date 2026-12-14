@@ -1,77 +1,91 @@
 //! Waft `TextInputClient` bridging a guest view's `TextInputCmd` stream to the OS IME.
 //!
-//! Owned by `ProgramCanvasState` for the lifetime of a mounted guest view canvas. Translates
-//! caret/composing rectangles into the canvas's logical coordinates via `BuildContext` so OS IME
-//! candidate windows appear directly at the guest caret, and forwards IME edits back on `events_tx`.
+//! Attached to a mounted `ProgramCanvas` for the duration of that mount. Translates caret and
+//! composing rectangles into the canvas's logical coordinates via `BuildContext` so OS IME
+//! candidate windows appear at the guest caret, routes IME edits through [`InputRouter`], and
+//! returns the command receiver to the view slot on dispose so remounts reconnect seamlessly.
 
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use waft::ui::{Matrix4, Rect};
 use waft::{App, BuildContext, Handle, OptionRetained, Ref, Size, View, ViewId};
 use waft_services::{
     TextEditingValue as WaftEditingValue, TextInput, TextInputAction as WaftAction,
     TextInputClient, TextInputConnection,
 };
-use waos_cap_views::{PixelRect, TextEditingValue, TextInputConfiguration, ViewEvent, ViewMetrics};
+use waos_cap_views::{PixelRect, TextEditingValue, TextInputConfiguration, ViewMetrics};
 
 use crate::host::{
-    TextInputCmd, from_waft_action, from_waft_editing_value, logical_rect, to_waft_configuration,
-    to_waft_editing_value,
+    InputRouter, TextInputCmd, from_waft_action, from_waft_editing_value, logical_rect,
+    to_waft_configuration, to_waft_editing_value,
 };
 
 pub(crate) struct ProgramTextInput {
     view_id: ViewId,
-    events_tx: mpsc::UnboundedSender<ViewEvent>,
+    input: Arc<InputRouter>,
     metrics: Arc<Mutex<ViewMetrics>>,
     canvas: BuildContext,
     connection: Option<Ref<TextInputConnection>>,
     editing_value: Option<WaftEditingValue>,
-    closed: bool,
+    stop_tx: Option<oneshot::Sender<()>>,
 }
 
 impl ProgramTextInput {
-    /// Opens a `ProgramTextInput` bound to `canvas` and spawns a main-thread loop applying
-    /// incoming [`TextInputCmd`]s until closed.
+    /// Opens a `ProgramTextInput` bound to `canvas`, taking the view's command receiver for this
+    /// mount and returning it to `commands_slot` when [`close`](Self::close) runs on dispose.
     pub(crate) fn open(
         app: &mut App,
         view_id: ViewId,
-        events_tx: mpsc::UnboundedSender<ViewEvent>,
+        input: Arc<InputRouter>,
         metrics: Arc<Mutex<ViewMetrics>>,
-        mut commands: mpsc::UnboundedReceiver<TextInputCmd>,
+        commands_slot: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
         canvas: BuildContext,
-    ) -> Ref<ProgramTextInput> {
+    ) -> Option<Ref<ProgramTextInput>> {
+        let mut commands = commands_slot
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()?;
+        let (stop_tx, mut stop_rx) = oneshot::channel();
         let text_input = app.create(ProgramTextInput {
             view_id,
-            events_tx,
+            input,
             metrics,
             canvas,
             connection: None,
             editing_value: None,
-            closed: false,
+            stop_tx: Some(stop_tx),
         });
         let receiver = text_input.handle();
         app.spawn(async move |cx| {
-            while let Some(cmd) = commands.recv().await {
-                let stop = cx.update(|app| {
-                    if app.get(receiver).closed {
-                        true
-                    } else {
-                        receiver.apply(app, cmd);
-                        false
+            let mut stopped = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_rx => {
+                        stopped = true;
+                        break;
                     }
-                });
-                if stop {
-                    break;
+                    cmd = commands.recv() => match cmd {
+                        Some(cmd) => {
+                            cx.update(|app| receiver.apply(app, cmd));
+                        }
+                        None => break,
+                    }
                 }
             }
+            if stopped {
+                *commands_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(commands);
+            }
         });
-        text_input
+        Some(text_input)
     }
 
-    /// Ends any active IME connection and stops applying commands when the canvas is disposed.
+    /// Ends any active IME connection and hands the command receiver back to the logical view.
     pub(crate) fn close(self: Handle<Self>, app: &mut App) {
-        app.get_mut(self).closed = true;
+        if let Some(tx) = app.get_mut(self).stop_tx.take() {
+            let _ = tx.send(());
+        }
         self.clear_client(app);
     }
 
@@ -89,9 +103,8 @@ impl ProgramTextInput {
     }
 
     /// Resolves the real enclosing Waft host `ViewId` (for embedded mobile Deck tabs, the guest
-    /// handle carries a synthetic `EMBEDDED_VIEW_ID_BASE` ID that overflows `i32` and does not
-    /// exist in `Platform::view`, whereas OS IME / soft-keyboard calls must target the enclosing
-    /// host `WaftView`).
+    /// handle carries a synthetic ID that does not exist in `Platform::view`, whereas OS IME /
+    /// soft-keyboard calls must target the enclosing host `WaftView`).
     fn host_view_id(self: Handle<Self>, app: &mut App) -> ViewId {
         let canvas = app.get(self).canvas;
         View::maybe_of(app, canvas)
@@ -201,25 +214,21 @@ impl TextInputClient for ProgramTextInput {
 
     fn update_editing_value(self: Handle<Self>, app: &mut App, value: WaftEditingValue) {
         app.get_mut(self).editing_value = Some(value.clone());
-        let _ = app
-            .get(self)
-            .events_tx
-            .send(ViewEvent::TextInputEditingValue(from_waft_editing_value(
-                &value,
-            )));
+        app.get(self)
+            .input
+            .text_input_editing_value(from_waft_editing_value(&value));
     }
 
     fn perform_action(self: Handle<Self>, app: &mut App, action: WaftAction) {
-        let _ = app
-            .get(self)
-            .events_tx
-            .send(ViewEvent::TextInputAction(from_waft_action(action)));
+        app.get(self)
+            .input
+            .text_input_action(from_waft_action(action));
     }
 
     fn connection_closed(self: Handle<Self>, app: &mut App) {
         if let Some(connection) = app.get_mut(self).connection.take() {
             connection.connection_closed_received(app);
         }
-        let _ = app.get(self).events_tx.send(ViewEvent::TextInputClosed);
+        app.get(self).input.text_input_closed();
     }
 }

@@ -20,9 +20,10 @@ use waos_cap_views::{
 };
 
 use crate::host::{
-    CompositionSurfaceTarget, EventClock, GuestViewCmd, TextInputCmd, WaftDisplayHub, WaftView,
-    WaftWindow, WindowCaches, WindowCmd, decode_icon_image, from_waft_metrics, from_waft_rect,
-    snapshot_screens, to_waft_rect, to_waft_size, to_waft_window_config,
+    CompositionSurfaceTarget, GuestViewCmd, InputClocks, InputRouter, PointerIdAllocator,
+    TextInputCmd, WaftDisplayHub, WaftView, WaftWindow, WindowCaches, WindowCmd, decode_icon_image,
+    from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_rect, to_waft_size,
+    to_waft_window_config,
 };
 
 use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_padding};
@@ -46,19 +47,15 @@ enum ViewHost {
     Embedded,
 }
 
-/// Snapshot handed to `ui::program_canvas::ProgramCanvas` for one live guest view.
+/// Snapshot handed to `ui::guest::ProgramCanvas` for one live guest view.
 #[derive(Clone)]
 pub struct GuestViewHandle {
     pub view_id: WaftViewId,
     pub layer: Arc<dyn CompositionLayer>,
     pub cursor: SystemMouseCursor,
-    pub events_tx: mpsc::UnboundedSender<ViewEvent>,
-    pub events_taken: Arc<AtomicBool>,
+    pub input: Arc<InputRouter>,
     pub metrics: Arc<Mutex<ViewMetrics>>,
     pub text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
-    pub clock: Arc<HostClock>,
-    pub pointer_clock: Arc<EventClock>,
-    pub key_clock: Arc<EventClock>,
 }
 
 struct PendingGuestView {
@@ -80,7 +77,7 @@ struct ActiveGuestView {
     focused: bool,
     frame_pending_while_hidden: bool,
     events_tx: mpsc::UnboundedSender<ViewEvent>,
-    events_taken: Arc<AtomicBool>,
+    input: Arc<InputRouter>,
     text_input_tx: mpsc::UnboundedSender<TextInputCmd>,
     text_input_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
     metrics: Arc<Mutex<ViewMetrics>>,
@@ -93,8 +90,8 @@ pub struct GuestViews {
     gpu: Arc<Gpu>,
     lifecycle: AppLifecycleCoordinator,
     clock: Arc<HostClock>,
-    pointer_clock: Arc<EventClock>,
-    key_clock: Arc<EventClock>,
+    input_clocks: Arc<InputClocks>,
+    pointer_allocators: HashMap<String, Arc<PointerIdAllocator>>,
     hub: Arc<WaftDisplayHub>,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     policy: PlacementPolicy,
@@ -147,9 +144,9 @@ impl GuestViews {
             Self {
                 gpu: gpu.clone(),
                 lifecycle: AppLifecycleCoordinator::new(gpu, lifecycle_registry, runtime),
+                input_clocks: Arc::new(InputClocks::new(clock.clone())),
                 clock,
-                pointer_clock: Arc::new(EventClock::new()),
-                key_clock: Arc::new(EventClock::new()),
+                pointer_allocators: HashMap::new(),
                 hub: hub.clone(),
                 view_tx,
                 policy,
@@ -211,14 +208,17 @@ impl GuestViews {
             view_id,
             layer: v.layer.clone(),
             cursor: v.cursor,
-            events_tx: v.events_tx.clone(),
-            events_taken: v.events_taken.clone(),
+            input: v.input.clone(),
             metrics: v.metrics.clone(),
             text_input_rx: v.text_input_rx.clone(),
-            clock: self.clock.clone(),
-            pointer_clock: self.pointer_clock.clone(),
-            key_clock: self.key_clock.clone(),
         })
+    }
+
+    fn pointer_allocator_for(&mut self, app_id: &str) -> Arc<PointerIdAllocator> {
+        self.pointer_allocators
+            .entry(app_id.to_owned())
+            .or_insert_with(|| Arc::new(PointerIdAllocator::new()))
+            .clone()
     }
 
     pub fn is_guest_view(&self, view_id: WaftViewId) -> bool {
@@ -462,6 +462,13 @@ impl GuestViews {
         let metrics = Arc::new(Mutex::new(initial_metrics));
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let events_taken = Arc::new(AtomicBool::new(false));
+        let pointer_ids = self.pointer_allocator_for(&app_id);
+        let input = Arc::new(InputRouter::new(
+            events_tx.clone(),
+            events_taken.clone(),
+            self.input_clocks.clone(),
+            pointer_ids,
+        ));
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
 
         self.active.insert(
@@ -475,7 +482,7 @@ impl GuestViews {
                 focused: true,
                 frame_pending_while_hidden: false,
                 events_tx,
-                events_taken: events_taken.clone(),
+                input,
                 text_input_tx,
                 text_input_rx: Arc::new(Mutex::new(Some(text_input_rx))),
                 metrics: metrics.clone(),
@@ -548,6 +555,13 @@ impl GuestViews {
         let window_caches = snapshot_window_caches(waft_view);
         let (events_tx, events_rx) = mpsc::unbounded_channel();
         let events_taken = Arc::new(AtomicBool::new(false));
+        let pointer_ids = self.pointer_allocator_for(&pending.app_id);
+        let input = Arc::new(InputRouter::new(
+            events_tx.clone(),
+            events_taken.clone(),
+            self.input_clocks.clone(),
+            pointer_ids,
+        ));
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
         let window: Option<Arc<dyn Window>> = waft_view.window().map(|_| {
             Arc::new(WaftWindow::new(
@@ -569,7 +583,7 @@ impl GuestViews {
                 focused: true,
                 frame_pending_while_hidden: false,
                 events_tx,
-                events_taken: events_taken.clone(),
+                input,
                 text_input_tx,
                 text_input_rx: Arc::new(Mutex::new(Some(text_input_rx))),
                 metrics: metrics.clone(),
@@ -607,12 +621,14 @@ impl GuestViews {
     fn on_view_removed(&mut self, id: WaftViewId, cx: &mut Context<Self>) {
         self.restored_views.retain(|_, view| view.id() != id);
         if let Some(removed) = self.active.remove(&id) {
+            removed.input.detach();
             self.lifecycle.pulse_request_lease(&removed.app_id);
             self.hub.unregister_window(id);
             self.hub
                 .state_for(&removed.app_id)
                 .remove_view(ViewId::new(id.0));
             if !self.has_views_for(&removed.app_id) {
+                self.pointer_allocators.remove(&removed.app_id);
                 self.policy.release_app(&removed.app_id);
                 self.lifecycle.notify_views_cleared(&removed.app_id);
                 if cfg!(target_os = "android")
@@ -923,6 +939,7 @@ impl GuestViews {
         let Some(removed) = self.active.remove(&id) else {
             return;
         };
+        removed.input.detach();
         self.lifecycle.pulse_request_lease(&removed.app_id);
         let _ = removed.events_tx.send(ViewEvent::CloseRequested);
         self.hub.unregister_window(id);
@@ -933,6 +950,7 @@ impl GuestViews {
             deck.update(cx, |d, cx| d.remove_tab(id, cx));
         }
         if !self.has_views_for(&removed.app_id) {
+            self.pointer_allocators.remove(&removed.app_id);
             self.policy.release_app(&removed.app_id);
             self.lifecycle.notify_views_cleared(&removed.app_id);
             if let Some(launcher) = &self.launcher {

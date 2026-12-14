@@ -1,17 +1,12 @@
 //! Guest GPU canvas widget (`ProgramCanvas`) rendered inside Waft via [`CompositionLayerView`].
 //!
-//! Wraps a guest's hardware-composited [`CompositionLayer`] with Waft's standard `MouseRegion`,
-//! `Focus`, and pointer `Listener`, so guest apps work identically in independent windows
-//! (Coherence) and when composed inside a larger shell container.
-//!
-//! Synchronizes unseen modifier key changes (e.g. `Cmd+Tab` focus switches or holding `Shift`
-//! while clicking) from Waft's [`HardwareKeyboard`] by emitting synthesized key events ahead of
-//! pointer/key/focus delivery.
+//! Pure UI presentation layer: wraps a guest's hardware-composited [`CompositionLayer`] with
+//! Waft's `MouseRegion`, `Focus`, pointer `Listener`, and mounted [`ProgramTextInput`], and
+//! forwards every input event to the logical view's [`InputRouter`](crate::host::InputRouter).
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 use waft::{
     App, BuildContext, CompositionLayerView, Focus, FocusNode, FocusNodeLeaf, Handle, IntoWidget,
@@ -19,13 +14,12 @@ use waft::{
     StatefulWidget, ValueKey, WidgetRef, state_accessors,
 };
 use waft_embedder::{KeyData, KeyEventType};
-use waft_services::{HardwareKeyboard, LogicalKeyboardKey};
+use waft_services::HardwareKeyboard;
 use waft_widgets::Listener as PointerListener;
-use waos_cap_clocks::MonotonicClock;
-use waos_cap_views::{KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, ViewEvent};
+use waos_cap_views::KeyHandledFuture;
 
 use super::text_input::ProgramTextInput;
-use crate::host::{from_gesture_pointer, from_waft_key};
+use crate::host::is_modifier_logical;
 use crate::state::guest_views::GuestViewHandle;
 
 /// Waft widget displaying one WaOS guest view and forwarding pointer, key, focus, and cursor.
@@ -70,7 +64,6 @@ impl StatefulWidget for ProgramCanvas {
         ProgramCanvasState {
             state: StateData::new(),
             focus: None,
-            held_modifiers: BTreeMap::new(),
             text_input: None,
         }
     }
@@ -79,95 +72,36 @@ impl StatefulWidget for ProgramCanvas {
 pub struct ProgramCanvasState {
     state: StateData<ProgramCanvas>,
     focus: Option<Ref<FocusNode>>,
-    /// Modifier keys `(physical_usage -> logical_key_id)` last reported as held to this guest.
-    held_modifiers: BTreeMap<u64, u64>,
     text_input: Option<Ref<ProgramTextInput>>,
 }
 
 impl ProgramCanvasState {
-    fn sync_modifiers(self: Handle<Self>, app: &mut App, skip_physical: Option<u64>) {
-        let live = current_hardware_modifiers(app);
-        let prev = app.get(self).held_modifiers.clone();
-        if prev == live {
-            return;
-        }
-
-        let tx = self.widget(app).handle.events_tx.clone();
-        for (&physical, &logical) in &prev {
-            if Some(physical) != skip_physical && !live.contains_key(&physical) {
-                let _ = tx.send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
-                    KeyKind::Up,
-                    physical,
-                    logical,
-                ))));
-            }
-        }
-        for (&physical, &logical) in &live {
-            if Some(physical) != skip_physical && !prev.contains_key(&physical) {
-                let _ = tx.send(ViewEvent::Key(KeyInput::unheard(synthesized_key(
-                    KeyKind::Down,
-                    physical,
-                    logical,
-                ))));
-            }
-        }
-        app.get_mut(self).held_modifiers = live;
-    }
-
     fn send_pointer(self: Handle<Self>, app: &mut App, event: WaftPointerEvent) {
-        self.sync_modifiers(app, None);
-        if let Some(mut ev) = from_gesture_pointer(&event) {
-            let handle = &self.widget(app).handle;
-            let raw = std::time::Duration::from_nanos(ev.timestamp_ns);
-            ev.timestamp_ns = handle
-                .pointer_clock
-                .to_host_nanos(raw, handle.clock.now_nanos());
-            let _ = handle.events_tx.send(ViewEvent::Pointer(ev));
-        }
+        let live_mods = live_hardware_modifiers(app);
+        self.widget(app).handle.input.pointer(&event, &live_mods);
     }
 
     fn deliver_key(self: Handle<Self>, app: &mut App, waft_key: KeyData) -> KeyEventResult {
-        if !self.widget(app).handle.events_taken.load(Ordering::Acquire) {
-            return KeyEventResult::Ignored;
-        }
-        let mut key = from_waft_key(waft_key.clone());
-        {
-            let handle = &self.widget(app).handle;
-            key.timestamp_ns = handle
-                .key_clock
-                .to_host_nanos(waft_key.time_stamp, handle.clock.now_nanos());
-        }
-        let skip = is_modifier_logical(key.logical).then_some(key.physical);
-        self.sync_modifiers(app, skip);
-        if is_modifier_logical(key.logical) {
-            let held = &mut app.get_mut(self).held_modifiers;
-            if key.kind == KeyKind::Up {
-                held.remove(&key.physical);
-            } else {
-                held.insert(key.physical, key.logical);
-            }
-        }
-        let (reply, handled) = KeyReply::awaited();
-        let _ = self
+        let live_mods = live_hardware_modifiers(app);
+        let Some(handled) = self
             .widget(app)
             .handle
-            .events_tx
-            .send(ViewEvent::Key(KeyInput::new(key, reply)));
+            .input
+            .key(waft_key.clone(), &live_mods)
+        else {
+            return KeyEventResult::Ignored;
+        };
         offer_to_menu_bar_if_left(app, waft_key, handled);
         KeyEventResult::Handled
     }
 
     fn send_focus(self: Handle<Self>, app: &mut App, is_focused: bool) {
-        if is_focused {
-            self.sync_modifiers(app, None);
+        let live_mods = if is_focused {
+            live_hardware_modifiers(app)
         } else {
-            app.get_mut(self).held_modifiers.clear();
-        }
-        let _ = self
-            .widget(app)
-            .handle
-            .events_tx
-            .send(ViewEvent::Focus(is_focused));
+            BTreeMap::new()
+        };
+        self.widget(app).handle.input.focus(is_focused, &live_mods);
     }
 
     fn take_focus(self: Handle<Self>, app: &mut App) {
@@ -184,27 +118,21 @@ impl State for ProgramCanvasState {
     fn init_state(self: Handle<Self>, app: &mut App) {
         let focus = FocusNode::new(app);
         let handle = self.widget(app).handle.clone();
-        let text_input = handle
-            .text_input_rx
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-            .map(|rx| {
-                ProgramTextInput::open(
-                    app,
-                    handle.view_id,
-                    handle.events_tx,
-                    handle.metrics,
-                    rx,
-                    self.context(app),
-                )
-            });
+        let text_input = ProgramTextInput::open(
+            app,
+            handle.view_id,
+            handle.input,
+            handle.metrics,
+            handle.text_input_rx,
+            self.context(app),
+        );
         let st = app.get_mut(self);
         st.focus = Some(focus);
         st.text_input = text_input;
     }
 
     fn dispose(self: Handle<Self>, app: &mut App) {
+        self.widget(app).handle.input.detach();
         let (focus, text_input) = {
             let st = app.get_mut(self);
             (st.focus.take(), st.text_input.take())
@@ -282,10 +210,13 @@ impl State for ProgramCanvasState {
     }
 }
 
-fn current_hardware_modifiers(app: &mut App) -> BTreeMap<u64, u64> {
+fn live_hardware_modifiers(app: &mut App) -> BTreeMap<u64, u64> {
     let keyboard = HardwareKeyboard::instance(app);
-    keyboard
-        .physical_keys_pressed(app)
+    let pressed = keyboard.physical_keys_pressed(app);
+    if pressed.is_empty() {
+        return BTreeMap::new();
+    }
+    pressed
         .into_iter()
         .filter_map(|physical| {
             let logical = keyboard.look_up_layout(app, physical)?;
@@ -312,34 +243,10 @@ fn offer_to_menu_bar_if_left(app: &mut App, key: KeyData, reply: KeyHandledFutur
     });
 }
 
-fn is_modifier_logical(key_id: u64) -> bool {
-    matches!(
-        key_id,
-        id if id == LogicalKeyboardKey::CONTROL_LEFT.key_id
-            || id == LogicalKeyboardKey::CONTROL_RIGHT.key_id
-            || id == LogicalKeyboardKey::SHIFT_LEFT.key_id
-            || id == LogicalKeyboardKey::SHIFT_RIGHT.key_id
-            || id == LogicalKeyboardKey::ALT_LEFT.key_id
-            || id == LogicalKeyboardKey::ALT_RIGHT.key_id
-            || id == LogicalKeyboardKey::META_LEFT.key_id
-            || id == LogicalKeyboardKey::META_RIGHT.key_id
-    )
-}
-
-fn synthesized_key(kind: KeyKind, physical: u64, logical: u64) -> KeyEvent {
-    KeyEvent {
-        timestamp_ns: 0,
-        kind,
-        physical,
-        logical,
-        character: None,
-        synthesized: true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
     use tokio::sync::mpsc;
     use waft::testing::{WidgetTester, find};
@@ -347,9 +254,11 @@ mod tests {
     use waft_embedder::{CompositionLayer, HardwareBuffer, LayerPicture, Placement};
     use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey, SystemMouseCursors};
     use waft_test::{TestPlatform, TestView};
-    use waos_cap_views::{KeyKind, PointerPhase};
+    use waos_cap_clocks::HostClock;
+    use waos_cap_views::{KeyKind, PointerPhase, ViewEvent};
 
     use super::*;
+    use crate::host::{InputClocks, InputRouter, PointerIdAllocator};
 
     struct DummyLayer;
 
@@ -368,21 +277,28 @@ mod tests {
         }
     }
 
-    #[test]
-    fn forwards_pointer_tap_and_key_events_to_guest_channel() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+    fn test_handle(id: u64, taken: bool) -> (GuestViewHandle, mpsc::UnboundedReceiver<ViewEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let input = Arc::new(InputRouter::new(
+            tx,
+            Arc::new(AtomicBool::new(taken)),
+            Arc::new(InputClocks::new(Arc::new(HostClock::new()))),
+            Arc::new(PointerIdAllocator::new()),
+        ));
         let handle = GuestViewHandle {
-            view_id: ViewId(1),
+            view_id: ViewId(id),
             layer: Arc::new(DummyLayer),
             cursor: SystemMouseCursors::BASIC,
-            events_tx: tx,
-            events_taken: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            input,
             metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
             text_input_rx: Arc::new(std::sync::Mutex::new(None)),
-            clock: Arc::new(waos_cap_clocks::HostClock::new()),
-            pointer_clock: Arc::new(crate::host::EventClock::new()),
-            key_clock: Arc::new(crate::host::EventClock::new()),
         };
+        (handle, rx)
+    }
+
+    #[test]
+    fn forwards_pointer_tap_and_key_events_to_guest_channel() {
+        let (handle, mut rx) = test_handle(1, true);
 
         let mut tester = WidgetTester::with_view(
             TestPlatform::new().on(TargetPlatform::MacOS),
@@ -429,19 +345,7 @@ mod tests {
 
     #[test]
     fn ignores_keys_when_guest_has_not_subscribed_to_events() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let handle = GuestViewHandle {
-            view_id: ViewId(2),
-            layer: Arc::new(DummyLayer),
-            cursor: SystemMouseCursors::BASIC,
-            events_tx: tx,
-            events_taken: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            metrics: Arc::new(std::sync::Mutex::new(waos_cap_views::ViewMetrics::default())),
-            text_input_rx: Arc::new(std::sync::Mutex::new(None)),
-            clock: Arc::new(waos_cap_clocks::HostClock::new()),
-            pointer_clock: Arc::new(crate::host::EventClock::new()),
-            key_clock: Arc::new(crate::host::EventClock::new()),
-        };
+        let (handle, mut rx) = test_handle(2, false);
 
         let mut tester = WidgetTester::with_view(
             TestPlatform::new().on(TargetPlatform::MacOS),

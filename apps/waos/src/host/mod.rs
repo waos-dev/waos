@@ -8,6 +8,7 @@ mod convert;
 mod display;
 mod file_picker;
 mod fonts;
+mod input;
 mod main_thread;
 mod opener;
 mod picked_handles;
@@ -32,6 +33,8 @@ pub(crate) use convert::{
 pub use display::{GuestViewCmd, ScreensState, WaftDisplayHub, WindowCmd};
 pub use file_picker::WaftFilePicker;
 pub use fonts::HostFontStore;
+pub(crate) use input::is_modifier_logical;
+pub use input::{InputClocks, InputRouter, PointerIdAllocator};
 pub use main_thread::MainThread;
 pub use opener::WaftOpener;
 pub use prompter::{PermissionPromptModel, PromptOverlay, WaftPrompter};

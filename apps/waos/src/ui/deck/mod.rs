@@ -1013,17 +1013,22 @@ mod tests {
         use waos_cap_clocks::HostClock;
         use waos_cap_views::ViewMetrics;
 
-        use crate::host::EventClock;
+        use crate::host::{InputClocks, InputRouter, PointerIdAllocator};
 
         let tab_id = WaftViewId(99);
         let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
         let (_ti_tx, ti_rx) = tokio::sync::mpsc::unbounded_channel();
+        let input = Arc::new(InputRouter::new(
+            events_tx,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(InputClocks::new(Arc::new(HostClock::new()))),
+            Arc::new(PointerIdAllocator::new()),
+        ));
         let handle = GuestViewHandle {
             view_id: tab_id,
             layer: idle_layer(),
             cursor: waft_services::SystemMouseCursors::BASIC,
-            events_tx,
-            events_taken: Arc::new(AtomicBool::new(true)),
+            input,
             metrics: Arc::new(Mutex::new(ViewMetrics {
                 width: 1179,
                 height: 2262,
@@ -1031,9 +1036,6 @@ mod tests {
                 ..ViewMetrics::default()
             })),
             text_input_rx: Arc::new(Mutex::new(Some(ti_rx))),
-            clock: Arc::new(HostClock::new()),
-            pointer_clock: Arc::new(EventClock::new()),
-            key_clock: Arc::new(EventClock::new()),
         };
         let entry = TabEntry {
             view_id: tab_id,

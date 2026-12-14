@@ -179,7 +179,7 @@ pub struct ViewConfig {
 }
 
 /// Input device producing a pointer event (matches Flutter's `PointerDeviceKind`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PointerDeviceKind {
     #[default]
     Mouse,
@@ -191,7 +191,7 @@ pub enum PointerDeviceKind {
 }
 
 /// Pointer input phase or gesture transition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerPhase {
     Down,
     Move,
