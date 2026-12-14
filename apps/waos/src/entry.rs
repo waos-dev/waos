@@ -133,9 +133,9 @@ fn start_shell(app: &mut waft::App) {
 
     let (host, view_tx, view_rx) = start_host_capabilities(app);
     let lifecycle_registry = Arc::new(LifecycleRegistry::new(host.clock.clone()));
-    {
+    let freeze_policy = FreezePolicy::current_platform();
+    if freeze_policy.freeze_hidden_after.is_some() {
         let registry = lifecycle_registry.clone();
-        let freeze_policy = FreezePolicy::current_platform();
         rt_handle.spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_millis(500));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

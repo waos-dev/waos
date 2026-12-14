@@ -1,7 +1,6 @@
 //! Pure tab-list state machine, page geometry, and gesture math for the Safari-style Deck.
 
-use waft::ViewId as WaftViewId;
-use waos_cap_views::{Insets, ViewMetrics};
+use waos_cap_views::{Insets, ViewId, ViewMetrics};
 
 /// Default logical dimensions for the `--phone` preview window on desktop (iPhone 15/16 logical).
 pub const PHONE_WINDOW_SIZE: [f64; 2] = [393.0, 852.0];
@@ -24,7 +23,7 @@ const EDGE_RUBBER_BAND: f64 = 0.28;
 /// One open guest view tab hosted inside the Deck.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabEntry {
-    pub view_id: WaftViewId,
+    pub view_id: ViewId,
     pub app_id: String,
     pub title: String,
 }
@@ -44,7 +43,7 @@ impl TabEntry {
 pub enum DeckPage {
     #[default]
     Home,
-    Tab(WaftViewId),
+    Tab(ViewId),
 }
 
 /// Whether the Deck is showing the active page full-bleed or the Safari card overview grid.
@@ -79,7 +78,7 @@ impl DeckModel {
     }
 
     /// Updates a tab's title if present; returns `true` if changed.
-    pub fn set_title(&mut self, view_id: WaftViewId, title: String) -> bool {
+    pub fn set_title(&mut self, view_id: ViewId, title: String) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.view_id == view_id) else {
             return false;
         };
@@ -91,7 +90,7 @@ impl DeckModel {
     }
 
     /// Removes `view_id` from the tab list, moving selection to an adjacent tab or `Home`.
-    pub fn close_tab(&mut self, view_id: WaftViewId) -> bool {
+    pub fn close_tab(&mut self, view_id: ViewId) -> bool {
         let Some(idx) = self.tabs.iter().position(|t| t.view_id == view_id) else {
             return false;
         };
@@ -126,7 +125,7 @@ impl DeckModel {
         }
     }
 
-    pub fn focus_tab(&mut self, view_id: WaftViewId) -> bool {
+    pub fn focus_tab(&mut self, view_id: ViewId) -> bool {
         if self.tabs.iter().any(|t| t.view_id == view_id) {
             self.active = DeckPage::Tab(view_id);
             self.mode = DeckMode::Page;
@@ -288,7 +287,7 @@ mod tests {
 
     fn tab(id: u64, app: &str) -> TabEntry {
         TabEntry {
-            view_id: WaftViewId(id),
+            view_id: ViewId::new(id),
             app_id: app.to_owned(),
             title: app.to_owned(),
         }
@@ -302,12 +301,12 @@ mod tests {
 
         deck.open_tab(tab(10, "zed"));
         deck.open_tab(tab(11, "hummingbird"));
-        assert_eq!(deck.active, DeckPage::Tab(WaftViewId(11)));
+        assert_eq!(deck.active, DeckPage::Tab(ViewId::new(11)));
         assert_eq!(deck.active_strip_index(), 2);
 
         // Swipe left toward previous tab and Home.
         assert!(deck.step_strip(-1));
-        assert_eq!(deck.active, DeckPage::Tab(WaftViewId(10)));
+        assert_eq!(deck.active, DeckPage::Tab(ViewId::new(10)));
         assert!(deck.step_strip(-1));
         assert_eq!(deck.active, DeckPage::Home);
         assert!(!deck.step_strip(-1));
@@ -315,9 +314,9 @@ mod tests {
         // Overview opens when tabs exist and exits back to Home when last tab closes.
         deck.open_overview();
         assert_eq!(deck.mode, DeckMode::Overview);
-        assert!(deck.close_tab(WaftViewId(10)));
+        assert!(deck.close_tab(ViewId::new(10)));
         assert_eq!(deck.mode, DeckMode::Overview);
-        assert!(deck.close_tab(WaftViewId(11)));
+        assert!(deck.close_tab(ViewId::new(11)));
         assert_eq!(deck.mode, DeckMode::Page);
         assert_eq!(deck.active, DeckPage::Home);
     }

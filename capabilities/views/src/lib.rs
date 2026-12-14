@@ -9,6 +9,7 @@
 
 mod handle;
 mod key_reply;
+mod queue;
 mod simulated;
 mod text_input;
 
@@ -25,6 +26,7 @@ pub use handle::{
     ViewEventsStream, ViewHandle, WindowHandle,
 };
 pub use key_reply::{KeyHandledFuture, KeyInput, KeyReply};
+pub use queue::{MAX_QUEUED_EVENTS, ViewEventReceiver, ViewEventSender, view_event_channel};
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
 pub use text_input::{
     NumberFormat, PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput,
@@ -359,7 +361,7 @@ pub trait View: Send + Sync + 'static {
     }
 
     /// Takes the ordered `ViewEvent` stream (single-reader: returns `None` on subsequent calls).
-    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>>;
+    fn take_events(&self) -> Option<ViewEventReceiver>;
 }
 
 /// Underlying desktop window chrome around a `View`.

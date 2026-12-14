@@ -8,7 +8,8 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::{
     Display, Insets, Point, Rect, RequestId, ScreenId, ScreenInfo, Size, View, ViewChange,
-    ViewConfig, ViewError, ViewEvent, ViewId, ViewMetrics, Window,
+    ViewConfig, ViewError, ViewEvent, ViewEventReceiver, ViewEventSender, ViewId, ViewMetrics,
+    Window, view_event_channel,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,8 +169,8 @@ struct SimulatedViewInner {
     frame_notify: Notify,
     presents: AtomicU64,
     present_notify: Notify,
-    tx: Mutex<Option<mpsc::UnboundedSender<ViewEvent>>>,
-    rx: Mutex<Option<mpsc::UnboundedReceiver<ViewEvent>>>,
+    tx: Mutex<Option<ViewEventSender>>,
+    rx: Mutex<Option<ViewEventReceiver>>,
     display: Arc<SimulatedDisplayState>,
 }
 
@@ -226,7 +227,7 @@ impl View for SimulatedView {
         self.inner.handles_back.store(handles, Ordering::Release);
     }
 
-    fn take_events(&self) -> Option<mpsc::UnboundedReceiver<ViewEvent>> {
+    fn take_events(&self) -> Option<ViewEventReceiver> {
         self.inner
             .rx
             .lock()
@@ -459,7 +460,7 @@ impl Display for SimulatedDisplay {
             view_insets: Insets::default(),
         };
 
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = view_event_channel();
         let inner = Arc::new(SimulatedViewInner {
             id,
             request_id,

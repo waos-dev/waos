@@ -31,7 +31,7 @@ pub struct ProgramCanvas {
 
 impl ProgramCanvas {
     pub fn new(handle: GuestViewHandle) -> Self {
-        let key: KeyRef = ValueKey::new(handle.view_id.0).into();
+        let key: KeyRef = ValueKey::new(handle.view_id.raw()).into();
         Self {
             key,
             handle,
@@ -120,7 +120,6 @@ impl State for ProgramCanvasState {
         let handle = self.widget(app).handle.clone();
         let text_input = ProgramTextInput::open(
             app,
-            handle.view_id,
             handle.input,
             handle.metrics,
             handle.text_input_rx,
@@ -248,14 +247,15 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
-    use tokio::sync::mpsc;
     use waft::testing::{WidgetTester, find};
-    use waft::ui::{TargetPlatform, ViewId};
+    use waft::ui::TargetPlatform;
     use waft_embedder::{CompositionLayer, HardwareBuffer, LayerPicture, Placement};
     use waft_services::{LogicalKeyboardKey, PhysicalKeyboardKey, SystemMouseCursors};
     use waft_test::{TestPlatform, TestView};
     use waos_cap_clocks::HostClock;
-    use waos_cap_views::{KeyKind, PointerPhase, ViewEvent};
+    use waos_cap_views::{
+        KeyKind, PointerPhase, ViewEvent, ViewEventReceiver, ViewId, view_event_channel,
+    };
 
     use super::*;
     use crate::host::{InputClocks, InputRouter, PointerIdAllocator};
@@ -277,8 +277,8 @@ mod tests {
         }
     }
 
-    fn test_handle(id: u64, taken: bool) -> (GuestViewHandle, mpsc::UnboundedReceiver<ViewEvent>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    fn test_handle(id: u64, taken: bool) -> (GuestViewHandle, ViewEventReceiver) {
+        let (tx, rx) = view_event_channel();
         let input = Arc::new(InputRouter::new(
             tx,
             Arc::new(AtomicBool::new(taken)),
@@ -286,7 +286,7 @@ mod tests {
             Arc::new(PointerIdAllocator::new()),
         ));
         let handle = GuestViewHandle {
-            view_id: ViewId(id),
+            view_id: ViewId::new(id),
             layer: Arc::new(DummyLayer),
             cursor: SystemMouseCursors::BASIC,
             input,
@@ -313,7 +313,7 @@ mod tests {
         tester.pump();
 
         let mut events = Vec::new();
-        while let Ok(ev) = rx.try_recv() {
+        while let Some(ev) = rx.try_recv() {
             events.push(ev);
         }
 
@@ -359,7 +359,7 @@ mod tests {
         tester.pump();
 
         let mut key_events = 0;
-        while let Ok(ev) = rx.try_recv() {
+        while let Some(ev) = rx.try_recv() {
             if matches!(ev, ViewEvent::Key(_)) {
                 key_events += 1;
             }

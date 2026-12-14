@@ -22,7 +22,6 @@ use crate::host::{
 };
 
 pub(crate) struct ProgramTextInput {
-    view_id: ViewId,
     input: Arc<InputRouter>,
     metrics: Arc<Mutex<ViewMetrics>>,
     canvas: BuildContext,
@@ -36,7 +35,6 @@ impl ProgramTextInput {
     /// mount and returning it to `commands_slot` when [`close`](Self::close) runs on dispose.
     pub(crate) fn open(
         app: &mut App,
-        view_id: ViewId,
         input: Arc<InputRouter>,
         metrics: Arc<Mutex<ViewMetrics>>,
         commands_slot: Arc<Mutex<Option<mpsc::UnboundedReceiver<TextInputCmd>>>>,
@@ -48,7 +46,6 @@ impl ProgramTextInput {
             .take()?;
         let (stop_tx, mut stop_rx) = oneshot::channel();
         let text_input = app.create(ProgramTextInput {
-            view_id,
             input,
             metrics,
             canvas,
@@ -102,25 +99,25 @@ impl ProgramTextInput {
         }
     }
 
-    /// Resolves the real enclosing Waft host `ViewId` (for embedded mobile Deck tabs, the guest
-    /// handle carries a synthetic ID that does not exist in `Platform::view`, whereas OS IME /
-    /// soft-keyboard calls must target the enclosing host `WaftView`).
-    fn host_view_id(self: Handle<Self>, app: &mut App) -> ViewId {
+    /// Resolves the enclosing Waft host `ViewId` for OS IME / soft-keyboard calls.
+    fn host_view_id(self: Handle<Self>, app: &mut App) -> Option<ViewId> {
         let canvas = app.get(self).canvas;
-        View::maybe_of(app, canvas)
-            .map(|view| view.id())
-            .unwrap_or_else(|| app.get(self).view_id)
+        View::maybe_of(app, canvas).map(|view| view.id())
     }
 
     fn set_client(self: Handle<Self>, app: &mut App, config: &TextInputConfiguration) {
-        let view_id = self.host_view_id(app);
+        let Some(view_id) = self.host_view_id(app) else {
+            return;
+        };
         let waft_cfg = to_waft_configuration(config, view_id);
         let connection = TextInput::attach(app, self.as_text_input_client(), waft_cfg);
         app.get_mut(self).connection = Some(connection);
     }
 
     fn update_config(self: Handle<Self>, app: &mut App, config: &TextInputConfiguration) {
-        let view_id = self.host_view_id(app);
+        let Some(view_id) = self.host_view_id(app) else {
+            return;
+        };
         let waft_cfg = to_waft_configuration(config, view_id);
         if let Some(connection) = self.attached_connection(app) {
             connection.update_config(app, waft_cfg);
@@ -160,8 +157,8 @@ impl ProgramTextInput {
     }
 
     fn hide(self: Handle<Self>, app: &mut App) {
-        let view_id = self.host_view_id(app);
-        if let Some(view) = app.platform().view(view_id)
+        if let Some(view_id) = self.host_view_id(app)
+            && let Some(view) = app.platform().view(view_id)
             && let Some(text_input) = view.host().text_input()
         {
             text_input.hide();

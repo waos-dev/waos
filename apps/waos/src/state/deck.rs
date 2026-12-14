@@ -2,7 +2,7 @@
 //! mode, search query, and host viewport metrics.
 
 use waft::{Context, ViewId as WaftViewId};
-use waos_cap_views::ViewMetrics;
+use waos_cap_views::{ViewId, ViewMetrics};
 
 use crate::logic::deck::{
     DeckMode, DeckModel, DeckPage, PHONE_WINDOW_SIZE, TabEntry, tab_page_metrics,
@@ -60,13 +60,13 @@ impl DeckState {
         cx.notify();
     }
 
-    pub fn focus_tab(&mut self, view_id: WaftViewId, cx: &mut Context<Self>) {
+    pub fn focus_tab(&mut self, view_id: ViewId, cx: &mut Context<Self>) {
         if self.model.focus_tab(view_id) {
             cx.notify();
         }
     }
 
-    pub fn remove_tab(&mut self, view_id: WaftViewId, cx: &mut Context<Self>) {
+    pub fn remove_tab(&mut self, view_id: ViewId, cx: &mut Context<Self>) {
         if self.model.close_tab(view_id) {
             cx.notify();
         }

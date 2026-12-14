@@ -13,6 +13,7 @@ mod main_thread;
 mod opener;
 mod picked_handles;
 mod prompter;
+mod registry;
 mod surface;
 mod system;
 mod text_input;
@@ -38,6 +39,7 @@ pub use input::{InputClocks, InputRouter, PointerIdAllocator};
 pub use main_thread::MainThread;
 pub use opener::WaftOpener;
 pub use prompter::{PermissionPromptModel, PromptOverlay, WaftPrompter};
+pub use registry::{FallbackFrameTicker, FrameScheduler, ViewRecord, ViewRecordSpec, ViewRegistry};
 pub use surface::CompositionSurfaceTarget;
 pub use system::WaftSystem;
 pub use text_input::{TextInputCmd, WaftTextInput};
@@ -72,7 +74,13 @@ pub fn start_host_capabilities(
     let clock = Arc::new(HostClock::new());
     let (view_tx, view_rx) = mpsc::unbounded_channel();
     let screens = Arc::new(ScreensState::new(snapshot_screens(&app.platform())));
-    let display_hub = Arc::new(WaftDisplayHub::new(main.clone(), view_tx.clone(), screens));
+    let registry = Arc::new(ViewRegistry::new());
+    let display_hub = Arc::new(WaftDisplayHub::new(
+        main.clone(),
+        view_tx.clone(),
+        screens,
+        registry,
+    ));
     let system = WaftSystem::start(app);
     let clipboard = WaftClipboard::start(app);
     let file_picker = Arc::new(WaftFilePicker::new(main.clone()));

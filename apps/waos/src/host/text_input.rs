@@ -13,7 +13,7 @@ use waft_embedder::{
 };
 use waos_cap_views::{
     PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput, TextInputAction,
-    TextInputConfiguration, TextInputType, TextRange, TextSelection,
+    TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewId,
 };
 
 use super::display::GuestViewCmd;
@@ -33,19 +33,19 @@ pub enum TextInputCmd {
 
 /// Guest-side [`TextInput`] capability handle forwarding commands to `GuestViews`.
 pub struct WaftTextInput {
-    waft_id: WaftViewId,
+    view_id: ViewId,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
 }
 
 impl WaftTextInput {
-    pub fn new(waft_id: WaftViewId, view_tx: mpsc::UnboundedSender<GuestViewCmd>) -> Self {
-        Self { waft_id, view_tx }
+    pub fn new(view_id: ViewId, view_tx: mpsc::UnboundedSender<GuestViewCmd>) -> Self {
+        Self { view_id, view_tx }
     }
 
     fn send(&self, cmd: TextInputCmd) {
         let _ = self
             .view_tx
-            .send(GuestViewCmd::TextInput(self.waft_id, cmd));
+            .send(GuestViewCmd::TextInput(self.view_id, cmd));
     }
 }
 

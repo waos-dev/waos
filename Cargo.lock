@@ -7933,6 +7933,7 @@ dependencies = [
  "waos-cap-views",
  "waos-cli",
  "waos-kernel",
+ "web-time",
  "wgpu-core",
  "wgpu-hal",
  "wgpu-types",

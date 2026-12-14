@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, watch};
-use waft_embedder::ViewId as WaftViewId;
 use waft_services::SystemMouseCursor;
 use waos_cap_views::{
     Display, DisplayFactory, ManagedWindow, Rect, RequestId, ScreenId, ScreenInfo, Size, View,
@@ -16,6 +15,7 @@ use waos_cap_views::{
 };
 
 use super::main_thread::MainThread;
+use super::registry::ViewRegistry;
 use super::text_input::TextInputCmd;
 
 /// Window mutation routed through `GuestViews`'s single FIFO command queue.
@@ -38,20 +38,19 @@ pub enum WindowCmd {
 }
 
 /// Narrow command channel from `WaftDisplay` / `WaftView` / `WaftWindow` to
-/// `state::guest_views::GuestViews`.
+/// `state::guest_views::GuestViews`, keyed by logical WaOS [`ViewId`].
 pub enum GuestViewCmd {
     RequestView {
         app_id: String,
         request_id: RequestId,
         config: ViewConfig,
     },
-    RequestFrame(WaftViewId),
-    SetCursor(WaftViewId, SystemMouseCursor),
-    SetHandlesBack(WaftViewId, bool),
-    TextInput(WaftViewId, TextInputCmd),
-    Window(WaftViewId, WindowCmd),
-    FocusView(WaftViewId),
-    CloseView(WaftViewId),
+    SetCursor(ViewId, SystemMouseCursor),
+    SetHandlesBack(ViewId, bool),
+    TextInput(ViewId, TextInputCmd),
+    Window(ViewId, WindowCmd),
+    FocusView(ViewId),
+    CloseView(ViewId),
     CloseAppWindows(String),
 }
 
@@ -170,8 +169,8 @@ pub struct WaftDisplayHub {
     main: MainThread,
     view_tx: mpsc::UnboundedSender<GuestViewCmd>,
     screens: Arc<ScreensState>,
+    registry: Arc<ViewRegistry>,
     per_app: Mutex<HashMap<String, Arc<SharedViewsState>>>,
-    window_index: Mutex<HashMap<WaftViewId, ManagedWindow>>,
 }
 
 impl WaftDisplayHub {
@@ -179,18 +178,23 @@ impl WaftDisplayHub {
         main: MainThread,
         view_tx: mpsc::UnboundedSender<GuestViewCmd>,
         screens: Arc<ScreensState>,
+        registry: Arc<ViewRegistry>,
     ) -> Self {
         Self {
             main,
             view_tx,
             screens,
+            registry,
             per_app: Mutex::new(HashMap::new()),
-            window_index: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn screens_state(&self) -> &Arc<ScreensState> {
         &self.screens
+    }
+
+    pub fn registry(&self) -> &Arc<ViewRegistry> {
+        &self.registry
     }
 
     pub fn state_for(&self, app_id: &str) -> Arc<SharedViewsState> {
@@ -200,53 +204,6 @@ impl WaftDisplayHub {
             .entry(app_id.to_owned())
             .or_insert_with(|| Arc::new(SharedViewsState::new()))
             .clone()
-    }
-
-    pub fn register_window(&self, id: WaftViewId, app_id: String, title: String, focused: bool) {
-        let mut index = self.window_index.lock().unwrap_or_else(|p| p.into_inner());
-        if focused {
-            for win in index.values_mut() {
-                win.focused = false;
-            }
-        }
-        index.insert(
-            id,
-            ManagedWindow {
-                app_id,
-                view_id: ViewId::new(id.0),
-                title,
-                focused,
-            },
-        );
-    }
-
-    pub fn unregister_window(&self, id: WaftViewId) {
-        self.window_index
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&id);
-    }
-
-    pub fn set_window_title(&self, id: WaftViewId, title: String) {
-        if let Some(win) = self
-            .window_index
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_mut(&id)
-        {
-            win.title = title;
-        }
-    }
-
-    pub fn set_window_focus(&self, id: WaftViewId, focused: bool) {
-        let mut index = self.window_index.lock().unwrap_or_else(|p| p.into_inner());
-        if focused {
-            for (vid, win) in index.iter_mut() {
-                win.focused = *vid == id;
-            }
-        } else if let Some(win) = index.get_mut(&id) {
-            win.focused = false;
-        }
     }
 
     /// Requests the Waft application to quit with `exit_code`.
@@ -268,24 +225,15 @@ impl DisplayFactory for WaftDisplayHub {
 
 impl WindowManager for WaftDisplayHub {
     fn windows(&self) -> Vec<ManagedWindow> {
-        self.window_index
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .values()
-            .cloned()
-            .collect()
+        self.registry.managed_windows()
     }
 
     fn focus(&self, view_id: ViewId) {
-        let _ = self
-            .view_tx
-            .send(GuestViewCmd::FocusView(WaftViewId(view_id.raw())));
+        let _ = self.view_tx.send(GuestViewCmd::FocusView(view_id));
     }
 
     fn close(&self, view_id: ViewId) {
-        let _ = self
-            .view_tx
-            .send(GuestViewCmd::CloseView(WaftViewId(view_id.raw())));
+        let _ = self.view_tx.send(GuestViewCmd::CloseView(view_id));
     }
 
     fn close_app_windows(&self, app_id: &str) {
@@ -370,7 +318,7 @@ mod tests {
         fn request_frame(&self) {}
         fn present(&self) {}
         fn set_cursor(&self, _cursor: &str) {}
-        fn take_events(&self) -> Option<mpsc::UnboundedReceiver<waos_cap_views::ViewEvent>> {
+        fn take_events(&self) -> Option<waos_cap_views::ViewEventReceiver> {
             None
         }
     }

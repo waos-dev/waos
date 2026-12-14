@@ -45,7 +45,7 @@ impl GateState {
 
     fn revoke(&self) {
         self.revoked.store(true, Ordering::Release);
-        let _ = self.tx.send(true);
+        self.tx.send_replace(true);
     }
 }
 
@@ -148,6 +148,12 @@ impl RevokeToken {
         RevocableReceiver::new(rx, self.clone())
     }
 
+    /// Wraps any `futures::Stream` into a live-revocable stream that terminates immediately when
+    /// this token (or any ancestor gate) is revoked.
+    pub fn stream<S: Stream + Unpin + Send>(&self, stream: S) -> RevocableStream<S> {
+        RevocableStream::new(stream, self.clone())
+    }
+
     fn ancestor_receivers(&self) -> Vec<watch::Receiver<bool>> {
         let mut rxs = Vec::new();
         let mut cursor = Some(self.state.clone());
@@ -165,27 +171,61 @@ fn revoke_future(revoke: RevokeToken) -> Pin<Box<dyn Future<Output = ()> + Send>
     })
 }
 
-/// Live-revocable coalescing change stream backed by a `tokio::sync::watch::Receiver`.
-pub struct WatchStream {
-    inner: Pin<Box<dyn Stream<Item = ()> + Send>>,
+fn is_revoked_or_poll(
+    revoke: &RevokeToken,
+    revoked: &mut Pin<Box<dyn Future<Output = ()> + Send>>,
+    cx: &mut Context<'_>,
+) -> bool {
+    revoke.is_revoked() || revoked.as_mut().poll(cx).is_ready()
+}
+
+/// Live-revocable adapter over any `futures::Stream`.
+pub struct RevocableStream<S> {
+    stream: S,
     revoke: RevokeToken,
     revoked: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
-impl WatchStream {
-    pub fn new<T: Send + Sync + 'static>(rx: watch::Receiver<T>, revoke: RevokeToken) -> Self {
-        let inner = Box::pin(futures::stream::unfold(rx, |mut rx| async move {
-            rx.changed().await.ok().map(|()| ((), rx))
-        }));
+impl<S: Stream + Unpin> RevocableStream<S> {
+    pub fn new(stream: S, revoke: RevokeToken) -> Self {
         Self {
-            inner,
+            stream,
             revoked: revoke_future(revoke.clone()),
             revoke,
         }
     }
 
-    pub async fn next(&mut self) -> Option<()> {
+    pub async fn next(&mut self) -> Option<S::Item> {
         poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
+    }
+}
+
+impl<S: Stream + Unpin> Stream for RevocableStream<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let this = self.get_mut();
+        if is_revoked_or_poll(&this.revoke, &mut this.revoked, cx) {
+            return Poll::Ready(None);
+        }
+        Pin::new(&mut this.stream).poll_next(cx)
+    }
+}
+
+/// Live-revocable coalescing change stream backed by a `tokio::sync::watch::Receiver`.
+pub struct WatchStream(RevocableStream<Pin<Box<dyn Stream<Item = ()> + Send>>>);
+
+impl WatchStream {
+    pub fn new<T: Send + Sync + 'static>(rx: watch::Receiver<T>, revoke: RevokeToken) -> Self {
+        let inner: Pin<Box<dyn Stream<Item = ()> + Send>> =
+            Box::pin(futures::stream::unfold(rx, |mut rx| async move {
+                rx.changed().await.ok().map(|()| ((), rx))
+            }));
+        Self(RevocableStream::new(inner, revoke))
+    }
+
+    pub async fn next(&mut self) -> Option<()> {
+        self.0.next().await
     }
 }
 
@@ -193,32 +233,32 @@ impl Stream for WatchStream {
     type Item = ();
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<()>> {
-        let this = self.get_mut();
-        if this.revoke.is_revoked() || this.revoked.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(None);
-        }
-        this.inner.as_mut().poll_next(cx)
+        Pin::new(&mut self.get_mut().0).poll_next(cx)
+    }
+}
+
+struct UnboundedRxStream<T>(mpsc::UnboundedReceiver<T>);
+
+impl<T> Unpin for UnboundedRxStream<T> {}
+
+impl<T> Stream for UnboundedRxStream<T> {
+    type Item = T;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        self.get_mut().0.poll_recv(cx)
     }
 }
 
 /// Live-revocable ordered event stream backed by a `tokio::sync::mpsc::UnboundedReceiver`.
-pub struct RevocableReceiver<T> {
-    rx: mpsc::UnboundedReceiver<T>,
-    revoke: RevokeToken,
-    revoked: Pin<Box<dyn Future<Output = ()> + Send>>,
-}
+pub struct RevocableReceiver<T>(RevocableStream<UnboundedRxStream<T>>);
 
 impl<T> RevocableReceiver<T> {
     pub fn new(rx: mpsc::UnboundedReceiver<T>, revoke: RevokeToken) -> Self {
-        Self {
-            rx,
-            revoked: revoke_future(revoke.clone()),
-            revoke,
-        }
+        Self(RevocableStream::new(UnboundedRxStream(rx), revoke))
     }
 
     pub async fn next(&mut self) -> Option<T> {
-        poll_fn(|cx| Pin::new(&mut *self).poll_next(cx)).await
+        self.0.next().await
     }
 }
 
@@ -228,11 +268,7 @@ impl<T> Stream for RevocableReceiver<T> {
     type Item = T;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        let this = self.get_mut();
-        if this.revoke.is_revoked() || this.revoked.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(None);
-        }
-        this.rx.poll_recv(cx)
+        Pin::new(&mut self.get_mut().0).poll_next(cx)
     }
 }
 
@@ -271,5 +307,13 @@ mod tests {
         tokio::task::yield_now().await;
         gate.revoke();
         assert_eq!(waiter.await.unwrap(), None);
+    }
+
+    #[test]
+    fn revoke_stores_state_even_with_zero_subscribers() {
+        let gate = RevokeGate::new();
+        gate.revoke();
+        let rx = gate.state.tx.subscribe();
+        assert!(*rx.borrow());
     }
 }

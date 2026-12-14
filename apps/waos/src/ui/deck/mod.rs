@@ -25,6 +25,7 @@ use waft::{
 };
 use waft_cupertino::{CupertinoButton, CupertinoIcons};
 use waos_cap_permissions::Decision;
+use waos_cap_views::ViewId;
 
 use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
 use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
@@ -69,6 +70,12 @@ impl fmt::Debug for DeckReader {
 
 impl StatelessWidget for DeckReader {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
+        if let Some(window) = waft::WindowScope::maybe_of(app, context) {
+            let in_sight = !window.is_minimized() && !window.is_occluded();
+            self.guest_views.update(app, |views, cx| {
+                views.on_deck_host_visibility_changed(in_sight, cx);
+            });
+        }
         let launcher_model = self.launcher.read(app).model();
         let (deck_model, search_query) = {
             let d = self.deck.read(app);
@@ -204,7 +211,7 @@ impl StatelessWidget for DeckReader {
 pub type StringCallback = Rc<dyn Fn(&mut App, String)>;
 pub type PageCallback = Rc<dyn Fn(&mut App, DeckPage)>;
 pub type StepCallback = Rc<dyn Fn(&mut App, isize)>;
-pub type ViewIdCallback = Rc<dyn Fn(&mut App, WaftViewId)>;
+pub type ViewIdCallback = Rc<dyn Fn(&mut App, ViewId)>;
 pub type PromptDecisionCallback = Rc<dyn Fn(&mut App, u64, Decision)>;
 
 /// Callbacks driving the optional iOS Native Execution status sheet.
@@ -487,7 +494,7 @@ fn build_page_layer(
         };
         pages.push(
             KeyedSubtree::new(Offstage::new().offstage(!is_active).child(canvas_widget))
-                .key(ValueKey::new(entry.view_id.0).into())
+                .key(ValueKey::new(entry.view_id.raw()).into())
                 .into_widget(),
         );
     }
@@ -744,7 +751,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use waft::testing::{WidgetTester, find};
-    use waft::ui::{TargetPlatform, ViewId};
+    use waft::ui::TargetPlatform;
     use waft_cupertino::CupertinoApp;
     use waft_test::{TestPlatform, TestView};
 
@@ -787,7 +794,7 @@ mod tests {
 
         let mut deck = DeckModel::default();
         deck.open_tab(TabEntry {
-            view_id: ViewId(99),
+            view_id: ViewId::new(99),
             app_id: "zed".to_owned(),
             title: "Zed".to_owned(),
         });
@@ -808,7 +815,7 @@ mod tests {
                     search_query: String::new(),
                     tabs: vec![(
                         TabEntry {
-                            view_id: ViewId(99),
+                            view_id: ViewId::new(99),
                             app_id: "zed".to_owned(),
                             title: "Zed".to_owned(),
                         },
@@ -869,7 +876,7 @@ mod tests {
 
         let mut deck = DeckModel::default();
         deck.open_tab(TabEntry {
-            view_id: ViewId(101),
+            view_id: ViewId::new(101),
             app_id: "zed".to_owned(),
             title: "Zed Editor".to_owned(),
         });
@@ -890,7 +897,7 @@ mod tests {
                     search_query: String::new(),
                     tabs: vec![(
                         TabEntry {
-                            view_id: ViewId(101),
+                            view_id: ViewId::new(101),
                             app_id: "zed".to_owned(),
                             title: "Zed Editor".to_owned(),
                         },
@@ -922,7 +929,7 @@ mod tests {
         // Tapping the overview card (topmost layer) selects that tab.
         tester.tap(find::text("Zed Editor").last());
         tester.pump();
-        assert_eq!(*selected.borrow(), Some(DeckPage::Tab(ViewId(101))));
+        assert_eq!(*selected.borrow(), Some(DeckPage::Tab(ViewId::new(101))));
 
         tester.tap(find::text("Done"));
         tester.pump();
@@ -1011,12 +1018,12 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         use waft_embedder::{slices, test_support::idle_layer};
         use waos_cap_clocks::HostClock;
-        use waos_cap_views::ViewMetrics;
+        use waos_cap_views::{ViewMetrics, view_event_channel};
 
         use crate::host::{InputClocks, InputRouter, PointerIdAllocator};
 
-        let tab_id = WaftViewId(99);
-        let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
+        let tab_id = ViewId::new(99);
+        let (events_tx, _events_rx) = view_event_channel();
         let (_ti_tx, ti_rx) = tokio::sync::mpsc::unbounded_channel();
         let input = Arc::new(InputRouter::new(
             events_tx,

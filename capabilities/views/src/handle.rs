@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use futures::Stream;
-use waos_kernel::{Object, RevocableReceiver, RevokeToken, WatchStream};
+use waos_kernel::{Object, RevocableReceiver, RevocableStream, RevokeToken, WatchStream};
 
 use crate::{
     Display, PixelRect, Rect, RequestId, ScreenId, ScreenInfo, Size, TextEditingValue, TextInput,
-    TextInputConfiguration, View, ViewChange, ViewConfig, ViewError, ViewEvent, ViewId,
+    TextInputConfiguration, View, ViewChange, ViewConfig, ViewError, ViewEventReceiver, ViewId,
     ViewMetrics, Window,
 };
 
@@ -76,7 +76,7 @@ impl DisplayHandle {
 pub type ScreenChangesStream = WatchStream;
 
 /// Live-revocable receiver for a `View`'s ordered events.
-pub type ViewEventsStream = RevocableReceiver<ViewEvent>;
+pub type ViewEventsStream = RevocableStream<ViewEventReceiver>;
 
 /// View lifecycle change carrying a revocable `ViewHandle`.
 pub enum ViewChangeHandle {
@@ -207,7 +207,7 @@ impl ViewHandle {
 
     pub fn take_events(&self) -> Result<Option<ViewEventsStream>, ViewError> {
         self.check_live()?;
-        Ok(self.inner.take_events().map(|rx| self.revoke.channel(rx)))
+        Ok(self.inner.take_events().map(|rx| self.revoke.stream(rx)))
     }
 }
 

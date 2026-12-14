@@ -66,6 +66,7 @@ pub struct CompositionSurfaceTarget {
     gpu: Arc<Gpu>,
     layer: Arc<dyn CompositionLayer>,
     allocator: Arc<dyn HardwareBufferAllocator>,
+    occluded: AtomicBool,
     state: Mutex<SwapchainState>,
     presenter: Mutex<Option<mpsc::Sender<PresentJob>>>,
 }
@@ -80,9 +81,15 @@ impl CompositionSurfaceTarget {
             gpu,
             layer,
             allocator,
+            occluded: AtomicBool::new(false),
             state: Mutex::new(SwapchainState::default()),
             presenter: Mutex::new(None),
         }
+    }
+
+    /// Updates whether the owning view is currently occluded or suspended.
+    pub fn set_occluded(&self, occluded: bool) {
+        self.occluded.store(occluded, Ordering::Release);
     }
 
     /// Submits pending writes and enqueues the acquired hardware buffer onto this surface's
@@ -234,6 +241,12 @@ impl SurfaceTarget for CompositionSurfaceTarget {
     }
 
     fn current_texture(&self) -> Result<Result<SurfaceFrame, SurfaceError>, String> {
+        if self.occluded.load(Ordering::Acquire) {
+            return Ok(Ok(SurfaceFrame {
+                status: SurfaceStatus::Occluded,
+                texture: None,
+            }));
+        }
         if self.gpu.is_suspended() {
             return Ok(Ok(SurfaceFrame {
                 status: SurfaceStatus::Timeout,

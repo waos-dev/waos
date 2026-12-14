@@ -133,7 +133,6 @@ pub fn mount_shell(
         ),
     };
 
-    let close_guests = guest_views.clone();
     let close_prompter = prompter.clone();
     let views = MultiViewApp::new(move |app, view| {
         if view.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG) {
@@ -240,9 +239,7 @@ pub fn mount_shell(
         }
         if let Some(prompt_id) = WaftPrompter::parse_view_tag(tag.as_deref()) {
             close_prompter.resolve(prompt_id, Decision::Deny, app, Some(view.id()));
-            return;
         }
-        let _ = &close_guests;
     }));
     run_widget(app, views.into_widget());
 }
@@ -359,7 +356,20 @@ impl fmt::Debug for GuestCanvasReader {
 
 impl StatelessWidget for GuestCanvasReader {
     fn build(&self, app: &mut App, context: BuildContext) -> WidgetRef {
-        let canvas = match self.guest_views.read(app).canvas(self.view_id) {
+        // Subscribe to Waft's `WindowScope` so macOS occlusion / minimize / restore / move
+        // changes immediately push authoritative `in_sight` into `FrameScheduler` and `Lifecycle`.
+        if let Some(window) = waft::WindowScope::maybe_of(app, context) {
+            let in_sight = !window.is_minimized() && !window.is_occluded();
+            self.guest_views.update(app, |views, cx| {
+                views.on_native_window_visibility_changed(self.view_id, in_sight, cx);
+            });
+        }
+
+        let canvas = match self
+            .guest_views
+            .read(app)
+            .canvas_for_waft_view(self.view_id)
+        {
             Some(handle) => ProgramCanvas::new(handle).into_widget(),
             None => waft::SizedBox::new().into_widget(),
         };
@@ -371,7 +381,7 @@ impl StatelessWidget for GuestCanvasReader {
         let owner_app_id = self
             .guest_views
             .read(app)
-            .app_id_for(self.view_id)
+            .app_id_for_waft_view(self.view_id)
             .map(str::to_owned);
         let theme = WaosTheme::from_context(app, context);
         let mut layers = vec![canvas];

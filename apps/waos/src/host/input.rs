@@ -10,14 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
 use waft::PointerEvent as WaftPointerEvent;
 use waft_embedder::KeyData;
 use waft_services::LogicalKeyboardKey;
 use waos_cap_clocks::{HostClock, MonotonicClock};
 use waos_cap_views::{
     KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, PointerDeviceKind, PointerEvent,
-    PointerPhase, TextEditingValue, TextInputAction, ViewEvent,
+    PointerPhase, TextEditingValue, TextInputAction, ViewEvent, ViewEventSender,
 };
 
 use super::convert::{EventClock, from_gesture_pointer, from_waft_device_kind, from_waft_key};
@@ -122,7 +121,7 @@ struct RouterState {
 
 /// Authoritative per-view input router converting host input into WaOS [`ViewEvent`]s.
 pub struct InputRouter {
-    events_tx: mpsc::UnboundedSender<ViewEvent>,
+    events_tx: ViewEventSender,
     events_taken: Arc<AtomicBool>,
     clocks: Arc<InputClocks>,
     pointer_ids: Arc<PointerIdAllocator>,
@@ -131,7 +130,7 @@ pub struct InputRouter {
 
 impl InputRouter {
     pub fn new(
-        events_tx: mpsc::UnboundedSender<ViewEvent>,
+        events_tx: ViewEventSender,
         events_taken: Arc<AtomicBool>,
         clocks: Arc<InputClocks>,
         pointer_ids: Arc<PointerIdAllocator>,
@@ -363,13 +362,15 @@ mod tests {
     use waft_embedder::{KeyEventType, PointerDeviceKind as WaftKind};
     use waft_services::PhysicalKeyboardKey;
 
+    use waos_cap_views::{ViewEventReceiver, view_event_channel};
+
     use super::*;
 
     fn test_router(
         taken: bool,
         alloc: Arc<PointerIdAllocator>,
-    ) -> (InputRouter, mpsc::UnboundedReceiver<ViewEvent>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    ) -> (InputRouter, ViewEventReceiver) {
+        let (tx, rx) = view_event_channel();
         let clocks = Arc::new(InputClocks::new(Arc::new(HostClock::new())));
         let router = InputRouter::new(tx, Arc::new(AtomicBool::new(taken)), clocks, alloc);
         (router, rx)
@@ -447,10 +448,10 @@ mod tests {
         // Drain initial Shift Down + Pointer Down.
         assert!(matches!(
             rx.try_recv(),
-            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == shift_log
+            Some(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == shift_log
         ));
         let assigned_id = match rx.try_recv() {
-            Ok(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down => p.pointer_id,
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down => p.pointer_id,
             other => panic!("expected Pointer Down, got {other:?}"),
         };
 
@@ -458,11 +459,11 @@ mod tests {
         router.detach();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Cancel && p.pointer_id == assigned_id
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Cancel && p.pointer_id == assigned_id
         ));
         assert!(matches!(
             rx.try_recv(),
-            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == shift_log
+            Some(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == shift_log
         ));
     }
 
@@ -480,7 +481,7 @@ mod tests {
             device_type: waft_embedder::KeyEventDeviceType::Keyboard,
         };
         assert!(router.key(key_data, &BTreeMap::new()).is_none());
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_recv().is_none());
 
         let (router, mut rx) = test_router(true, alloc);
         let cmd_phys = PhysicalKeyboardKey::META_LEFT.usb_hid_usage;
@@ -489,15 +490,15 @@ mod tests {
         router.focus(true, &mods);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == cmd_log
+            Some(ViewEvent::Key(k)) if k.event.kind == KeyKind::Down && k.event.logical == cmd_log
         ));
-        assert!(matches!(rx.try_recv(), Ok(ViewEvent::Focus(true))));
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Focus(true))));
 
         router.focus(false, &BTreeMap::new());
         assert!(matches!(
             rx.try_recv(),
-            Ok(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == cmd_log
+            Some(ViewEvent::Key(k)) if k.event.kind == KeyKind::Up && k.event.logical == cmd_log
         ));
-        assert!(matches!(rx.try_recv(), Ok(ViewEvent::Focus(false))));
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Focus(false))));
     }
 }

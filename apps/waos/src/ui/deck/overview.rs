@@ -322,7 +322,7 @@ fn build_overview_card(
                 .child(shadowed),
         );
 
-    Dismissible::new(ValueKey::new(view_id.0).into(), tappable)
+    Dismissible::new(ValueKey::new(view_id.raw()).into(), tappable)
         .direction(DismissDirection::Horizontal)
         .resize_duration(None)
         .on_dismissed(move |app, _dir| {
