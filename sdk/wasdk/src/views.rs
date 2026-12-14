@@ -89,9 +89,9 @@ impl View {
     /// Obtains this view's `wasdk:gpu::Surface` via `waos:views/handles.surface-handle`
     /// and `waos:gpu/surface-handles.from-handle`.
     pub fn surface(&self) -> crate::gpu::Surface {
-        let handle = crate::os::view_handles::surface_handle(&self.raw)
+        let handle = crate::os::views::handles::surface_handle(&self.raw)
             .expect("view has no GPU surface target");
-        crate::os::surface_handles::from_handle(handle)
+        crate::os::gpu::surface_handles::from_handle(handle)
             .expect("waos:gpu/surface-handles.from_handle failed")
     }
 

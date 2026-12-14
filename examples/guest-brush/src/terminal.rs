@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal, Read};
 
 use brush_interactive::vt::Terminal;
 
-use crate::waos::terminal::tty;
+use wasdk::os::terminal::tty;
 
 pub struct WaOsTerminal;
 

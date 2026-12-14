@@ -63,16 +63,18 @@ Direct `wit-bindgen` re-exports of `wasdk:*` and `wasi:*` interfaces:
 
 ### 4. Low-Level WaOS OS Bindings (`wasdk::os::*`)
 
-Raw `waos:*` WIT bindings for system tools (e.g. shells) and custom adapters:
+Raw `waos:*` WIT bindings mirroring `waos:<domain>/<interface>` 1:1 for system tools (e.g. shells) and custom adapters:
 
 | Module | WIT Interface |
 |---|---|
-| `wasdk::os::handles` | `waos:kernel/handles@0.1.0` |
-| `wasdk::os::namespace` | `waos:kernel/namespace@0.1.0` |
-| `wasdk::os::pipe` | `waos:kernel/pipe@0.1.0` |
-| `wasdk::os::process` | `waos:kernel/process@0.1.0` |
-| `wasdk::os::permissions` | `waos:permissions/broker@0.1.0` |
-| `wasdk::os::tty` | `waos:terminal/tty@0.1.0` |
-| `wasdk::os::terminal_pty` | `waos:terminal/pty@0.1.0` |
-| `wasdk::os::view_handles` | `waos:views/handles@0.1.0` |
-| `wasdk::os::surface_handles` | `waos:gpu/surface-handles@0.1.0` |
+| `wasdk::os::fs::handles` | `waos:fs/handles@0.1.0` |
+| `wasdk::os::gpu::surface_handles` | `waos:gpu/surface-handles@0.1.0` |
+| `wasdk::os::kernel::handles` | `waos:kernel/handles@0.1.0` |
+| `wasdk::os::kernel::namespace` | `waos:kernel/namespace@0.1.0` |
+| `wasdk::os::kernel::pipe` | `waos:kernel/pipe@0.1.0` |
+| `wasdk::os::kernel::process` | `waos:kernel/process@0.1.0` |
+| `wasdk::os::packages::store` | `waos:packages/store@0.1.0` |
+| `wasdk::os::permissions::broker` | `waos:permissions/broker@0.1.0` |
+| `wasdk::os::terminal::pty` | `waos:terminal/pty@0.1.0` |
+| `wasdk::os::terminal::tty` | `waos:terminal/tty@0.1.0` |
+| `wasdk::os::views::handles` | `waos:views/handles@0.1.0` |

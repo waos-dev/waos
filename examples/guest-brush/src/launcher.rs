@@ -14,10 +14,10 @@ use send_wrapper::SendWrapper;
 
 use crate::files::RedirectedFile;
 use crate::pipes::{self, PipeReaderEnd, PipeWriterEnd};
-use crate::waos::kernel::handles::Handle;
-use crate::waos::kernel::namespace;
-use crate::waos::kernel::process::{self, ExitStatus, SpawnConfig};
-use crate::waos::terminal::tty;
+use wasdk::os::kernel::handles::Handle;
+use wasdk::os::kernel::namespace;
+use wasdk::os::kernel::process::{self, ExitStatus, SpawnConfig};
+use wasdk::os::terminal::tty;
 
 const INTERRUPTED: u8 = 130;
 const KILLED: u8 = 137;
@@ -74,7 +74,7 @@ impl ProcessLauncher for Launcher {
             namespace: ns_entries,
         };
 
-        let child = process::spawn(&url, &config).map_err(spawn_error)?;
+        let child = wasdk::block_on(process::spawn(url, config)).map_err(spawn_error)?;
         let ended = async move {
             tokio::select! {
                 status = child.wait() => match status {

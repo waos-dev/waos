@@ -7,8 +7,8 @@ use std::sync::Arc;
 use brush_core::extensions::Pipe;
 use brush_core::openfiles::Stream;
 
-use crate::waos::kernel::handles::Handle;
-use crate::waos::kernel::pipe::{self, Reader, Writer};
+use wasdk::os::kernel::handles::Handle;
+use wasdk::os::kernel::pipe::{self, Reader, Writer};
 
 /// Creates a `(read_end, write_end)` pair backed by a WaOS kernel pipe.
 pub fn pipe() -> Pipe {
@@ -38,7 +38,7 @@ impl Read for PipeReaderEnd {
         if buf.is_empty() {
             return Ok(0);
         }
-        match self.reader.read(buf.len() as u64) {
+        match wasdk::block_on(self.reader.read(buf.len() as u64)) {
             Ok(bytes) => {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len())
@@ -97,7 +97,7 @@ impl Write for PipeWriterEnd {
         if buf.is_empty() {
             return Ok(0);
         }
-        match self.writer.write(buf) {
+        match wasdk::block_on(self.writer.write(buf.to_vec())) {
             Ok(()) => Ok(buf.len()),
             Err(_) => Err(io::ErrorKind::BrokenPipe.into()),
         }

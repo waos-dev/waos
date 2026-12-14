@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use brush_core::openfiles::{OpenOptions, Stream};
 
-use crate::waos::fs::handles as fs_handles;
-use crate::waos::kernel::handles::Handle;
-use crate::wasi::filesystem::preopens;
-use crate::wasi::filesystem::types::{Descriptor, DescriptorFlags, OpenFlags, PathFlags};
+use wasdk::filesystem::{Descriptor, DescriptorFlags, OpenFlags, PathFlags};
+use wasdk::os::fs::handles as fs_handles;
+use wasdk::os::kernel::handles::Handle;
+use wasdk::preopens;
 
 /// An opened file used for shell redirections, usable both directly by shell builtins
 /// (`Read` / `Write`) and exported as a `ByteReader` / `ByteWriter` handle for child processes.
@@ -55,9 +55,13 @@ impl RedirectedFile {
             desc_flags |= DescriptorFlags::WRITE;
         }
 
-        let descriptor = root
-            .open_at(PathFlags::SYMLINK_FOLLOW, rel, open_flags, desc_flags)
-            .map_err(|e| io::Error::other(format!("open `{rel}` failed: {e:?}")))?;
+        let descriptor = wasdk::block_on(root.open_at(
+            PathFlags::SYMLINK_FOLLOW,
+            rel.to_owned(),
+            open_flags,
+            desc_flags,
+        ))
+        .map_err(|e| io::Error::other(format!("open `{rel}` failed: {e:?}")))?;
 
         Ok(Self {
             descriptor: Arc::new(descriptor),
@@ -81,7 +85,7 @@ impl Read for RedirectedFile {
             return Ok(0);
         }
         let pos = self.offset.load(Ordering::Relaxed);
-        let bytes = wit_bindgen::block_on(async {
+        let bytes = wasdk::block_on(async {
             let (mut stream, done) = self.descriptor.read_via_stream(pos);
             let mut out = Vec::with_capacity(buf.len().min(64 * 1024));
             while out.len() < buf.len() {
@@ -108,8 +112,8 @@ impl Write for RedirectedFile {
         }
         let data = buf.to_vec();
         let len = data.len() as u64;
-        let res = wit_bindgen::block_on(async {
-            let (mut writer, reader) = crate::wit_stream::new::<u8>();
+        let res = wasdk::block_on(async {
+            let (mut writer, reader) = wasdk::wit_stream::new::<u8>();
             let done = if self.append {
                 self.descriptor.append_via_stream(reader)
             } else {

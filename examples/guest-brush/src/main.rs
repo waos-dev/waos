@@ -22,47 +22,14 @@ use brush_interactive::{InteractiveOptions, InteractiveShell, VtInputBackend};
 use crate::launcher::Launcher;
 use crate::tasks::WitTaskSpawner;
 use crate::terminal::WaOsTerminal;
-use crate::waos::kernel::namespace;
-use crate::waos::permissions::broker::{self, Request};
-
-wit_bindgen::generate!({
-    inline: "
-        package waos:brush;
-        world brush {
-            import wasi:filesystem/types@0.3.0;
-            import wasi:filesystem/preopens@0.3.0;
-            import waos:fs/handles@0.1.0;
-            import waos:kernel/handles@0.1.0;
-            import waos:kernel/namespace@0.1.0;
-            import waos:kernel/pipe@0.1.0;
-            import waos:kernel/process@0.1.0;
-            import waos:permissions/broker@0.1.0;
-            import waos:terminal/tty@0.1.0;
-        }
-    ",
-    path: [
-        "../../bridges/wasi-fs/wit/wasi-clocks",
-        "../../bridges/wasi-fs/wit/wasi-filesystem",
-        "../../bridges/waos-kernel/wit/waos-kernel",
-        "../../bridges/wasi-fs/wit/waos-fs",
-        "../../bridges/waos-permissions/wit/waos-permissions",
-        "../../bridges/waos-terminal/wit/waos-terminal",
-    ],
-    world: "waos:brush/brush",
-    generate_all,
-    sync: [
-        "wasi:filesystem/types@0.3.0#[method]descriptor.open-at",
-        "waos:kernel/pipe@0.1.0#[method]reader.read",
-        "waos:kernel/pipe@0.1.0#[method]writer.write",
-        "waos:kernel/process@0.1.0#spawn",
-    ],
-});
+use wasdk::os::kernel::namespace;
+use wasdk::os::permissions::broker::{self, Request};
 
 type Extensions = ShellExtensionsImpl<DefaultErrorFormatter, Launcher, WitTaskSpawner>;
 
 fn main() {
     let local = tokio::task::LocalSet::new();
-    let code = wit_bindgen::block_on(local.run_until(run()));
+    let code = wasdk::block_on(local.run_until(run()));
     std::process::exit(i32::from(code));
 }
 

@@ -26,10 +26,12 @@ wit_bindgen::generate!({
             import wasi:sockets/types@0.3.0;
             import wasi:sockets/ip-name-lookup@0.3.0;
             import wasdk:file-watcher/watcher@0.1.0;
+            import waos:fs/handles@0.1.0;
             import waos:kernel/handles@0.1.0;
             import waos:kernel/namespace@0.1.0;
             import waos:kernel/pipe@0.1.0;
             import waos:kernel/process@0.1.0;
+            import waos:packages/store@0.1.0;
             import waos:permissions/broker@0.1.0;
             import waos:terminal/tty@0.1.0;
             import waos:terminal/pty@0.1.0;
@@ -57,6 +59,8 @@ wit_bindgen::generate!({
         "../../bridges/wasi-sockets/wit/wasi-sockets",
         "../../bridges/waos-file-watcher/wit/wasdk-file-watcher",
         "../../bridges/waos-kernel/wit/waos-kernel",
+        "../../bridges/wasi-fs/wit/waos-fs",
+        "../../bridges/waos-packages/wit/waos-packages",
         "../../bridges/waos-permissions/wit/waos-permissions",
         "../../bridges/waos-terminal/wit/waos-terminal",
         "../../bridges/waos-views/wit/wasdk-views",
@@ -106,18 +110,14 @@ pub use wit_bindgen::rt::async_support::{
     spawn_local as spawn, yield_async, yield_blocking,
 };
 
-/// Low-level WaOS OS-specific WIT bindings (`waos:*`).
+/// Low-level WaOS OS-specific WIT bindings (`waos:*`), mirroring the WIT package hierarchy
+/// (`waos:<domain>/<interface>` -> `wasdk::os::<domain>::<interface>`).
 ///
 /// Ordinary applications should prefer the higher-level modules at the crate root (such as
 /// [`views::View::surface`] and [`process::Command`]); system tools and custom adapters can reach
-/// the raw WaOS kernel, permission broker, terminal, and handle-bridge interfaces here.
-pub mod os {
-    pub use crate::waos::gpu::surface_handles;
-    pub use crate::waos::kernel::{handles, namespace, pipe, process};
-    pub use crate::waos::permissions::broker as permissions;
-    pub use crate::waos::terminal::{pty as terminal_pty, tty};
-    pub use crate::waos::views::handles as view_handles;
-}
+/// the raw WaOS kernel, filesystem handle, package store, permission broker, terminal, and
+/// handle-bridge interfaces here.
+pub use crate::waos as os;
 
 /// Suspends the current guest task for `duration` using `wasi:clocks/monotonic-clock`.
 pub async fn sleep(duration: std::time::Duration) {
