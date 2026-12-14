@@ -30,10 +30,11 @@ use waos_cap_views::{
 };
 
 use crate::host::{
-    CompositionSurfaceTarget, FallbackFrameTicker, FrameScheduler, GuestViewCmd, InputClocks,
-    InputRouter, PointerIdAllocator, TextInputCmd, ViewRecord, ViewRecordSpec, WaftDisplayHub,
-    WaftView, WaftWindow, WindowCaches, WindowCmd, decode_icon_image, from_waft_metrics,
-    from_waft_rect, snapshot_screens, to_waft_rect, to_waft_size, to_waft_window_config,
+    CompositionSurfaceTarget, EmulationPatch, FallbackFrameTicker, FrameScheduler, GuestViewCmd,
+    InputClocks, InputRouter, PointerIdAllocator, TextInputCmd, ViewEmulation, ViewRecord,
+    ViewRecordSpec, WaftDisplayHub, WaftView, WaftWindow, WindowCaches, WindowCmd,
+    decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_rect,
+    to_waft_size, to_waft_window_config,
 };
 
 use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_padding};
@@ -107,6 +108,11 @@ pub struct GuestViews {
     /// Android Recents task views restored by the OS waiting for their relaunched app's first
     /// `request_view` call.
     restored_views: HashMap<String, ViewRef>,
+    /// Emulation overrides applied automatically to every newly opened guest view (`--automate`).
+    default_emulation: ViewEmulation,
+    /// OS activity assertion preventing background throttling (macOS App Nap) while any view has
+    /// `in_sight_override == Some(true)`.
+    automation_activity: Option<crate::os::ActivityGuard>,
 }
 
 /// Startup inputs for [`GuestViews::start`].
@@ -120,6 +126,7 @@ pub struct GuestViewsConfig {
     pub view_rx: mpsc::UnboundedReceiver<GuestViewCmd>,
     pub policy: PlacementPolicy,
     pub deck: Option<Entity<DeckState>>,
+    pub default_emulation: ViewEmulation,
 }
 
 impl GuestViews {
@@ -136,6 +143,7 @@ impl GuestViews {
             mut view_rx,
             policy,
             deck,
+            default_emulation,
         } = config;
         let (fallback_tx, mut fallback_rx) =
             mpsc::unbounded_channel::<(Option<WaftViewId>, FrameScheduler)>();
@@ -165,6 +173,8 @@ impl GuestViews {
                 waft_to_logical: HashMap::new(),
                 active: HashMap::new(),
                 restored_views: HashMap::new(),
+                default_emulation,
+                automation_activity: None,
             }
         });
 
@@ -202,6 +212,40 @@ impl GuestViews {
         });
 
         entity
+    }
+
+    /// Applies a partial [`EmulationPatch`] to `id`, updates lifecycle/App-Nap state, and notifies
+    /// UI subscribers so any automation overlay mounts or clears immediately.
+    pub fn apply_emulation(
+        &mut self,
+        id: ViewId,
+        patch: EmulationPatch,
+        cx: &mut Context<Self>,
+    ) -> Option<ViewEmulation> {
+        let host_suspended = self.lifecycle.is_host_suspended();
+        let next = self
+            .active
+            .get(&id)?
+            .record
+            .apply_emulation(patch, host_suspended);
+        self.refresh_all_lifecycles(cx);
+        cx.notify();
+        Some(next)
+    }
+
+    /// Returns the logical view ID and active [`ViewEmulation`] for a native Waft window.
+    pub fn emulation_for_waft_view(
+        &self,
+        waft_view_id: WaftViewId,
+    ) -> Option<(ViewId, ViewEmulation)> {
+        let logical = *self.waft_to_logical.get(&waft_view_id)?;
+        let tracked = self.active.get(&logical)?;
+        Some((logical, tracked.record.emulation()))
+    }
+
+    /// Returns the active [`ViewEmulation`] for a logical guest view (e.g. Deck tab).
+    pub fn emulation_for_logical_view(&self, id: ViewId) -> Option<ViewEmulation> {
+        self.active.get(&id).map(|t| t.record.emulation())
     }
 
     /// Attaches [`LauncherState`] so native window/task requests carry app titles & icons and
@@ -573,6 +617,12 @@ impl GuestViews {
             fallback_ticker: Some(fallback),
             initial_screen: screen_id,
         });
+        if self.default_emulation != ViewEmulation::default() {
+            record.apply_emulation(
+                EmulationPatch::from_state(self.default_emulation),
+                self.lifecycle.is_host_suspended(),
+            );
+        }
         self.hub.registry().register(record.clone());
 
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
@@ -678,6 +728,12 @@ impl GuestViews {
             fallback_ticker: Some(fallback),
             initial_screen: screen_id,
         });
+        if self.default_emulation != ViewEmulation::default() {
+            record.apply_emulation(
+                EmulationPatch::from_state(self.default_emulation),
+                self.lifecycle.is_host_suspended(),
+            );
+        }
         self.hub.registry().register(record.clone());
 
         let (text_input_tx, text_input_rx) = mpsc::unbounded_channel();
@@ -938,10 +994,27 @@ impl GuestViews {
             tracked
                 .record
                 .set_visibility(presence.in_sight(), host_suspended, screen_id);
+            let effective_in_sight = tracked.record.frame_scheduler.is_in_sight();
+            let effective_focused = tracked.record.is_focused();
             by_app
                 .entry(tracked.record.app_id.clone())
                 .or_default()
-                .push(presence);
+                .push(Presence {
+                    on_screen: effective_in_sight,
+                    occluded: !effective_in_sight,
+                    focused: effective_focused,
+                });
+        }
+
+        let needs_activity = self
+            .active
+            .values()
+            .any(|t| t.record.frame_scheduler.in_sight_override() == Some(true));
+        if needs_activity && self.automation_activity.is_none() {
+            self.automation_activity =
+                crate::os::begin_user_activity("WaOS view visibility emulation");
+        } else if !needs_activity {
+            self.automation_activity = None;
         }
 
         self.lifecycle.sync_app_presences(by_app);

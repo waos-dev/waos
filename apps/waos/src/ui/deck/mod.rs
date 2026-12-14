@@ -27,7 +27,7 @@ use waft_cupertino::{CupertinoButton, CupertinoIcons};
 use waos_cap_permissions::Decision;
 use waos_cap_views::ViewId;
 
-use crate::host::{PermissionPromptModel, PromptOverlay, WaftPrompter};
+use crate::host::{EmulationPatch, PermissionPromptModel, PromptOverlay, WaftPrompter};
 use crate::logic::deck::{DeckMode, DeckModel, DeckPage, TabEntry, is_compact_deck};
 use crate::logic::ios_signing::{IosSigningModel, SigningStatus};
 use crate::logic::launcher::{LauncherModel, filter_launcher_rows};
@@ -39,7 +39,7 @@ use crate::state::sources::SourcesState;
 use crate::ui::components::{
     AlertAction, AlertPresentation, AppGrid, PageChrome, WaosAlert, WaosTheme, error_alert,
 };
-use crate::ui::guest::ProgramCanvas;
+use crate::ui::guest::{InputLockOverlay, ProgramCanvas};
 use crate::ui::packages::{StoreRouteContext, push_packages_page};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 
@@ -118,6 +118,7 @@ impl StatelessWidget for DeckReader {
         let overview_deck = self.deck.clone();
         let close_overview_deck = self.deck.clone();
         let close_guests = self.guest_views.clone();
+        let unlock_guests = self.guest_views.clone();
         let allow_prompter = self.prompter.clone();
         let deny_prompter = self.prompter.clone();
 
@@ -196,6 +197,11 @@ impl StatelessWidget for DeckReader {
             on_close_tab: Rc::new(move |app, view_id| {
                 close_guests.update(app, |g, cx| g.close_tab(view_id, cx));
             }),
+            on_unlock_tab: Rc::new(move |app, view_id| {
+                unlock_guests.update(app, |g, cx| {
+                    g.apply_emulation(view_id, EmulationPatch::clear(), cx);
+                });
+            }),
             on_resolve_prompt: Rc::new(move |app, id, decision| {
                 if decision == Decision::Allow {
                     allow_prompter.resolve(id, Decision::Allow, app, None);
@@ -255,6 +261,7 @@ pub struct DeckView {
     pub on_open_overview: Listener,
     pub on_close_overview: Listener,
     pub on_close_tab: ViewIdCallback,
+    pub on_unlock_tab: ViewIdCallback,
     pub on_resolve_prompt: PromptDecisionCallback,
 }
 
@@ -487,9 +494,21 @@ fn build_page_layer(
     for (entry, handle) in &w.tabs {
         let is_active = !in_overview && w.deck.active == DeckPage::Tab(entry.view_id);
         let canvas_widget = match handle {
-            Some(handle) => ProgramCanvas::new(handle.clone())
-                .autofocus(is_active)
-                .into_widget(),
+            Some(handle) => {
+                let mut canvas = ProgramCanvas::new(handle.clone())
+                    .autofocus(is_active)
+                    .into_widget();
+                if handle.input.ignore_physical_input() {
+                    let on_unlock = w.on_unlock_tab.clone();
+                    let vid = entry.view_id;
+                    canvas = InputLockOverlay {
+                        child: canvas,
+                        on_unlock: Listener::new(move |app| on_unlock(app, vid)),
+                    }
+                    .into_widget();
+                }
+                canvas
+            }
             None => SizedBox::new().into_widget(),
         };
         pages.push(
@@ -840,6 +859,7 @@ mod tests {
                     on_open_overview: Listener::new(|_| {}),
                     on_close_overview: Listener::new(|_| {}),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(move |_, id, d| {
                         *resolved_cb.borrow_mut() = Some((id, d));
                     }),
@@ -917,6 +937,7 @@ mod tests {
                         closed_overview_cb.set(closed_overview_cb.get() + 1);
                     }),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(|_, _, _| {}),
                 })
                 .into_widget(),
@@ -969,6 +990,7 @@ mod tests {
                     on_open_overview: Listener::new(|_| {}),
                     on_close_overview: Listener::new(|_| {}),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(|_, _, _| {}),
                 })
                 .into_widget(),
@@ -1079,6 +1101,7 @@ mod tests {
                     on_open_overview: Listener::new(|_| {}),
                     on_close_overview: Listener::new(|_| {}),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(|_, _, _| {}),
                 })
                 .into_widget(),
@@ -1147,6 +1170,7 @@ mod tests {
                     on_open_overview: Listener::new(|_| {}),
                     on_close_overview: Listener::new(|_| {}),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(|_, _, _| {}),
                 })
                 .into_widget(),
@@ -1188,6 +1212,7 @@ mod tests {
                     on_open_overview: Listener::new(|_| {}),
                     on_close_overview: Listener::new(|_| {}),
                     on_close_tab: Rc::new(|_, _| {}),
+                    on_unlock_tab: Rc::new(|_, _| {}),
                     on_resolve_prompt: Rc::new(|_, _, _| {}),
                 })
                 .into_widget(),

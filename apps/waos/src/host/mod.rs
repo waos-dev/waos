@@ -40,7 +40,8 @@ pub use main_thread::MainThread;
 pub use opener::WaftOpener;
 pub use prompter::{PermissionPromptModel, PromptOverlay, WaftPrompter};
 pub use registry::{
-    FallbackFrameTicker, FrameScheduler, ViewRecord, ViewRecordSpec, ViewRegistry, ViewSnapshot,
+    EmulationPatch, FallbackFrameTicker, FrameScheduler, ViewEmulation, ViewRecord, ViewRecordSpec,
+    ViewRegistry, ViewSnapshot,
 };
 pub use surface::CompositionSurfaceTarget;
 pub use system::WaftSystem;

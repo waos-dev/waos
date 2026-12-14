@@ -69,11 +69,12 @@ For Rust GUI apps using `winit` / `egui` / `wgpu` / `reqwest` / `rfd` / `arboard
 waos run target/wasm32-wasip3/release/my-tool.wasm --ro /work=. -- --version
 
 # Direct GUI .wasm test + live inspection / automation via `waos ext`
-waos target/wasm32-wasip3/release/my-gui-app.wasm &
-waos ext ps                                                 # lifecycle, view size/scale, in_sight, queued input, pending_frame
+waos --ignore-input --focus true --in-sight true target/wasm32-wasip3/release/my-gui-app.wasm &
+waos ext ps                                                 # lifecycle, view size/scale, in_sight, overrides, queued input
 waos ext logs my-gui-app                                    # captured stdout/stderr ring buffer (read-only)
-waos ext screenshot my-gui-app --out frame.png              # capture presented WebGPU frame (read-only)
+waos ext screenshot my-gui-app --out frame.png              # capture raw guest WebGPU frame (read-only)
 waos ext input my-gui-app click 320 240                     # click / move / scroll / key / type / focus / close
+waos ext emulate my-gui-app --ignore-input false --focus auto --in-sight auto
 waos ext input my-gui-app close                             # graceful close
 
 # Pack, index, serve over LAN, and install

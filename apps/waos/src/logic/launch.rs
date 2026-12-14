@@ -1,8 +1,29 @@
-//! Launch-mode classification, CLI flag parsing, and persistent state-root path rules.
+//! Launch-mode classification, `clap`-driven CLI flag parsing, and persistent state-root rules.
 
 use std::path::{Path, PathBuf};
 
+use clap::{Parser, ValueEnum};
+
+use crate::host::ViewEmulation;
 use crate::logic::placement::LaunchContainer;
+
+/// Tri-state override value (`true`, `false`, or `auto` to follow host state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum TriState {
+    True,
+    False,
+    Auto,
+}
+
+impl TriState {
+    pub fn into_override(self) -> Option<bool> {
+        match self {
+            Self::True => Some(true),
+            Self::False => Some(false),
+            Self::Auto => None,
+        }
+    }
+}
 
 /// Parsed startup configuration for `waos-app`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +35,8 @@ pub struct LaunchConfig {
     pub open_app: Option<String>,
     /// Container mode for mobile / `--phone` shells (`Window` = Android multi-task, `Tab` = Deck).
     pub phone_container: LaunchContainer,
+    /// Initial per-view emulation overrides applied to newly opened guest views.
+    pub emulation: ViewEmulation,
 }
 
 /// What a desktop invocation of `waos-app` runs.
@@ -27,10 +50,61 @@ pub enum LaunchMode {
     Direct { target: String, app_id: String },
 }
 
+#[derive(Debug, Parser)]
+#[command(name = "waos", no_binary_name = true, disable_help_flag = true)]
+struct DesktopLaunchArgs {
+    /// Launch the phone-sized Deck shell preview.
+    #[arg(long)]
+    phone: bool,
+
+    /// Host mobile apps inside embedded Safari-style Deck tabs.
+    #[arg(long, conflicts_with = "multi_task")]
+    tabs: bool,
+
+    /// Host mobile apps in independent OS windows / Android multi-task activities.
+    #[arg(long)]
+    multi_task: bool,
+
+    /// Override installed packages directory (default: ~/.waos/packages).
+    #[arg(long, value_name = "DIR", value_parser = non_empty_path)]
+    packages: Option<PathBuf>,
+
+    /// Immediately open an installed app after mounting the shell.
+    #[arg(long, value_name = "APP", value_parser = non_empty_string)]
+    open: Option<String>,
+
+    /// Ignore physical user pointer/key/IME input on newly opened guest views (shows an Unlock pill).
+    #[arg(long)]
+    ignore_input: bool,
+
+    /// Override guest focus state (`true`, `false`, or `auto`).
+    #[arg(long, value_enum, value_name = "STATE")]
+    focus: Option<TriState>,
+
+    /// Override guest visibility/occlusion gating (`true`, `false`, or `auto`).
+    #[arg(long, value_enum, value_name = "STATE")]
+    in_sight: Option<TriState>,
+
+    /// Optional `.wasm` component to run directly (or legacy `phone` subcommand).
+    #[arg(value_name = "APP.WASM")]
+    target: Option<String>,
+}
+
+fn non_empty_string(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        Err("value cannot be empty".to_owned())
+    } else {
+        Ok(raw.to_owned())
+    }
+}
+
+fn non_empty_path(raw: &str) -> Result<PathBuf, String> {
+    non_empty_string(raw).map(PathBuf::from)
+}
+
 impl LaunchConfig {
     /// Default configuration on mobile hosts (iOS / Android), where OS launch arguments may
-    /// include system flags (such as `-AppleLanguages`); ignores unknown flags while still
-    /// honoring `--open <app_id>`, `--tabs`, and `--multi-task`.
+    /// include unknown system flags (such as `-AppleLanguages`).
     pub fn from_mobile_args(
         args: impl IntoIterator<Item = String>,
         default_container: LaunchContainer,
@@ -38,6 +112,7 @@ impl LaunchConfig {
         let mut iter = args.into_iter();
         let mut open_app = None;
         let mut phone_container = default_container;
+        let mut emulation = ViewEmulation::default();
         while let Some(arg) = iter.next() {
             if arg == "--open" {
                 if let Some(id) = iter.next()
@@ -53,6 +128,18 @@ impl LaunchConfig {
                 phone_container = LaunchContainer::Tab;
             } else if arg == "--multi-task" {
                 phone_container = LaunchContainer::Window;
+            } else if arg == "--ignore-input" {
+                emulation.ignore_physical_input = true;
+            } else if arg == "--focus"
+                && let Some(val) = iter.next()
+                && let Ok(parsed) = TriState::from_str(&val, true)
+            {
+                emulation.focus_override = parsed.into_override();
+            } else if arg == "--in-sight"
+                && let Some(val) = iter.next()
+                && let Ok(parsed) = TriState::from_str(&val, true)
+            {
+                emulation.in_sight_override = parsed.into_override();
             }
         }
         Self {
@@ -60,66 +147,34 @@ impl LaunchConfig {
             packages_dir: None,
             open_app,
             phone_container,
+            emulation,
         }
     }
 
-    /// Parses command-line arguments (excluding argv[0]).
-    ///
-    /// Supports `--phone` / `phone`, `--tabs`, `--multi-task`, `--packages <dir>` /
-    /// `--packages=<dir>`, `--open <app_id>` / `--open=<app_id>`, and an optional positional
-    /// `<target.wasm>`.
+    /// Parses desktop command-line arguments (excluding argv[0]) via `clap`.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut iter = args.into_iter();
-        let mut packages_dir = None;
-        let mut open_app = None;
-        let mut phone = false;
-        let mut phone_container = LaunchContainer::Tab;
-        let mut target = None;
+        let mut parsed = DesktopLaunchArgs::try_parse_from(args).map_err(|e| e.to_string())?;
 
-        while let Some(arg) = iter.next() {
-            if arg == "--phone" || (arg == "phone" && target.is_none()) {
-                phone = true;
-            } else if arg == "--tabs" {
-                phone_container = LaunchContainer::Tab;
-            } else if arg == "--multi-task" {
-                phone_container = LaunchContainer::Window;
-            } else if arg == "--packages" {
-                let dir = iter
-                    .next()
-                    .ok_or_else(|| "missing directory after `--packages`".to_owned())?;
-                packages_dir = Some(PathBuf::from(dir));
-            } else if let Some(dir) = arg.strip_prefix("--packages=") {
-                if dir.is_empty() {
-                    return Err("missing directory after `--packages=`".to_owned());
-                }
-                packages_dir = Some(PathBuf::from(dir));
-            } else if arg == "--open" {
-                let id = iter
-                    .next()
-                    .ok_or_else(|| "missing app id after `--open`".to_owned())?;
-                open_app = Some(id);
-            } else if let Some(id) = arg.strip_prefix("--open=") {
-                if id.is_empty() {
-                    return Err("missing app id after `--open=`".to_owned());
-                }
-                open_app = Some(id.to_owned());
-            } else if arg.starts_with('-') {
-                return Err(format!("unknown option `{arg}`"));
-            } else if target.is_none() {
-                target = Some(arg);
-            } else {
-                return Err(format!("unexpected argument `{arg}`"));
-            }
+        // Preserve legacy `waos phone` shorthand alongside `waos --phone`.
+        if !parsed.phone && parsed.target.as_deref() == Some("phone") {
+            parsed.phone = true;
+            parsed.target = None;
         }
 
-        if phone && target.is_some() {
+        if parsed.phone && parsed.target.is_some() {
             return Err("`--phone` cannot be combined with a direct `.wasm` target".to_owned());
         }
-        if open_app.is_some() && target.is_some() {
+        if parsed.open.is_some() && parsed.target.is_some() {
             return Err("`--open` cannot be combined with a direct `.wasm` target".to_owned());
         }
 
-        let mode = match (phone, target) {
+        let phone_container = if parsed.multi_task {
+            LaunchContainer::Window
+        } else {
+            LaunchContainer::Tab
+        };
+
+        let mode = match (parsed.phone, parsed.target) {
             (true, _) => LaunchMode::Phone,
             (false, None) => LaunchMode::Launcher,
             (false, Some(target)) => {
@@ -135,9 +190,14 @@ impl LaunchConfig {
 
         Ok(Self {
             mode,
-            packages_dir,
-            open_app,
+            packages_dir: parsed.packages,
+            open_app: parsed.open,
             phone_container,
+            emulation: ViewEmulation {
+                ignore_physical_input: parsed.ignore_input,
+                focus_override: parsed.focus.and_then(TriState::into_override),
+                in_sight_override: parsed.in_sight.and_then(TriState::into_override),
+            },
         })
     }
 
@@ -184,6 +244,7 @@ mod tests {
         let cfg = LaunchConfig::from_args(Vec::<String>::new()).unwrap();
         assert_eq!(cfg.mode, LaunchMode::Launcher);
         assert_eq!(cfg.packages_dir, None);
+        assert_eq!(cfg.emulation, ViewEmulation::default());
     }
 
     #[test]
@@ -235,6 +296,26 @@ mod tests {
     }
 
     #[test]
+    fn emulation_flags_parse_orthogonally() {
+        let cfg = LaunchConfig::from_args([
+            "--ignore-input".to_owned(),
+            "--focus".to_owned(),
+            "true".to_owned(),
+            "--in-sight=true".to_owned(),
+            "dist/zed.wasm".to_owned(),
+        ])
+        .unwrap();
+        assert_eq!(
+            cfg.emulation,
+            ViewEmulation {
+                ignore_physical_input: true,
+                focus_override: Some(true),
+                in_sight_override: Some(true),
+            }
+        );
+    }
+
+    #[test]
     fn state_root_and_default_packages_dir_follow_home_convention() {
         let root = state_root_from(Some(PathBuf::from("/Users/alice")), PathBuf::from("/tmp"));
         assert_eq!(root, PathBuf::from("/Users/alice/.waos"));
@@ -271,6 +352,7 @@ mod tests {
                 packages_dir: None,
                 open_app: Some("zed".to_owned()),
                 phone_container: LaunchContainer::Window,
+                emulation: ViewEmulation::default(),
             }
         );
         assert_eq!(

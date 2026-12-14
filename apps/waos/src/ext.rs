@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use waft::{App, ServiceExtensions, Task};
+use waft::{App, Entity, ServiceExtensions, Task};
 use waft_embedder::{
     LayerPicture, ServiceExtensionError, ServiceExtensionParams, ServiceExtensionResult,
 };
@@ -21,16 +21,18 @@ use waos_boot::System;
 use waos_cap_lifecycle::{LifecycleRegistry, LifecycleState};
 use waos_cap_views::{PointerPhase, ViewId, WindowManager};
 
-use crate::host::{ViewRecord, ViewRegistry, WaftDisplayHub};
+use crate::host::{EmulationPatch, ViewRecord, ViewRegistry, WaftDisplayHub};
+use crate::state::guest_views::GuestViews;
 
 /// Brief wake lease held when `ext.waos.input` delivers synthetic input to a guest view.
 const INPUT_WAKE_LEASE: Duration = Duration::from_millis(500);
 
-/// Registers WaOS's `ext.waos.{ps, logs, screenshot, input}` service extensions on `app`.
+/// Registers WaOS's `ext.waos.{ps, logs, screenshot, input, emulate}` service extensions on `app`.
 pub fn register_waos_extensions(
     app: &mut App,
     system: Arc<System>,
     display_hub: Arc<WaftDisplayHub>,
+    guest_views: Entity<GuestViews>,
     lifecycle: Arc<LifecycleRegistry>,
     runtime: tokio::runtime::Handle,
 ) {
@@ -59,11 +61,26 @@ pub fn register_waos_extensions(
         }),
     );
 
+    let input_hub = display_hub.clone();
     ServiceExtensions::register(
         app,
         "ext.waos.input",
         Rc::new(move |_app, params| {
-            Task::ready(handle_input(&display_hub, &lifecycle, &runtime, &params))
+            Task::ready(handle_input(&input_hub, &lifecycle, &runtime, &params))
+        }),
+    );
+
+    let emulate_registry = display_hub.registry().clone();
+    ServiceExtensions::register(
+        app,
+        "ext.waos.emulate",
+        Rc::new(move |app, params| {
+            Task::ready(handle_emulate(
+                app,
+                &emulate_registry,
+                &guest_views,
+                &params,
+            ))
         }),
     );
 }
@@ -110,6 +127,9 @@ fn handle_ps(
                         "title": v.title,
                         "focused": v.focused,
                         "in_sight": v.in_sight,
+                        "ignore_input": v.emulation.ignore_physical_input,
+                        "focus_override": v.emulation.focus_override,
+                        "in_sight_override": v.emulation.in_sight_override,
                         "width": v.metrics.width,
                         "height": v.metrics.height,
                         "scale": v.metrics.scale,
@@ -318,6 +338,57 @@ fn handle_input(
         "app_id": record.app_id,
         "kind": kind,
     }))
+}
+
+fn handle_emulate(
+    app: &mut App,
+    registry: &ViewRegistry,
+    guest_views: &Entity<GuestViews>,
+    params: &ServiceExtensionParams,
+) -> ServiceExtensionResult {
+    let record = resolve_target_view(registry, params)?;
+    let mut patch = EmulationPatch::default();
+    if let Some(raw) = params.get("ignore_input") {
+        patch.ignore_physical_input = Some(parse_bool_param("ignore_input", raw)?);
+    }
+    if let Some(raw) = params.get("focus") {
+        patch.focus_override = Some(parse_tri_bool_param("focus", raw)?);
+    }
+    if let Some(raw) = params.get("in_sight") {
+        patch.in_sight_override = Some(parse_tri_bool_param("in_sight", raw)?);
+    }
+
+    let next = guest_views
+        .update(app, |gv, cx| gv.apply_emulation(record.id, patch, cx))
+        .ok_or_else(|| {
+            ServiceExtensionError::Failed(format!("view {} is no longer active", record.id.raw()))
+        })?;
+
+    Ok(json!({
+        "ok": true,
+        "view_id": record.id.raw(),
+        "app_id": record.app_id,
+        "ignore_input": next.ignore_physical_input,
+        "focus_override": next.focus_override,
+        "in_sight_override": next.in_sight_override,
+    }))
+}
+
+fn parse_bool_param(name: &str, raw: &str) -> Result<bool, ServiceExtensionError> {
+    match raw {
+        "true" | "1" | "on" => Ok(true),
+        "false" | "0" | "off" => Ok(false),
+        _ => Err(ServiceExtensionError::InvalidParams(format!(
+            "`{name}` must be true/false/on/off, got `{raw}`"
+        ))),
+    }
+}
+
+fn parse_tri_bool_param(name: &str, raw: &str) -> Result<Option<bool>, ServiceExtensionError> {
+    match raw {
+        "auto" | "none" | "clear" => Ok(None),
+        _ => parse_bool_param(name, raw).map(Some),
+    }
 }
 
 fn require_f64(params: &ServiceExtensionParams, name: &str) -> Result<f64, ServiceExtensionError> {

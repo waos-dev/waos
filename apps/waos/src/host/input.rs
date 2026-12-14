@@ -150,6 +150,19 @@ struct RouterState {
     active_contacts: HashMap<u32, ActiveContact>,
     /// Active trackpad pan/pinch/rotate gesture tracking.
     trackpad: TrackpadGestureState,
+    /// When `true`, physical user pointer/key/IME events from the host canvas are ignored while
+    /// synthetic `inject_*` automation input continues to work.
+    ignore_physical_input: bool,
+    /// Authoritative host-reported focus state (independent of any active `focus_override`).
+    physical_focused: bool,
+    /// Optional CDP-style focus emulation override (`None` follows `physical_focused`).
+    focus_override: Option<bool>,
+}
+
+impl RouterState {
+    fn effective_focused(&self) -> bool {
+        self.focus_override.unwrap_or(self.physical_focused)
+    }
 }
 
 /// Authoritative per-view input router converting host input into WaOS [`ViewEvent`]s.
@@ -168,12 +181,89 @@ impl InputRouter {
         clocks: Arc<InputClocks>,
         pointer_ids: Arc<PointerIdAllocator>,
     ) -> Self {
+        Self::with_initial_focus(events_tx, events_taken, clocks, pointer_ids, false)
+    }
+
+    pub fn with_initial_focus(
+        events_tx: ViewEventSender,
+        events_taken: Arc<AtomicBool>,
+        clocks: Arc<InputClocks>,
+        pointer_ids: Arc<PointerIdAllocator>,
+        initial_focused: bool,
+    ) -> Self {
         Self {
             events_tx,
             events_taken,
             clocks,
             pointer_ids,
-            state: Mutex::new(RouterState::default()),
+            state: Mutex::new(RouterState {
+                physical_focused: initial_focused,
+                ..RouterState::default()
+            }),
+        }
+    }
+
+    pub fn ignore_physical_input(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .ignore_physical_input
+    }
+
+    /// Enables or disables physical user input filtering (CDP `Input.setIgnoreInputEvents`).
+    ///
+    /// Enabling cancels any in-flight physical contacts and releases held physical modifiers so
+    /// partial drags or chords never stick while synthetic CLI input drives the view.
+    pub fn set_ignore_physical_input(&self, ignore: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.ignore_physical_input == ignore {
+            return;
+        }
+        state.ignore_physical_input = ignore;
+        if ignore {
+            self.detach_locked(&mut state);
+        }
+    }
+
+    pub fn focus_override(&self) -> Option<bool> {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .focus_override
+    }
+
+    /// Returns the effective focus state presented to the guest (`focus_override` if set,
+    /// otherwise the host's physical focus).
+    pub fn is_focused(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .effective_focused()
+    }
+
+    /// Updates the host-tracked physical focus flag without emitting a `ViewEvent::Focus` (used
+    /// by `ViewRegistry` focus bookkeeping outside canvas `on_focus_change`).
+    pub fn set_physical_focused(&self, focused: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .physical_focused = focused;
+    }
+
+    /// Overrides the focus state presented to the guest (CDP `Emulation.setFocusEmulationEnabled`).
+    ///
+    /// Emits `ViewEvent::Focus` whenever the effective focus state transitions, and restores the
+    /// true physical focus state when cleared back to `None`.
+    pub fn set_focus_override(&self, override_focused: Option<bool>) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let before = state.effective_focused();
+        state.focus_override = override_focused;
+        let after = state.effective_focused();
+        if before != after {
+            if !after {
+                self.release_held_modifiers(&mut state);
+            }
+            let _ = self.events_tx.send(ViewEvent::Focus(after));
         }
     }
 
@@ -181,6 +271,9 @@ impl InputRouter {
     /// the guest.
     pub fn pointer(&self, event: &WaftPointerEvent, live_modifiers: &BTreeMap<u64, u64>) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.ignore_physical_input {
+            return;
+        }
         self.reconcile_modifiers(&mut state, live_modifiers, None);
         let timestamp_ns = self.clocks.pointer_nanos(event.time_stamp());
 
@@ -376,6 +469,9 @@ impl InputRouter {
         key.timestamp_ns = self.clocks.key_nanos(raw_ts);
 
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.ignore_physical_input {
+            return None;
+        }
         let skip = is_modifier_logical(key.logical).then_some(key.physical);
         self.reconcile_modifiers(&mut state, live_modifiers, skip);
         if is_modifier_logical(key.logical) {
@@ -392,12 +488,21 @@ impl InputRouter {
         Some(handled)
     }
 
-    /// Delivers a focus transition, syncing held modifiers on focus gain and releasing any held
-    /// modifiers before focus loss so every guest framework sees a consistent keyboard state.
+    /// Delivers a host focus transition, syncing held modifiers on focus gain and releasing any
+    /// held modifiers before focus loss so every guest framework sees a consistent keyboard state.
+    ///
+    /// While `focus_override` is active, records `physical_focused` for later restoration without
+    /// perturbing the emulated focus presented to the guest.
     pub fn focus(&self, focused: bool, live_modifiers: &BTreeMap<u64, u64>) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.physical_focused = focused;
+        if state.focus_override.is_some() {
+            return;
+        }
         if focused {
-            self.reconcile_modifiers(&mut state, live_modifiers, None);
+            if !state.ignore_physical_input {
+                self.reconcile_modifiers(&mut state, live_modifiers, None);
+            }
         } else {
             self.release_held_modifiers(&mut state);
         }
@@ -408,6 +513,10 @@ impl InputRouter {
     /// detaches or the view is removed, preventing stuck touches or modifiers across remounts.
     pub fn detach(&self) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        self.detach_locked(&mut state);
+    }
+
+    fn detach_locked(&self, state: &mut RouterState) {
         let now_ns = self.clocks.now_nanos();
         for (pointer_id, contact) in state.active_contacts.drain() {
             let _ = self.events_tx.send(ViewEvent::Pointer(PointerEvent {
@@ -426,18 +535,27 @@ impl InputRouter {
                 self.pointer_ids.release_touch(pointer_id);
             }
         }
-        self.release_held_modifiers(&mut state);
+        self.release_held_modifiers(state);
     }
 
     pub fn text_input_editing_value(&self, value: TextEditingValue) {
+        if self.ignore_physical_input() {
+            return;
+        }
         let _ = self.events_tx.send(ViewEvent::TextInputEditingValue(value));
     }
 
     pub fn text_input_action(&self, action: TextInputAction) {
+        if self.ignore_physical_input() {
+            return;
+        }
         let _ = self.events_tx.send(ViewEvent::TextInputAction(action));
     }
 
     pub fn text_input_closed(&self) {
+        if self.ignore_physical_input() {
+            return;
+        }
         let _ = self.events_tx.send(ViewEvent::TextInputClosed);
     }
 
@@ -900,5 +1018,86 @@ mod tests {
                     && s.phase == GesturePhase::Moved
                     && matches!(s.delta, ScrollDelta::Pixels(d) if (d.y - 18.0).abs() < 1e-6)
         ));
+    }
+
+    #[test]
+    fn ignore_physical_input_cancels_active_contacts_blocks_physical_and_allows_inject() {
+        let clock = Arc::new(HostClock::new());
+        let clocks = Arc::new(InputClocks::new(clock));
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (tx, mut rx) = view_event_channel();
+        let taken = Arc::new(AtomicBool::new(true));
+        let router = InputRouter::new(tx, taken, clocks, alloc);
+        let no_mods = BTreeMap::new();
+
+        // Start a physical drag, then lock physical input.
+        router.pointer(
+            &WaftPointerEvent::Down(waft::PointerDownEvent {
+                device: 10,
+                kind: waft_embedder::PointerDeviceKind::Mouse,
+                position: Offset::new(10.0, 20.0),
+                buttons: 1,
+                ..Default::default()
+            }),
+            &no_mods,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down
+        ));
+
+        router.set_ignore_physical_input(true);
+        // Locking cancels the active physical contact.
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Cancel
+        ));
+
+        // Subsequent physical pointer & key events are dropped.
+        router.pointer(
+            &WaftPointerEvent::Move(waft::PointerMoveEvent {
+                device: 10,
+                kind: waft_embedder::PointerDeviceKind::Mouse,
+                position: Offset::new(30.0, 40.0),
+                buttons: 1,
+                ..Default::default()
+            }),
+            &no_mods,
+        );
+        assert!(router.key(KeyData::default(), &no_mods).is_none());
+        assert!(rx.try_recv().is_none());
+
+        // Synthetic CLI injection still delivers cleanly.
+        assert!(router.inject_pointer(PointerPhase::Down, 50.0, 60.0, 1));
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down && (p.x - 50.0).abs() < 1e-6
+        ));
+    }
+
+    #[test]
+    fn focus_override_pins_focus_and_restores_physical_focus_on_clear() {
+        let clock = Arc::new(HostClock::new());
+        let clocks = Arc::new(InputClocks::new(clock));
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (tx, mut rx) = view_event_channel();
+        let taken = Arc::new(AtomicBool::new(true));
+        let router = InputRouter::with_initial_focus(tx, taken, clocks, alloc, false);
+        let no_mods = BTreeMap::new();
+
+        // Forcing focus=true from physical_focused=false emits Focus(true).
+        router.set_focus_override(Some(true));
+        assert!(router.is_focused());
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Focus(true))));
+
+        // Physical blur while override is active is recorded silently without disturbing guest.
+        router.focus(false, &no_mods);
+        assert!(router.is_focused());
+        assert!(rx.try_recv().is_none());
+
+        // Clearing override restores physical_focused=false and emits Focus(false).
+        router.set_focus_override(None);
+        assert!(!router.is_focused());
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Focus(false))));
     }
 }

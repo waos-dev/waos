@@ -26,6 +26,40 @@ use super::surface::CompositionSurfaceTarget;
 /// [`VsyncWaiter`].
 pub type FallbackFrameTicker = Arc<dyn Fn(FrameScheduler) + Send + Sync>;
 
+/// Orthogonal CDP-style emulation overrides active on one guest view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewEmulation {
+    pub ignore_physical_input: bool,
+    pub focus_override: Option<bool>,
+    pub in_sight_override: Option<bool>,
+}
+
+/// Partial update applied to a view's [`ViewEmulation`] overrides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EmulationPatch {
+    pub ignore_physical_input: Option<bool>,
+    pub focus_override: Option<Option<bool>>,
+    pub in_sight_override: Option<Option<bool>>,
+}
+
+impl EmulationPatch {
+    pub const fn clear() -> Self {
+        Self {
+            ignore_physical_input: Some(false),
+            focus_override: Some(None),
+            in_sight_override: Some(None),
+        }
+    }
+
+    pub const fn from_state(emulation: ViewEmulation) -> Self {
+        Self {
+            ignore_physical_input: Some(emulation.ignore_physical_input),
+            focus_override: Some(emulation.focus_override),
+            in_sight_override: Some(emulation.in_sight_override),
+        }
+    }
+}
+
 /// Read-only point-in-time diagnostic snapshot of one live guest view.
 #[derive(Clone, Debug)]
 pub struct ViewSnapshot {
@@ -34,6 +68,7 @@ pub struct ViewSnapshot {
     pub title: String,
     pub focused: bool,
     pub in_sight: bool,
+    pub emulation: ViewEmulation,
     pub metrics: ViewMetrics,
     pub queued_input: usize,
     pub pending_frame: bool,
@@ -54,13 +89,20 @@ struct SchedulerCore {
 
 struct SchedulerState {
     wants_frame: bool,
-    in_sight: bool,
+    physical_in_sight: bool,
+    in_sight_override: Option<bool>,
     host_suspended: bool,
     screen_id: Option<WaftScreenId>,
     active_ticket: Option<Arc<VsyncTicket>>,
     fallback_armed: bool,
     generation: u64,
     closed: bool,
+}
+
+impl SchedulerState {
+    fn effective_in_sight(&self) -> bool {
+        self.in_sight_override.unwrap_or(self.physical_in_sight)
+    }
 }
 
 /// One armed vsync registration tied to a specific scheduler generation.
@@ -98,7 +140,8 @@ impl FrameScheduler {
         Self(Arc::new(SchedulerCore {
             state: Mutex::new(SchedulerState {
                 wants_frame: false,
-                in_sight: initial_in_sight,
+                physical_in_sight: initial_in_sight,
+                in_sight_override: None,
                 host_suspended: false,
                 screen_id: initial_screen,
                 active_ticket: None,
@@ -142,7 +185,7 @@ impl FrameScheduler {
                 return;
             }
             let screen_changed = screen_id.is_some() && st.screen_id != screen_id;
-            st.in_sight = in_sight;
+            st.physical_in_sight = in_sight;
             st.host_suspended = host_suspended;
             if let Some(sid) = screen_id {
                 st.screen_id = Some(sid);
@@ -153,6 +196,27 @@ impl FrameScheduler {
             }
         }
         self.maybe_arm();
+    }
+
+    /// Overrides the visibility gate (`None` follows host occlusion/minimization; `Some(true)`
+    /// keeps vsync ticks flowing even while occluded), re-evaluating vsync eligibility immediately.
+    pub fn set_in_sight_override(&self, override_in_sight: Option<bool>) {
+        {
+            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+            if st.closed {
+                return;
+            }
+            st.in_sight_override = override_in_sight;
+        }
+        self.maybe_arm();
+    }
+
+    pub fn in_sight_override(&self) -> Option<bool> {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .in_sight_override
     }
 
     /// Stops all future vsync deliveries and cancels any armed ticket.
@@ -170,7 +234,7 @@ impl FrameScheduler {
             .state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .in_sight
+            .effective_in_sight()
     }
 
     /// Fires one frame delivery using the current clock (fallback ticker on headless hosts).
@@ -197,7 +261,7 @@ impl FrameScheduler {
             let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
             if st.closed
                 || !st.wants_frame
-                || !st.in_sight
+                || !st.effective_in_sight()
                 || st.host_suspended
                 || st.active_ticket.is_some()
                 || st.fallback_armed
@@ -246,7 +310,7 @@ impl FrameScheduler {
             return;
         }
         st.active_ticket = None;
-        if st.closed || !st.wants_frame || !st.in_sight || st.host_suspended {
+        if st.closed || !st.wants_frame || !st.effective_in_sight() || st.host_suspended {
             return;
         }
         st.wants_frame = false;
@@ -286,7 +350,6 @@ pub struct ViewRecord {
     pub metrics: Arc<Mutex<ViewMetrics>>,
     pub frame_scheduler: FrameScheduler,
     title: Mutex<String>,
-    focused: AtomicBool,
 }
 
 impl ViewRecord {
@@ -301,11 +364,12 @@ impl ViewRecord {
             spec.initial_screen,
         );
         let events_taken = Arc::new(AtomicBool::new(false));
-        let input = Arc::new(InputRouter::new(
+        let input = Arc::new(InputRouter::with_initial_focus(
             events_tx.clone(),
             events_taken.clone(),
             spec.input_clocks,
             spec.pointer_ids,
+            spec.focused,
         ));
         let record = Arc::new(Self {
             id: spec.id,
@@ -318,7 +382,6 @@ impl ViewRecord {
             metrics: spec.metrics,
             frame_scheduler,
             title: Mutex::new(spec.title),
-            focused: AtomicBool::new(spec.focused),
         });
         (record, events_rx)
     }
@@ -332,11 +395,37 @@ impl ViewRecord {
     }
 
     pub fn is_focused(&self) -> bool {
-        self.focused.load(Ordering::Acquire)
+        self.input.is_focused()
     }
 
     pub fn set_focused(&self, focused: bool) {
-        self.focused.store(focused, Ordering::Release);
+        self.input.set_physical_focused(focused);
+    }
+
+    pub fn emulation(&self) -> ViewEmulation {
+        ViewEmulation {
+            ignore_physical_input: self.input.ignore_physical_input(),
+            focus_override: self.input.focus_override(),
+            in_sight_override: self.frame_scheduler.in_sight_override(),
+        }
+    }
+
+    /// Applies a partial [`EmulationPatch`] to this view's input router, frame scheduler, and GPU
+    /// surface occlusion state, returning the resulting [`ViewEmulation`].
+    pub fn apply_emulation(&self, patch: EmulationPatch, host_suspended: bool) -> ViewEmulation {
+        if let Some(ignore) = patch.ignore_physical_input {
+            self.input.set_ignore_physical_input(ignore);
+        }
+        if let Some(focus) = patch.focus_override {
+            self.input.set_focus_override(focus);
+        }
+        if let Some(in_sight) = patch.in_sight_override {
+            self.frame_scheduler.set_in_sight_override(in_sight);
+            if let Some(surface) = &self.surface {
+                surface.set_occluded(!self.frame_scheduler.is_in_sight() || host_suspended);
+            }
+        }
+        self.emulation()
     }
 
     pub fn set_visibility(
@@ -345,11 +434,11 @@ impl ViewRecord {
         host_suspended: bool,
         screen_id: Option<WaftScreenId>,
     ) {
-        if let Some(surface) = &self.surface {
-            surface.set_occluded(!in_sight || host_suspended);
-        }
         self.frame_scheduler
             .set_visibility(in_sight, host_suspended, screen_id);
+        if let Some(surface) = &self.surface {
+            surface.set_occluded(!self.frame_scheduler.is_in_sight() || host_suspended);
+        }
     }
 
     pub fn snapshot(&self) -> ViewSnapshot {
@@ -359,6 +448,7 @@ impl ViewRecord {
             title: self.title(),
             focused: self.is_focused(),
             in_sight: self.frame_scheduler.is_in_sight(),
+            emulation: self.emulation(),
             metrics: *self.metrics.lock().unwrap_or_else(|p| p.into_inner()),
             queued_input: self.events_tx.queued_len(),
             pending_frame: self.events_tx.has_pending_frame(),
@@ -555,5 +645,36 @@ mod tests {
         assert_eq!(waiter.arms.load(Ordering::Acquire), 2);
         waiter.fire_all();
         assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+    }
+
+    #[test]
+    fn in_sight_override_delivers_frames_while_occluded_and_restores_on_clear() {
+        let waiter = TestVsyncWaiter::new();
+        let clock = Arc::new(HostClock::new());
+        let (tx, mut rx) = view_event_channel();
+        let sched = FrameScheduler::new(
+            tx,
+            clock,
+            Some(waiter.clone()),
+            None,
+            false,
+            Some(WaftScreenId(1)),
+        );
+
+        sched.request_frame();
+        assert_eq!(waiter.arms.load(Ordering::Acquire), 0);
+
+        // Overriding in_sight=true immediately arms vsync and delivers frames despite physical occlusion.
+        sched.set_in_sight_override(Some(true));
+        assert!(sched.is_in_sight());
+        assert_eq!(waiter.arms.load(Ordering::Acquire), 1);
+        waiter.fire_all();
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+
+        // Clearing override restores physical_in_sight=false, pausing subsequent frames.
+        sched.set_in_sight_override(None);
+        assert!(!sched.is_in_sight());
+        sched.request_frame();
+        assert_eq!(waiter.arms.load(Ordering::Acquire), 1);
     }
 }

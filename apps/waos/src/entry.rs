@@ -90,10 +90,7 @@ fn resolve_launch_config() -> LaunchConfig {
         match LaunchConfig::from_args(std::env::args().skip(1)) {
             Ok(cfg) => cfg,
             Err(err) => {
-                eprintln!("waos: {err}");
-                eprintln!(
-                    "usage: waos [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]"
-                );
+                eprintln!("{err}");
                 eprintln!("run `waos --help` for CLI subcommands");
                 std::process::exit(2);
             }
@@ -168,6 +165,7 @@ fn start_shell(app: &mut waft::App) {
             view_rx,
             policy,
             deck: deck_state.clone(),
+            default_emulation: config.emulation,
         },
     );
     let http = Arc::new(HostHttp::new());
@@ -217,6 +215,7 @@ fn start_shell(app: &mut waft::App) {
         app,
         system.clone(),
         display_hub.clone(),
+        guest_views.clone(),
         lifecycle_registry,
         rt_handle.clone(),
     );

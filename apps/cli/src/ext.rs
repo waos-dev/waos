@@ -77,6 +77,26 @@ pub fn ext_command(cmd: ExtCommand) -> Result<(), String> {
             view_id,
             action,
         } => inject_input(pid, app, view_id, action),
+        ExtCommand::Emulate {
+            pid,
+            app,
+            view_id,
+            ignore_input,
+            focus,
+            in_sight,
+        } => {
+            let mut params = BTreeMap::new();
+            if let Some(v) = ignore_input {
+                params.insert("ignore_input".to_owned(), v.to_string());
+            }
+            if let Some(v) = focus {
+                params.insert("focus".to_owned(), v.as_param().to_owned());
+            }
+            if let Some(v) = in_sight {
+                params.insert("in_sight".to_owned(), v.as_param().to_owned());
+            }
+            emulate(pid, app, view_id, params)
+        }
     }
 }
 
@@ -206,12 +226,51 @@ fn print_ps_table(value: &Value) {
                     .get("pending_frame")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let ignore_input = v
+                    .get("ignore_input")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let focus_ov = v.get("focus_override").and_then(Value::as_bool);
+                let in_sight_ov = v.get("in_sight_override").and_then(Value::as_bool);
+                let mut tags = Vec::new();
+                if ignore_input {
+                    tags.push("ignore_input=true".to_owned());
+                }
+                if let Some(f) = focus_ov {
+                    tags.push(format!("focus_override={f}"));
+                }
+                if let Some(s) = in_sight_ov {
+                    tags.push(format!("in_sight_override={s}"));
+                }
+                let suffix = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", tags.join(" "))
+                };
                 println!(
-                    "  view#{vid}  {w}x{h}@{scale:.2}x  focused={focused}  in_sight={in_sight}  queued={queued}  pending_frame={pending_frame}  title={title:?}"
+                    "  view#{vid}  {w}x{h}@{scale:.2}x  focused={focused}  in_sight={in_sight}  queued={queued}  pending_frame={pending_frame}  title={title:?}{suffix}"
                 );
             }
         }
     }
+}
+
+fn emulate(
+    pid: Option<u32>,
+    app: Option<String>,
+    view_id: Option<u64>,
+    mut params: BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut client = connect_waos(pid)?;
+    if let Some(app) = app {
+        params.insert("app".to_owned(), app);
+    }
+    if let Some(vid) = view_id {
+        params.insert("view_id".to_owned(), vid.to_string());
+    }
+    let value = rpc_call(&mut client, "ext.waos.emulate", params)?;
+    println!("{value}");
+    Ok(())
 }
 
 fn screenshot(

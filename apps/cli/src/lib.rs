@@ -43,19 +43,18 @@ pub fn run_from_env() -> ExitCode {
 /// Executes one CLI invocation asynchronously and returns the process exit code.
 pub async fn run_args(args: impl IntoIterator<Item = String>) -> ExitCode {
     let command = match args::parse_args(args) {
-        Ok(cmd) => cmd,
+        Ok(args::ParseOutcome::Command(cmd)) => cmd,
+        Ok(args::ParseOutcome::Help(text)) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
+        }
         Err(msg) => {
-            eprintln!("error: {msg}");
-            args::print_usage();
+            eprint!("{msg}");
             return ExitCode::from(2);
         }
     };
 
     match command {
-        args::Command::Help => {
-            args::print_usage();
-            ExitCode::SUCCESS
-        }
         args::Command::Run(cfg) => match runner::run_target(cfg).await {
             Ok(code) => code,
             Err(err) => {

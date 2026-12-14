@@ -355,3 +355,35 @@ pub(super) fn activate_application() {
 
 #[cfg(not(all(target_os = "macos", not(test))))]
 pub(super) fn activate_application() {}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) struct ActivityGuard(
+    objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_foundation::NSObjectProtocol>>,
+);
+
+#[cfg(all(target_os = "macos", not(test)))]
+impl Drop for ActivityGuard {
+    fn drop(&mut self) {
+        // SAFETY: token was returned by `beginActivityWithOptions:reason:` and is ended once.
+        unsafe { objc2_foundation::NSProcessInfo::processInfo().endActivity(&self.0) }
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) fn begin_user_activity(reason: &str) -> Option<ActivityGuard> {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+
+    let token = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+        &NSString::from_str(reason),
+    );
+    Some(ActivityGuard(token))
+}
+
+#[cfg(not(all(target_os = "macos", not(test))))]
+pub(super) struct ActivityGuard;
+
+#[cfg(not(all(target_os = "macos", not(test))))]
+pub(super) fn begin_user_activity(_reason: &str) -> Option<ActivityGuard> {
+    None
+}

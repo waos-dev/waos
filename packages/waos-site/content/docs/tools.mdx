@@ -13,6 +13,7 @@ waos --open waos.app/ruffle   # Launch an installed window app immediately
 waos --phone                  # Phone-sized Safari-style Deck shell
 waos --phone --multi-task     # Android-style multi-task window mode
 waos path/to/app.wasm         # Run a single .wasm directly and exit when it closes
+waos --ignore-input --focus true --in-sight true app.wasm  # Lock physical input (with Unlock pill) and keep frames/focus live
 waos --packages /tmp/pkgs     # Override ~/.waos/packages
 ```
 
@@ -80,6 +81,9 @@ waos ext input <app | --view <id>> key <logical>
 waos ext input <app | --view <id>> type <text>
 waos ext input <app | --view <id>> focus
 waos ext input <app | --view <id>> close
+
+# Set per-view CDP-style emulation overrides (clear with --ignore-input false --focus auto --in-sight auto, or click Unlock)
+waos ext emulate <app | --view <id>> [--ignore-input true|false] [--focus true|false|auto] [--in-sight true|false|auto] [--pid <pid>]
 
 # Invoke any registered host or Waft service extension directly
 waos ext call <ext.method> [key=value ...] [--pid <pid>]

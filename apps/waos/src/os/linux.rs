@@ -646,3 +646,9 @@ fn hal_uses(usage: TextureUsages) -> TextureUses {
 }
 
 pub(super) fn activate_application() {}
+
+pub(super) struct ActivityGuard;
+
+pub(super) fn begin_user_activity(_reason: &str) -> Option<ActivityGuard> {
+    None
+}

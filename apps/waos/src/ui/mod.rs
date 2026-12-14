@@ -21,7 +21,7 @@ use waft_cupertino::{CupertinoApp, CupertinoPageRoute, install_cupertino_icon_fo
 use waft_embedder::{MacosTitleBar, MacosWindowConfig, WindowBackground, WindowRef};
 use waos_cap_permissions::Decision;
 
-use crate::host::{PromptOverlay, WaftPrompter};
+use crate::host::{EmulationPatch, PromptOverlay, WaftPrompter};
 use crate::logic::deck::PHONE_WINDOW_SIZE;
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
@@ -30,7 +30,7 @@ use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
 use crate::ui::components::{PageChrome, WaosTheme};
 use crate::ui::deck::DeckReader;
-use crate::ui::guest::ProgramCanvas;
+use crate::ui::guest::{InputLockOverlay, ProgramCanvas};
 use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
 use crate::ui::packages::{StoreRouteContext, push_packages_page};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
@@ -369,7 +369,7 @@ impl StatelessWidget for GuestCanvasReader {
             });
         }
 
-        let canvas = match self
+        let mut canvas = match self
             .guest_views
             .read(app)
             .canvas_for_waft_view(self.view_id)
@@ -377,6 +377,24 @@ impl StatelessWidget for GuestCanvasReader {
             Some(handle) => ProgramCanvas::new(handle).into_widget(),
             None => waft::SizedBox::new().into_widget(),
         };
+
+        if let Some((logical_id, emulation)) = self
+            .guest_views
+            .read(app)
+            .emulation_for_waft_view(self.view_id)
+            && emulation.ignore_physical_input
+        {
+            let views = self.guest_views.clone();
+            canvas = InputLockOverlay {
+                child: canvas,
+                on_unlock: Listener::new(move |app| {
+                    views.update(app, |gv, cx| {
+                        gv.apply_emulation(logical_id, EmulationPatch::clear(), cx);
+                    });
+                }),
+            }
+            .into_widget();
+        }
 
         let Some((launcher, prompt_overlay, prompter)) = &self.mobile_overlay else {
             return canvas;

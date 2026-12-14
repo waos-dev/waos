@@ -193,3 +193,13 @@ pub fn wait_until_scheduled(gpu: &Global, queue_id: QueueId) {
 pub fn activate_application() {
     current::activate_application();
 }
+
+/// RAII token preventing OS background throttling (such as macOS App Nap) while automation keeps
+/// an occluded guest view active.
+pub struct ActivityGuard(#[allow(dead_code)] current::ActivityGuard);
+
+/// Begins a user-initiated activity assertion that prevents OS throttling until the returned
+/// [`ActivityGuard`] is dropped.
+pub fn begin_user_activity(reason: &str) -> Option<ActivityGuard> {
+    current::begin_user_activity(reason).map(ActivityGuard)
+}

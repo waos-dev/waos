@@ -222,16 +222,17 @@ Every `.wapk` fetched from a source is SHA-256 verified against `index.json` bef
 
 ### Inspecting & Driving GUI Apps (`waos ext`)
 
-When porting or debugging a GUI component, launch it with `waos path/to/app.wasm` (or `waos --open <pkg-id>`) and inspect or automate it from another shell using `waos ext`:
+When porting or debugging a GUI component, launch it with `waos --ignore-input --focus true --in-sight true path/to/app.wasm` (or `waos --open <pkg-id>`) and inspect or automate it from another shell using `waos ext`:
 
 ```sh
-waos ext ps                                                 # check lifecycle, metrics, in_sight, queued_input, pending_frame
+waos ext ps                                                 # check lifecycle, metrics, in_sight, overrides, queued_input
 waos ext logs <app> [--tail <bytes>]                        # read captured guest stdout/stderr ring buffer
-waos ext screenshot <app | --view <id>> --out frame.png     # capture the currently presented WebGPU frame
+waos ext screenshot <app | --view <id>> --out frame.png     # capture raw guest WebGPU frame (unaffected by host overlay)
 waos ext input <app | --view <id>> <click x y | move x y | scroll x y dx dy | key <logical> | type <text> | focus | close>
+waos ext emulate <app | --view <id>> [--ignore-input true|false] [--focus true|false|auto] [--in-sight true|false|auto]
 ```
 
-`ps`, `logs`, and `screenshot` are strictly read-only and do not wake suspended apps. If `ps` reports `in_sight=false` (for example an occluded desktop window), run `waos ext input <app> focus` to bring it forward.
+`ps`, `logs`, and `screenshot` are strictly read-only and do not wake suspended apps. `--ignore-input` locks physical user input (with a one-click `Unlock` pill in the window), while `--focus true` and `--in-sight true` keep focus and vsync frames live even when the window is occluded.
 
 ## 6. Checklist for Porting Agents
 

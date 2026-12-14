@@ -1,33 +1,41 @@
-//! Command-line argument parsing for `waos`.
+//! Declarative `clap`-based command-line argument parser for `waos` and `waos-headless`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use clap::error::ErrorKind;
+use clap::{ArgGroup, Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use waos_cap_files::DirRights;
 
-/// Subcommands handled directly by the headless CLI without initializing GUI/Waft.
-pub const CLI_SUBCOMMANDS: &[&str] = &[
-    "run",
-    "pack",
-    "install",
-    "uninstall",
-    "list",
-    "source",
-    "repo",
-    "ext",
-    "help",
-    "-h",
-    "--help",
-];
+/// Returns `true` when `arg` is a headless CLI subcommand (or help flag) that `waos` should
+/// dispatch directly without booting the GUI shell.
+pub fn is_cli_subcommand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "run"
+            | "pack"
+            | "install"
+            | "uninstall"
+            | "list"
+            | "source"
+            | "repo"
+            | "ext"
+            | "help"
+            | "-h"
+            | "--help"
+    )
+}
 
-/// Returns `true` when `first_arg` belongs to the headless CLI rather than GUI launch flags.
-pub fn is_cli_subcommand(first_arg: &str) -> bool {
-    CLI_SUBCOMMANDS.contains(&first_arg)
+/// Result of parsing CLI arguments.
+#[derive(Debug, PartialEq)]
+pub enum ParseOutcome {
+    Command(Command),
+    /// Help or version text was formatted by `clap`; print to stdout and exit 0.
+    Help(String),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    Help,
     Run(RunConfig),
     Pack(PackConfig),
     Install(InstallConfig),
@@ -36,6 +44,23 @@ pub enum Command {
     Source(SourceCommand),
     Repo(RepoCommand),
     Ext(ExtCommand),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum TriState {
+    True,
+    False,
+    Auto,
+}
+
+impl TriState {
+    pub fn as_param(self) -> &'static str {
+        match self {
+            Self::True => "true",
+            Self::False => "false",
+            Self::Auto => "auto",
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,33 +96,55 @@ pub enum ExtCommand {
         view_id: Option<u64>,
         action: ExtInputAction,
     },
+    Emulate {
+        pid: Option<u32>,
+        app: Option<String>,
+        view_id: Option<u64>,
+        ignore_input: Option<bool>,
+        focus: Option<TriState>,
+        in_sight: Option<TriState>,
+    },
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Subcommand)]
 pub enum ExtInputAction {
+    /// Focus the view and bring its host window forward.
     Focus,
+    /// Request a graceful close of the view.
     Close,
+    /// Move the synthetic pointer to `(x, y)` in logical points.
     Move {
+        #[arg(allow_hyphen_values = true)]
         x: f64,
+        #[arg(allow_hyphen_values = true)]
         y: f64,
     },
+    /// Click the primary button at `(x, y)` in logical points.
     Click {
+        #[arg(allow_hyphen_values = true)]
         x: f64,
+        #[arg(allow_hyphen_values = true)]
         y: f64,
     },
+    /// Scroll at `(x, y)` by `(dx, dy)` logical pixels (`+dy` scrolls down).
     Scroll {
+        #[arg(allow_hyphen_values = true)]
         x: f64,
+        #[arg(allow_hyphen_values = true)]
         y: f64,
+        #[arg(allow_hyphen_values = true)]
         dx: f64,
+        #[arg(allow_hyphen_values = true)]
         dy: f64,
     },
+    /// Tap a key by Flutter/Unicode logical key code (decimal or `0x` hex).
     Key {
         logical: String,
+        #[arg(long)]
         text: Option<String>,
     },
-    Type {
-        text: String,
-    },
+    /// Type a UTF-8 string as keystrokes.
+    Type { text: String },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -143,7 +190,7 @@ pub enum RepoCommand {
     },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MountArg {
     pub guest_path: String,
     pub host_path: PathBuf,
@@ -162,573 +209,398 @@ pub struct RunConfig {
     pub verbose: bool,
 }
 
-pub fn print_usage() {
-    eprintln!(
-        "\
-Usage:
-  waos [--phone] [--tabs|--multi-task] [--packages <dir>] [--open <app>] [<app.wasm>]
-  waos run <component.wasm | pkg://id[#component]> [OPTIONS] [-- <guest-args>...]
-  waos pack <package-dir> [-o <out.wapk>]
-  waos install <file.wapk | package-dir | url | pkg-id> [--source <url|dir>] [--packages <dir>]
-  waos uninstall <pkg-id> [--packages <dir>]
-  waos list [--packages <dir>]
-  waos source <list | add <url|dir> | remove <url|dir>>
-  waos repo index <repo-dir>
-  waos repo serve <repo-dir> [--port <port>] [--bind <ip>]
-  waos ext list [--json]
-  waos ext ps [--app <id>] [--pid <pid>] [--json]
-  waos ext logs <app> [--tail <bytes>] [--pid <pid>] [--json]
-  waos ext screenshot <app | --view <id>> --out <file.png> [--pid <pid>]
-  waos ext input <app | --view <id>> <click <x> <y> | move <x> <y> | scroll <x> <y> <dx> <dy> | key <logical> | type <text> | focus | close>
-  waos ext call <ext.method> [key=value ...] [--pid <pid>]
-
-Options (run):
-  --packages <dir>                Override installed packages directory (default: ~/.waos/packages)
-  --allow <cap[,cap...]>          Pre-approve capabilities without prompting (e.g. packages.read,packages.manage)
-  --ro <guest_path>=<host_path>   Mount host directory read-only (repeatable)
-  --rw <guest_path>=<host_path>   Mount host directory read-write (repeatable)
-  --env <KEY=VALUE>               Pass environment variable (repeatable)
-  --revoke-after <ms>             Revoke all mounts after N ms (live revocation demo)
-  -v, --verbose                   Print assembled capability spec before running
-  -h, --help                      Show this help message"
-    );
+#[derive(Debug, Parser)]
+#[command(
+    name = "waos",
+    about = "WaOS desktop shell, headless WASI 0.3 runner, packager, and live ext inspector",
+    after_help = "GUI Shell:\n  waos [--phone] [--tabs|--multi-task] [--ignore-input] [--focus true|false|auto]\n       [--in-sight true|false|auto] [--packages <dir>] [--open <app>] [<app.wasm>]",
+    no_binary_name = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<CliSubcommand>,
 }
 
-pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
-    let mut args = args.into_iter();
-    let Some(subcommand) = args.next() else {
-        return Ok(Command::Help);
+#[derive(Debug, Subcommand)]
+enum CliSubcommand {
+    /// Run a WASI 0.3 component or installed package headlessly.
+    Run(RunArgs),
+    /// Pack a package directory containing `manifest.toml` into a `.wapk` archive.
+    Pack(PackArgs),
+    /// Install a package from a `.wapk`, directory, URL, source, or publisher ID.
+    Install(InstallArgs),
+    /// Uninstall an installed package by ID, slug, or command.
+    Uninstall(UninstallArgs),
+    /// List installed packages.
+    List(ListArgs),
+    /// Manage configured package sources.
+    Source(SourceArgs),
+    /// Index or serve a static WaOS package repository over HTTP.
+    Repo(RepoArgs),
+    /// Inspect and drive a running WaOS GUI host over its local service extension bus.
+    Ext(ExtArgs),
+}
+
+#[derive(Debug, Args)]
+struct RunArgs {
+    /// Component `.wasm` file or `pkg://<id>[#<component>]`.
+    #[arg(value_name = "TARGET")]
+    target: String,
+
+    /// Override installed packages directory (default: ~/.waos/packages).
+    #[arg(long, value_name = "DIR")]
+    packages: Option<PathBuf>,
+
+    /// Pre-approve capabilities without prompting (comma-separated, repeatable).
+    #[arg(long, value_name = "CAP", value_delimiter = ',')]
+    allow: Vec<String>,
+
+    /// Mount a host directory read-only as `GUEST=HOST` (repeatable).
+    #[arg(long, value_name = "GUEST=HOST", value_parser = parse_ro_mount)]
+    ro: Vec<MountArg>,
+
+    /// Mount a host directory read-write as `GUEST=HOST` (repeatable).
+    #[arg(long, value_name = "GUEST=HOST", value_parser = parse_rw_mount)]
+    rw: Vec<MountArg>,
+
+    /// Set a guest environment variable as `KEY=VALUE` (repeatable).
+    #[arg(long, value_name = "KEY=VALUE", value_parser = parse_env_pair)]
+    env: Vec<(String, String)>,
+
+    /// Revoke all mounted capabilities after N milliseconds.
+    #[arg(long, value_name = "MS")]
+    revoke_after: Option<u64>,
+
+    /// Print the assembled namespace and capability spec before running.
+    #[arg(short, long)]
+    verbose: bool,
+
+    /// Arguments forwarded to the guest component (use `--` to pass guest flags).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    guest_args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct PackArgs {
+    #[arg(value_name = "PACKAGE_DIR")]
+    src_dir: PathBuf,
+    #[arg(short = 'o', long = "output", value_name = "OUT.WAPK")]
+    output: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct InstallArgs {
+    #[arg(value_name = "TARGET")]
+    target: String,
+    #[arg(long, value_name = "URL|DIR")]
+    source: Option<String>,
+    #[arg(long, value_name = "DIR")]
+    packages: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct UninstallArgs {
+    #[arg(value_name = "PKG_ID")]
+    id: String,
+    #[arg(long, value_name = "DIR")]
+    packages: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct ListArgs {
+    #[arg(long, value_name = "DIR")]
+    packages: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct SourceArgs {
+    #[command(subcommand)]
+    action: Option<SourceSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum SourceSubcommand {
+    /// List configured package sources.
+    List,
+    /// Add a package source URL, domain, GitHub repo, or local directory.
+    Add { url: String },
+    /// Remove a configured package source.
+    #[command(alias = "rm")]
+    Remove { url: String },
+}
+
+#[derive(Debug, Args)]
+struct RepoArgs {
+    #[command(subcommand)]
+    action: RepoSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum RepoSubcommand {
+    /// Generate `index.json` and extracted icons for a folder of `.wapk` archives.
+    Index { dir: PathBuf },
+    /// Serve a package repository directory over HTTP.
+    Serve {
+        dir: PathBuf,
+        #[arg(long, default_value = "0.0.0.0")]
+        bind: String,
+        #[arg(short = 'p', long, default_value_t = 8080)]
+        port: u16,
+    },
+}
+
+#[derive(Debug, Args)]
+struct ExtArgs {
+    #[command(subcommand)]
+    action: Option<ExtSubcommand>,
+}
+
+#[derive(Debug, Subcommand)]
+enum ExtSubcommand {
+    /// Discover running WaOS GUI hosts and their registered extensions.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inspect running guest apps, lifecycles, view geometry, overrides, and queue depth.
+    Ps {
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long = "app", conflicts_with = "app_pos")]
+        app_flag: Option<String>,
+        #[arg(value_name = "APP")]
+        app_pos: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read a guest app's captured stdout/stderr ring buffer (read-only).
+    Logs {
+        #[arg(long)]
+        pid: Option<u32>,
+        app: String,
+        #[arg(long, value_name = "BYTES")]
+        tail: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Capture a guest view's currently presented WebGPU frame as a PNG (read-only).
+    Screenshot {
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long = "view", value_name = "ID")]
+        view_id: Option<u64>,
+        #[arg(value_name = "APP", required_unless_present = "view_id")]
+        app: Option<String>,
+        #[arg(short = 'o', long = "out", value_name = "FILE.PNG")]
+        out: PathBuf,
+    },
+    /// Inject synthetic pointer, scroll, key, text, focus, or close events into a guest view.
+    #[command(subcommand_precedence_over_arg = true)]
+    Input {
+        #[arg(long, global = true)]
+        pid: Option<u32>,
+        #[arg(long = "view", value_name = "ID", global = true)]
+        view_id: Option<u64>,
+        #[arg(value_name = "APP", required_unless_present = "view_id")]
+        app: Option<String>,
+        #[command(subcommand)]
+        action: ExtInputAction,
+    },
+    /// Set per-view CDP-style emulation overrides (`--ignore-input`, `--focus`, `--in-sight`).
+    #[command(group(
+        ArgGroup::new("override")
+            .args(["ignore_input", "focus", "in_sight"])
+            .required(true)
+            .multiple(true)
+    ))]
+    Emulate {
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long = "view", value_name = "ID")]
+        view_id: Option<u64>,
+        #[arg(value_name = "APP", required_unless_present = "view_id")]
+        app: Option<String>,
+        /// Ignore physical user pointer/key/IME input (`true` or `false`).
+        #[arg(long, value_name = "BOOL")]
+        ignore_input: Option<bool>,
+        /// Override guest focus state (`true`, `false`, or `auto`).
+        #[arg(long, value_enum, value_name = "STATE")]
+        focus: Option<TriState>,
+        /// Override guest visibility/occlusion gating (`true`, `false`, or `auto`).
+        #[arg(long, value_enum, value_name = "STATE")]
+        in_sight: Option<TriState>,
+    },
+    /// Call any registered host or Waft service extension method directly.
+    Call {
+        #[arg(long)]
+        pid: Option<u32>,
+        method: String,
+        #[arg(value_name = "KEY=VALUE", value_parser = parse_call_pair)]
+        params: Vec<(String, String)>,
+    },
+}
+
+/// Parses CLI arguments (excluding argv[0]) via `clap`.
+pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<ParseOutcome, String> {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(err) => match err.kind() {
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                return Ok(ParseOutcome::Help(err.to_string()));
+            }
+            _ => return Err(err.to_string()),
+        },
     };
-    match subcommand.as_str() {
-        "-h" | "--help" | "help" => Ok(Command::Help),
-        "run" => parse_run(args),
-        "pack" => parse_pack(args),
-        "install" => parse_install(args),
-        "uninstall" => parse_uninstall(args),
-        "list" => parse_list(args),
-        "source" => parse_source(args),
-        "repo" => parse_repo(args),
-        "ext" => parse_ext(args),
-        other => Err(format!(
-            "unknown subcommand `{other}` (expected `run`, `pack`, `install`, `uninstall`, `list`, `source`, `repo`, or `ext`)"
-        )),
-    }
-}
 
-fn parse_pack(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut src_dir: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "-o" | "--output" => {
-                let raw = next_value(&arg, &mut args)?;
-                output = Some(PathBuf::from(raw));
-            }
-            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
-            positional => {
-                if src_dir.is_some() {
-                    return Err(format!("unexpected extra argument `{positional}`"));
-                }
-                src_dir = Some(PathBuf::from(positional));
-            }
-        }
-    }
-    let src_dir = src_dir.ok_or("missing <package-dir> to pack")?;
-    Ok(Command::Pack(PackConfig { src_dir, output }))
-}
-
-fn parse_install(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut target: Option<String> = None;
-    let mut source: Option<String> = None;
-    let mut packages_dir: Option<PathBuf> = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--source" => source = Some(next_value("--source", &mut args)?),
-            "--packages" => {
-                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
-            }
-            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
-            positional => {
-                if target.is_some() {
-                    return Err(format!("unexpected extra argument `{positional}`"));
-                }
-                target = Some(positional.to_owned());
-            }
-        }
-    }
-    let target = target.ok_or("missing <file.wapk | package-dir | url | pkg-id> to install")?;
-    Ok(Command::Install(InstallConfig {
-        target,
-        source,
-        packages_dir,
-    }))
-}
-
-fn parse_uninstall(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut id: Option<String> = None;
-    let mut packages_dir: Option<PathBuf> = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--packages" => {
-                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
-            }
-            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
-            positional => {
-                if id.is_some() {
-                    return Err(format!("unexpected extra argument `{positional}`"));
-                }
-                id = Some(positional.to_owned());
-            }
-        }
-    }
-    let id = id.ok_or("missing <pkg-id> to uninstall")?;
-    Ok(Command::Uninstall(UninstallConfig { id, packages_dir }))
-}
-
-fn parse_list(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut packages_dir: Option<PathBuf> = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Command::Help),
-            "--packages" => {
-                packages_dir = Some(PathBuf::from(next_value("--packages", &mut args)?))
-            }
-            other => return Err(format!("unexpected argument `{other}`")),
-        }
-    }
-    Ok(Command::List(ListConfig { packages_dir }))
-}
-
-fn parse_source(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let Some(action) = args.next() else {
-        return Ok(Command::Source(SourceCommand::List));
+    let Some(sub) = cli.command else {
+        let help = Cli::command().render_help().to_string();
+        return Ok(ParseOutcome::Help(help));
     };
-    match action.as_str() {
-        "-h" | "--help" => Ok(Command::Help),
-        "list" => Ok(Command::Source(SourceCommand::List)),
-        "add" => {
-            let url = next_value("source add", &mut args)?;
-            Ok(Command::Source(SourceCommand::Add(url)))
-        }
-        "remove" | "rm" => {
-            let url = next_value("source remove", &mut args)?;
-            Ok(Command::Source(SourceCommand::Remove(url)))
-        }
-        other => Err(format!(
-            "unknown `source` subcommand `{other}` (expected `list`, `add`, or `remove`)"
-        )),
-    }
-}
 
-fn parse_repo(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let Some(action) = args.next() else {
-        return Err("missing `repo` subcommand (expected `index` or `serve`)".to_owned());
-    };
-    match action.as_str() {
-        "-h" | "--help" => Ok(Command::Help),
-        "index" => {
-            let dir = next_value("repo index", &mut args)?;
-            Ok(Command::Repo(RepoCommand::Index {
-                dir: PathBuf::from(dir),
-            }))
+    let cmd = match sub {
+        CliSubcommand::Run(r) => {
+            let mut mounts = r.ro;
+            mounts.extend(r.rw);
+            Command::Run(RunConfig {
+                target: r.target,
+                packages_dir: r.packages,
+                allow: r
+                    .allow
+                    .into_iter()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+                mounts,
+                env_vars: r.env,
+                guest_args: r.guest_args,
+                revoke_after_ms: r.revoke_after,
+                verbose: r.verbose,
+            })
         }
-        "serve" => {
-            let mut dir: Option<PathBuf> = None;
-            let mut bind = "0.0.0.0".to_owned();
-            let mut port: u16 = 8080;
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--port" | "-p" => {
-                        let raw = next_value(&arg, &mut args)?;
-                        port = raw
-                            .parse::<u16>()
-                            .map_err(|_| format!("invalid port `{raw}`"))?;
-                    }
-                    "--bind" => {
-                        bind = next_value("--bind", &mut args)?;
-                    }
-                    other if other.starts_with('-') => {
-                        return Err(format!("unknown option `{other}`"));
-                    }
-                    positional => {
-                        if dir.is_some() {
-                            return Err(format!("unexpected extra argument `{positional}`"));
-                        }
-                        dir = Some(PathBuf::from(positional));
-                    }
-                }
-            }
-            let dir = dir.ok_or("missing <repo-dir> for `repo serve`")?;
-            Ok(Command::Repo(RepoCommand::Serve { dir, bind, port }))
-        }
-        other => Err(format!(
-            "unknown `repo` subcommand `{other}` (expected `index` or `serve`)"
-        )),
-    }
-}
-
-fn parse_ext(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let Some(action) = args.next() else {
-        return Ok(Command::Ext(ExtCommand::List { json: false }));
-    };
-    match action.as_str() {
-        "-h" | "--help" => Ok(Command::Help),
-        "list" => {
-            let mut json = false;
-            for arg in args {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--json" => json = true,
-                    other => return Err(format!("unexpected option `{other}` for `ext list`")),
-                }
-            }
-            Ok(Command::Ext(ExtCommand::List { json }))
-        }
-        "call" => {
-            let mut pid = None;
-            let mut method: Option<String> = None;
-            let mut params = BTreeMap::new();
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--pid" => {
-                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
-                    }
-                    other if other.starts_with('-') => {
-                        return Err(format!("unknown option `{other}`"));
-                    }
-                    positional => {
-                        if method.is_none() {
-                            method = Some(positional.to_owned());
-                        } else {
-                            let (k, v) = split_pair(positional, "ext call")?;
-                            params.insert(k, v);
-                        }
-                    }
-                }
-            }
-            let method = method.ok_or("missing <ext.method> for `ext call`")?;
-            Ok(Command::Ext(ExtCommand::Call {
+        CliSubcommand::Pack(p) => Command::Pack(PackConfig {
+            src_dir: p.src_dir,
+            output: p.output,
+        }),
+        CliSubcommand::Install(i) => Command::Install(InstallConfig {
+            target: i.target,
+            source: i.source,
+            packages_dir: i.packages,
+        }),
+        CliSubcommand::Uninstall(u) => Command::Uninstall(UninstallConfig {
+            id: u.id,
+            packages_dir: u.packages,
+        }),
+        CliSubcommand::List(l) => Command::List(ListConfig {
+            packages_dir: l.packages,
+        }),
+        CliSubcommand::Source(s) => Command::Source(match s.action {
+            None | Some(SourceSubcommand::List) => SourceCommand::List,
+            Some(SourceSubcommand::Add { url }) => SourceCommand::Add(url),
+            Some(SourceSubcommand::Remove { url }) => SourceCommand::Remove(url),
+        }),
+        CliSubcommand::Repo(r) => Command::Repo(match r.action {
+            RepoSubcommand::Index { dir } => RepoCommand::Index { dir },
+            RepoSubcommand::Serve { dir, bind, port } => RepoCommand::Serve { dir, bind, port },
+        }),
+        CliSubcommand::Ext(e) => Command::Ext(match e.action {
+            None => ExtCommand::List { json: false },
+            Some(ExtSubcommand::List { json }) => ExtCommand::List { json },
+            Some(ExtSubcommand::Ps {
                 pid,
-                method,
-                params,
-            }))
-        }
-        "ps" => {
-            let mut pid = None;
-            let mut app = None;
-            let mut json = false;
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--pid" => {
-                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
-                    }
-                    "--app" => app = Some(next_value("--app", &mut args)?),
-                    "--json" => json = true,
-                    other if other.starts_with('-') => {
-                        return Err(format!("unknown option `{other}`"));
-                    }
-                    positional => {
-                        if app.is_some() {
-                            return Err(format!("unexpected extra argument `{positional}`"));
-                        }
-                        app = Some(positional.to_owned());
-                    }
-                }
-            }
-            Ok(Command::Ext(ExtCommand::Ps { pid, app, json }))
-        }
-        "logs" => {
-            let mut pid = None;
-            let mut app = None;
-            let mut tail = None;
-            let mut json = false;
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--pid" => {
-                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
-                    }
-                    "--tail" => {
-                        let raw = next_value("--tail", &mut args)?;
-                        tail = Some(
-                            raw.parse::<usize>()
-                                .map_err(|_| format!("invalid byte count `{raw}`"))?,
-                        );
-                    }
-                    "--json" => json = true,
-                    other if other.starts_with('-') => {
-                        return Err(format!("unknown option `{other}`"));
-                    }
-                    positional => {
-                        if app.is_some() {
-                            return Err(format!("unexpected extra argument `{positional}`"));
-                        }
-                        app = Some(positional.to_owned());
-                    }
-                }
-            }
-            let app = app.ok_or("missing <app> for `ext logs`")?;
-            Ok(Command::Ext(ExtCommand::Logs {
+                app_flag,
+                app_pos,
+                json,
+            }) => ExtCommand::Ps {
+                pid,
+                app: app_flag.or(app_pos),
+                json,
+            },
+            Some(ExtSubcommand::Logs {
                 pid,
                 app,
                 tail,
                 json,
-            }))
-        }
-        "screenshot" => {
-            let mut pid = None;
-            let mut app = None;
-            let mut view_id = None;
-            let mut out: Option<PathBuf> = None;
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "-h" | "--help" => return Ok(Command::Help),
-                    "--pid" => {
-                        pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
-                    }
-                    "--view" => {
-                        view_id = Some(parse_u64("--view", &next_value("--view", &mut args)?)?);
-                    }
-                    "-o" | "--out" => {
-                        out = Some(PathBuf::from(next_value(&arg, &mut args)?));
-                    }
-                    other if other.starts_with('-') => {
-                        return Err(format!("unknown option `{other}`"));
-                    }
-                    positional => {
-                        if app.is_some() {
-                            return Err(format!("unexpected extra argument `{positional}`"));
-                        }
-                        app = Some(positional.to_owned());
-                    }
-                }
-            }
-            if app.is_none() && view_id.is_none() {
-                return Err("`ext screenshot` requires <app> or --view <id>".to_owned());
-            }
-            let out = out.ok_or("missing --out <file.png> for `ext screenshot`")?;
-            Ok(Command::Ext(ExtCommand::Screenshot {
+            }) => ExtCommand::Logs {
+                pid,
+                app,
+                tail,
+                json,
+            },
+            Some(ExtSubcommand::Screenshot {
+                pid,
+                view_id,
+                app,
+                out,
+            }) => ExtCommand::Screenshot {
                 pid,
                 app,
                 view_id,
                 out,
-            }))
-        }
-        "input" => parse_ext_input(args),
-        other => Err(format!(
-            "unknown `ext` subcommand `{other}` (expected `list`, `call`, `ps`, `logs`, `screenshot`, or `input`)"
-        )),
-    }
-}
-
-fn parse_ext_input(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut pid = None;
-    let mut app = None;
-    let mut view_id = None;
-    let mut rest = Vec::new();
-    while let Some(arg) = args.next() {
-        if rest.is_empty() {
-            match arg.as_str() {
-                "-h" | "--help" => return Ok(Command::Help),
-                "--pid" => {
-                    pid = Some(parse_u32("--pid", &next_value("--pid", &mut args)?)?);
-                    continue;
-                }
-                "--view" => {
-                    view_id = Some(parse_u64("--view", &next_value("--view", &mut args)?)?);
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        rest.push(arg);
-    }
-
-    let mut it = rest.into_iter().peekable();
-    if view_id.is_none() {
-        let first = it
-            .next()
-            .ok_or("`ext input` requires <app> (or --view <id>) and an action")?;
-        app = Some(first);
-    }
-    let kind = it.next().ok_or(
-        "missing input action (`click`, `move`, `scroll`, `key`, `type`, `focus`, `close`)",
-    )?;
-    let action = match kind.as_str() {
-        "focus" => ExtInputAction::Focus,
-        "close" => ExtInputAction::Close,
-        "move" => {
-            let x = parse_f64("x", &next_value("move x", &mut it)?)?;
-            let y = parse_f64("y", &next_value("move y", &mut it)?)?;
-            ExtInputAction::Move { x, y }
-        }
-        "click" => {
-            let x = parse_f64("x", &next_value("click x", &mut it)?)?;
-            let y = parse_f64("y", &next_value("click y", &mut it)?)?;
-            ExtInputAction::Click { x, y }
-        }
-        "scroll" => {
-            let x = parse_f64("x", &next_value("scroll x", &mut it)?)?;
-            let y = parse_f64("y", &next_value("scroll y", &mut it)?)?;
-            let dx = parse_f64("dx", &next_value("scroll dx", &mut it)?)?;
-            let dy = parse_f64("dy", &next_value("scroll dy", &mut it)?)?;
-            ExtInputAction::Scroll { x, y, dx, dy }
-        }
-        "key" => {
-            let logical = next_value("key", &mut it)?;
-            let mut text = None;
-            while let Some(opt) = it.next() {
-                if opt == "--text" {
-                    text = Some(next_value("--text", &mut it)?);
-                } else {
-                    return Err(format!("unexpected option `{opt}` for `ext input key`"));
-                }
-            }
-            ExtInputAction::Key { logical, text }
-        }
-        "type" => {
-            let text = next_value("type", &mut it)?;
-            ExtInputAction::Type { text }
-        }
-        other => return Err(format!("unknown input action `{other}`")),
+            },
+            Some(ExtSubcommand::Input {
+                pid,
+                view_id,
+                app,
+                action,
+            }) => ExtCommand::Input {
+                pid,
+                app,
+                view_id,
+                action,
+            },
+            Some(ExtSubcommand::Emulate {
+                pid,
+                view_id,
+                app,
+                ignore_input,
+                focus,
+                in_sight,
+            }) => ExtCommand::Emulate {
+                pid,
+                app,
+                view_id,
+                ignore_input,
+                focus,
+                in_sight,
+            },
+            Some(ExtSubcommand::Call {
+                pid,
+                method,
+                params,
+            }) => ExtCommand::Call {
+                pid,
+                method,
+                params: params.into_iter().collect(),
+            },
+        }),
     };
-    Ok(Command::Ext(ExtCommand::Input {
-        pid,
-        app,
-        view_id,
-        action,
-    }))
+
+    Ok(ParseOutcome::Command(cmd))
 }
 
-fn parse_u32(flag: &str, raw: &str) -> Result<u32, String> {
-    raw.parse::<u32>()
-        .map_err(|_| format!("invalid integer for {flag}: `{raw}`"))
+fn parse_ro_mount(raw: &str) -> Result<MountArg, String> {
+    parse_mount(raw, "--ro", DirRights::READ_ONLY)
 }
 
-fn parse_u64(flag: &str, raw: &str) -> Result<u64, String> {
-    raw.parse::<u64>()
-        .map_err(|_| format!("invalid integer for {flag}: `{raw}`"))
+fn parse_rw_mount(raw: &str) -> Result<MountArg, String> {
+    parse_mount(raw, "--rw", DirRights::READ_WRITE)
 }
 
-fn parse_f64(name: &str, raw: &str) -> Result<f64, String> {
-    raw.parse::<f64>()
-        .map_err(|_| format!("invalid number for {name}: `{raw}`"))
+fn parse_mount(raw: &str, flag: &str, rights: DirRights) -> Result<MountArg, String> {
+    let (guest_path, host_path) = split_pair(raw, flag)?;
+    Ok(MountArg {
+        guest_path,
+        host_path: PathBuf::from(host_path),
+        rights,
+    })
 }
 
-fn parse_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let mut builder = RunConfigBuilder::default();
-    while let Some(arg) = args.next() {
-        if arg == "-h" || arg == "--help" {
-            return Ok(Command::Help);
-        }
-        if arg == "--" {
-            builder.guest_args.extend(args);
-            break;
-        }
-        builder.apply(arg, &mut args)?;
-    }
-    builder.finish().map(Command::Run)
+fn parse_env_pair(raw: &str) -> Result<(String, String), String> {
+    split_pair(raw, "--env")
 }
 
-#[derive(Default)]
-struct RunConfigBuilder {
-    target: Option<String>,
-    packages_dir: Option<PathBuf>,
-    allow: Vec<String>,
-    mounts: Vec<MountArg>,
-    env_vars: Vec<(String, String)>,
-    guest_args: Vec<String>,
-    revoke_after_ms: Option<u64>,
-    verbose: bool,
-}
-
-impl RunConfigBuilder {
-    fn apply(
-        &mut self,
-        arg: String,
-        rest: &mut impl Iterator<Item = String>,
-    ) -> Result<(), String> {
-        match arg.as_str() {
-            "-v" | "--verbose" => self.verbose = true,
-            "--packages" => {
-                let raw = next_value("--packages", rest)?;
-                self.packages_dir = Some(PathBuf::from(raw));
-            }
-            "--allow" => {
-                let raw = next_value("--allow", rest)?;
-                for cap in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    self.allow.push(cap.to_owned());
-                }
-            }
-            "--ro" => self.push_mount("--ro", DirRights::READ_ONLY, rest)?,
-            "--rw" => self.push_mount("--rw", DirRights::READ_WRITE, rest)?,
-            "--env" => {
-                let raw = next_value("--env", rest)?;
-                self.env_vars.push(split_pair(&raw, "--env")?);
-            }
-            "--revoke-after" => {
-                let raw = next_value("--revoke-after", rest)?;
-                let ms = raw
-                    .parse::<u64>()
-                    .map_err(|_| format!("invalid milliseconds `{raw}`"))?;
-                self.revoke_after_ms = Some(ms);
-            }
-            other if other.starts_with('-') => return Err(format!("unknown option `{other}`")),
-            positional => self.push_positional(positional),
-        }
-        Ok(())
-    }
-
-    fn push_mount(
-        &mut self,
-        flag: &str,
-        rights: DirRights,
-        rest: &mut impl Iterator<Item = String>,
-    ) -> Result<(), String> {
-        let raw = next_value(flag, rest)?;
-        let (guest_path, host_path) = split_pair(&raw, flag)?;
-        self.mounts.push(MountArg {
-            guest_path,
-            host_path: PathBuf::from(host_path),
-            rights,
-        });
-        Ok(())
-    }
-
-    fn push_positional(&mut self, value: &str) {
-        if self.target.is_none() {
-            self.target = Some(value.to_owned());
-        } else {
-            self.guest_args.push(value.to_owned());
-        }
-    }
-
-    fn finish(self) -> Result<RunConfig, String> {
-        let target = self
-            .target
-            .ok_or("missing <component.wasm | pkg://id[#component]> target")?;
-        Ok(RunConfig {
-            target,
-            packages_dir: self.packages_dir,
-            allow: self.allow,
-            mounts: self.mounts,
-            env_vars: self.env_vars,
-            guest_args: self.guest_args,
-            revoke_after_ms: self.revoke_after_ms,
-            verbose: self.verbose,
-        })
-    }
-}
-
-fn next_value(flag: &str, rest: &mut impl Iterator<Item = String>) -> Result<String, String> {
-    rest.next()
-        .ok_or_else(|| format!("{flag} requires a value"))
+fn parse_call_pair(raw: &str) -> Result<(String, String), String> {
+    split_pair(raw, "ext call")
 }
 
 fn split_pair(raw: &str, flag: &str) -> Result<(String, String), String> {
@@ -749,10 +621,17 @@ mod tests {
         items.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    fn expect_cmd(items: &[&str]) -> Command {
+        match parse_args(vec_s(items)).unwrap() {
+            ParseOutcome::Command(cmd) => cmd,
+            ParseOutcome::Help(text) => panic!("expected command, got help:\n{text}"),
+        }
+    }
+
     #[test]
     fn parses_install_source_and_repo_subcommands() {
         assert_eq!(
-            parse_args(vec_s(&["install", "zed", "--source", "192.168.1.10:8080"])).unwrap(),
+            expect_cmd(&["install", "zed", "--source", "192.168.1.10:8080"]),
             Command::Install(InstallConfig {
                 target: "zed".to_owned(),
                 source: Some("192.168.1.10:8080".to_owned()),
@@ -760,11 +639,11 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_args(vec_s(&["source", "add", "list.waos.app"])).unwrap(),
+            expect_cmd(&["source", "add", "list.waos.app"]),
             Command::Source(SourceCommand::Add("list.waos.app".to_owned()))
         );
         assert_eq!(
-            parse_args(vec_s(&["repo", "serve", "dist", "--port", "9090"])).unwrap(),
+            expect_cmd(&["repo", "serve", "dist", "--port", "9090"]),
             Command::Repo(RepoCommand::Serve {
                 dir: PathBuf::from("dist"),
                 bind: "0.0.0.0".to_owned(),
@@ -776,20 +655,16 @@ mod tests {
         assert!(is_cli_subcommand("ext"));
         assert!(!is_cli_subcommand("--phone"));
         assert!(!is_cli_subcommand("dist/zed.wasm"));
+    }
 
+    #[test]
+    fn parses_ext_subcommands_including_negative_scroll_and_view_target() {
         assert_eq!(
-            parse_args(vec_s(&["ext", "list", "--json"])).unwrap(),
+            expect_cmd(&["ext", "list", "--json"]),
             Command::Ext(ExtCommand::List { json: true })
         );
         assert_eq!(
-            parse_args(vec_s(&[
-                "ext",
-                "screenshot",
-                "zed",
-                "--out",
-                "/tmp/zed.png"
-            ]))
-            .unwrap(),
+            expect_cmd(&["ext", "screenshot", "zed", "--out", "/tmp/zed.png"]),
             Command::Ext(ExtCommand::Screenshot {
                 pid: None,
                 app: Some("zed".to_owned()),
@@ -798,12 +673,84 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_args(vec_s(&["ext", "input", "zed", "click", "120", "240"])).unwrap(),
+            expect_cmd(&["ext", "input", "zed", "click", "120", "240"]),
             Command::Ext(ExtCommand::Input {
                 pid: None,
                 app: Some("zed".to_owned()),
                 view_id: None,
                 action: ExtInputAction::Click { x: 120.0, y: 240.0 },
+            })
+        );
+        assert_eq!(
+            expect_cmd(&[
+                "ext", "input", "--view", "3", "scroll", "10", "20", "0", "-120"
+            ]),
+            Command::Ext(ExtCommand::Input {
+                pid: None,
+                app: None,
+                view_id: Some(3),
+                action: ExtInputAction::Scroll {
+                    x: 10.0,
+                    y: 20.0,
+                    dx: 0.0,
+                    dy: -120.0,
+                },
+            })
+        );
+        assert_eq!(
+            expect_cmd(&[
+                "ext",
+                "emulate",
+                "zed",
+                "--ignore-input",
+                "true",
+                "--focus",
+                "true",
+                "--in-sight",
+                "auto",
+            ]),
+            Command::Ext(ExtCommand::Emulate {
+                pid: None,
+                app: Some("zed".to_owned()),
+                view_id: None,
+                ignore_input: Some(true),
+                focus: Some(TriState::True),
+                in_sight: Some(TriState::Auto),
+            })
+        );
+        // `ext emulate` requires at least one override flag.
+        assert!(parse_args(vec_s(&["ext", "emulate", "zed"])).is_err());
+    }
+
+    #[test]
+    fn parses_run_mounts_env_and_trailing_guest_args() {
+        assert_eq!(
+            expect_cmd(&[
+                "run",
+                "rg.wasm",
+                "--ro",
+                "/work=.",
+                "--env",
+                "FOO=bar",
+                "--allow",
+                "a,b",
+                "--",
+                "--version",
+                "-n",
+            ]),
+            Command::Run(RunConfig {
+                target: "rg.wasm".to_owned(),
+                packages_dir: None,
+                allow: vec!["a".to_owned(), "b".to_owned()],
+                mounts: vec![MountArg {
+                    guest_path: "/work".to_owned(),
+                    host_path: PathBuf::from("."),
+                    rights: DirRights::READ_ONLY,
+                }],
+                env_vars: vec![("FOO".to_owned(), "bar".to_owned())],
+                guest_args: vec!["--version".to_owned(), "-n".to_owned()],
+                revoke_after_ms: None,
+                verbose: false,
             })
         );
     }

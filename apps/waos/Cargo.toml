@@ -47,6 +47,7 @@ background = "#F7F8FA"
 
 [dependencies]
 async-trait.workspace = true
+clap.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
@@ -124,7 +125,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplic
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSError", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-io-surface = "0.3"
 objc2-metal = { version = "0.3", features = ["MTLCommandBuffer", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
 waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
