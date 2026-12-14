@@ -3,7 +3,7 @@
 //! - Uses `/bin` (`PackageBinDir` projection) via `$PATH=/bin` for command lookup and Tab completion.
 //! - Uses `waos:kernel/{process,pipe}` for process spawning and pipelines.
 //! - Uses `waos:fs/handles` for file redirections (`>`, `>>`, `<`).
-//! - Uses `waos:terminal/control` + `brush-interactive::VtInputBackend` when running on a TTY.
+//! - Uses `waos:terminal/tty` + `brush-interactive::VtInputBackend` when running on a TTY.
 
 mod files;
 mod launcher;
@@ -11,7 +11,7 @@ mod pipes;
 mod tasks;
 mod terminal;
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::Arc;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
@@ -24,7 +24,6 @@ use crate::tasks::WitTaskSpawner;
 use crate::terminal::WaOsTerminal;
 use crate::waos::kernel::namespace;
 use crate::waos::permissions::broker::{self, Request};
-use crate::waos::terminal::control;
 
 wit_bindgen::generate!({
     inline: "
@@ -38,7 +37,7 @@ wit_bindgen::generate!({
             import waos:kernel/pipe@0.1.0;
             import waos:kernel/process@0.1.0;
             import waos:permissions/broker@0.1.0;
-            import waos:terminal/control@0.1.0;
+            import waos:terminal/tty@0.1.0;
         }
     ",
     path: [
@@ -90,7 +89,7 @@ async fn run() -> u8 {
         .position(|a| a == "-c")
         .and_then(|i| args.get(i + 1))
         .cloned();
-    let has_tty = control::get_size().is_some();
+    let has_tty = io::stdin().is_terminal() && io::stdout().is_terminal();
 
     let mut shell = match Shell::builder_with_extensions::<Extensions>()
         .default_builtins(BuiltinSet::BashMode)

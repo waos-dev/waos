@@ -1,21 +1,40 @@
 package waos:terminal@0.1.0;
 
-interface control {
-    /// Returns `(cols, rows)` if this process has `/svc/terminal.control`, or `none`.
-    get-size: func() -> option<tuple<u16, u16>>;
+interface tty {
+    use waos:kernel/pipe@0.1.0.{reader, writer};
 
-    /// Switches raw mode on or off for this process's terminal.
+    record size {
+        cols: u16,
+        rows: u16,
+    }
+
+    /// Returns current terminal dimensions if this process has `/svc/terminal`, or `none`.
+    get-size: func() -> option<size>;
+
+    /// Subscribes to terminal resize updates (coalescing watch stream).
+    /// Ends immediately if no terminal is bound, or when the terminal closes.
+    watch-size: func() -> stream<size>;
+
+    /// Switches raw mode on or off for this process's controlling terminal.
     set-raw-mode: func(enabled: bool) -> result<_, string>;
 
     /// Waits for the next interrupt signal (e.g. Ctrl-C). Returns `false` if no terminal is bound.
     wait-interrupt: async func() -> bool;
+
+    /// Opens direct keyboard input from the controlling terminal (`/dev/tty` equivalent),
+    /// usable even when `stdin` is piped (e.g. `cat x.csv | csvlens`).
+    open-input: func() -> option<reader>;
+
+    /// Opens direct output to the controlling terminal (`/dev/tty` equivalent),
+    /// usable even when `stdout` is piped (e.g. password prompts).
+    open-output: func() -> option<writer>;
 }
 
 interface pty {
     use waos:kernel/handles@0.1.0.{handle};
     use waos:kernel/pipe@0.1.0.{reader, writer};
 
-    /// Host-owned virtual PTY pair (analogous to Unix `openpty()`): holds terminal control state
+    /// Host-owned virtual PTY pair (analogous to Unix `openpty()`): holds terminal state
     /// (`size`, `raw-mode`, `interrupt`) and implements the POSIX cooked/raw line discipline and
     /// `ONLCR` output translation between the master and slave byte streams.
     resource session {
@@ -29,24 +48,26 @@ interface pty {
         /// Returns `none` if already taken.
         take-master-output: func() -> option<reader>;
 
-        /// Slave-side stdin handle for binding at `/svc/cli.stdin`. Returns `none` if already taken.
+        /// Slave-side stdin handle (exposing both `ByteReader` and `Terminal`) for binding at
+        /// `/svc/cli.stdin`. Returns `none` if already taken.
         take-slave-stdin: func() -> option<handle>;
 
-        /// Slave-side stdout/stderr handle for binding at `/svc/cli.stdout` and `/svc/cli.stderr`.
-        /// Returns `none` if already taken; once bound into the child's namespace, `master-output`
-        /// receives clean EOF when the child exits.
+        /// Slave-side stdout/stderr handle (exposing both `ByteWriter` and `Terminal`) for
+        /// binding at `/svc/cli.stdout` and `/svc/cli.stderr`. Returns `none` if already taken;
+        /// once bound into the child's namespace, `master-output` receives clean EOF when the
+        /// child exits.
         take-slave-stdout: func() -> option<handle>;
 
-        /// Exports the child-side `Terminal` control capability for binding at `/svc/terminal.control`.
-        slave-control: func() -> handle;
+        /// Exports the child-side controlling `Terminal` capability for binding at `/svc/terminal`.
+        slave-terminal: func() -> handle;
 
-        /// Updates the terminal dimensions reported by `control.get-size`.
+        /// Updates the terminal dimensions reported by `tty.get-size` and `tty.watch-size`.
         set-size: func(cols: u16, rows: u16);
 
         /// Returns whether the child process currently has raw input mode enabled.
         is-raw-mode: func() -> bool;
 
-        /// Delivers an interrupt signal (Ctrl-C) waking any child awaiting `control.wait-interrupt`.
+        /// Delivers an interrupt signal (Ctrl-C) waking any child awaiting `tty.wait-interrupt`.
         interrupt: func();
     }
 }

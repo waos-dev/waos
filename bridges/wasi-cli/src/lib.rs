@@ -12,8 +12,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
-use waos_cap_terminal::{CAP_TERMINAL, Terminal};
-use waos_kernel::{ByteReader, ByteWriter, Namespace, ProcessEnv, ProcessHandle};
+use waos_cap_terminal::Terminal;
+use waos_kernel::{ByteReader, ByteWriter, Object, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, ProcessExit, WasmProcess};
 use wasmtime::component::{Access, FutureReader, HasData, Linker, Resource, StreamReader};
 
@@ -23,12 +23,28 @@ const STDIN_PATH: &str = "/svc/cli.stdin";
 const STDOUT_PATH: &str = "/svc/cli.stdout";
 const STDERR_PATH: &str = "/svc/cli.stderr";
 
-/// Registers stdin, stdout, and stderr capabilities in `ProcessEnv`.
+/// Registers stdin, stdout, and stderr byte-stream capabilities in `ProcessEnv`.
 pub fn with_stdio(
     env: ProcessEnv,
     stdin: Arc<dyn ByteReader>,
     stdout: Arc<dyn ByteWriter>,
     stderr: Arc<dyn ByteWriter>,
+) -> ProcessEnv {
+    with_stdio_objects(
+        env,
+        Object::from(stdin),
+        Object::from(stdout),
+        Object::from(stderr),
+    )
+}
+
+/// Registers pre-assembled stdio kernel [`Object`] handles (e.g. TTY stream handles exposing both
+/// `ByteReader`/`ByteWriter` and `Terminal`) in `ProcessEnv`.
+pub fn with_stdio_objects(
+    env: ProcessEnv,
+    stdin: Object,
+    stdout: Object,
+    stderr: Object,
 ) -> ProcessEnv {
     env.bind(STDIN_PATH, stdin)
         .bind(STDOUT_PATH, stdout)
@@ -178,7 +194,7 @@ impl terminal_output::HostTerminalOutput for CliView<'_> {
 
 impl terminal_stdin::Host for CliView<'_> {
     fn get_terminal_stdin(&mut self) -> wasmtime::Result<Option<Resource<TerminalInputRep>>> {
-        if has_terminal(self.0) {
+        if stream_is_terminal(self.0, STDIN_PATH) {
             Ok(Some(Resource::new_own(0)))
         } else {
             Ok(None)
@@ -188,7 +204,7 @@ impl terminal_stdin::Host for CliView<'_> {
 
 impl terminal_stdout::Host for CliView<'_> {
     fn get_terminal_stdout(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
-        if has_terminal(self.0) {
+        if stream_is_terminal(self.0, STDOUT_PATH) {
             Ok(Some(Resource::new_own(1)))
         } else {
             Ok(None)
@@ -198,7 +214,7 @@ impl terminal_stdout::Host for CliView<'_> {
 
 impl terminal_stderr::Host for CliView<'_> {
     fn get_terminal_stderr(&mut self) -> wasmtime::Result<Option<Resource<TerminalOutputRep>>> {
-        if has_terminal(self.0) {
+        if stream_is_terminal(self.0, STDERR_PATH) {
             Ok(Some(Resource::new_own(2)))
         } else {
             Ok(None)
@@ -206,11 +222,8 @@ impl terminal_stderr::Host for CliView<'_> {
     }
 }
 
-fn has_terminal(process: &ProcessHandle) -> bool {
-    process
-        .namespace()
-        .get::<dyn Terminal>(&Namespace::service_path(CAP_TERMINAL))
-        .is_some()
+fn stream_is_terminal(process: &ProcessHandle, path: &str) -> bool {
+    process.namespace().get::<dyn Terminal>(path).is_some()
 }
 
 impl environment::Host for CliView<'_> {

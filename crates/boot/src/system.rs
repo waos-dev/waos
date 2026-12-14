@@ -20,7 +20,7 @@ use waos_bridge_waos_permissions::with_permission_broker;
 use waos_bridge_waos_system::with_system;
 use waos_bridge_waos_terminal::with_terminal;
 use waos_bridge_waos_views::with_display;
-use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio};
+use waos_bridge_wasi_cli::{EmptyStdin, HostStderr, HostStdin, HostStdout, with_stdio_objects};
 use waos_bridge_wasi_clocks::with_clocks;
 use waos_bridge_wasi_fs::mount as mount_dir;
 use waos_bridge_wasi_http::with_http;
@@ -55,10 +55,10 @@ use waos_cap_spawn::{
     spawn_executable,
 };
 use waos_cap_system::{SystemHandle, SystemInfo, SystemProvider};
-use waos_cap_terminal::Terminal;
+use waos_cap_terminal::{Terminal, terminal_reader, terminal_writer};
 use waos_cap_views::{Display, DisplayFactory, DisplayHandle, DisplayProvider};
 use waos_kernel::{
-    ByteReader, ByteWriter, Kernel, Namespace, ProcessEnv, ProcessHandle, RevokeToken,
+    ByteReader, ByteWriter, Kernel, Namespace, Object, ProcessEnv, ProcessHandle, RevokeToken,
 };
 use waos_runner_wasm::{Runner, SignedCodeLoader};
 
@@ -66,18 +66,45 @@ use crate::{AppContainer, AppLaunch, AppSession, AppStorage, package_resolver};
 
 /// Standard I/O streams attached to a launched process.
 pub struct Stdio {
-    pub stdin: Arc<dyn ByteReader>,
-    pub stdout: Arc<dyn ByteWriter>,
-    pub stderr: Arc<dyn ByteWriter>,
+    pub stdin: Object,
+    pub stdout: Object,
+    pub stderr: Object,
 }
 
 impl Stdio {
-    /// Connects process stdio to the host terminal's stdin, stdout, and stderr.
+    /// Connects process stdio to the host process's stdin, stdout, and stderr.
+    ///
+    /// When a controlling `terminal` is provided, each stream that is itself a host TTY exposes
+    /// the [`Terminal`] interface on its handle (never inferred across streams).
     pub fn host() -> Self {
+        Self::host_with_terminal(None)
+    }
+
+    /// Connects process stdio to the host's stdin, stdout, and stderr, attaching `terminal` to
+    /// whichever individual host streams are terminals (`io::IsTerminal`).
+    pub fn host_with_terminal(terminal: Option<Arc<dyn Terminal>>) -> Self {
+        use std::io::{self, IsTerminal};
+
+        let stdin_reader: Arc<dyn ByteReader> = Arc::new(HostStdin);
+        let stdout_writer: Arc<dyn ByteWriter> = Arc::new(HostStdout);
+        let stderr_writer: Arc<dyn ByteWriter> = Arc::new(HostStderr);
+
+        let stdin = match (&terminal, io::stdin().is_terminal()) {
+            (Some(term), true) => terminal_reader(stdin_reader, term.clone()),
+            _ => Object::from(stdin_reader),
+        };
+        let stdout = match (&terminal, io::stdout().is_terminal()) {
+            (Some(term), true) => terminal_writer(stdout_writer, term.clone()),
+            _ => Object::from(stdout_writer),
+        };
+        let stderr = match (&terminal, io::stderr().is_terminal()) {
+            (Some(term), true) => terminal_writer(stderr_writer, term.clone()),
+            _ => Object::from(stderr_writer),
+        };
         Self {
-            stdin: Arc::new(HostStdin),
-            stdout: Arc::new(HostStdout),
-            stderr: Arc::new(HostStderr),
+            stdin,
+            stdout,
+            stderr,
         }
     }
 
@@ -87,6 +114,16 @@ impl Stdio {
         stdout: Arc<dyn ByteWriter>,
         stderr: Arc<dyn ByteWriter>,
     ) -> Self {
+        Self {
+            stdin: Object::from(stdin),
+            stdout: Object::from(stdout),
+            stderr: Object::from(stderr),
+        }
+    }
+
+    /// Connects process stdio to pre-assembled kernel [`Object`] handles (e.g. PTY slave handles
+    /// carrying both byte-stream and [`Terminal`] interfaces).
+    pub fn handles(stdin: Object, stdout: Object, stderr: Object) -> Self {
         Self {
             stdin,
             stdout,
@@ -697,7 +734,7 @@ impl System {
     }
 
     async fn assemble_env(&self, spec: LaunchSpec, identity: &str) -> Result<ProcessEnv, String> {
-        let mut env = with_stdio(
+        let mut env = with_stdio_objects(
             ProcessEnv::new().with_identity(identity),
             spec.stdio.stdin,
             spec.stdio.stdout,

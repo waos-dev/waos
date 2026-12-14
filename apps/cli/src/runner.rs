@@ -1,12 +1,11 @@
 //! Headless guest component runner (`waos run`).
 
-use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use waos_boot::{LaunchSpec, System};
+use waos_boot::{LaunchSpec, Stdio, System};
 use waos_cap_clocks::HostClock;
 use waos_cap_files::{DirHandle, HostDirectory};
 use waos_cap_http::{CAP_HTTP, HostHttp};
@@ -14,7 +13,7 @@ use waos_cap_packages::{DirPackageStore, HostPackageManager};
 use waos_cap_permissions::AllowListPrompter;
 use waos_cap_random::HostRandom;
 use waos_cap_sockets::{CAP_SOCKETS, HostSockets};
-use waos_cap_terminal::HostTerminal;
+use waos_cap_terminal::{HostTerminal, Terminal};
 use waos_kernel::{ExitStatus, RevokeGate};
 
 use crate::args::RunConfig;
@@ -96,8 +95,11 @@ fn build_launch_spec(
     gate: &RevokeGate,
 ) -> Result<LaunchSpec, String> {
     let mut spec = LaunchSpec::new(name);
-    if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        spec = spec.with_terminal(Arc::new(HostTerminal::new()));
+    if let Some(terminal) = HostTerminal::open() {
+        let terminal: Arc<dyn Terminal> = Arc::new(terminal);
+        spec = spec
+            .with_stdio(Stdio::host_with_terminal(Some(terminal.clone())))
+            .with_terminal(terminal);
     }
     for mount in &config.mounts {
         let dir = HostDirectory::open(&mount.host_path)

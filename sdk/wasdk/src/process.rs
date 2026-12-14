@@ -242,7 +242,7 @@ impl Command {
         let slave_out = session
             .take_slave_stdout()
             .ok_or_else(|| io::Error::other("pty slave stdout unavailable"))?;
-        let slave_ctrl = session.slave_control();
+        let slave_term = session.slave_terminal();
 
         let mut extra = self.extra_services.clone();
         extra.push("/svc/packages.read".to_owned());
@@ -254,7 +254,7 @@ impl Command {
         bindings.push(("/svc/cli.stdin".to_owned(), &slave_in));
         bindings.push(("/svc/cli.stdout".to_owned(), &slave_out));
         bindings.push(("/svc/cli.stderr".to_owned(), &slave_out));
-        bindings.push(("/svc/terminal.control".to_owned(), &slave_ctrl));
+        bindings.push(("/svc/terminal".to_owned(), &slave_term));
 
         let env = self.build_env(true);
         let child = spawn_with_namespace(&url, &self.program, &self.args, env, bindings).await?;
@@ -262,7 +262,7 @@ impl Command {
         drop(owned);
         drop(slave_in);
         drop(slave_out);
-        drop(slave_ctrl);
+        drop(slave_term);
 
         Ok(TerminalChild {
             process: child,

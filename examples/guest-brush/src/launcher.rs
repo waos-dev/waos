@@ -17,7 +17,7 @@ use crate::pipes::{self, PipeReaderEnd, PipeWriterEnd};
 use crate::waos::kernel::handles::Handle;
 use crate::waos::kernel::namespace;
 use crate::waos::kernel::process::{self, ExitStatus, SpawnConfig};
-use crate::waos::terminal::control;
+use crate::waos::terminal::tty;
 
 const INTERRUPTED: u8 = 130;
 const KILLED: u8 = 137;
@@ -42,18 +42,6 @@ impl ProcessLauncher for Launcher {
             {
                 owned.push((path, h));
             }
-        }
-
-        // Forward `/svc/terminal.control` only when child inherits both stdin and stdout from terminal.
-        let inherits_terminal = matches!(
-            request.open_files.try_fd(OpenFiles::STDIN_FD),
-            Some(OpenFile::Stdin(_))
-        ) && matches!(
-            request.open_files.try_fd(OpenFiles::STDOUT_FD),
-            Some(OpenFile::Stdout(_))
-        );
-        if inherits_terminal && let Some(h) = namespace::get_handle("/svc/terminal.control") {
-            owned.push(("/svc/terminal.control".to_owned(), h));
         }
 
         for (fd, svc_path) in STANDARD_STREAMS {
@@ -94,7 +82,7 @@ impl ProcessLauncher for Launcher {
                     ExitStatus::Killed => Ok(ExecutionResult::new(KILLED)),
                     ExitStatus::Crashed(reason) => Err(io::Error::other(reason)),
                 },
-                true = control::wait_interrupt() => {
+                true = tty::wait_interrupt() => {
                     child.kill();
                     let _ = child.wait().await;
                     Ok(ExecutionResult::new(INTERRUPTED))
@@ -135,6 +123,7 @@ fn should_forward(path: &str) -> bool {
             | "/svc/random.source"
             | "/svc/http"
             | "/svc/sockets"
+            | "/svc/terminal"
     )
 }
 

@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 use unicode_width::UnicodeWidthChar;
-use waos_kernel::{ByteReader, ByteWriter};
+use waos_kernel::{ByteReader, ByteWriter, Object};
 
-use crate::{Terminal, VirtualTerminal};
+use crate::{Terminal, VirtualTerminal, terminal_reader, terminal_writer};
 
 const PTY_CHANNEL_CAPACITY: usize = 64;
 const TAB_STOP: usize = 8;
@@ -71,6 +71,7 @@ impl PtySession {
             column,
             prev_was_cr: Mutex::new(false),
         });
+        terminal.attach_direct_io(slave_stdin.clone(), Arc::downgrade(&slave_stdout));
 
         Self {
             terminal,
@@ -113,8 +114,22 @@ impl PtySession {
             .take()
     }
 
-    /// Returns the slave-side `Terminal` control capability for binding at `/svc/terminal.control`.
-    pub fn slave_control(&self) -> Arc<dyn Terminal> {
+    /// Takes the slave-side stdin `ByteReader` wrapped as a TTY handle (`ByteReader` + `Terminal`)
+    /// for binding at `/svc/cli.stdin`.
+    pub fn take_slave_stdin_handle(&self) -> Option<Object> {
+        self.take_slave_stdin()
+            .map(|reader| terminal_reader(reader, self.slave_terminal()))
+    }
+
+    /// Takes the slave-side stdout/stderr `ByteWriter` wrapped as a TTY handle (`ByteWriter` +
+    /// `Terminal`) for binding at `/svc/cli.stdout` and `/svc/cli.stderr`.
+    pub fn take_slave_stdout_handle(&self) -> Option<Object> {
+        self.take_slave_stdout()
+            .map(|writer| terminal_writer(writer, self.slave_terminal()))
+    }
+
+    /// Returns the slave-side controlling `Terminal` capability for binding at `/svc/terminal`.
+    pub fn slave_terminal(&self) -> Arc<dyn Terminal> {
         self.terminal.clone()
     }
 
@@ -642,7 +657,7 @@ mod tests {
         assert_eq!(out, b"hi\r\n");
 
         // Ctrl-C in cooked mode interrupts slave and echoes ^C\r\n.
-        let ctrl = pty.slave_control();
+        let ctrl = pty.slave_terminal();
         let waiter = tokio::spawn(async move { ctrl.wait_interrupt().await });
         tokio::task::yield_now().await;
         master_in
@@ -726,7 +741,7 @@ mod tests {
         let pty = PtySession::new(80, 24);
         let master_in = pty.take_master_input().unwrap();
         let slave_in = pty.take_slave_stdin().unwrap();
-        let ctrl = pty.slave_control();
+        let ctrl = pty.slave_terminal();
         ctrl.set_raw_mode(true).unwrap();
 
         master_in
@@ -735,5 +750,40 @@ mod tests {
             .unwrap();
         let received = slave_in.read_chunk(64).await.unwrap();
         assert_eq!(received, b"\x03hello\r");
+    }
+
+    #[tokio::test]
+    async fn pty_slave_handles_carry_terminal_interface_and_direct_tty_io() {
+        let pty = PtySession::new(80, 24);
+        let master_in = pty.take_master_input().unwrap();
+        let master_out = pty.take_master_output().unwrap();
+        let stdin_obj = pty.take_slave_stdin_handle().unwrap();
+        let stdout_obj = pty.take_slave_stdout_handle().unwrap();
+
+        assert!(stdin_obj.get::<dyn ByteReader>().is_some());
+        assert!(stdin_obj.get::<dyn Terminal>().is_some());
+        assert!(stdout_obj.get::<dyn ByteWriter>().is_some());
+        assert!(stdout_obj.get::<dyn Terminal>().is_some());
+
+        // Direct `/dev/tty` open_input / open_output work through the controlling terminal.
+        let term = pty.slave_terminal();
+        let mut size_rx = term.watch_size();
+        pty.set_size(132, 43);
+        size_rx.changed().await.unwrap();
+        assert_eq!(*size_rx.borrow_and_update(), (132, 43));
+
+        term.set_raw_mode(true).unwrap();
+        let direct_in = term.open_input().unwrap();
+        let direct_out = term.open_output().unwrap();
+        master_in.write_chunk(b"q".to_vec()).await.unwrap();
+        assert_eq!(direct_in.read_chunk(8).await.unwrap(), b"q");
+        direct_out.write_chunk(b"prompt:".to_vec()).await.unwrap();
+        assert_eq!(master_out.read_chunk(16).await.unwrap(), b"prompt:");
+
+        // Dropping stdout handles + direct_out still yields clean EOF on master_out.
+        drop(direct_out);
+        drop(stdout_obj);
+        assert!(master_out.read_chunk(16).await.unwrap().is_empty());
+        assert!(term.open_output().is_none());
     }
 }

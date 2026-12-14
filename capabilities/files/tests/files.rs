@@ -157,12 +157,21 @@ async fn read_link_follows_posix_and_wasi_conventions() {
     // Non-symlinks must return Invalid (EINVAL) so wasi-libc realpath() / std::fs::canonicalize works.
     assert_eq!(root.read_link("regular.txt").await, Err(FileError::Invalid));
     assert_eq!(root.read_link("subdir").await, Err(FileError::Invalid));
-    assert_eq!(root.read_link("missing.txt").await, Err(FileError::NotFound));
+    assert_eq!(
+        root.read_link("missing.txt").await,
+        Err(FileError::NotFound)
+    );
 
     #[cfg(unix)]
     {
-        assert_eq!(root.read_link("rel-link").await, Ok("regular.txt".to_owned()));
+        assert_eq!(
+            root.read_link("rel-link").await,
+            Ok("regular.txt".to_owned())
+        );
         // WASI readlink-at forbids exposing absolute/rooted host paths.
-        assert_eq!(root.read_link("abs-link").await, Err(FileError::AccessDenied));
+        assert_eq!(
+            root.read_link("abs-link").await,
+            Err(FileError::AccessDenied)
+        );
     }
 }

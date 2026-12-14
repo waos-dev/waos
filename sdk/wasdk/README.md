@@ -72,7 +72,7 @@ Raw `waos:*` WIT bindings for system tools (e.g. shells) and custom adapters:
 | `wasdk::os::pipe` | `waos:kernel/pipe@0.1.0` |
 | `wasdk::os::process` | `waos:kernel/process@0.1.0` |
 | `wasdk::os::permissions` | `waos:permissions/broker@0.1.0` |
-| `wasdk::os::terminal_control` | `waos:terminal/control@0.1.0` |
+| `wasdk::os::tty` | `waos:terminal/tty@0.1.0` |
 | `wasdk::os::terminal_pty` | `waos:terminal/pty@0.1.0` |
 | `wasdk::os::view_handles` | `waos:views/handles@0.1.0` |
 | `wasdk::os::surface_handles` | `waos:gpu/surface-handles@0.1.0` |

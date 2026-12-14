@@ -417,7 +417,10 @@ mod tests {
         // Virtual root, mount point, subdirectory, and regular file all return Invalid (EINVAL).
         assert_eq!(root.read_link("").await, Err(FileError::Invalid));
         assert_eq!(root.read_link("data").await, Err(FileError::Invalid));
-        assert_eq!(root.read_link("data/.config").await, Err(FileError::Invalid));
+        assert_eq!(
+            root.read_link("data/.config").await,
+            Err(FileError::Invalid)
+        );
         assert_eq!(
             root.read_link("data/.config/a.txt").await,
             Err(FileError::Invalid)

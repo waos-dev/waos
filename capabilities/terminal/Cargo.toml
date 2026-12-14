@@ -8,12 +8,12 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-tokio = { workspace = true, features = ["signal", "sync"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "signal", "sync"] }
 unicode-width = "0.2"
 waos-kernel.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["stdio", "termios"] }
+rustix = { version = "1", features = ["termios"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

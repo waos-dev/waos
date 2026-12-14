@@ -20,18 +20,30 @@ impl HandleId {
 }
 
 /// Type-erased capability object stored in a `HandleTable`.
+///
+/// An `Object` holds one or more typed interfaces (e.g., a TTY stream handle exposing both
+/// `dyn ByteReader` and `dyn Terminal`), queried uniformly via [`Object::get`].
 #[derive(Clone)]
-pub struct Object(Arc<dyn Any + Send + Sync>);
+pub struct Object(Arc<[Arc<dyn Any + Send + Sync>]>);
 
 impl Object {
     pub fn get<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        self.0.downcast_ref::<Arc<T>>().cloned()
+        self.0
+            .iter()
+            .find_map(|interface| interface.downcast_ref::<Arc<T>>().cloned())
+    }
+
+    /// Attaches an additional typed interface to this capability object.
+    pub fn with<T: ?Sized + Send + Sync + 'static>(self, interface: Arc<T>) -> Self {
+        let mut interfaces = self.0.to_vec();
+        interfaces.push(Arc::new(interface));
+        Object(Arc::from(interfaces))
     }
 }
 
 impl<T: ?Sized + Send + Sync + 'static> From<Arc<T>> for Object {
     fn from(object: Arc<T>) -> Object {
-        Object(Arc::new(object))
+        Object(Arc::from([Arc::new(object) as Arc<dyn Any + Send + Sync>]))
     }
 }
 
@@ -136,3 +148,42 @@ impl fmt::Display for HandleError {
 }
 
 impl std::error::Error for HandleError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    trait Foo: Send + Sync {
+        fn foo(&self) -> u32;
+    }
+
+    trait Bar: Send + Sync {
+        fn bar(&self) -> &'static str;
+    }
+
+    struct Impl;
+    impl Foo for Impl {
+        fn foo(&self) -> u32 {
+            42
+        }
+    }
+    impl Bar for Impl {
+        fn bar(&self) -> &'static str {
+            "ok"
+        }
+    }
+
+    #[test]
+    fn object_exposes_primary_and_attached_interfaces() {
+        let imp = Arc::new(Impl);
+        let obj = Object::from(imp.clone() as Arc<dyn Foo>).with(imp as Arc<dyn Bar>);
+
+        assert_eq!(obj.get::<dyn Foo>().unwrap().foo(), 42);
+        assert_eq!(obj.get::<dyn Bar>().unwrap().bar(), "ok");
+        assert!(obj.get::<String>().is_none());
+
+        let cloned = obj.clone();
+        assert_eq!(cloned.get::<dyn Foo>().unwrap().foo(), 42);
+        assert_eq!(cloned.get::<dyn Bar>().unwrap().bar(), "ok");
+    }
+}

@@ -30,7 +30,7 @@ wit_bindgen::generate!({
             import waos:kernel/pipe@0.1.0;
             import waos:kernel/process@0.1.0;
             import waos:permissions/broker@0.1.0;
-            import waos:terminal/control@0.1.0;
+            import waos:terminal/tty@0.1.0;
             import waos:terminal/pty@0.1.0;
             import wasdk:views/windows@0.1.0;
             import wasdk:views/screens@0.1.0;
@@ -114,7 +114,7 @@ pub mod os {
     pub use crate::waos::gpu::surface_handles;
     pub use crate::waos::kernel::{handles, namespace, pipe, process};
     pub use crate::waos::permissions::broker as permissions;
-    pub use crate::waos::terminal::{control as terminal_control, pty as terminal_pty};
+    pub use crate::waos::terminal::{pty as terminal_pty, tty};
     pub use crate::waos::views::handles as view_handles;
 }
 

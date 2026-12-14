@@ -8147,6 +8147,7 @@ dependencies = [
 name = "waos-bridge-waos-terminal"
 version = "0.1.4"
 dependencies = [
+ "futures",
  "waos-bridge-waos-kernel",
  "waos-cap-terminal",
  "waos-kernel",
