@@ -1,8 +1,9 @@
 //! Primary App Store-inspired `Packages` screen:
 //! - Spring-sliding `Discover` | `Installed` switcher + `Sources` / `Refresh` nav actions.
 //! - Scalable `Discover` layout: scrollbar-free category chips (`All`, `Apps`, `CLI Tools`),
-//!   horizontal Spotlight carousel (`PageView` with animated dots on phone, free-gliding shelf on
-//!   desktop), and `See All`-capped sections adapting between 1-column (phone) and 2-column (desktop).
+//!   Spotlight (`PageView` with animated dots on phone, width-filling card grid on wide screens),
+//!   and preview-capped sections adapting between one grouped card (phone) and two side-by-side
+//!   column cards (wide). A section shows `See All` only while it hides packages.
 //! - Smooth `AnimatedSwitcher` cross-fades across segment/category/search transitions and `Hero`
 //!   icon flight into `PackageDetailPage`.
 
@@ -19,7 +20,7 @@ use waft::{
     TextAlign, TextEditingController, TextEditingControllerLeaf, TextEditingControllerRef,
     TextOverflow, TextStyle, ValueChanged, ValueKey, WidgetRef,
 };
-use waft_cupertino::{CupertinoActivityIndicator, CupertinoIcons, CupertinoSearchTextField};
+use waft_cupertino::{CupertinoIcons, CupertinoSearchTextField};
 use waft_services::SystemMouseCursors;
 
 use crate::logic::sources::{
@@ -31,18 +32,25 @@ use crate::ui::components::{
 };
 
 use super::controls::{
-    PillStyle, filter_chip, glyph_tile, grouped_card, inline_error_banner, nav_icon_button,
-    nav_row, no_scrollbar_behavior, package_action_controls, package_icon_hero, pill_button,
+    GROUPED_CARD_SIDE_INSET, PillStyle, filter_chip, glyph_tile, grouped_card,
+    grouped_card_surface, inline_error_banner, nav_icon_button, nav_refresh_action, nav_row,
+    no_scrollbar_behavior, package_action_controls, package_icon_hero, pill_button,
     segmented_switcher, store_section_header, tinted_glyph_tile,
 };
 use super::spotlight::build_spotlight_shelf;
 
 /// Breakpoint switching package lists from single-column (phone) to 2-column (desktop/tablet).
 const TWO_COLUMN_BREAKPOINT: f64 = 560.0;
-/// Maximum items previewed per section in `Discover -> All` before revealing `See All`.
-const ALL_SECTION_PREVIEW_LIMIT: usize = 4;
-/// Maximum GUI apps highlighted in the horizontal Featured Spotlight shelf.
+/// Packages previewed per section in `Discover -> All` on compact widths.
+const COMPACT_SECTION_PREVIEW_LIMIT: usize = 4;
+/// Packages previewed per section in `Discover -> All` on wide widths (four rows of two).
+const WIDE_SECTION_PREVIEW_LIMIT: usize = 8;
+/// Maximum GUI apps highlighted in the Spotlight shelf.
 const SPOTLIGHT_CARD_LIMIT: usize = 6;
+/// Gutter between the two column cards of a wide package grid.
+const PACKAGE_GRID_GUTTER: f64 = 16.0;
+/// Hairline inset of a package row: icon (42) + row padding (14) + spacing (12).
+const PACKAGE_ROW_HAIRLINE_INSET: f64 = 68.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BrowseSegment {
@@ -280,16 +288,7 @@ fn build_trailing_actions(
         theme,
         on_open_sources,
     );
-
-    let refresh_btn: WidgetRef = if refreshing {
-        SizedBox::new()
-            .width(30.0)
-            .height(30.0)
-            .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.0)))
-            .into_widget()
-    } else {
-        nav_icon_button(CupertinoIcons::arrow_clockwise(), false, theme, on_refresh)
-    };
+    let refresh_btn = nav_refresh_action(refreshing, theme, on_refresh);
 
     Row::new()
         .main_axis_size(MainAxisSize::Min)
@@ -440,16 +439,16 @@ fn build_discover_sections(
     match category {
         DiscoverCategory::All => {
             if !apps.is_empty() {
-                let see_all = {
-                    let cb = Rc::clone(on_select_category);
-                    Some((
-                        "See All",
-                        Listener::new(move |app| cb(app, DiscoverCategory::Apps)),
-                    ))
-                };
-                items.push(store_section_header("Apps", see_all, None, theme));
                 let featured: Vec<&StorePackageModel> =
                     apps.iter().copied().take(SPOTLIGHT_CARD_LIMIT).collect();
+                items.push(preview_section_header(
+                    "Apps",
+                    apps.len(),
+                    featured.len(),
+                    ("app", "apps"),
+                    see_all(on_select_category, DiscoverCategory::Apps),
+                    theme,
+                ));
                 items.push(build_spotlight_shelf(
                     &featured,
                     two_columns,
@@ -459,25 +458,17 @@ fn build_discover_sections(
                 ));
             }
             if !tools.is_empty() {
-                let see_all = (tools.len() > ALL_SECTION_PREVIEW_LIMIT).then(|| {
-                    let cb = Rc::clone(on_select_category);
-                    (
-                        "See All",
-                        Listener::new(move |app| cb(app, DiscoverCategory::CliTools)),
-                    )
-                });
                 let preview: Vec<&StorePackageModel> = tools
                     .iter()
                     .copied()
-                    .take(ALL_SECTION_PREVIEW_LIMIT)
+                    .take(section_preview_limit(two_columns))
                     .collect();
-                let caption = see_all
-                    .is_none()
-                    .then(|| count_caption(tools.len(), "tool", "tools"));
-                items.push(store_section_header(
+                items.push(preview_section_header(
                     "Command-Line Tools",
-                    see_all,
-                    caption,
+                    tools.len(),
+                    preview.len(),
+                    ("tool", "tools"),
+                    see_all(on_select_category, DiscoverCategory::CliTools),
                     theme,
                 ));
                 items.push(build_package_grid(
@@ -677,8 +668,39 @@ fn build_category_bar(
         .into_widget()
 }
 
-/// Renders packages as a single-column grouped card on compact widths, or a balanced 2-column
-/// App Store grid inside a grouped card on desktop/tablet widths.
+fn section_preview_limit(two_columns: bool) -> usize {
+    if two_columns {
+        WIDE_SECTION_PREVIEW_LIMIT
+    } else {
+        COMPACT_SECTION_PREVIEW_LIMIT
+    }
+}
+
+fn see_all(on_select: &ValueChanged<DiscoverCategory>, category: DiscoverCategory) -> Listener {
+    let on_select = Rc::clone(on_select);
+    Listener::new(move |app| on_select(app, category))
+}
+
+/// Header of a section showing `displayed` of `total` packages: `See All` while some are hidden,
+/// the count otherwise.
+fn preview_section_header(
+    title: &str,
+    total: usize,
+    displayed: usize,
+    (singular, plural): (&str, &str),
+    on_see_all: Listener,
+    theme: &WaosTheme,
+) -> WidgetRef {
+    if total > displayed {
+        store_section_header(title, Some(("See All", on_see_all)), None, theme)
+    } else {
+        let caption = count_caption(total, singular, plural);
+        store_section_header(title, None, Some(caption), theme)
+    }
+}
+
+/// Renders packages as one grouped card on compact widths, or as two side-by-side column cards
+/// (left: first half, right: second half) separated by `PACKAGE_GRID_GUTTER` on wide widths.
 fn build_package_grid(
     packages: &[&StorePackageModel],
     allow_cli_remove: bool,
@@ -686,37 +708,38 @@ fn build_package_grid(
     theme: &WaosTheme,
     actions: &RowActions,
 ) -> WidgetRef {
-    if !two_columns {
-        let rows: Vec<WidgetRef> = packages
+    let rows = |column: &[&StorePackageModel]| -> Vec<WidgetRef> {
+        column
             .iter()
             .map(|pkg| build_package_row(pkg, allow_cli_remove, theme, actions))
-            .collect();
-        return grouped_card(rows, 68.0, theme);
+            .collect()
+    };
+    if !two_columns {
+        return grouped_card(rows(packages), PACKAGE_ROW_HAIRLINE_INSET, theme);
     }
 
-    let mut paired_rows: Vec<WidgetRef> = Vec::with_capacity(packages.len().div_ceil(2));
-    for chunk in packages.chunks(2) {
-        let left = Expanded::new(build_package_row(
-            chunk[0],
-            allow_cli_remove,
-            theme,
-            actions,
-        ))
-        .into_widget();
-        let right = if let Some(second) = chunk.get(1) {
-            Expanded::new(build_package_row(second, allow_cli_remove, theme, actions)).into_widget()
+    let (left, right) = packages.split_at(packages.len().div_ceil(2));
+    let column_card = |column: &[&StorePackageModel]| -> WidgetRef {
+        let card = if column.is_empty() {
+            SizedBox::new().into_widget()
         } else {
-            Expanded::new(SizedBox::new()).into_widget()
+            grouped_card_surface(rows(column), PACKAGE_ROW_HAIRLINE_INSET, theme)
         };
-        paired_rows.push(
-            Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .spacing(6.0)
-                .children([left, right])
-                .into_widget(),
-        );
-    }
-    grouped_card(paired_rows, 14.0, theme)
+        Expanded::new(card).into_widget()
+    };
+    Padding::new(EdgeInsetsGeometry::from_ltrb(
+        GROUPED_CARD_SIDE_INSET,
+        0.0,
+        GROUPED_CARD_SIDE_INSET,
+        0.0,
+    ))
+    .child(
+        Row::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(PACKAGE_GRID_GUTTER)
+            .children([column_card(left), column_card(right)]),
+    )
+    .into_widget()
 }
 
 fn build_search_bar(search_controller: TextEditingControllerRef, theme: &WaosTheme) -> WidgetRef {
@@ -920,4 +943,145 @@ fn build_package_row(
 fn count_caption(count: usize, singular: &str, plural: &str) -> String {
     let noun = if count == 1 { singular } else { plural };
     format!("{count} {noun}")
+}
+
+#[cfg(test)]
+mod tests {
+    use waft::Size;
+    use waft::testing::{WidgetTester, find};
+    use waft_cupertino::CupertinoApp;
+    use waos_cap_packages::Presentation;
+
+    use super::*;
+
+    const PHONE: Size = Size::new(390.0, 844.0);
+    const IPAD_LANDSCAPE: Size = Size::new(1180.0, 820.0);
+
+    fn package(name: &str, presentation: Presentation) -> StorePackageModel {
+        StorePackageModel {
+            id: format!("waos.app/{}", name.to_lowercase().replace(' ', "-")),
+            name: name.to_owned(),
+            version: Some("1.0.0".to_owned()),
+            installed_version: None,
+            description: None,
+            homepage: None,
+            repository: None,
+            license: None,
+            presentation,
+            commands: Vec::new(),
+            dependencies: Vec::new(),
+            size: None,
+            icon_bytes: None,
+            source_spec: Some("list.waos.app".to_owned()),
+            package_ref: None,
+            sha256: None,
+            state: PackageInstallState::Available,
+        }
+    }
+
+    fn model(apps: &[&str], tools: &[&str]) -> StoreModel {
+        let apps = apps.iter().map(|n| package(n, Presentation::Window));
+        let tools = tools.iter().map(|n| package(n, Presentation::Terminal));
+        StoreModel {
+            packages: apps.chain(tools).collect(),
+            ..StoreModel::default()
+        }
+    }
+
+    fn pump_packages_page(tester: &mut WidgetTester, model: StoreModel, surface: Size) {
+        tester.set_surface_size(Some(surface));
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(PackagesPage {
+                    model,
+                    chrome: PageChrome::Mobile,
+                    on_refresh: Listener::new(|_| {}),
+                    on_install: Rc::new(|_, _| {}),
+                    on_uninstall: Rc::new(|_, _| {}),
+                    on_open_app: Rc::new(|_, _| {}),
+                    on_select_package: Rc::new(|_, _| {}),
+                    on_open_sources: Listener::new(|_| {}),
+                    on_install_file: Listener::new(|_| {}),
+                    on_dismiss_error: Listener::new(|_| {}),
+                })
+                .into_widget(),
+        );
+        tester.pump();
+    }
+
+    fn pump_trailing_actions(tester: &mut WidgetTester, refreshing: bool) {
+        tester.pump_widget(
+            CupertinoApp::new()
+                .debug_show_checked_mode_banner(false)
+                .home(Center::new().child(build_trailing_actions(
+                    refreshing,
+                    false,
+                    &WaosTheme::dark(),
+                    Listener::new(|_| {}),
+                    Listener::new(|_| {}),
+                )))
+                .into_widget(),
+        );
+        tester.pump();
+    }
+
+    #[test]
+    fn refreshing_keeps_the_sources_button_in_place() {
+        let sources_icon = CupertinoIcons::square_stack_3d_up();
+        let mut tester = WidgetTester::new();
+
+        pump_trailing_actions(&mut tester, false);
+        let idle = tester.get_rect(find::by_icon(&sources_icon));
+        pump_trailing_actions(&mut tester, true);
+        let refreshing = tester.get_rect(find::by_icon(&sources_icon));
+
+        assert_eq!((idle.left, idle.top), (refreshing.left, refreshing.top));
+    }
+
+    #[test]
+    fn apps_section_offers_see_all_only_while_it_hides_apps() {
+        let mut tester = WidgetTester::new();
+
+        pump_packages_page(&mut tester, model(&["Zed", "Paint"], &[]), IPAD_LANDSCAPE);
+        assert!(find::text("See All").evaluate(&tester).is_empty());
+        assert!(!find::text("2 apps").evaluate(&tester).is_empty());
+
+        let seven_apps = ["A1", "A2", "A3", "A4", "A5", "A6", "A7"];
+        pump_packages_page(&mut tester, model(&seven_apps, &[]), IPAD_LANDSCAPE);
+        assert!(!find::text("See All").evaluate(&tester).is_empty());
+    }
+
+    #[test]
+    fn wide_screens_preview_more_tools_than_phones() {
+        let six_tools = ["T1", "T2", "T3", "T4", "T5", "T6"];
+        let mut tester = WidgetTester::new();
+
+        pump_packages_page(&mut tester, model(&[], &six_tools), IPAD_LANDSCAPE);
+        assert!(find::text("See All").evaluate(&tester).is_empty());
+        assert!(!find::text("T6").evaluate(&tester).is_empty());
+
+        pump_packages_page(&mut tester, model(&[], &six_tools), PHONE);
+        assert!(!find::text("See All").evaluate(&tester).is_empty());
+        assert!(find::text("T6").evaluate(&tester).is_empty());
+    }
+
+    #[test]
+    fn wide_package_grid_splits_into_side_by_side_column_cards() {
+        let mut tester = WidgetTester::new();
+
+        pump_packages_page(
+            &mut tester,
+            model(&[], &["Tool A", "Tool B", "Tool C", "Tool D"]),
+            IPAD_LANDSCAPE,
+        );
+
+        let first_left = tester.get_rect(find::text("Tool A"));
+        let second_left = tester.get_rect(find::text("Tool B"));
+        let first_right = tester.get_rect(find::text("Tool C"));
+        assert_eq!(first_left.top, first_right.top);
+        assert!(first_right.left > first_left.right + PACKAGE_GRID_GUTTER);
+        assert_eq!(first_left.left, second_left.left);
+        assert!(second_left.top > first_left.bottom);
+    }
 }

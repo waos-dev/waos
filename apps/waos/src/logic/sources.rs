@@ -1,11 +1,17 @@
-//! Pure-Rust package sources and store view-model projection.
+//! Package sources, store view-model projection, and the Store's stale-while-revalidate
+//! disk cache ([`SourceCache`]).
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use waos_cap_packages::{
     InstallProgress, PackageManifest, PackageSourceLocation, Presentation, SourcePackage,
-    resolve_source_location,
+    resolve_source_location, sha256_hex,
 };
 
 /// Fetch status of one configured package source.
@@ -99,6 +105,153 @@ pub struct FetchedSource {
     pub spec: String,
     pub status: SourceStatus,
     pub packages: Vec<SourcePackage>,
+}
+
+/// How long a started refresh keeps the catalog fresh; `ensure_loaded` revalidates after it.
+pub const CATALOG_FRESH_FOR: Duration = Duration::from_secs(60);
+
+/// `true` while a refresh started at `last_refresh` is younger than [`CATALOG_FRESH_FOR`];
+/// `None` (never refreshed, or hydrated from disk) is stale.
+pub fn catalog_is_fresh(last_refresh: Option<Instant>, now: Instant) -> bool {
+    last_refresh.is_some_and(|at| now.saturating_duration_since(at) < CATALOG_FRESH_FOR)
+}
+
+/// Rebuilds `previous` in `specs` order, each `Loading`; a still-configured source keeps its
+/// packages so the catalog stays on screen while it revalidates.
+pub fn revalidating_sources(previous: Vec<FetchedSource>, specs: &[String]) -> Vec<FetchedSource> {
+    let mut previous_packages: HashMap<String, Vec<SourcePackage>> = previous
+        .into_iter()
+        .map(|src| (src.spec, src.packages))
+        .collect();
+    specs
+        .iter()
+        .map(|spec| FetchedSource {
+            spec: spec.clone(),
+            status: SourceStatus::Loading,
+            packages: previous_packages.remove(spec).unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// One remote icon to resolve: `icon_ref` as the source index names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconRequest {
+    pub pkg_id: String,
+    pub version: Option<String>,
+    pub icon_ref: String,
+}
+
+/// Icon requests of every package in `packages` that names an icon.
+pub fn icon_requests(packages: &[SourcePackage]) -> Vec<IconRequest> {
+    packages
+        .iter()
+        .filter_map(|pkg| {
+            Some(IconRequest {
+                pkg_id: pkg.id.clone(),
+                version: pkg.version.clone(),
+                icon_ref: pkg.icon.clone()?,
+            })
+        })
+        .collect()
+}
+
+const CATALOG_FILE: &str = "catalog.json";
+const ICONS_DIR: &str = "icons";
+
+/// Disk half of the Store's stale-while-revalidate cache: the last fetched index of each
+/// configured source (`catalog.json`) and each remote icon (`icons/<sha256>`), under one directory.
+///
+/// Invariant: every write lands in a unique temporary file renamed over its target, so a reader
+/// sees the old or the new file, never a torn one. An icon is keyed by
+/// `(pkg_id, version, icon_ref)`: a release that reuses an icon file name still refreshes it.
+#[derive(Debug)]
+pub struct SourceCache {
+    dir: PathBuf,
+}
+
+impl SourceCache {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Sources saved by the last [`save_catalog`](Self::save_catalog), in configured order, each
+    /// `Ready`; empty when nothing is cached or the file is unreadable.
+    pub fn load_catalog(&self) -> Vec<FetchedSource> {
+        let Ok(bytes) = fs::read(self.dir.join(CATALOG_FILE)) else {
+            return Vec::new();
+        };
+        let entries: Vec<(String, Vec<SourcePackage>)> =
+            serde_json::from_slice(&bytes).unwrap_or_default();
+        entries
+            .into_iter()
+            .map(|(spec, packages)| FetchedSource {
+                spec,
+                status: SourceStatus::Ready {
+                    package_count: packages.len(),
+                },
+                packages,
+            })
+            .collect()
+    }
+
+    /// Replaces the cached catalog with `sources`' packages, as `[[spec, [package…]]…]`.
+    pub fn save_catalog(&self, sources: &[FetchedSource]) -> io::Result<()> {
+        let entries: Vec<(&str, &[SourcePackage])> = sources
+            .iter()
+            .map(|src| (src.spec.as_str(), src.packages.as_slice()))
+            .collect();
+        let bytes = serde_json::to_vec(&entries).map_err(io::Error::other)?;
+        write_atomically(&self.dir.join(CATALOG_FILE), &bytes)
+    }
+
+    pub fn load_icon(&self, request: &IconRequest) -> Option<Arc<[u8]>> {
+        fs::read(self.icon_path(request)).ok().map(Arc::from)
+    }
+
+    pub fn save_icon(&self, request: &IconRequest, bytes: &[u8]) -> io::Result<()> {
+        write_atomically(&self.icon_path(request), bytes)
+    }
+
+    /// Cached icons of every package in `sources`, keyed by package id.
+    pub fn load_icons(&self, sources: &[FetchedSource]) -> HashMap<String, Arc<[u8]>> {
+        sources
+            .iter()
+            .flat_map(|src| icon_requests(&src.packages))
+            .filter_map(|request| {
+                let bytes = self.load_icon(&request)?;
+                Some((request.pkg_id, bytes))
+            })
+            .collect()
+    }
+
+    fn icon_path(&self, request: &IconRequest) -> PathBuf {
+        let key = format!(
+            "{}\n{}\n{}",
+            request.pkg_id,
+            request.version.as_deref().unwrap_or_default(),
+            request.icon_ref
+        );
+        self.dir.join(ICONS_DIR).join(sha256_hex(key.as_bytes()))
+    }
+}
+
+/// Writes `bytes` to a unique sibling temporary file, then renames it over `path`.
+fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("cache path has no parent directory"))?;
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("cache path has no file name"))?
+        .to_string_lossy();
+    let temp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(".{file_name}.{}.{temp_id}.tmp", std::process::id()));
+    fs::write(&temp, bytes)?;
+    fs::rename(&temp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
 }
 
 /// Projects configured sources, installed package manifests, cached icons, and active installs
@@ -573,5 +726,120 @@ mod tests {
         let local = describe_source("file:///tmp/my-repo");
         assert_eq!(local.title, "my-repo");
         assert_eq!(local.kind, SourceKind::Local);
+    }
+
+    fn fetched(spec: &str, status: SourceStatus, packages: Vec<SourcePackage>) -> FetchedSource {
+        FetchedSource {
+            spec: spec.to_owned(),
+            status,
+            packages,
+        }
+    }
+
+    fn with_icon(mut pkg: SourcePackage, icon_ref: &str) -> SourcePackage {
+        pkg.icon = Some(icon_ref.to_owned());
+        pkg
+    }
+
+    #[test]
+    fn catalog_is_fresh_only_within_the_fresh_period_of_a_started_refresh() {
+        let started = Instant::now();
+        assert!(!catalog_is_fresh(None, started));
+        assert!(catalog_is_fresh(Some(started), started));
+        assert!(!catalog_is_fresh(
+            Some(started),
+            started + CATALOG_FRESH_FOR
+        ));
+    }
+
+    #[test]
+    fn revalidating_sources_keeps_stale_packages_in_configured_order() {
+        let previous = vec![
+            fetched(
+                "a",
+                SourceStatus::Ready { package_count: 1 },
+                vec![source_pkg("zed", "Zed", None, true)],
+            ),
+            fetched(
+                "gone",
+                SourceStatus::Error("offline".to_owned()),
+                vec![source_pkg("old", "Old", None, false)],
+            ),
+        ];
+
+        let next = revalidating_sources(previous, &["new".to_owned(), "a".to_owned()]);
+
+        let specs: Vec<&str> = next.iter().map(|s| s.spec.as_str()).collect();
+        assert_eq!(specs, vec!["new", "a"]);
+        assert!(next.iter().all(|s| s.status == SourceStatus::Loading));
+        assert!(next[0].packages.is_empty());
+        assert_eq!(next[1].packages[0].id, "zed");
+    }
+
+    #[test]
+    fn source_cache_round_trips_the_catalog_as_ready_sources() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cache = SourceCache::new(dir.path().join("store-cache"));
+        let sources = vec![
+            fetched(
+                "b",
+                SourceStatus::Loading,
+                vec![source_pkg("wget", "Wget", Some("1.0.0"), false)],
+            ),
+            fetched("a", SourceStatus::Error("offline".to_owned()), Vec::new()),
+        ];
+
+        cache.save_catalog(&sources).expect("save catalog");
+        let loaded = cache.load_catalog();
+
+        let specs: Vec<&str> = loaded.iter().map(|s| s.spec.as_str()).collect();
+        assert_eq!(specs, vec!["b", "a"]);
+        assert_eq!(loaded[0].status, SourceStatus::Ready { package_count: 1 });
+        assert_eq!(loaded[0].packages, sources[0].packages);
+    }
+
+    #[test]
+    fn source_cache_without_a_catalog_loads_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cache = SourceCache::new(dir.path().to_path_buf());
+        assert!(cache.load_catalog().is_empty());
+    }
+
+    #[test]
+    fn source_cache_keys_icons_by_package_version_and_icon_ref() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cache = SourceCache::new(dir.path().to_path_buf());
+        let pkg = with_icon(source_pkg("zed", "Zed", Some("0.2.0"), true), "zed.png");
+        let request = icon_requests(std::slice::from_ref(&pkg)).remove(0);
+
+        cache.save_icon(&request, b"png").expect("save icon");
+
+        assert_eq!(cache.load_icon(&request).as_deref(), Some(&b"png"[..]));
+        let next_release = IconRequest {
+            version: Some("0.3.0".to_owned()),
+            ..request
+        };
+        assert_eq!(cache.load_icon(&next_release), None);
+    }
+
+    #[test]
+    fn source_cache_hydrates_icons_of_cached_packages_by_id() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cache = SourceCache::new(dir.path().to_path_buf());
+        let sources = vec![fetched(
+            "a",
+            SourceStatus::Ready { package_count: 2 },
+            vec![
+                with_icon(source_pkg("zed", "Zed", None, true), "zed.png"),
+                source_pkg("wget", "Wget", None, false),
+            ],
+        )];
+        let request = icon_requests(&sources[0].packages).remove(0);
+        cache.save_icon(&request, b"png").expect("save icon");
+
+        let icons = cache.load_icons(&sources);
+
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons.get("zed").map(|b| &b[..]), Some(&b"png"[..]));
     }
 }

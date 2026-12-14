@@ -294,7 +294,15 @@ fn create_shell_states(
     });
     let manager = Arc::new(AppManager::new(system, catalog).with_windows(display_hub));
     let launcher = app.new_entity(|cx| LauncherState::new(manager.clone(), rt_handle.clone(), cx));
-    let sources = app.new_entity(|cx| SourcesState::new(package_manager, manager, rt_handle, cx));
+    let sources = app.new_entity(|cx| {
+        SourcesState::with_cache_dir(
+            package_manager,
+            manager,
+            rt_handle,
+            state_root.join("store-cache"),
+            cx,
+        )
+    });
     (launcher, sources)
 }
 

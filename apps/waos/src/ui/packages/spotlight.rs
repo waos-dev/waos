@@ -1,7 +1,8 @@
-//! Horizontal App Store-style Spotlight shelf for GUI applications:
+//! App Store-style Spotlight shelf for GUI applications:
 //! - On compact/phone widths: snap-to-card `PageView` (`viewport_fraction: 0.84`, `pad_ends: false`)
 //!   with animated pill page indicator dots and hidden scrollbars.
-//! - On desktop/tablet widths: smooth scrollbar-free horizontal shelf showing 2.5+ cards.
+//! - On desktop/tablet widths: a grid of `spotlight_columns` equal cards filling the row, so the
+//!   shelf never ends in dead space.
 //! - Each card pairs a `Hero`-wrapped icon (smooth flight into `PackageDetailPage`) with
 //!   `PressableScale` tactile press feedback.
 
@@ -9,13 +10,13 @@ use std::fmt;
 use std::time::Duration;
 
 use waft::{
-    AnimatedContainer, App, Axis, BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide,
-    BorderStyle, BoxDecoration, BoxShadow, BuildContext, Center, Clip, ClipRSuperellipse, Color,
-    Column, CrossAxisAlignment, Curves, DecoratedBox, DecorationPosition, EdgeInsetsGeometry,
-    Expanded, FontWeight, Handle, IntoWidget, Listener, MainAxisAlignment, MainAxisSize, Offset,
-    Padding, PageController, PageView, Ref, RoundedSuperellipseBorder, Row, ScrollBehaviorRef,
-    ScrollConfiguration, ScrollControllerLeaf, ShapeDecoration, SingleChildScrollView, SizedBox,
-    State, StateData, StatefulWidget, Text, TextOverflow, TextStyle, WidgetRef,
+    AnimatedContainer, App, BlurStyle, BorderRadius, BorderRadiusGeometry, BorderSide, BorderStyle,
+    BoxDecoration, BoxShadow, BuildContext, Center, Clip, ClipRSuperellipse, Color, Column,
+    CrossAxisAlignment, Curves, DecoratedBox, DecorationPosition, EdgeInsetsGeometry, Expanded,
+    FontWeight, Handle, IntoWidget, LayoutBuilder, Listener, MainAxisAlignment, MainAxisSize,
+    Offset, Padding, PageController, PageView, Ref, RoundedSuperellipseBorder, Row,
+    ScrollBehaviorRef, ScrollControllerLeaf, ShapeDecoration, SizedBox, State, StateData,
+    StatefulWidget, Text, TextOverflow, TextStyle, WidgetRef,
 };
 
 use crate::logic::sources::{PackageInstallState, StorePackageModel, describe_source};
@@ -23,6 +24,13 @@ use crate::ui::components::{PressableScale, WaosTheme, app_icon_squircle};
 
 use super::browse::RowActions;
 use super::controls::{hairline, package_action_controls, package_icon_hero};
+
+/// Narrowest a wide Spotlight card gets before the grid drops a column.
+const SPOTLIGHT_MIN_CARD_WIDTH: f64 = 280.0;
+/// Gap between wide Spotlight cards, across and down.
+const SPOTLIGHT_GAP: f64 = 12.0;
+/// Inset of the wide Spotlight grid from both screen edges.
+const SPOTLIGHT_SIDE_INSET: f64 = 16.0;
 
 /// Builds the responsive Spotlight shelf for featured GUI applications.
 pub(super) fn build_spotlight_shelf(
@@ -33,25 +41,7 @@ pub(super) fn build_spotlight_shelf(
     actions: &RowActions,
 ) -> WidgetRef {
     if wide {
-        let cards: Vec<WidgetRef> = apps
-            .iter()
-            .map(|pkg| build_spotlight_card(pkg, Some(292.0), theme, actions))
-            .collect();
-        return Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 2.0, 0.0, 4.0))
-            .child(ScrollConfiguration::new(
-                no_scrollbars.clone(),
-                SingleChildScrollView::new()
-                    .scroll_direction(Axis::Horizontal)
-                    .padding(EdgeInsetsGeometry::from_ltrb(16.0, 2.0, 16.0, 6.0))
-                    .child(
-                        Row::new()
-                            .main_axis_size(MainAxisSize::Min)
-                            .cross_axis_alignment(CrossAxisAlignment::Start)
-                            .spacing(12.0)
-                            .children(cards),
-                    ),
-            ))
-            .into_widget();
+        return build_spotlight_grid(apps, theme, actions);
     }
 
     let pages: Vec<WidgetRef> = apps
@@ -60,7 +50,7 @@ pub(super) fn build_spotlight_shelf(
         .map(|(idx, pkg)| {
             let right_pad = if idx + 1 == apps.len() { 16.0 } else { 10.0 };
             Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 2.0, right_pad, 6.0))
-                .child(build_spotlight_card(pkg, None, theme, actions))
+                .child(build_spotlight_card(pkg, theme, actions))
                 .into_widget()
         })
         .collect();
@@ -70,6 +60,67 @@ pub(super) fn build_spotlight_shelf(
         no_scrollbars: no_scrollbars.clone(),
     }
     .into_widget()
+}
+
+/// Cards per row of a wide Spotlight grid: as many `SPOTLIGHT_MIN_CARD_WIDTH` cards as fit in
+/// `available_width`, but no more than `app_count`, so the cards always span the whole row.
+fn spotlight_columns(available_width: f64, app_count: usize) -> usize {
+    let fitting = ((available_width + SPOTLIGHT_GAP) / (SPOTLIGHT_MIN_CARD_WIDTH + SPOTLIGHT_GAP))
+        .floor()
+        .max(1.0) as usize;
+    fitting.min(app_count.max(1))
+}
+
+fn build_spotlight_grid(
+    apps: &[&StorePackageModel],
+    theme: &WaosTheme,
+    actions: &RowActions,
+) -> WidgetRef {
+    let cards: Vec<WidgetRef> = apps
+        .iter()
+        .map(|pkg| build_spotlight_card(pkg, theme, actions))
+        .collect();
+    LayoutBuilder::new(move |_app, _context, constraints| {
+        let available_width = constraints.max_width - 2.0 * SPOTLIGHT_SIDE_INSET;
+        let columns = spotlight_columns(available_width, cards.len());
+        let rows: Vec<WidgetRef> = cards
+            .chunks(columns)
+            .map(|row_cards| spotlight_grid_row(row_cards, columns))
+            .collect();
+        Padding::new(EdgeInsetsGeometry::from_ltrb(
+            SPOTLIGHT_SIDE_INSET,
+            4.0,
+            SPOTLIGHT_SIDE_INSET,
+            6.0,
+        ))
+        .child(
+            Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .spacing(SPOTLIGHT_GAP)
+                .children(rows),
+        )
+        .into_widget()
+    })
+    .into_widget()
+}
+
+/// One grid row of `columns` equal cells; a short last row keeps its cards' width.
+fn spotlight_grid_row(row_cards: &[WidgetRef], columns: usize) -> WidgetRef {
+    let cells: Vec<WidgetRef> = (0..columns)
+        .map(|idx| {
+            let cell = row_cards
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| SizedBox::new().into_widget());
+            Expanded::new(cell).into_widget()
+        })
+        .collect();
+    Row::new()
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .spacing(SPOTLIGHT_GAP)
+        .children(cells)
+        .into_widget()
 }
 
 struct SpotlightPageCarousel {
@@ -200,7 +251,6 @@ impl State for SpotlightPageCarouselState {
 
 fn build_spotlight_card(
     pkg: &StorePackageModel,
-    width: Option<f64>,
     theme: &WaosTheme,
     actions: &RowActions,
 ) -> WidgetRef {
@@ -342,7 +392,7 @@ fn build_spotlight_card(
         BlurStyle::Normal,
     );
 
-    let card = DecoratedBox::new(
+    DecoratedBox::new(
         ShapeDecoration::new(RoundedSuperellipseBorder::new(
             BorderSide::NONE,
             Some(corners),
@@ -376,10 +426,25 @@ fn build_spotlight_card(
                 ),
             ),
         ),
-    );
+    )
+    .into_widget()
+}
 
-    match width {
-        Some(w) => SizedBox::new().width(w).child(card).into_widget(),
-        None => card.into_widget(),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spotlight_columns_fill_the_row_without_exceeding_the_app_count() {
+        // iPad landscape (~1100pt usable): three 280pt cards fit.
+        assert_eq!(spotlight_columns(1100.0, 6), 3);
+        assert_eq!(spotlight_columns(1100.0, 2), 2);
+        assert_eq!(spotlight_columns(1100.0, 1), 1);
+    }
+
+    #[test]
+    fn spotlight_columns_keep_one_column_below_the_minimum_card_width() {
+        assert_eq!(spotlight_columns(200.0, 4), 1);
+        assert_eq!(spotlight_columns(1100.0, 0), 1);
     }
 }

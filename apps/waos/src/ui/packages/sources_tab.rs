@@ -22,7 +22,7 @@ use crate::ui::components::{
 };
 
 use super::controls::{
-    PillStyle, grouped_card, inline_error_banner, nav_icon_button, nav_row, pill_button,
+    PillStyle, grouped_card, inline_error_banner, nav_refresh_action, nav_row, pill_button,
     section_header, tinted_glyph_tile, trash_icon_button,
 };
 
@@ -108,15 +108,7 @@ impl State for SourcesPageState {
             .expect("initialized in init_state")
             .erase();
 
-        let trailing: WidgetRef = if model.refreshing {
-            SizedBox::new()
-                .width(30.0)
-                .height(30.0)
-                .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.0)))
-                .into_widget()
-        } else {
-            nav_icon_button(CupertinoIcons::arrow_clockwise(), false, &theme, on_refresh)
-        };
+        let trailing = nav_refresh_action(model.refreshing, &theme, on_refresh);
 
         let mut sections: Vec<WidgetRef> = Vec::new();
         if let Some(err) = &model.error {

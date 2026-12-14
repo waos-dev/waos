@@ -10,8 +10,8 @@ use waft::{
     DecoratedBox, DecorationPosition, EdgeInsets, EdgeInsetsGeometry, Expanded, FontWeight,
     FractionallySizedBox, GestureDetector, Hero, Icon, IconData, IntoWidget, Listener,
     MainAxisSize, MouseRegion, Offset, Padding, RoundedSuperellipseBorder, Row, ScrollBehaviorRef,
-    ScrollConfiguration, ShapeDecoration, SizedBox, Stack, StackFit, Text, TextOverflow, TextStyle,
-    WidgetRef,
+    ScrollConfiguration, ShapeDecoration, Size, SizedBox, Stack, StackFit, Text, TextOverflow,
+    TextStyle, WidgetRef,
 };
 use waft_cupertino::{CupertinoActivityIndicator, CupertinoButton, CupertinoIcons};
 use waft_services::SystemMouseCursors;
@@ -337,8 +337,29 @@ pub(super) fn section_header(title: &str, theme: &WaosTheme) -> WidgetRef {
         .into_widget()
 }
 
-/// Rounded Cupertino inset grouped card wrapping a stack of hairline-separated rows.
+/// Side inset between a grouped card and the screen edge.
+pub(super) const GROUPED_CARD_SIDE_INSET: f64 = 16.0;
+
+/// Rounded Cupertino inset grouped card wrapping a stack of hairline-separated rows, inset
+/// `GROUPED_CARD_SIDE_INSET` from both screen edges.
 pub(super) fn grouped_card(rows: Vec<WidgetRef>, inset_left: f64, theme: &WaosTheme) -> WidgetRef {
+    Padding::new(EdgeInsetsGeometry::from_ltrb(
+        GROUPED_CARD_SIDE_INSET,
+        0.0,
+        GROUPED_CARD_SIDE_INSET,
+        0.0,
+    ))
+    .child(grouped_card_surface(rows, inset_left, theme))
+    .into_widget()
+}
+
+/// The rounded surface of a [`grouped_card`] filling its parent's width; hairlines start
+/// `inset_left` from its leading edge.
+pub(super) fn grouped_card_surface(
+    rows: Vec<WidgetRef>,
+    inset_left: f64,
+    theme: &WaosTheme,
+) -> WidgetRef {
     let mut children = Vec::with_capacity(rows.len() * 2);
     let total = rows.len();
     for (idx, row) in rows.into_iter().enumerate() {
@@ -353,25 +374,24 @@ pub(super) fn grouped_card(rows: Vec<WidgetRef>, inset_left: f64, theme: &WaosTh
     }
 
     let corners = BorderRadiusGeometry::circular(12.0);
-    Padding::new(EdgeInsetsGeometry::from_ltrb(16.0, 0.0, 16.0, 0.0))
+    ClipRSuperellipse::new()
+        .border_radius(corners)
         .child(
-            ClipRSuperellipse::new().border_radius(corners).child(
-                DecoratedBox::new(BoxDecoration::new().color(theme.surface_elevated)).child(
-                    DecoratedBox::new(ShapeDecoration::new(RoundedSuperellipseBorder::new(
-                        BorderSide::new(
-                            theme.divider,
-                            0.5,
-                            BorderStyle::Solid,
-                            BorderSide::STROKE_ALIGN_INSIDE,
-                        ),
-                        Some(corners),
-                    )))
-                    .position(DecorationPosition::Foreground)
-                    .child(
-                        Column::new()
-                            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                            .children(children),
+            DecoratedBox::new(BoxDecoration::new().color(theme.surface_elevated)).child(
+                DecoratedBox::new(ShapeDecoration::new(RoundedSuperellipseBorder::new(
+                    BorderSide::new(
+                        theme.divider,
+                        0.5,
+                        BorderStyle::Solid,
+                        BorderSide::STROKE_ALIGN_INSIDE,
                     ),
+                    Some(corners),
+                )))
+                .position(DecorationPosition::Foreground)
+                .child(
+                    Column::new()
+                        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                        .children(children),
                 ),
             ),
         )
@@ -750,6 +770,10 @@ pub(super) fn nav_row(
         .into_widget()
 }
 
+/// Outer extent of every nav-bar action (`nav_icon_button` and the `nav_refresh_action`
+/// spinner), so swapping one for another never moves its neighbours.
+pub(super) const NAV_ACTION_EXTENT: f64 = 36.0;
+
 /// Compact nav-bar icon button tinted with `theme.accent` (matching Cupertino navigation chrome)
 /// and optional corner error dot (e.g. unreachable Sources badge).
 pub(super) fn nav_icon_button(
@@ -767,7 +791,7 @@ pub(super) fn nav_icon_button(
                 Align::new()
                     .alignment(Alignment::TOP_RIGHT.into())
                     .child(
-                        Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 2.0, 1.0, 0.0)).child(
+                        Padding::new(EdgeInsetsGeometry::from_ltrb(0.0, 5.0, 4.0, 0.0)).child(
                             DecoratedBox::new(
                                 BoxDecoration::new()
                                     .color(theme.danger)
@@ -788,14 +812,32 @@ pub(super) fn nav_icon_button(
         .child(
             CupertinoButton::new(
                 SizedBox::new()
-                    .width(30.0)
-                    .height(30.0)
+                    .width(NAV_ACTION_EXTENT)
+                    .height(NAV_ACTION_EXTENT)
                     .child(content)
                     .into_widget(),
                 Some(on_tap),
             )
+            .minimum_size(Size::new(NAV_ACTION_EXTENT, NAV_ACTION_EXTENT))
             .padding(EdgeInsets::ZERO),
         )
+        .into_widget()
+}
+
+/// Nav-bar `Refresh` button, or its activity indicator in the same `NAV_ACTION_EXTENT` box
+/// while `refreshing`.
+pub(super) fn nav_refresh_action(
+    refreshing: bool,
+    theme: &WaosTheme,
+    on_refresh: Listener,
+) -> WidgetRef {
+    if !refreshing {
+        return nav_icon_button(CupertinoIcons::arrow_clockwise(), false, theme, on_refresh);
+    }
+    SizedBox::new()
+        .width(NAV_ACTION_EXTENT)
+        .height(NAV_ACTION_EXTENT)
+        .child(Center::new().child(CupertinoActivityIndicator::new().radius(7.0)))
         .into_widget()
 }
 

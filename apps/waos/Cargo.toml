@@ -87,6 +87,7 @@ wgpu-types.workspace = true
 
 [dev-dependencies]
 plist = "1.10"
+tempfile = "3"
 toml = "1"
 waft-test = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
 waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d", features = ["test-support"] }
