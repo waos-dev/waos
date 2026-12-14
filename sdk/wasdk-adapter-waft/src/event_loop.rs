@@ -252,12 +252,37 @@ impl EventLoop {
         event: Event,
         pending_pointers: &mut Vec<PointerReport>,
     ) -> ControlFlow<()> {
-        if let Event::View(id, ViewEvent::Pointer(pointer)) = event {
-            if let Some(view) = self.platform.get_view(id) {
-                self.pointers
-                    .push_reports(id, &pointer, view.scale(), pending_pointers);
+        if let Event::View(id, ref view_event) = event
+            && let Some(view) = self.platform.get_view(id)
+        {
+            match view_event {
+                ViewEvent::Pointer(pointer) => {
+                    self.pointers
+                        .push_pointer_reports(id, pointer, view.scale(), pending_pointers);
+                    return ControlFlow::Continue(());
+                }
+                ViewEvent::Scroll(scroll) => {
+                    self.pointers
+                        .push_scroll_reports(id, scroll, view.scale(), pending_pointers);
+                    return ControlFlow::Continue(());
+                }
+                ViewEvent::Pinch(pinch) => {
+                    self.pointers
+                        .push_pinch_reports(id, pinch, view.scale(), pending_pointers);
+                    return ControlFlow::Continue(());
+                }
+                ViewEvent::Rotate(rotate) => {
+                    self.pointers
+                        .push_rotate_reports(id, rotate, view.scale(), pending_pointers);
+                    return ControlFlow::Continue(());
+                }
+                ViewEvent::ScrollInertiaCancel => {
+                    self.pointers
+                        .push_scroll_inertia_cancel(id, pending_pointers);
+                    return ControlFlow::Continue(());
+                }
+                _ => {}
             }
-            return ControlFlow::Continue(());
         }
         self.flush_pointers(pending_pointers);
         self.handle_event(event)
@@ -354,7 +379,36 @@ impl EventLoop {
             ViewEvent::Pointer(pointer) => {
                 let mut batch = Vec::with_capacity(2);
                 self.pointers
-                    .push_reports(id, &pointer, view.scale(), &mut batch);
+                    .push_pointer_reports(id, &pointer, view.scale(), &mut batch);
+                self.client.pointer_reports(batch);
+            }
+            ViewEvent::Scroll(scroll) => {
+                let mut batch = Vec::with_capacity(2);
+                self.pointers
+                    .push_scroll_reports(id, &scroll, view.scale(), &mut batch);
+                if !batch.is_empty() {
+                    self.client.pointer_reports(batch);
+                }
+            }
+            ViewEvent::Pinch(pinch) => {
+                let mut batch = Vec::with_capacity(2);
+                self.pointers
+                    .push_pinch_reports(id, &pinch, view.scale(), &mut batch);
+                if !batch.is_empty() {
+                    self.client.pointer_reports(batch);
+                }
+            }
+            ViewEvent::Rotate(rotate) => {
+                let mut batch = Vec::with_capacity(2);
+                self.pointers
+                    .push_rotate_reports(id, &rotate, view.scale(), &mut batch);
+                if !batch.is_empty() {
+                    self.client.pointer_reports(batch);
+                }
+            }
+            ViewEvent::ScrollInertiaCancel => {
+                let mut batch = Vec::with_capacity(1);
+                self.pointers.push_scroll_inertia_cancel(id, &mut batch);
                 self.client.pointer_reports(batch);
             }
             ViewEvent::Key(KeyInput { event, reply }) => {

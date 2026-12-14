@@ -74,19 +74,16 @@ async fn simulated_display_handles_views_events_window_and_revocation() {
     let ptr = PointerEvent {
         phase: PointerPhase::Down,
         device_kind: PointerDeviceKind::Mouse,
+        device_id: 0,
         pointer_id: 1,
         x: 10.0,
         y: 20.0,
         buttons: 1,
-        scroll_dx: 0.0,
-        scroll_dy: 0.0,
-        pan_dx: 0.0,
-        pan_dy: 0.0,
-        scale: 1.0,
-        rotation: 0.0,
+        contact: waos_cap_views::PointerContact::default(),
+        samples: Vec::new(),
         timestamp_ns: 100,
     };
-    ctrl.send_event(ViewEvent::Pointer(ptr));
+    ctrl.send_event(ViewEvent::Pointer(ptr.clone()));
     ctrl.send_event(ViewEvent::Frame { timestamp_ns: 200 });
     ctrl.send_event(ViewEvent::PopRoute);
 

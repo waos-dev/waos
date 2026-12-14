@@ -3,7 +3,7 @@ package waos:views@0.1.0;
 /// WaOS kernel handle interop for `wasdk:views`.
 interface handles {
   use waos:kernel/handles@0.1.0.{handle};
-  use wasdk:views/views@0.1.0.{view};
+  use wasdk:views/views@0.2.0.{view};
 
   /// Exports this view's opaque GPU surface target handle (pass to `waos:gpu/surface-handles`).
   surface-handle: func(v: borrow<view>) -> option<handle>;

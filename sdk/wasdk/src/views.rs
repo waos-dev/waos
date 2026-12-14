@@ -12,11 +12,12 @@ use raw_window_handle::{
 };
 
 pub use crate::wasdk::views::views::{
-    Insets, KeyEvent, KeyInput, KeyKind, KeyReply, Metrics, NumberFormat, PixelRect,
-    PointerDeviceKind, PointerEvent, PointerPhase, RequestFailure, RequestId, TextAffinity,
-    TextCapitalization, TextEditingValue, TextInput, TextInputAction, TextInputConfiguration,
-    TextInputType, TextRange, TextSelection, ViewChange, ViewError, ViewEvent, ViewId,
-    request_view, views as raw_views, watch_views,
+    Delta2d, GesturePhase, Insets, KeyEvent, KeyInput, KeyKind, KeyReply, Metrics, NumberFormat,
+    PinchEvent, PixelRect, PointerContact, PointerDeviceKind, PointerEvent, PointerPhase,
+    PointerSample, RequestFailure, RequestId, RotateEvent, ScrollDelta, ScrollEvent, ScrollSource,
+    TextAffinity, TextCapitalization, TextEditingValue, TextInput, TextInputAction,
+    TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewChange, ViewError,
+    ViewEvent, ViewId, request_view, views as raw_views, watch_views,
 };
 
 /// Guest handle to a WaOS `View`, supporting `surface()` via `waos:views/handles` +

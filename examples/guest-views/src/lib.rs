@@ -1,4 +1,4 @@
-//! WASI 0.3 guest exercising `wasdk:views/{windows,screens,views}@0.1.0`
+//! WASI 0.3 guest exercising `wasdk:views/{windows,screens,views}@0.2.0`
 //! (capability denial, `request-view` + `watch-views`, `view.events()` stream, window updates,
 //! and live revocation).
 
@@ -7,9 +7,9 @@ wit_bindgen::generate!({
         package waos:guest-views;
         world guest {
             import wasi:cli/stdout@0.3.0;
-            import wasdk:views/windows@0.1.0;
-            import wasdk:views/screens@0.1.0;
-            import wasdk:views/views@0.1.0;
+            import wasdk:views/windows@0.2.0;
+            import wasdk:views/screens@0.2.0;
+            import wasdk:views/views@0.2.0;
             export wasi:cli/run@0.3.0;
         }
     ",

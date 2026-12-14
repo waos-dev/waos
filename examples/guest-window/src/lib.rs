@@ -6,8 +6,8 @@ wit_bindgen::generate!({
         world guest {
             import wasi:cli/stdout@0.3.0;
             import waos:kernel/handles@0.1.0;
-            import wasdk:views/windows@0.1.0;
-            import wasdk:views/views@0.1.0;
+            import wasdk:views/windows@0.2.0;
+            import wasdk:views/views@0.2.0;
             import waos:views/handles@0.1.0;
             import wasdk:gpu/types@1.0.0;
             import wasdk:gpu/gpu@1.0.0;

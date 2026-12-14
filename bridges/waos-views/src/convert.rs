@@ -1,10 +1,11 @@
 //! Type conversions between `waos-cap-views` domain types and `wasdk:views` WIT types.
 
 use waos_cap_views::{
-    Insets, KeyEvent, KeyKind, NumberFormat, PixelRect, Point, PointerDeviceKind, PointerEvent,
-    PointerPhase, Rect, Size, TextAffinity, TextCapitalization, TextEditingValue, TextInputAction,
-    TextInputConfiguration, TextInputType, TextRange, TextSelection, ViewError, ViewEvent,
-    ViewMetrics,
+    Delta2D, GesturePhase, Insets, KeyEvent, KeyKind, NumberFormat, PinchEvent, PixelRect, Point,
+    PointerContact, PointerDeviceKind, PointerEvent, PointerPhase, PointerSample, Rect,
+    RotateEvent, ScrollDelta, ScrollEvent, ScrollSource, Size, TextAffinity, TextCapitalization,
+    TextEditingValue, TextInputAction, TextInputConfiguration, TextInputType, TextRange,
+    TextSelection, ViewError, ViewEvent, ViewMetrics,
 };
 
 use crate::bindings::wasdk::views::{views, windows};
@@ -87,6 +88,29 @@ pub fn to_wit_error(err: ViewError) -> views::ViewError {
     }
 }
 
+fn to_wit_contact(c: PointerContact) -> views::PointerContact {
+    views::PointerContact {
+        pressure: c.pressure,
+        pressure_min: c.pressure_min,
+        pressure_max: c.pressure_max,
+        distance: c.distance,
+        distance_max: c.distance_max,
+        radius_major: c.radius_major,
+        radius_minor: c.radius_minor,
+        orientation: c.orientation,
+        tilt: c.tilt,
+    }
+}
+
+fn to_wit_sample(s: PointerSample) -> views::PointerSample {
+    views::PointerSample {
+        x: s.x,
+        y: s.y,
+        pressure: s.pressure,
+        timestamp_ns: s.timestamp_ns,
+    }
+}
+
 fn to_wit_pointer(p: PointerEvent) -> views::PointerEvent {
     let phase = match p.phase {
         PointerPhase::Down => views::PointerPhase::Down,
@@ -95,11 +119,6 @@ fn to_wit_pointer(p: PointerEvent) -> views::PointerEvent {
         PointerPhase::Cancel => views::PointerPhase::Cancel,
         PointerPhase::Enter => views::PointerPhase::Enter,
         PointerPhase::Leave => views::PointerPhase::Leave,
-        PointerPhase::Scroll => views::PointerPhase::Scroll,
-        PointerPhase::ScrollInertiaCancel => views::PointerPhase::ScrollInertiaCancel,
-        PointerPhase::PanZoomStart => views::PointerPhase::PanZoomStart,
-        PointerPhase::PanZoomUpdate => views::PointerPhase::PanZoomUpdate,
-        PointerPhase::PanZoomEnd => views::PointerPhase::PanZoomEnd,
     };
     let device_kind = match p.device_kind {
         PointerDeviceKind::Mouse => views::PointerDeviceKind::Mouse,
@@ -112,17 +131,66 @@ fn to_wit_pointer(p: PointerEvent) -> views::PointerEvent {
     views::PointerEvent {
         phase,
         device_kind,
+        device_id: p.device_id,
         pointer_id: p.pointer_id,
         x: p.x,
         y: p.y,
         buttons: p.buttons,
-        scroll_dx: p.scroll_dx,
-        scroll_dy: p.scroll_dy,
-        pan_dx: p.pan_dx,
-        pan_dy: p.pan_dy,
-        scale: p.scale,
-        rotation: p.rotation,
+        contact: to_wit_contact(p.contact),
+        samples: p.samples.into_iter().map(to_wit_sample).collect(),
         timestamp_ns: p.timestamp_ns,
+    }
+}
+
+fn to_wit_gesture_phase(phase: GesturePhase) -> views::GesturePhase {
+    match phase {
+        GesturePhase::None => views::GesturePhase::None,
+        GesturePhase::Started => views::GesturePhase::Started,
+        GesturePhase::Moved => views::GesturePhase::Moved,
+        GesturePhase::Ended => views::GesturePhase::Ended,
+        GesturePhase::Cancelled => views::GesturePhase::Cancelled,
+    }
+}
+
+fn to_wit_delta_2d(d: Delta2D) -> views::Delta2d {
+    views::Delta2d { x: d.x, y: d.y }
+}
+
+fn to_wit_scroll(s: ScrollEvent) -> views::ScrollEvent {
+    views::ScrollEvent {
+        x: s.x,
+        y: s.y,
+        delta: match s.delta {
+            ScrollDelta::Lines(d) => views::ScrollDelta::Lines(to_wit_delta_2d(d)),
+            ScrollDelta::Pixels(d) => views::ScrollDelta::Pixels(to_wit_delta_2d(d)),
+        },
+        source: match s.source {
+            ScrollSource::Wheel => views::ScrollSource::Wheel,
+            ScrollSource::Trackpad => views::ScrollSource::Trackpad,
+            ScrollSource::Momentum => views::ScrollSource::Momentum,
+        },
+        phase: to_wit_gesture_phase(s.phase),
+        timestamp_ns: s.timestamp_ns,
+    }
+}
+
+fn to_wit_pinch(p: PinchEvent) -> views::PinchEvent {
+    views::PinchEvent {
+        x: p.x,
+        y: p.y,
+        delta: p.delta,
+        phase: to_wit_gesture_phase(p.phase),
+        timestamp_ns: p.timestamp_ns,
+    }
+}
+
+fn to_wit_rotate(r: RotateEvent) -> views::RotateEvent {
+    views::RotateEvent {
+        x: r.x,
+        y: r.y,
+        delta: r.delta,
+        phase: to_wit_gesture_phase(r.phase),
+        timestamp_ns: r.timestamp_ns,
     }
 }
 
@@ -270,6 +338,10 @@ pub fn to_wit_event(
         ViewEvent::Frame { timestamp_ns } => views::ViewEvent::Frame(timestamp_ns),
         ViewEvent::Metrics(m) => views::ViewEvent::Metrics(to_wit_metrics(m)),
         ViewEvent::Pointer(p) => views::ViewEvent::Pointer(to_wit_pointer(p)),
+        ViewEvent::Scroll(s) => views::ViewEvent::Scroll(to_wit_scroll(s)),
+        ViewEvent::Pinch(p) => views::ViewEvent::Pinch(to_wit_pinch(p)),
+        ViewEvent::Rotate(r) => views::ViewEvent::Rotate(to_wit_rotate(r)),
+        ViewEvent::ScrollInertiaCancel => views::ViewEvent::ScrollInertiaCancel,
         ViewEvent::Key(k) => views::ViewEvent::Key(views::KeyInput {
             event: to_wit_key(k.event),
             reply: make_reply(k.reply)?,

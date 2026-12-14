@@ -1,4 +1,4 @@
-//! WIT bridge for `wasdk:views/{windows,screens,views}@0.1.0` and `waos:views/handles@0.1.0`.
+//! WIT bridge for `wasdk:views/{windows,screens,views}@0.2.0` and `waos:views/handles@0.1.0`.
 
 mod convert;
 
@@ -74,9 +74,9 @@ mod bindings {
         inline: "
             package waos:views-host;
             world host {
-                import wasdk:views/windows@0.1.0;
-                import wasdk:views/screens@0.1.0;
-                import wasdk:views/views@0.1.0;
+                import wasdk:views/windows@0.2.0;
+                import wasdk:views/screens@0.2.0;
+                import wasdk:views/views@0.2.0;
                 import waos:views/handles@0.1.0;
             }
         ",

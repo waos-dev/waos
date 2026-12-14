@@ -27,9 +27,9 @@ Direct `wit-bindgen` re-exports of `wasdk:*` and `wasi:*` interfaces:
 
 | Module | WIT Interface | Purpose |
 |---|---|---|
-| `wasdk::views` | `wasdk:views/views@0.1.0` + `View` | View lifecycle, metrics, input events, frame pacing, GPU surface & `raw-window-handle` |
-| `wasdk::windows` | `wasdk:views/windows@0.1.0` | Optional window frame controls (title, size, move, minimize/maximize/fullscreen) |
-| `wasdk::screens` | `wasdk:views/screens@0.1.0` | Display geometry and scale-factor queries |
+| `wasdk::views` | `wasdk:views/views@0.2.0` + `View` | View lifecycle, metrics, input events, frame pacing, GPU surface & `raw-window-handle` |
+| `wasdk::windows` | `wasdk:views/windows@0.2.0` | Optional window frame controls (title, size, move, minimize/maximize/fullscreen) |
+| `wasdk::screens` | `wasdk:views/screens@0.2.0` | Display geometry and scale-factor queries |
 | `wasdk::fonts` | `wasdk:fonts/fonts@0.1.0` | System font discovery and font file access |
 | `wasdk::gpu`, `wasdk::gpu_types` | `wasdk:gpu/{gpu,types}@1.0.0` | WebGPU-shaped GPU command & surface API |
 | `wasdk::audio` | `wasdk:audio/audio@1.0.0` | Web Audio-shaped audio playback/graph API |

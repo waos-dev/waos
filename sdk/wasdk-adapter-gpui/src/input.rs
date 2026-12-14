@@ -1,18 +1,21 @@
-//! Pointer and cursor conversions between `wasdk:views` and `gpui`.
+//! Pointer, scroll, pinch, and cursor conversions between `wasdk:views@0.2.0` and `gpui`.
 //!
-//! Sign conventions:
-//! - `wasdk:views` `Scroll` follows Flutter / W3C WheelEvent (`+dy` scrolls the viewport down),
-//!   whereas GPUI `ScrollDelta::Pixels` follows macOS `NSEvent.scrollingDeltaY` (`+y` moves
-//!   content down / viewport up), so wheel scroll deltas are negated here.
-//! - `wasdk:views` `PanZoomUpdate` carries step deltas along finger/content movement, matching
-//!   GPUI's `ScrollDelta::Pixels` sign directly (not negated).
+//! Sign convention:
+//! - `wasdk:views` `ScrollEvent` deltas (both `Lines` and `Pixels`, across `Wheel`, `Trackpad`,
+//!   and `Momentum`) follow W3C WheelEvent / Flutter (`+dy` scrolls the viewport down / towards
+//!   content end), whereas GPUI `ScrollDelta` follows macOS `NSEvent.scrollingDeltaY` (`+y` moves
+//!   content down / viewport up), so all scroll deltas are negated here.
 
 use gpui::{
     CursorStyle, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, PinchEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource,
-    TouchEvent, TouchId, TouchPhase, point, px,
+    MouseUpEvent, PinchEvent as GpuiPinchEvent, Pixels, PlatformInput, Point,
+    ScrollDelta as GpuiScrollDelta, ScrollEvent as GpuiScrollEvent,
+    ScrollSource as GpuiScrollSource, TouchEvent, TouchId, TouchPhase, point, px,
 };
-use wasdk::views::{PointerDeviceKind, PointerEvent, PointerPhase};
+use wasdk::views::{
+    GesturePhase, PinchEvent, PointerContact, PointerDeviceKind, PointerEvent, PointerPhase,
+    ScrollDelta, ScrollEvent, ScrollSource,
+};
 
 pub(crate) fn cursor_name(style: CursorStyle) -> &'static str {
     match style {
@@ -80,13 +83,11 @@ impl ClickTracker {
     }
 }
 
-/// Per-window pointer state translating `wasdk:views` pointer events into GPUI `PlatformInput`.
+/// Per-window pointer state translating `wasdk:views` input events into GPUI `PlatformInput`.
 pub(crate) struct PointerState {
     position: Point<Pixels>,
     buttons: u32,
     clicks: ClickTracker,
-    pan_zoom_scale: f64,
-    pan_zoom_pinching: bool,
 }
 
 impl Default for PointerState {
@@ -95,8 +96,6 @@ impl Default for PointerState {
             position: point(px(0.0), px(0.0)),
             buttons: 0,
             clicks: ClickTracker::default(),
-            pan_zoom_scale: 1.0,
-            pan_zoom_pinching: false,
         }
     }
 }
@@ -110,7 +109,7 @@ impl PointerState {
         self.clicks.reset();
     }
 
-    pub(crate) fn input(
+    pub(crate) fn pointer(
         &mut self,
         ev: &PointerEvent,
         modifiers: Modifiers,
@@ -165,91 +164,67 @@ impl PointerState {
                     modifiers,
                 }))
             }
-            PointerPhase::Scroll => Some(scroll_event(
-                position,
-                point(px(-ev.scroll_dx as f32), px(-ev.scroll_dy as f32)),
-                modifiers,
-                TouchPhase::Moved,
-            )),
-            PointerPhase::ScrollInertiaCancel => Some(scroll_event(
-                position,
-                point(px(0.0), px(0.0)),
-                modifiers,
-                TouchPhase::Ended,
-            )),
-            PointerPhase::PanZoomStart => {
-                self.pan_zoom_scale = 1.0;
-                self.pan_zoom_pinching = false;
-                Some(scroll_event(
-                    position,
-                    point(px(0.0), px(0.0)),
-                    modifiers,
-                    TouchPhase::Started,
-                ))
-            }
-            PointerPhase::PanZoomUpdate => Some(self.pan_zoom_update(ev, position, modifiers)),
-            PointerPhase::PanZoomEnd => {
-                if std::mem::take(&mut self.pan_zoom_pinching) {
-                    Some(PlatformInput::Pinch(PinchEvent {
-                        position,
-                        delta: 0.0,
-                        modifiers,
-                        phase: TouchPhase::Ended,
-                    }))
-                } else {
-                    Some(scroll_event(
-                        position,
-                        point(px(0.0), px(0.0)),
-                        modifiers,
-                        TouchPhase::Ended,
-                    ))
-                }
-            }
         }
     }
 
-    fn pan_zoom_update(
-        &mut self,
-        ev: &PointerEvent,
-        position: Point<Pixels>,
-        modifiers: Modifiers,
-    ) -> PlatformInput {
-        let prev_scale = std::mem::replace(&mut self.pan_zoom_scale, ev.scale);
-        if (ev.scale - prev_scale).abs() > f64::EPSILON {
-            let phase = if std::mem::replace(&mut self.pan_zoom_pinching, true) {
-                TouchPhase::Moved
-            } else {
-                TouchPhase::Started
-            };
-            return PlatformInput::Pinch(PinchEvent {
-                position,
-                delta: (ev.scale / prev_scale.max(f64::EPSILON) - 1.0) as f32,
-                modifiers,
-                phase,
-            });
-        }
-        scroll_event(
+    pub(crate) fn scroll(&mut self, ev: &ScrollEvent, modifiers: Modifiers) -> PlatformInput {
+        let position = point(px(ev.x as f32), px(ev.y as f32));
+        self.position = position;
+        let delta = match ev.delta {
+            ScrollDelta::Lines(d) => GpuiScrollDelta::Lines(point(-d.x as f32, -d.y as f32)),
+            ScrollDelta::Pixels(d) => {
+                GpuiScrollDelta::Pixels(point(px(-d.x as f32), px(-d.y as f32)))
+            }
+        };
+        let touch_phase = match ev.source {
+            ScrollSource::Wheel => TouchPhase::Moved,
+            ScrollSource::Trackpad => gesture_to_touch_phase(ev.phase),
+            ScrollSource::Momentum => match ev.phase {
+                GesturePhase::Ended => TouchPhase::Ended,
+                GesturePhase::Cancelled => TouchPhase::Cancelled,
+                GesturePhase::None | GesturePhase::Started | GesturePhase::Moved => {
+                    TouchPhase::Moved
+                }
+            },
+        };
+        PlatformInput::Scroll(GpuiScrollEvent {
             position,
-            point(px(ev.pan_dx as f32), px(ev.pan_dy as f32)),
+            delta,
             modifiers,
-            TouchPhase::Moved,
-        )
+            touch_phase,
+            source: GpuiScrollSource::Pointer,
+        })
+    }
+
+    pub(crate) fn pinch(&mut self, ev: &PinchEvent, modifiers: Modifiers) -> PlatformInput {
+        let position = point(px(ev.x as f32), px(ev.y as f32));
+        self.position = position;
+        PlatformInput::Pinch(GpuiPinchEvent {
+            position,
+            delta: ev.delta as f32,
+            modifiers,
+            phase: gesture_to_touch_phase(ev.phase),
+        })
+    }
+
+    pub(crate) fn scroll_inertia_cancel(&self, modifiers: Modifiers) -> PlatformInput {
+        PlatformInput::Scroll(GpuiScrollEvent {
+            position: self.position,
+            delta: GpuiScrollDelta::Pixels(point(px(0.0), px(0.0))),
+            modifiers,
+            touch_phase: TouchPhase::Ended,
+            source: GpuiScrollSource::Pointer,
+        })
     }
 }
 
-fn scroll_event(
-    position: Point<Pixels>,
-    delta: Point<Pixels>,
-    modifiers: Modifiers,
-    touch_phase: TouchPhase,
-) -> PlatformInput {
-    PlatformInput::Scroll(ScrollEvent {
-        position,
-        delta: ScrollDelta::Pixels(delta),
-        modifiers,
-        touch_phase,
-        source: ScrollSource::Pointer,
-    })
+fn gesture_to_touch_phase(phase: GesturePhase) -> TouchPhase {
+    match phase {
+        GesturePhase::Started => TouchPhase::Started,
+        GesturePhase::None | GesturePhase::Moved => TouchPhase::Moved,
+        GesturePhase::Ended => TouchPhase::Ended,
+        GesturePhase::Cancelled => TouchPhase::Cancelled,
+    }
 }
 
 fn is_touch_device(kind: PointerDeviceKind) -> bool {
@@ -265,15 +240,24 @@ fn touch_event(ev: &PointerEvent, position: Point<Pixels>) -> Option<TouchEvent>
         PointerPhase::Move => TouchPhase::Moved,
         PointerPhase::Up => TouchPhase::Ended,
         PointerPhase::Cancel => TouchPhase::Cancelled,
-        _ => return None,
+        PointerPhase::Enter | PointerPhase::Leave => return None,
     };
     Some(TouchEvent {
         id: TouchId(u64::from(ev.pointer_id)),
         phase,
         position,
         predicted_position: None,
-        force: None,
+        force: normalized_force(&ev.contact),
     })
+}
+
+fn normalized_force(contact: &PointerContact) -> Option<f32> {
+    let range = contact.pressure_max - contact.pressure_min;
+    if range > 0.0 {
+        Some(((contact.pressure - contact.pressure_min) / range).clamp(0.0, 1.0) as f32)
+    } else {
+        None
+    }
 }
 
 fn button_from_mask(mask: u32) -> MouseButton {
@@ -288,23 +272,21 @@ fn button_from_mask(mask: u32) -> MouseButton {
 
 #[cfg(test)]
 mod tests {
+    use wasdk::views::Delta2d;
+
     use super::*;
 
-    fn sample_event(phase: PointerPhase, device_kind: PointerDeviceKind) -> PointerEvent {
-        PointerEvent {
-            phase,
-            device_kind,
-            pointer_id: 0,
-            x: 40.0,
-            y: 50.0,
-            buttons: 0,
-            scroll_dx: 0.0,
-            scroll_dy: 0.0,
-            pan_dx: 0.0,
-            pan_dy: 0.0,
-            scale: 1.0,
-            rotation: 0.0,
-            timestamp_ns: 1_000_000,
+    fn default_contact() -> PointerContact {
+        PointerContact {
+            pressure: 1.0,
+            pressure_min: 1.0,
+            pressure_max: 1.0,
+            distance: 0.0,
+            distance_max: 0.0,
+            radius_major: 0.0,
+            radius_minor: 0.0,
+            orientation: 0.0,
+            tilt: 0.0,
         }
     }
 
@@ -356,55 +338,95 @@ mod tests {
     }
 
     #[test]
-    fn mouse_wheel_scroll_negates_viewport_delta_for_gpui_content_convention() {
+    fn scroll_events_negate_viewport_deltas_for_gpui_and_preserve_momentum_and_lines() {
         let mut state = PointerState::default();
-        let mut ev = sample_event(PointerPhase::Scroll, PointerDeviceKind::Mouse);
-        ev.scroll_dx = 12.0;
-        ev.scroll_dy = 40.0; // viewport scrolls down -> content moves up (-40)
 
-        let Some(PlatformInput::Scroll(scroll)) = state.input(&ev, Modifiers::none()) else {
-            panic!("expected scroll input");
+        // Wheel line scroll: +3 lines down -> GPUI -3 lines.
+        let wheel = ScrollEvent {
+            x: 40.0,
+            y: 50.0,
+            delta: ScrollDelta::Lines(Delta2d { x: 0.0, y: 3.0 }),
+            source: ScrollSource::Wheel,
+            phase: GesturePhase::None,
+            timestamp_ns: 1_000,
         };
-        let ScrollDelta::Pixels(delta) = scroll.delta else {
+        let PlatformInput::Scroll(scroll) = state.scroll(&wheel, Modifiers::none()) else {
+            panic!("expected scroll");
+        };
+        let GpuiScrollDelta::Lines(lines) = scroll.delta else {
+            panic!("expected line scroll delta");
+        };
+        assert_eq!(lines, point(0.0, -3.0));
+        assert_eq!(scroll.touch_phase, TouchPhase::Moved);
+
+        // Trackpad momentum tick: +24px viewport down -> GPUI -24px content up, TouchPhase::Moved.
+        let momentum = ScrollEvent {
+            x: 40.0,
+            y: 50.0,
+            delta: ScrollDelta::Pixels(Delta2d { x: 4.0, y: 24.0 }),
+            source: ScrollSource::Momentum,
+            phase: GesturePhase::Started,
+            timestamp_ns: 2_000,
+        };
+        let PlatformInput::Scroll(scroll) = state.scroll(&momentum, Modifiers::none()) else {
+            panic!("expected momentum scroll");
+        };
+        let GpuiScrollDelta::Pixels(pixels) = scroll.delta else {
             panic!("expected pixel scroll delta");
         };
-        assert_eq!(delta, point(px(-12.0), px(-40.0)));
+        assert_eq!(pixels, point(px(-4.0), px(-24.0)));
+        assert_eq!(scroll.touch_phase, TouchPhase::Moved);
+
+        // Trackpad momentum end maps to TouchPhase::Ended.
+        let momentum_end = ScrollEvent {
+            phase: GesturePhase::Ended,
+            delta: ScrollDelta::Pixels(Delta2d { x: 0.0, y: 0.0 }),
+            ..momentum
+        };
+        let PlatformInput::Scroll(scroll) = state.scroll(&momentum_end, Modifiers::none()) else {
+            panic!("expected momentum end");
+        };
+        assert_eq!(scroll.touch_phase, TouchPhase::Ended);
     }
 
     #[test]
-    fn trackpad_pan_zoom_keeps_content_sign_and_emits_pinch_on_scale_change() {
+    fn pinch_and_touch_force_translate_directly() {
         let mut state = PointerState::default();
 
-        let start = sample_event(PointerPhase::PanZoomStart, PointerDeviceKind::Trackpad);
-        let Some(PlatformInput::Scroll(s)) = state.input(&start, Modifiers::none()) else {
-            panic!("expected scroll started");
+        let pinch = PinchEvent {
+            x: 100.0,
+            y: 120.0,
+            delta: 0.25,
+            phase: GesturePhase::Moved,
+            timestamp_ns: 1_000,
         };
-        assert_eq!(s.touch_phase, TouchPhase::Started);
+        let PlatformInput::Pinch(ev) = state.pinch(&pinch, Modifiers::none()) else {
+            panic!("expected pinch");
+        };
+        assert!((ev.delta - 0.25).abs() < 1e-5);
+        assert_eq!(ev.phase, TouchPhase::Moved);
 
-        let mut pan = sample_event(PointerPhase::PanZoomUpdate, PointerDeviceKind::Trackpad);
-        pan.pan_dx = 5.0;
-        pan.pan_dy = -18.0; // fingers move up -> content moves up (-18)
-        let Some(PlatformInput::Scroll(p)) = state.input(&pan, Modifiers::none()) else {
-            panic!("expected scroll moved");
+        let touch = PointerEvent {
+            phase: PointerPhase::Down,
+            device_kind: PointerDeviceKind::Touch,
+            device_id: 0,
+            pointer_id: 7,
+            x: 10.0,
+            y: 20.0,
+            buttons: 1,
+            contact: PointerContact {
+                pressure: 2.0,
+                pressure_min: 0.0,
+                pressure_max: 4.0,
+                ..default_contact()
+            },
+            samples: Vec::new(),
+            timestamp_ns: 2_000,
         };
-        let ScrollDelta::Pixels(delta) = p.delta else {
-            panic!("expected pixel delta");
+        let Some(PlatformInput::Touch(t)) = state.pointer(&touch, Modifiers::none()) else {
+            panic!("expected touch");
         };
-        assert_eq!(delta, point(px(5.0), px(-18.0)));
-        assert_eq!(p.touch_phase, TouchPhase::Moved);
-
-        let mut pinch = sample_event(PointerPhase::PanZoomUpdate, PointerDeviceKind::Trackpad);
-        pinch.scale = 1.25;
-        let Some(PlatformInput::Pinch(pinch_ev)) = state.input(&pinch, Modifiers::none()) else {
-            panic!("expected pinch event");
-        };
-        assert!((pinch_ev.delta - 0.25).abs() < 1e-5);
-        assert_eq!(pinch_ev.phase, TouchPhase::Started);
-
-        let end = sample_event(PointerPhase::PanZoomEnd, PointerDeviceKind::Trackpad);
-        let Some(PlatformInput::Pinch(end_ev)) = state.input(&end, Modifiers::none()) else {
-            panic!("expected pinch ended");
-        };
-        assert_eq!(end_ev.phase, TouchPhase::Ended);
+        assert_eq!(t.id, TouchId(7));
+        assert_eq!(t.force, Some(0.5));
     }
 }

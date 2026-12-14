@@ -3,7 +3,7 @@ package wasdk:file-picker@0.1.0;
 /// User-mediated file and folder picker (powerbox) for granting sandboxed access to
 /// external files and directories.
 interface picker {
-  use wasdk:views/views@0.1.0.{view};
+  use wasdk:views/views@0.2.0.{view};
 
   variant picker-error {
     denied,

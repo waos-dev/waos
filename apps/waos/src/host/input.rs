@@ -15,11 +15,17 @@ use waft_embedder::KeyData;
 use waft_services::LogicalKeyboardKey;
 use waos_cap_clocks::{HostClock, MonotonicClock};
 use waos_cap_views::{
-    KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, PointerDeviceKind, PointerEvent,
-    PointerPhase, TextEditingValue, TextInputAction, ViewEvent, ViewEventSender,
+    Delta2D, GesturePhase, KeyEvent, KeyHandledFuture, KeyInput, KeyKind, KeyReply, PinchEvent,
+    PointerContact, PointerDeviceKind, PointerEvent, PointerPhase, RotateEvent, ScrollDelta,
+    ScrollEvent, ScrollSource, TextEditingValue, TextInputAction, ViewEvent, ViewEventSender,
 };
 
-use super::convert::{EventClock, from_gesture_pointer, from_waft_device_kind, from_waft_key};
+use super::convert::{
+    EventClock, from_gesture_pointer, from_momentum_phase, from_waft_device_kind, from_waft_key,
+};
+
+/// Stable `device_id` reported for all touchscreen contacts (individual fingers use `pointer_id`).
+const TOUCHSCREEN_DEVICE_ID: u32 = 0;
 
 /// Raw device token reserved for synthetic mouse events injected via `ext.waos.input` so they
 /// allocate a distinct app-scoped opaque `u32` ID and never collide with physical pointers.
@@ -111,8 +117,29 @@ impl PointerIdAllocator {
 #[derive(Clone, Copy)]
 struct ActiveContact {
     device_kind: PointerDeviceKind,
+    device_id: u32,
     x: f64,
     y: f64,
+}
+
+/// Per-view trackpad gesture state converting Waft's cumulative `PanZoomUpdate` scale/rotation
+/// into step deltas for `wasdk:views@0.2.0`'s independent `Scroll`, `Pinch`, and `Rotate` events.
+struct TrackpadGestureState {
+    prev_scale: f64,
+    prev_rotation: f64,
+    pinch_started: bool,
+    rotate_started: bool,
+}
+
+impl Default for TrackpadGestureState {
+    fn default() -> Self {
+        Self {
+            prev_scale: 1.0,
+            prev_rotation: 0.0,
+            pinch_started: false,
+            rotate_started: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -121,6 +148,8 @@ struct RouterState {
     held_modifiers: BTreeMap<u64, u64>,
     /// Contacts that received `Down` on this view without a matching `Up` or `Cancel`.
     active_contacts: HashMap<u32, ActiveContact>,
+    /// Active trackpad pan/pinch/rotate gesture tracking.
+    trackpad: TrackpadGestureState,
 }
 
 /// Authoritative per-view input router converting host input into WaOS [`ViewEvent`]s.
@@ -148,25 +177,188 @@ impl InputRouter {
         }
     }
 
-    /// Reconciles unseen modifier changes and delivers one Waft pointer event to the guest.
+    /// Reconciles unseen modifier changes and delivers one Waft pointer/scroll/gesture event to
+    /// the guest.
     pub fn pointer(&self, event: &WaftPointerEvent, live_modifiers: &BTreeMap<u64, u64>) {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         self.reconcile_modifiers(&mut state, live_modifiers, None);
+        let timestamp_ns = self.clocks.pointer_nanos(event.time_stamp());
 
-        let kind = from_waft_device_kind(event.kind());
-        let phase = match event {
-            WaftPointerEvent::Down(_) => PointerPhase::Down,
-            WaftPointerEvent::Up(_) => PointerPhase::Up,
-            WaftPointerEvent::Cancel(_) => PointerPhase::Cancel,
-            _ => PointerPhase::Move,
-        };
-        let pointer_id = self.pointer_ids.resolve(kind, event.device(), phase);
-        let Some(mut guest_event) = from_gesture_pointer(event, pointer_id) else {
-            return;
-        };
-        guest_event.timestamp_ns = self.clocks.pointer_nanos(event.time_stamp());
-        update_active_contacts(&mut state.active_contacts, &guest_event);
-        let _ = self.events_tx.send(ViewEvent::Pointer(guest_event));
+        match event {
+            WaftPointerEvent::Scroll(e) => {
+                let pos = e.local_position();
+                let _ = self.events_tx.send(ViewEvent::Scroll(ScrollEvent {
+                    x: pos.dx(),
+                    y: pos.dy(),
+                    delta: ScrollDelta::Pixels(Delta2D {
+                        x: e.scroll_delta.dx(),
+                        y: e.scroll_delta.dy(),
+                    }),
+                    source: ScrollSource::Wheel,
+                    phase: GesturePhase::None,
+                    timestamp_ns,
+                }));
+            }
+            WaftPointerEvent::ScrollMomentum(e) => {
+                let pos = e.local_position();
+                let _ = self.events_tx.send(ViewEvent::Scroll(ScrollEvent {
+                    x: pos.dx(),
+                    y: pos.dy(),
+                    delta: ScrollDelta::Pixels(Delta2D {
+                        x: e.scroll_delta.dx(),
+                        y: e.scroll_delta.dy(),
+                    }),
+                    source: ScrollSource::Momentum,
+                    phase: from_momentum_phase(e.phase),
+                    timestamp_ns,
+                }));
+            }
+            WaftPointerEvent::ScrollInertiaCancel(_) => {
+                let _ = self.events_tx.send(ViewEvent::ScrollInertiaCancel);
+            }
+            WaftPointerEvent::Scale(e) => {
+                let pos = e.local_position();
+                let _ = self.events_tx.send(ViewEvent::Pinch(PinchEvent {
+                    x: pos.dx(),
+                    y: pos.dy(),
+                    delta: e.scale - 1.0,
+                    phase: GesturePhase::None,
+                    timestamp_ns,
+                }));
+            }
+            WaftPointerEvent::PanZoomStart(e) => {
+                state.trackpad = TrackpadGestureState::default();
+                let pos = e.local_position();
+                let _ = self.events_tx.send(ViewEvent::Scroll(ScrollEvent {
+                    x: pos.dx(),
+                    y: pos.dy(),
+                    delta: ScrollDelta::Pixels(Delta2D::default()),
+                    source: ScrollSource::Trackpad,
+                    phase: GesturePhase::Started,
+                    timestamp_ns,
+                }));
+            }
+            WaftPointerEvent::PanZoomUpdate(e) => {
+                self.dispatch_pan_zoom_update(&mut state.trackpad, e, timestamp_ns);
+            }
+            WaftPointerEvent::PanZoomEnd(e) => {
+                self.dispatch_pan_zoom_end(&mut state.trackpad, e, timestamp_ns);
+            }
+            _ => {
+                let kind = from_waft_device_kind(event.kind());
+                let phase = match event {
+                    WaftPointerEvent::Down(_) => PointerPhase::Down,
+                    WaftPointerEvent::Up(_) => PointerPhase::Up,
+                    WaftPointerEvent::Cancel(_) => PointerPhase::Cancel,
+                    _ => PointerPhase::Move,
+                };
+                let pointer_id = self.pointer_ids.resolve(kind, event.device(), phase);
+                let device_id = if kind == PointerDeviceKind::Touch {
+                    TOUCHSCREEN_DEVICE_ID
+                } else {
+                    pointer_id
+                };
+                let Some(mut guest_event) = from_gesture_pointer(event, device_id, pointer_id)
+                else {
+                    return;
+                };
+                guest_event.timestamp_ns = timestamp_ns;
+                update_active_contacts(&mut state.active_contacts, &guest_event);
+                let _ = self.events_tx.send(ViewEvent::Pointer(guest_event));
+            }
+        }
+    }
+
+    fn dispatch_pan_zoom_update(
+        &self,
+        trackpad: &mut TrackpadGestureState,
+        e: &waft::PointerPanZoomUpdateEvent,
+        timestamp_ns: u64,
+    ) {
+        let pos = e.local_position();
+        let pan = e.local_pan_delta();
+        if pan.dx() != 0.0 || pan.dy() != 0.0 {
+            let _ = self.events_tx.send(ViewEvent::Scroll(ScrollEvent {
+                x: pos.dx(),
+                y: pos.dy(),
+                // Flip pan-along-finger into viewport scroll (`+y` scrolls content up / viewport down).
+                delta: ScrollDelta::Pixels(Delta2D {
+                    x: -pan.dx(),
+                    y: -pan.dy(),
+                }),
+                source: ScrollSource::Trackpad,
+                phase: GesturePhase::Moved,
+                timestamp_ns,
+            }));
+        }
+        if e.scale != trackpad.prev_scale && trackpad.prev_scale > 0.0 && e.scale > 0.0 {
+            let delta = (e.scale / trackpad.prev_scale) - 1.0;
+            trackpad.prev_scale = e.scale;
+            let phase = if std::mem::replace(&mut trackpad.pinch_started, true) {
+                GesturePhase::Moved
+            } else {
+                GesturePhase::Started
+            };
+            let _ = self.events_tx.send(ViewEvent::Pinch(PinchEvent {
+                x: pos.dx(),
+                y: pos.dy(),
+                delta,
+                phase,
+                timestamp_ns,
+            }));
+        }
+        if e.rotation != trackpad.prev_rotation {
+            let delta = e.rotation - trackpad.prev_rotation;
+            trackpad.prev_rotation = e.rotation;
+            let phase = if std::mem::replace(&mut trackpad.rotate_started, true) {
+                GesturePhase::Moved
+            } else {
+                GesturePhase::Started
+            };
+            let _ = self.events_tx.send(ViewEvent::Rotate(RotateEvent {
+                x: pos.dx(),
+                y: pos.dy(),
+                delta,
+                phase,
+                timestamp_ns,
+            }));
+        }
+    }
+
+    fn dispatch_pan_zoom_end(
+        &self,
+        trackpad: &mut TrackpadGestureState,
+        e: &waft::PointerPanZoomEndEvent,
+        timestamp_ns: u64,
+    ) {
+        let pos = e.local_position();
+        let _ = self.events_tx.send(ViewEvent::Scroll(ScrollEvent {
+            x: pos.dx(),
+            y: pos.dy(),
+            delta: ScrollDelta::Pixels(Delta2D::default()),
+            source: ScrollSource::Trackpad,
+            phase: GesturePhase::Ended,
+            timestamp_ns,
+        }));
+        if trackpad.pinch_started {
+            let _ = self.events_tx.send(ViewEvent::Pinch(PinchEvent {
+                x: pos.dx(),
+                y: pos.dy(),
+                delta: 0.0,
+                phase: GesturePhase::Ended,
+                timestamp_ns,
+            }));
+        }
+        if trackpad.rotate_started {
+            let _ = self.events_tx.send(ViewEvent::Rotate(RotateEvent {
+                x: pos.dx(),
+                y: pos.dy(),
+                delta: 0.0,
+                phase: GesturePhase::Ended,
+                timestamp_ns,
+            }));
+        }
+        *trackpad = TrackpadGestureState::default();
     }
 
     /// Delivers a host key event to the guest and returns a future resolving to whether the guest
@@ -221,16 +413,13 @@ impl InputRouter {
             let _ = self.events_tx.send(ViewEvent::Pointer(PointerEvent {
                 phase: PointerPhase::Cancel,
                 device_kind: contact.device_kind,
+                device_id: contact.device_id,
                 pointer_id,
                 x: contact.x,
                 y: contact.y,
                 buttons: 0,
-                scroll_dx: 0.0,
-                scroll_dy: 0.0,
-                pan_dx: 0.0,
-                pan_dy: 0.0,
-                scale: 1.0,
-                rotation: 0.0,
+                contact: PointerContact::default(),
+                samples: Vec::new(),
                 timestamp_ns: now_ns,
             }));
             if contact.device_kind == PointerDeviceKind::Touch {
@@ -255,15 +444,7 @@ impl InputRouter {
     /// Injects a synthetic mouse pointer event through the same app-scoped pointer ID allocator,
     /// contact tracker, and host clock domain as physical input. Returns `false` if the stream is
     /// closed.
-    pub fn inject_pointer(
-        &self,
-        phase: PointerPhase,
-        x: f64,
-        y: f64,
-        buttons: u32,
-        scroll_dx: f64,
-        scroll_dy: f64,
-    ) -> bool {
+    pub fn inject_pointer(&self, phase: PointerPhase, x: f64, y: f64, buttons: u32) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let pointer_id =
             self.pointer_ids
@@ -271,20 +452,31 @@ impl InputRouter {
         let event = PointerEvent {
             phase,
             device_kind: PointerDeviceKind::Mouse,
+            device_id: pointer_id,
             pointer_id,
             x,
             y,
             buttons,
-            scroll_dx,
-            scroll_dy,
-            pan_dx: 0.0,
-            pan_dy: 0.0,
-            scale: 1.0,
-            rotation: 0.0,
+            contact: PointerContact::default(),
+            samples: Vec::new(),
             timestamp_ns: self.clocks.now_nanos(),
         };
         update_active_contacts(&mut state.active_contacts, &event);
         self.events_tx.send(ViewEvent::Pointer(event)).is_ok()
+    }
+
+    /// Injects a synthetic wheel scroll event at `(x, y)` in logical points.
+    pub fn inject_scroll(&self, x: f64, y: f64, dx: f64, dy: f64) -> bool {
+        self.events_tx
+            .send(ViewEvent::Scroll(ScrollEvent {
+                x,
+                y,
+                delta: ScrollDelta::Pixels(Delta2D { x: dx, y: dy }),
+                source: ScrollSource::Wheel,
+                phase: GesturePhase::None,
+                timestamp_ns: self.clocks.now_nanos(),
+            }))
+            .is_ok()
     }
 
     /// Injects a key tap (`Down` followed by `Up`) through this view's input router, keeping
@@ -396,6 +588,7 @@ fn update_active_contacts(active: &mut HashMap<u32, ActiveContact>, event: &Poin
                 event.pointer_id,
                 ActiveContact {
                     device_kind: event.device_kind,
+                    device_id: event.device_id,
                     x: event.x,
                     y: event.y,
                 },
@@ -605,7 +798,7 @@ mod tests {
             other => panic!("expected physical pointer down, got {other:?}"),
         };
 
-        assert!(router.inject_pointer(PointerPhase::Down, 25.0, 35.0, 1, 0.0, 0.0));
+        assert!(router.inject_pointer(PointerPhase::Down, 25.0, 35.0, 1));
         let synth_id = match rx.try_recv() {
             Some(ViewEvent::Pointer(p)) if p.phase == PointerPhase::Down => p.pointer_id,
             other => panic!("expected synthetic pointer down, got {other:?}"),
@@ -623,5 +816,89 @@ mod tests {
         let mut expected = vec![phys_id, synth_id];
         expected.sort();
         assert_eq!(cancelled, expected);
+    }
+
+    #[test]
+    fn splits_trackpad_pan_zoom_and_forwards_native_scroll_momentum() {
+        use waft::{
+            PointerPanZoomEndEvent, PointerPanZoomStartEvent, PointerPanZoomUpdateEvent,
+            PointerScrollMomentumEvent,
+        };
+        use waft_embedder::ScrollMomentumPhase;
+
+        let alloc = Arc::new(PointerIdAllocator::new());
+        let (router, mut rx) = test_router(true, alloc);
+        let no_mods = BTreeMap::new();
+
+        router.pointer(
+            &WaftPointerEvent::PanZoomStart(PointerPanZoomStartEvent::default()),
+            &no_mods,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Scroll(s))
+                if s.source == ScrollSource::Trackpad && s.phase == GesturePhase::Started
+        ));
+
+        router.pointer(
+            &WaftPointerEvent::PanZoomUpdate(PointerPanZoomUpdateEvent {
+                pan_delta: Offset::new(4.0, -12.0),
+                scale: 1.25,
+                rotation: 0.5,
+                ..Default::default()
+            }),
+            &no_mods,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Scroll(s))
+                if s.source == ScrollSource::Trackpad
+                    && s.phase == GesturePhase::Moved
+                    && matches!(s.delta, ScrollDelta::Pixels(d) if (d.x - -4.0).abs() < 1e-6 && (d.y - 12.0).abs() < 1e-6)
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Pinch(p))
+                if p.phase == GesturePhase::Started && (p.delta - 0.25).abs() < 1e-6
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Rotate(r))
+                if r.phase == GesturePhase::Started && (r.delta - 0.5).abs() < 1e-6
+        ));
+
+        router.pointer(
+            &WaftPointerEvent::PanZoomEnd(PointerPanZoomEndEvent::default()),
+            &no_mods,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Scroll(s))
+                if s.source == ScrollSource::Trackpad && s.phase == GesturePhase::Ended
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Pinch(p)) if p.phase == GesturePhase::Ended
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Rotate(r)) if r.phase == GesturePhase::Ended
+        ));
+
+        router.pointer(
+            &WaftPointerEvent::ScrollMomentum(PointerScrollMomentumEvent {
+                scroll_delta: Offset::new(0.0, 18.0),
+                phase: ScrollMomentumPhase::Moved,
+                ..Default::default()
+            }),
+            &no_mods,
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Some(ViewEvent::Scroll(s))
+                if s.source == ScrollSource::Momentum
+                    && s.phase == GesturePhase::Moved
+                    && matches!(s.delta, ScrollDelta::Pixels(d) if (d.y - 18.0).abs() < 1e-6)
+        ));
     }
 }

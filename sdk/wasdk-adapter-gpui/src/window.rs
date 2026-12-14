@@ -189,7 +189,7 @@ impl WindowShared {
                 let (input, hover_changed) = {
                     let mut st = self.state.borrow_mut();
                     let mods = st.keys.modifiers();
-                    let out = st.pointer.input(&pointer, mods);
+                    let out = st.pointer.pointer(&pointer, mods);
                     let next_hovered =
                         !matches!(pointer.phase, PointerPhase::Leave | PointerPhase::Cancel);
                     let hover_changed = if st.hovered != next_hovered {
@@ -206,6 +206,30 @@ impl WindowShared {
                 if let Some(input) = input {
                     let _ = self.callbacks.input.call(|cb| cb(input));
                 }
+            }
+            ViewEvent::Scroll(scroll) => {
+                let input = {
+                    let mut st = self.state.borrow_mut();
+                    let mods = st.keys.modifiers();
+                    st.pointer.scroll(&scroll, mods)
+                };
+                let _ = self.callbacks.input.call(|cb| cb(input));
+            }
+            ViewEvent::Pinch(pinch) => {
+                let input = {
+                    let mut st = self.state.borrow_mut();
+                    let mods = st.keys.modifiers();
+                    st.pointer.pinch(&pinch, mods)
+                };
+                let _ = self.callbacks.input.call(|cb| cb(input));
+            }
+            ViewEvent::Rotate(_) => {}
+            ViewEvent::ScrollInertiaCancel => {
+                let input = {
+                    let st = self.state.borrow();
+                    st.pointer.scroll_inertia_cancel(st.keys.modifiers())
+                };
+                let _ = self.callbacks.input.call(|cb| cb(input));
             }
             ViewEvent::Key(wasdk::views::KeyInput { event: key, reply }) => {
                 let meaning = self.state.borrow_mut().keys.meaning(&key);

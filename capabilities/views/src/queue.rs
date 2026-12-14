@@ -27,6 +27,11 @@ use crate::{PointerDeviceKind, PointerPhase, ViewEvent};
 /// rather than silently dropping mid-sequence state transitions.
 pub const MAX_QUEUED_EVENTS: usize = 8192;
 
+/// Returned by [`ViewEventSender::send`] once the queue is closed (explicitly, by receiver drop,
+/// or after hitting [`MAX_QUEUED_EVENTS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueClosed;
+
 struct PendingFrame {
     timestamp_ns: u64,
     /// Number of events in `ordered` that arrived before this frame and must drain ahead of it.
@@ -85,13 +90,13 @@ impl Drop for ViewEventSender {
 }
 
 impl ViewEventSender {
-    /// Enqueues `event`. Returns `Err(event)` once the queue has been closed (explicitly, by
+    /// Enqueues `event`. Returns `Err(QueueClosed)` once the queue has been closed (explicitly, by
     /// receiver drop, or by hitting the memory backstop).
-    pub fn send(&self, event: ViewEvent) -> Result<(), ViewEvent> {
+    pub fn send(&self, event: ViewEvent) -> Result<(), QueueClosed> {
         let waker = {
             let mut inner = self.shared.lock();
             if inner.closed {
-                return Err(event);
+                return Err(QueueClosed);
             }
             match event {
                 ViewEvent::Frame { timestamp_ns } => match &mut inner.pending_frame {
@@ -108,7 +113,7 @@ impl ViewEventSender {
                     }
                 },
                 other => {
-                    if !try_coalesce_tail(&mut inner.ordered, &other) {
+                    if let Some(uncoalesced) = try_coalesce_tail(&mut inner.ordered, other) {
                         if inner.ordered.len() >= inner.max_events {
                             inner.closed = true;
                             let waker = inner.waker.take();
@@ -116,9 +121,9 @@ impl ViewEventSender {
                             if let Some(w) = waker {
                                 w.wake();
                             }
-                            return Err(other);
+                            return Err(QueueClosed);
                         }
-                        inner.ordered.push_back(other);
+                        inner.ordered.push_back(uncoalesced);
                     }
                 }
             }
@@ -216,17 +221,18 @@ fn pop_next_locked(inner: &mut QueueInner) -> Option<ViewEvent> {
 
 /// Coalesces replaceable tail events without disturbing ordering barriers:
 /// - consecutive `Metrics` updates replace the tail in place;
-/// - consecutive unpressed `Mouse` hover moves (`buttons == 0`) replace the tail in place.
+/// - consecutive unpressed `Mouse` hover moves (`buttons == 0 && samples.is_empty()`) replace the
+///   tail in place.
 ///
-/// Pressed drags, touches, stylus strokes, and discrete events are never dropped.
-fn try_coalesce_tail(ordered: &mut VecDeque<ViewEvent>, incoming: &ViewEvent) -> bool {
+/// Returns `None` if coalesced, or `Some(incoming)` if the event must be pushed.
+fn try_coalesce_tail(ordered: &mut VecDeque<ViewEvent>, incoming: ViewEvent) -> Option<ViewEvent> {
     let Some(tail) = ordered.back_mut() else {
-        return false;
+        return Some(incoming);
     };
     match (tail, incoming) {
         (ViewEvent::Metrics(prev), ViewEvent::Metrics(next)) => {
-            *prev = *next;
-            true
+            *prev = next;
+            None
         }
         (ViewEvent::Pointer(prev), ViewEvent::Pointer(next))
             if prev.device_kind == PointerDeviceKind::Mouse
@@ -235,12 +241,14 @@ fn try_coalesce_tail(ordered: &mut VecDeque<ViewEvent>, incoming: &ViewEvent) ->
                 && next.phase == PointerPhase::Move
                 && prev.buttons == 0
                 && next.buttons == 0
-                && prev.pointer_id == next.pointer_id =>
+                && prev.pointer_id == next.pointer_id
+                && prev.samples.is_empty()
+                && next.samples.is_empty() =>
         {
-            *prev = *next;
-            true
+            *prev = next;
+            None
         }
-        _ => false,
+        (_, other) => Some(other),
     }
 }
 
@@ -278,16 +286,13 @@ mod tests {
         ViewEvent::Pointer(PointerEvent {
             phase: PointerPhase::Move,
             device_kind: kind,
+            device_id: 0,
             pointer_id: 1,
             x,
             y: 0.0,
             buttons,
-            scroll_dx: 0.0,
-            scroll_dy: 0.0,
-            pan_dx: 0.0,
-            pan_dy: 0.0,
-            scale: 1.0,
-            rotation: 0.0,
+            contact: crate::PointerContact::default(),
+            samples: Vec::new(),
             timestamp_ns: 0,
         })
     }

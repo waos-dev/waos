@@ -19,7 +19,7 @@ path = "src/main.rs"
 async-trait.workspace = true
 serde_json = "1"
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
-waft-service-protocol = { git = "https://github.com/waos-dev/waft", rev = "821ae20f3978b40b4b9090dc8baf1b4b30c15ce5" }
+waft-service-protocol = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
 waos-boot.workspace = true
 waos-cap-clocks.workspace = true
 waos-cap-files.workspace = true

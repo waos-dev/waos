@@ -1,4 +1,4 @@
-package wasdk:views@0.1.0;
+package wasdk:views@0.2.0;
 
 /// Generic view lifecycle, metrics, input events, and frame pacing.
 ///
@@ -38,7 +38,7 @@ interface views {
     unknown,
   }
 
-  /// Transition or gesture phase of a pointer event.
+  /// Lifecycle phase of a pointer, touch, or stylus contact.
   enum pointer-phase {
     down,
     move,
@@ -46,42 +46,110 @@ interface views {
     cancel,
     enter,
     leave,
-    /// Discrete or continuous scroll signal (e.g. mouse wheel).
-    /// `scroll-dx` / `scroll-dy` are viewport scroll deltas in logical points
-    /// (Flutter / W3C WheelEvent convention: `+dy` scrolls the viewport down).
-    scroll,
-    /// Touch on a trackpad cancelled ongoing scroll inertia.
-    scroll-inertia-cancel,
-    /// Trackpad pan/zoom/rotate gesture began.
-    pan-zoom-start,
-    /// Trackpad pan/zoom/rotate gesture updated.
-    /// `pan-dx` / `pan-dy` are step deltas in logical points along finger/content movement
-    /// (opposite sign from `scroll-dx` / `scroll-dy`), `scale` is cumulative magnification
-    /// starting at `1.0`, and `rotation` is cumulative clockwise angle in radians.
-    pan-zoom-update,
-    /// Trackpad pan/zoom/rotate gesture ended.
-    pan-zoom-end,
   }
 
-  /// Pointer input event in logical view coordinates (top-left origin, y down).
+  /// Contact geometry and stylus pose (matches Flutter `PointerData` and W3C Pointer Events).
+  ///
+  /// For devices that do not measure contact properties (such as a mouse), `pressure`,
+  /// `pressure-min`, and `pressure-max` are `1.0` and all other fields are `0.0`.
+  record pointer-contact {
+    pressure: f64,
+    pressure-min: f64,
+    pressure-max: f64,
+    /// Hover distance above the digitizer surface (`0.0` while in contact).
+    distance: f64,
+    distance-max: f64,
+    /// Contact ellipse radii in logical points (corresponding to half of W3C `width`/`height`).
+    radius-major: f64,
+    radius-minor: f64,
+    /// Azimuth orientation angle in radians.
+    orientation: f64,
+    /// Altitude tilt angle from surface normal in radians (`0.0` = perpendicular, `pi/2` = flat).
+    tilt: f64,
+  }
+
+  /// High-rate intermediate sample coalesced between frames (e.g. iOS `coalescedTouches`).
+  record pointer-sample {
+    x: f64,
+    y: f64,
+    pressure: f64,
+    timestamp-ns: u64,
+  }
+
+  /// Pointer movement, click, touch, or stylus event in logical view coordinates (top-left origin, y down).
   record pointer-event {
     phase: pointer-phase,
     device-kind: pointer-device-kind,
+    /// Opaque device identifier (e.g. distinct mouse vs stylus vs touchscreen `0`).
+    device-id: u32,
+    /// Opaque contact/pointer identifier, unique within the receiving app for its lifetime.
     pointer-id: u32,
     x: f64,
     y: f64,
     /// Bitmask of currently pressed buttons (bit 0 = primary, bit 1 = secondary, bit 2 = middle).
     buttons: u32,
-    /// Viewport scroll delta in logical points (non-zero for `scroll`; `+dy` = scroll down).
-    scroll-dx: f64,
-    scroll-dy: f64,
-    /// Step pan delta in logical points along finger/content movement (non-zero for `pan-zoom-update`).
-    pan-dx: f64,
-    pan-dy: f64,
-    /// Cumulative gesture magnification (`1.0` at gesture start; active during `pan-zoom-update`).
-    scale: f64,
-    /// Cumulative clockwise gesture rotation in radians (`0.0` at gesture start).
-    rotation: f64,
+    contact: pointer-contact,
+    /// Optional high-rate intermediate samples leading up to this event, in chronological order.
+    samples: list<pointer-sample>,
+    timestamp-ns: u64,
+  }
+
+  /// Two-dimensional delta in logical points or scroll lines.
+  record delta-2d {
+    x: f64,
+    y: f64,
+  }
+
+  /// Scroll displacement along viewport axes (`+y` scrolls the viewport down / towards content end,
+  /// matching W3C `WheelEvent` and Flutter `PointerScrollEvent`).
+  variant scroll-delta {
+    lines(delta-2d),
+    pixels(delta-2d),
+  }
+
+  /// Origin of a scroll event so guests can preserve native OS momentum or run their own fling.
+  enum scroll-source {
+    wheel,
+    trackpad,
+    momentum,
+  }
+
+  /// Lifecycle phase of a continuous trackpad scroll, pinch, or rotation gesture.
+  enum gesture-phase {
+    none,
+    started,
+    moved,
+    ended,
+    cancelled,
+  }
+
+  /// Discrete wheel or continuous trackpad / momentum scroll event at `(x, y)` in logical points.
+  record scroll-event {
+    x: f64,
+    y: f64,
+    delta: scroll-delta,
+    source: scroll-source,
+    phase: gesture-phase,
+    timestamp-ns: u64,
+  }
+
+  /// Trackpad pinch magnification step at `(x, y)` in logical points.
+  /// `delta` is the incremental scale factor ratio change (`0.0` = no change; e.g. `+0.1` = +10% zoom).
+  record pinch-event {
+    x: f64,
+    y: f64,
+    delta: f64,
+    phase: gesture-phase,
+    timestamp-ns: u64,
+  }
+
+  /// Trackpad rotation step at `(x, y)` in logical points.
+  /// `delta` is the incremental clockwise angle in radians.
+  record rotate-event {
+    x: f64,
+    y: f64,
+    delta: f64,
+    phase: gesture-phase,
     timestamp-ns: u64,
   }
 
@@ -231,8 +299,16 @@ interface views {
     frame(u64),
     /// View size, DPI scale, or insets changed.
     metrics(metrics),
-    /// Pointer movement, click, or scroll.
+    /// Pointer movement, click, touch, or stylus contact.
     pointer(pointer-event),
+    /// Mouse wheel, trackpad pan, or OS-driven scroll momentum.
+    scroll(scroll-event),
+    /// Trackpad pinch magnification step.
+    pinch(pinch-event),
+    /// Trackpad rotation step.
+    rotate(rotate-event),
+    /// Touch on a trackpad cancelled ongoing scroll inertia.
+    scroll-inertia-cancel,
     /// Keyboard press, repeat, or release paired with its one-shot reply.
     key(key-input),
     /// Input focus gained or lost.

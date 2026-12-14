@@ -33,9 +33,9 @@ wit_bindgen::generate!({
             import waos:permissions/broker@0.1.0;
             import waos:terminal/tty@0.1.0;
             import waos:terminal/pty@0.1.0;
-            import wasdk:views/windows@0.1.0;
-            import wasdk:views/screens@0.1.0;
-            import wasdk:views/views@0.1.0;
+            import wasdk:views/windows@0.2.0;
+            import wasdk:views/screens@0.2.0;
+            import wasdk:views/views@0.2.0;
             import waos:views/handles@0.1.0;
             import wasdk:fonts/fonts@0.1.0;
             import wasdk:lifecycle/lifecycle@0.1.0;

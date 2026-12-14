@@ -26,7 +26,9 @@ pub use handle::{
     ViewEventsStream, ViewHandle, WindowHandle,
 };
 pub use key_reply::{KeyHandledFuture, KeyInput, KeyReply};
-pub use queue::{MAX_QUEUED_EVENTS, ViewEventReceiver, ViewEventSender, view_event_channel};
+pub use queue::{
+    MAX_QUEUED_EVENTS, QueueClosed, ViewEventReceiver, ViewEventSender, view_event_channel,
+};
 pub use simulated::{SimulatedDisplay, SimulatedViewControl, SimulatedWindowSnapshot};
 pub use text_input::{
     NumberFormat, PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput,
@@ -192,7 +194,7 @@ pub enum PointerDeviceKind {
     Unknown,
 }
 
-/// Pointer input phase or gesture transition.
+/// Lifecycle phase of a pointer, touch, or stylus contact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerPhase {
     Down,
@@ -201,41 +203,129 @@ pub enum PointerPhase {
     Cancel,
     Enter,
     Leave,
-    /// Discrete or continuous scroll signal (viewport delta: `+dy` = scroll down).
-    Scroll,
-    /// Touch on a trackpad cancelled ongoing scroll inertia.
-    ScrollInertiaCancel,
-    /// Trackpad pan/zoom/rotate gesture began.
-    PanZoomStart,
-    /// Trackpad pan/zoom/rotate gesture updated (`pan_dx`/`pan_dy` in finger/content direction).
-    PanZoomUpdate,
-    /// Trackpad pan/zoom/rotate gesture ended.
-    PanZoomEnd,
 }
 
-/// Pointer input event in logical view coordinates (top-left origin, y down).
+/// Contact geometry and stylus pose (matches Flutter `PointerData` and W3C Pointer Events).
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerContact {
+    pub pressure: f64,
+    pub pressure_min: f64,
+    pub pressure_max: f64,
+    pub distance: f64,
+    pub distance_max: f64,
+    pub radius_major: f64,
+    pub radius_minor: f64,
+    pub orientation: f64,
+    pub tilt: f64,
+}
+
+impl Default for PointerContact {
+    fn default() -> Self {
+        Self {
+            pressure: 1.0,
+            pressure_min: 1.0,
+            pressure_max: 1.0,
+            distance: 0.0,
+            distance_max: 0.0,
+            radius_major: 0.0,
+            radius_minor: 0.0,
+            orientation: 0.0,
+            tilt: 0.0,
+        }
+    }
+}
+
+/// High-rate intermediate sample coalesced between frames (e.g. iOS `coalescedTouches`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+    pub x: f64,
+    pub y: f64,
+    pub pressure: f64,
+    pub timestamp_ns: u64,
+}
+
+/// Pointer movement, click, touch, or stylus event in logical view coordinates (top-left origin, y down).
+#[derive(Clone, Debug, PartialEq)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
     pub device_kind: PointerDeviceKind,
+    /// Opaque device identifier (e.g. distinct mouse vs stylus vs touchscreen `0`).
+    pub device_id: u32,
+    /// Opaque contact/pointer identifier, unique within the receiving app for its lifetime.
     pub pointer_id: u32,
     pub x: f64,
     pub y: f64,
     /// Bitmask of currently pressed buttons (bit 0 = primary, bit 1 = secondary, bit 2 = middle).
     pub buttons: u32,
-    /// Viewport scroll delta in logical points (non-zero when `phase == PointerPhase::Scroll`;
-    /// Flutter / W3C WheelEvent sign: `+dy` scrolls the viewport down).
-    pub scroll_dx: f64,
-    pub scroll_dy: f64,
-    /// Step pan delta in logical points along finger/content movement
-    /// (non-zero when `phase == PointerPhase::PanZoomUpdate`).
-    pub pan_dx: f64,
-    pub pan_dy: f64,
-    /// Cumulative gesture magnification (`1.0` at gesture start).
-    pub scale: f64,
-    /// Cumulative clockwise gesture rotation in radians (`0.0` at gesture start).
-    pub rotation: f64,
+    pub contact: PointerContact,
+    /// Optional high-rate intermediate samples leading up to this event, in chronological order.
+    pub samples: Vec<PointerSample>,
     /// Monotonic timestamp in nanoseconds.
+    pub timestamp_ns: u64,
+}
+
+/// Two-dimensional delta in logical points or scroll lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Delta2D {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Scroll displacement along viewport axes (`+y` scrolls the viewport down / towards content end,
+/// matching W3C `WheelEvent` and Flutter `PointerScrollEvent`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollDelta {
+    Lines(Delta2D),
+    Pixels(Delta2D),
+}
+
+/// Origin of a scroll event so guests can preserve native OS momentum or run their own fling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScrollSource {
+    Wheel,
+    Trackpad,
+    Momentum,
+}
+
+/// Lifecycle phase of a continuous trackpad scroll, pinch, or rotation gesture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GesturePhase {
+    #[default]
+    None,
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
+
+/// Discrete wheel or continuous trackpad / momentum scroll event at `(x, y)` in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollEvent {
+    pub x: f64,
+    pub y: f64,
+    pub delta: ScrollDelta,
+    pub source: ScrollSource,
+    pub phase: GesturePhase,
+    pub timestamp_ns: u64,
+}
+
+/// Trackpad pinch magnification step at `(x, y)` in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinchEvent {
+    pub x: f64,
+    pub y: f64,
+    pub delta: f64,
+    pub phase: GesturePhase,
+    pub timestamp_ns: u64,
+}
+
+/// Trackpad rotation step at `(x, y)` in logical points (clockwise radians).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotateEvent {
+    pub x: f64,
+    pub y: f64,
+    pub delta: f64,
+    pub phase: GesturePhase,
     pub timestamp_ns: u64,
 }
 
@@ -269,8 +359,16 @@ pub enum ViewEvent {
     Frame { timestamp_ns: u64 },
     /// View size, DPI scale, or insets changed.
     Metrics(ViewMetrics),
-    /// Pointer movement, click, or scroll.
+    /// Pointer movement, click, touch, or stylus contact.
     Pointer(PointerEvent),
+    /// Mouse wheel, trackpad pan, or OS-driven scroll momentum.
+    Scroll(ScrollEvent),
+    /// Trackpad pinch magnification step.
+    Pinch(PinchEvent),
+    /// Trackpad rotation step.
+    Rotate(RotateEvent),
+    /// Touch on a trackpad cancelled ongoing scroll inertia.
+    ScrollInertiaCancel,
     /// Keyboard press, repeat, or release paired with its one-shot [`KeyReply`].
     Key(KeyInput),
     /// Input focus gained (`true`) or lost (`false`).

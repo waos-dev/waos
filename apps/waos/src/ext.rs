@@ -251,40 +251,25 @@ fn handle_input(
         "move" => {
             let x = require_f64(params, "x")?;
             let y = require_f64(params, "y")?;
-            ensure_open(
-                record
-                    .input
-                    .inject_pointer(PointerPhase::Move, x, y, 0, 0.0, 0.0),
-            )?;
+            ensure_open(record.input.inject_pointer(PointerPhase::Move, x, y, 0))?;
         }
         "click" => {
             let x = require_f64(params, "x")?;
             let y = require_f64(params, "y")?;
             let button_mask = parse_opt_u32(params, "buttons")?.unwrap_or(1);
-            ensure_open(record.input.inject_pointer(
-                PointerPhase::Down,
-                x,
-                y,
-                button_mask,
-                0.0,
-                0.0,
-            ))?;
             ensure_open(
                 record
                     .input
-                    .inject_pointer(PointerPhase::Up, x, y, 0, 0.0, 0.0),
+                    .inject_pointer(PointerPhase::Down, x, y, button_mask),
             )?;
+            ensure_open(record.input.inject_pointer(PointerPhase::Up, x, y, 0))?;
         }
         "scroll" => {
             let x = require_f64(params, "x")?;
             let y = require_f64(params, "y")?;
             let dx = parse_opt_f64(params, "dx")?.unwrap_or(0.0);
             let dy = require_f64(params, "dy")?;
-            ensure_open(
-                record
-                    .input
-                    .inject_pointer(PointerPhase::Scroll, x, y, 0, dx, dy),
-            )?;
+            ensure_open(record.input.inject_scroll(x, y, dx, dy))?;
         }
         "key" => {
             let logical = parse_opt_u64(params, "logical")?;

@@ -1,4 +1,4 @@
-package wasdk:views@0.1.0;
+package wasdk:views@0.2.0;
 
 /// Optional desktop window chrome around a view.
 ///
