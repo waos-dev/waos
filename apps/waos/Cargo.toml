@@ -34,6 +34,9 @@ owner = false
 role = "shell"
 mime_type = "application/wasm"
 
+[package.metadata.waft.macos]
+entitlements = "macos/app.entitlements"
+
 [package.metadata.waft.ios]
 info_plist = "ios/Info.plist"
 entitlements = "ios/app.entitlements"
@@ -83,6 +86,8 @@ wgpu-hal = "30"
 wgpu-types.workspace = true
 
 [dev-dependencies]
+plist = "1.10"
+toml = "1"
 waft-test = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
 waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d", features = ["test-support"] }
 
