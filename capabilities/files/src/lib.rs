@@ -11,6 +11,7 @@ mod cap;
 mod host;
 mod host_file;
 mod mounts;
+mod null_file;
 mod single_file;
 mod watch;
 
@@ -28,6 +29,7 @@ pub use mounts::{
     ExternalTarget, MountRecord, MountStore, MountTable, MountedEntry, PersistRef, SERVICE_MOUNTS,
     ScopedDirectory, StoredMount,
 };
+pub use null_file::NullFile;
 pub use single_file::SingleFileDir;
 pub use watch::{DirWatch, FileChange};
 

@@ -298,10 +298,13 @@ impl Directory for SingleFileDir {
                 })
                 .await
             }
-            Backing::Handle(_) => Ok(vec![Entry {
-                name: self.name.clone(),
-                kind: Kind::File,
-            }]),
+            Backing::Handle(file) => {
+                let kind = file.stat().await.map(|m| m.kind).unwrap_or(Kind::File);
+                Ok(vec![Entry {
+                    name: self.name.clone(),
+                    kind,
+                }])
+            }
         }
     }
 

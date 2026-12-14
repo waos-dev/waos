@@ -35,7 +35,7 @@ use waos_cap_clipboard::{
 };
 use waos_cap_clocks::{MonotonicClock, SystemClock};
 use waos_cap_file_picker::{FilePicker, FilePickerHandle, FilePickerProvider};
-use waos_cap_files::{DirHandle, MountTable, SERVICE_MOUNTS};
+use waos_cap_files::{DirHandle, DirRights, MountTable, NullFile, SERVICE_MOUNTS, SingleFileDir};
 use waos_cap_fonts::{FontStore, FontsHandle, FontsProvider};
 use waos_cap_gpu::{Gpu, GpuHandle, GpuProvider};
 use waos_cap_http::{HttpClient, HttpHandle, HttpProvider};
@@ -801,6 +801,14 @@ impl System {
             }
         } else if !spec.pre_grants.is_empty() {
             return Err("pre-granting capabilities requires a permission broker".to_owned());
+        }
+        if !spec.mounts.iter().any(|(path, _)| path == "/dev") {
+            let dev_dir = DirHandle::new(
+                Arc::new(SingleFileDir::from_file("null", Arc::new(NullFile))),
+                DirRights::READ_WRITE,
+                RevokeToken::never(),
+            );
+            env = mount_dir(env, "/dev", dev_dir)?;
         }
         for (guest_path, cap) in spec.mounts {
             env = mount_dir(env, &guest_path, cap)?;
