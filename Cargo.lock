@@ -7883,7 +7883,7 @@ dependencies = [
 
 [[package]]
 name = "waos-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "apple-codesign",
  "ash",
@@ -7946,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "waos-boot"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "serde",
@@ -7999,7 +7999,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-audio"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures",
  "symphonia 0.6.1",
@@ -8013,7 +8013,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-clipboard"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-bridge-waos-data-transfer",
  "waos-cap-clipboard",
@@ -8025,7 +8025,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-data-transfer"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-data-transfer",
  "waos-cap-files",
@@ -8036,7 +8036,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-file-picker"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-bridge-waos-views",
  "waos-cap-file-picker",
@@ -8049,7 +8049,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-file-watcher"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures",
  "waos-bridge-wasi-fs",
@@ -8061,7 +8061,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-fonts"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-fonts",
  "waos-kernel",
@@ -8071,7 +8071,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-gpu"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bitflags 2.13.2",
  "futures",
@@ -8088,7 +8088,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-kernel"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-spawn",
  "waos-kernel",
@@ -8098,7 +8098,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-lifecycle"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-lifecycle",
  "waos-kernel",
@@ -8108,7 +8108,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-opener"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-files",
  "waos-cap-opener",
@@ -8119,7 +8119,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-packages"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-packages",
  "waos-kernel",
@@ -8129,7 +8129,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-permissions"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-permissions",
  "waos-kernel",
@@ -8139,7 +8139,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-system"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-system",
  "waos-kernel",
@@ -8149,7 +8149,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-terminal"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures",
  "waos-bridge-waos-kernel",
@@ -8161,7 +8161,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-waos-views"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-bridge-waos-kernel",
  "waos-cap-views",
@@ -8172,7 +8172,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8184,7 +8184,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-clocks"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-clocks",
  "waos-kernel",
@@ -8194,7 +8194,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-fs"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tempfile",
@@ -8208,7 +8208,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-http"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "tokio",
  "waos-cap-http",
@@ -8219,7 +8219,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-random"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "waos-cap-random",
  "waos-kernel",
@@ -8229,7 +8229,7 @@ dependencies = [
 
 [[package]]
 name = "waos-bridge-wasi-sockets"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "tokio",
  "waos-cap-sockets",
@@ -8240,7 +8240,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-audio"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8253,7 +8253,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-clipboard"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -8266,7 +8266,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-clocks"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8274,7 +8274,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-data-transfer"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8284,7 +8284,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-file-picker"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8296,7 +8296,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-files"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "cap-fs-ext",
@@ -8312,7 +8312,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-fonts"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "waos-cap-permissions",
@@ -8321,7 +8321,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-gpu"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8333,7 +8333,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-http"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -8345,7 +8345,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-lifecycle"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "tokio",
  "waos-cap-clocks",
@@ -8354,7 +8354,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-opener"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8364,7 +8364,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-packages"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "hex",
@@ -8384,7 +8384,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-permissions"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8393,14 +8393,14 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-random"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "getrandom 0.4.4",
 ]
 
 [[package]]
 name = "waos-cap-sockets"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "socket2",
@@ -8411,7 +8411,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-spawn"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8421,7 +8421,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-system"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tokio",
@@ -8431,7 +8431,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-terminal"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "rustix",
@@ -8442,7 +8442,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cap-views"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -8453,7 +8453,7 @@ dependencies = [
 
 [[package]]
 name = "waos-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "clap",
@@ -8475,7 +8475,7 @@ dependencies = [
 
 [[package]]
 name = "waos-kernel"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -8484,7 +8484,7 @@ dependencies = [
 
 [[package]]
 name = "waos-runner-wasm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures",
  "sha2",
@@ -8496,7 +8496,7 @@ dependencies = [
 
 [[package]]
 name = "waos-test-programs"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "tempfile",
