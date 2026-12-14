@@ -1,6 +1,9 @@
 # Builds and publishes WaOS 4 release binaries (Linux headless CLI, macOS app + CLI, iOS IPA,
-# Android APK) and verified official CLI `.wapk` ports (`ports/waos.app/*`) + `index.json` on a
-# `v*` tag.
+# Android APK) and verified official CLI `.wapk` ports (`ports/waos.app/*`) + `index.json`.
+#
+# Always trigger on `main` (never on a tag ref) so GitHub Actions shares `rust-cache` and
+# `waft-cli` caches across releases instead of starting cold on every tag:
+#   gh workflow run release.yml --ref main -f tag=vX.Y.Z
 #
 # Optional secrets (gracefully falls back when absent):
 # - macOS signing & notarization: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
@@ -11,16 +14,14 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build/re-upload, e.g. v0.1.0
+        description: Existing release tag to build/re-upload, e.g. v0.1.6
         required: true
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -103,15 +104,6 @@ jobs:
       - name: Install waft-cli
         if: steps.waft-cli.outputs.cache-hit != 'true'
         run: cargo install --locked waft-cli --version 0.18.2
-      - name: Build and upload macOS arm64 CLI tarball
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-        run: |
-          cargo build --release --locked -p waos-app --bin waos
-          archive="$RUNNER_TEMP/WaOS-${VERSION}-macos-arm64.tar.gz"
-          tar -C target/release -czf "$archive" waos
-          gh release upload "$TAG" "$archive" --clobber
       - name: Configure Apple signing identity (or ad-hoc fallback)
         id: signing
         env:
@@ -155,6 +147,17 @@ jobs:
           named="$RUNNER_TEMP/WaOS-${VERSION}-macos-arm64.dmg"
           cp "$built" "$named"
           gh release upload "$TAG" "$named" --clobber
+      # Reuse the `target/release/waos` binary just built by `cargo waft build dmg` so Cargo never
+      # rebuilds 100+ crates due to a mismatched `MACOSX_DEPLOYMENT_TARGET`.
+      - name: Package and upload macOS arm64 CLI tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          test -x target/release/waos || { echo "target/release/waos missing after dmg build"; exit 1; }
+          archive="$RUNNER_TEMP/WaOS-${VERSION}-macos-arm64.tar.gz"
+          tar -C target/release -czf "$archive" waos
+          gh release upload "$TAG" "$archive" --clobber
 
   ios-app:
     name: iOS arm64 IPA (AltStore / SideStore)
@@ -304,5 +307,5 @@ jobs:
     needs: [linux-cli, macos-app, ios-app, android-app, ports]
     uses: ./.github/workflows/mirror-release.yml
     with:
-      tag: ${{ inputs.tag || github.ref_name }}
+      tag: ${{ inputs.tag }}
     secrets: inherit
