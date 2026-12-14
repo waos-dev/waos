@@ -1,4 +1,4 @@
-//! Cooperative single-threaded event loop driving GPUI over `wasdk` streams and notices.
+//! UI event loop driving GPUI over `wasdk` streams and notices.
 //!
 //! All WIT streams (`watch-views`, `watch-screens`, `watch-system`, per-view `events`, ...) are
 //! multiplexed into a single `SelectAll` inside `EventLoop::run()` with zero background
@@ -17,9 +17,18 @@ use wasdk::views::{PointerPhase, View, ViewChange, ViewEvent};
 
 use crate::platform::WasdkPlatform;
 
-const MAX_WORK_PER_TURN: usize = 64;
+pub(crate) const MAX_WORK_PER_TURN: usize = 64;
 const MAX_EVENTS_PER_TURN: usize = 64;
 const WATCH_BATCH_CAPACITY: usize = 8;
+
+/// Gives the host and this thread's other tasks a turn before more ready work runs.
+pub(crate) async fn yield_turn() {
+    // Inside `wasdk::block_on`, `yield_async()` alone only yields to local Rust tasks without
+    // reaching Wasmtime; `yield_blocking()` gives the host, and the app's other threads, a turn to
+    // progress pending stream reads first.
+    wasdk::yield_blocking();
+    wasdk::yield_async().await;
+}
 
 pub(crate) enum Notice {
     Wake,
@@ -43,6 +52,12 @@ pub(crate) struct EventLoop {
     notices: mpsc::UnboundedReceiver<Notice>,
     streams: SelectAll<EventStream>,
     quitting: bool,
+}
+
+impl Drop for EventLoop {
+    fn drop(&mut self) {
+        self.platform.dispatcher.stop_workers();
+    }
 }
 
 impl EventLoop {
@@ -92,11 +107,7 @@ impl EventLoop {
             if has_more_work {
                 self.drain_notices();
                 self.drain_ready_streams();
-                // Inside `wasdk::block_on`, `yield_async()` alone only yields to local Rust
-                // tasks without reaching Wasmtime; `yield_blocking()` gives the host a turn to
-                // progress pending stream reads before we continue draining local work.
-                wasdk::yield_blocking();
-                wasdk::yield_async().await;
+                yield_turn().await;
                 continue;
             }
             let mut timer = match self.platform.dispatcher.next_deadline() {

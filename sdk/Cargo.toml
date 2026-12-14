@@ -19,6 +19,7 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1"
+async-channel = "2"
 futures = "0.3"
 gpui = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
 gpui_wgpu = { git = "https://github.com/waos-dev/zed", rev = "ab35bace16f23ddc65bbc8968d69d1d48e0369ad" }
@@ -39,7 +40,7 @@ waft-shell = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57
 waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
 web-time = "1"
 wgpu = "30"
-wit-bindgen = { version = "=0.63.0", features = ["async", "async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { version = "=0.64.1", features = ["async", "async-spawn", "inter-task-wakeup"] }
 
 wasdk-macros = { path = "wasdk-macros" }
 wasdk = { path = "wasdk" }
