@@ -1,12 +1,12 @@
 ---
 title: CLI & TUI ports
-description: How to add a reproducible CLI/TUI port under ports/<id>/ and verify it end-to-end with ./ports/verify.sh.
+description: How to add a reproducible CLI/TUI port in waos-dev/ports and verify it end-to-end with ./verify.sh.
 ---
 
-CLI and TUI tools live as small, self-contained recipes under `ports/<id>/`:
+CLI and TUI tools live as small, self-contained recipes in [`waos-dev/ports`](https://github.com/waos-dev/ports) under `<id>/`:
 
 ```text
-ports/waos.app/ripgrep/
+waos.app/ripgrep/
 ├── manifest.toml   # Go-style ID, metadata, and [components.<cmd>]
 ├── build.sh        # Fetches pinned source, compiles wasm32-wasip3, stages bin/<cmd>.wasm
 └── test.sh         # Smoke tests installed pkg://<id> via waos run
@@ -34,7 +34,7 @@ presentation = "terminal"
 
 ## 2. Write `build.sh`
 
-`ports/verify.sh` invokes `build.sh <work-dir> <stage-dir>`. Download a pinned release tarball into `<work-dir>`, build for `wasm32-wasip3`, and copy the `.wasm` into `<stage-dir>/bin/`:
+`verify.sh` invokes `build.sh <work-dir> <stage-dir>`. Download a pinned release tarball into `<work-dir>`, build for `wasm32-wasip3`, and copy the `.wasm` into `<stage-dir>/bin/`:
 
 ```sh
 #!/usr/bin/env bash
@@ -88,11 +88,11 @@ You do not need to build WaOS from source—grab the prebuilt headless CLI from 
 curl -fsSL https://waos.app/download/linux | tar -xz
 export WAOS_BIN="$PWD/waos"
 
-./ports/verify.sh waos.app/brush "$WAOS_BIN"
-./ports/verify.sh waos.app/jaq "$WAOS_BIN"
-./ports/verify.sh waos.app/ripgrep "$WAOS_BIN"
-./ports/verify.sh waos.app/lua "$WAOS_BIN"
-./ports/verify.sh waos.app/xh "$WAOS_BIN"
+./verify.sh waos.app/brush "$WAOS_BIN"
+./verify.sh waos.app/jaq "$WAOS_BIN"
+./verify.sh waos.app/ripgrep "$WAOS_BIN"
+./verify.sh waos.app/lua "$WAOS_BIN"
+./verify.sh waos.app/xh "$WAOS_BIN"
 ```
 
 The harness runs all five stages automatically: build → `waos pack` → `waos repo index` → SHA-256 verified `waos install` into a clean temp store → `test.sh`.
@@ -103,7 +103,7 @@ The harness runs all five stages automatically: build → `waos pack` → `waos 
 | --- | --- |
 | `libmimalloc-sys` / `jemalloc` / `onig_sys` C failure | Pass `--no-default-features` and use pure-Rust features (e.g. `regex-fancy`) |
 | `getrandom 0.3.x` rejects `wasm32-wasip3` | Run `cargo update -p getrandom` (upgrades to `0.4.x`) |
-| Component imports `wasi:io/error@0.2.12` (`getrandom 0.2.x`) | Patch `getrandom` to `ports/_patches/getrandom-0.2` (delegates to `getrandom 0.4` → `wasi:random@0.3.0`) |
+| Component imports `wasi:io/error@0.2.12` (`getrandom 0.2.x`) | Patch `getrandom` to `_patches/getrandom-0.2` (delegates to `getrandom 0.4` → `wasi:random@0.3.0`) |
 | HTTP/HTTPS CLI (`reqwest`, `openssl-sys`) | Patch `reqwest` to the WaOS4 fork (`waos4` branch, includes `reqwest::blocking` + `multipart` over `wasi:http@0.3.0`); omit hop-by-hop `Connection` headers |
 | C port (`lua`, `sqlite3`, …) fails on legacy Wasm EH | Compile with `wasi-sdk 34+` (`--target=wasm32-wasip3 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`) |
 | `std::thread::spawn` panics | Run single-threaded (`--threads 1` or disable `rayon`) |

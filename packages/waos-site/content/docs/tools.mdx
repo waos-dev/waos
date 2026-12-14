@@ -93,10 +93,10 @@ waos ext call <ext.method> [key=value ...] [--pid <pid>]
 
 ## Port Verification Harness
 
-For recipes under `ports/<id>/`:
+For recipes in `waos-dev/ports` under `<id>/`:
 
 ```sh
-./ports/verify.sh waos.app/ripgrep
+./verify.sh waos.app/ripgrep
 ```
 
 Runs `build.sh`, packs the `.wapk`, builds `index.json`, performs a SHA-256 verified install into a fresh temporary store, and executes `test.sh`.

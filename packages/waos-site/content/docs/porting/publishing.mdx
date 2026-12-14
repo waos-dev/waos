@@ -3,13 +3,13 @@ title: Publishing & Official Catalog
 description: Publish a WaOS package source on GitHub Releases or your own domain, and submit packages to list.waos.app.
 ---
 
-WaOS package distribution is decentralized by default and curated via [`waos-dev/apps`](https://github.com/waos-dev/apps) for the default `list.waos.app` catalog.
+WaOS package distribution is decentralized by default and curated via [`waos-dev/index`](https://github.com/waos-dev/index) for the default `list.waos.app` catalog.
 
 ## 1. Choose How to Publish
 
 - **Independent repository (recommended for GUI apps and third-party developers)** — Publish a standard GitHub Release (or static HTTPS endpoint) containing `.wapk`, optional icon PNG, and `index.json`. Users can install immediately with zero approval via `waos install github.com/<owner>/<repo>` or `waos source add github.com/<owner>/<repo>`.
-- **In-tree recipe (`ports/waos.app/<slug>/`)** — For small, reproducible CLI/TUI ports maintained by the WaOS project, add a 3-file recipe (`manifest.toml`, `build.sh`, `test.sh`) under `ports/waos.app/<slug>/` in `waos-dev/waos`.
-- **Official catalog listing (`list.waos.app`)** — Once your repository publishes valid releases, open a PR to [`waos-dev/apps`](https://github.com/waos-dev/apps) so users can install your package by short name (`waos install <slug>`) directly from the default catalog.
+- **Official ports repository (`waos-dev/ports`)** — For small, reproducible CLI/TUI ports maintained by the WaOS project, add a 3-file recipe (`manifest.toml`, `build.sh`, `test.sh`) under `waos.app/<slug>/` in [`waos-dev/ports`](https://github.com/waos-dev/ports).
+- **Official catalog listing (`list.waos.app`)** — Once your repository publishes valid releases, open a PR to [`waos-dev/index`](https://github.com/waos-dev/index) so users can install your package by short name (`waos install <slug>`) directly from the default catalog.
 
 ## 2. Package Identity & Namespace Rules
 
@@ -58,7 +58,7 @@ waos install github.com/<owner>/<repo>
 
 ## 4. Submit to the Official Catalog (`list.waos.app`)
 
-[`waos-dev/apps`](https://github.com/waos-dev/apps) maintains `catalog.toml` and mirrors immutable `.wapk` archives + icons into `https://list.waos.app/.well-known/waos/`.
+[`waos-dev/index`](https://github.com/waos-dev/index) maintains `catalog.toml` and mirrors immutable `.wapk` archives + icons into `https://list.waos.app/.well-known/waos/`.
 
 Open a pull request adding one `[[package]]` entry to `catalog.toml`:
 
@@ -78,4 +78,4 @@ After merge, `collect.py` automatically:
 To release a new version:
 1. Bump `version` in `manifest.toml` (SemVer — never reuse a published version number, since cached `.wapk` URLs on `list.waos.app` are immutable).
 2. Rebuild against the current `wasdk` release tag, run `waos pack` + `waos repo index`, and publish a new GitHub Release as **Latest**.
-3. `waos-dev/apps` picks up the new version automatically on its hourly sync (or immediately on manual workflow dispatch).
+3. `waos-dev/index` picks up the new version automatically on its hourly sync (or immediately on manual workflow dispatch).

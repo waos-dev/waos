@@ -30,7 +30,7 @@ const ROUTES = [
   ['/docs/concepts', 'Publisher-Path IDs'],
   ['/docs/tools', 'waos pack'],
   ['/docs/porting', 'Porting apps'],
-  ['/docs/porting/cli', 'ports/verify.sh'],
+  ['/docs/porting/cli', './verify.sh'],
   ['/docs/porting/ruffle', 'Ruffle'],
   ['/docs/reference', 'wasdk:views'],
   ['/agents.md', 'waos.app/ripgrep'],

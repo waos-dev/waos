@@ -31,9 +31,9 @@ presentation = "terminal"
 
 Set `presentation = "window"` and include `icon = "assets/icon.png"` for GUI apps.
 
-## 3. Porting a CLI / TUI Tool (`ports/`)
+## 3. Porting a CLI / TUI Tool (`waos-dev/ports`)
 
-Add a self-contained recipe under `ports/<id>/` (e.g. `ports/waos.app/ripgrep/`):
+Add a self-contained recipe in `waos-dev/ports` under `<id>/` (e.g. `waos.app/ripgrep/`):
 - `manifest.toml` — package metadata and `[components.<cmd>]`
 - `build.sh <work-dir> <stage-dir>` — fetches pinned upstream source, compiles `wasm32-wasip3`, copies `.wasm` into `$2/bin/`
 - `test.sh <waos-bin> <packages-dir>` — smoke-tests real behavior via `"$1" run --packages "$2" pkg://<id> -- ...`
@@ -41,7 +41,7 @@ Add a self-contained recipe under `ports/<id>/` (e.g. `ports/waos.app/ripgrep/`)
 Run the 5-stage verification harness:
 
 ```sh
-./ports/verify.sh waos.app/<slug>
+./verify.sh waos.app/<slug>
 ```
 
 It builds, packs `.wapk`, writes `index.json`, installs with SHA-256 verification into a clean temporary store, and runs `test.sh`.
@@ -50,9 +50,9 @@ It builds, packs `.wapk`, writes `index.json`, installs with SHA-256 verificatio
 
 - **C allocator or C regex failures (`libmimalloc-sys`, `jemalloc`, `onig_sys`)**: build with `--no-default-features` and enable pure-Rust alternatives (e.g. `syntect` `regex-fancy`).
 - **`getrandom 0.3.x` WASI error**: run `cargo update -p getrandom` (upgrades to `0.4.x`, which supports `wasm32-wasip3`).
-- **Component imports `wasi:io/error@0.2.12` / `wasi:random/random@0.2.12`**: a transitive crate pulled `getrandom 0.2.x` (`wasi_snapshot_preview1`); patch `[patch.crates-io]` with `getrandom = { path = "<repo>/ports/_patches/getrandom-0.2" }` to delegate cleanly to `getrandom 0.4` (`wasi:random@0.3.0`).
+- **Component imports `wasi:io/error@0.2.12` / `wasi:random/random@0.2.12`**: a transitive crate pulled `getrandom 0.2.x` (`wasi_snapshot_preview1`); patch `[patch.crates-io]` with `getrandom = { path = "<ports-repo>/_patches/getrandom-0.2" }` to delegate cleanly to `getrandom 0.4` (`wasi:random@0.3.0`).
 - **HTTP / HTTPS clients (`reqwest`, `openssl-sys`, `native-tls`)**: patch `reqwest` to the WaOS4 fork (`waos4` branch — supports both async and `reqwest::blocking` + `multipart` over `wasi:http@0.3.0` using host TLS and system proxy). Skip default hop-by-hop `Connection` headers (`wasi:http` forbids them) and return an explicit error on unsupported native TLS/proxy flags.
-- **Pure C / ANSI C tools (e.g. `ports/waos.app/lua`)**: compile with `wasi-sdk 34+` using `--target=wasm32-wasip3 -O2 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false` and link `-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks`.
+- **Pure C / ANSI C tools (e.g. `waos.app/lua`)**: compile with `wasi-sdk 34+` using `--target=wasm32-wasip3 -O2 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false` and link `-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks`.
 - **Threads**: WASI 0.3 components are single-threaded; configure single-threaded execution where needed.
 - **Pipe `EPIPE` in shell tests**: capture output before `grep -q` (`OUT="$(waos run ...)" && printf '%s\n' "$OUT" | grep -q ...`).
 

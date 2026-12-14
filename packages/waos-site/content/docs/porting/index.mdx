@@ -7,14 +7,14 @@ WaOS4 runs real upstream software — from fast Rust CLI utilities like `ripgrep
 
 ## Choose Your Track
 
-- **[CLI & TUI Ports (`ports/`)](/docs/porting/cli)** — Add a self-contained 3-file recipe (`manifest.toml`, `build.sh`, `test.sh`) under `ports/<id>/` (e.g. `ports/waos.app/ripgrep/`) and verify it in one command with `./ports/verify.sh <id>`. Ideal for batch-porting tools like `ripgrep`, `jaq`, `fd`, `bat`, and network utilities.
+- **[CLI & TUI Ports (`waos-dev/ports`)](/docs/porting/cli)** — Add a self-contained 3-file recipe (`manifest.toml`, `build.sh`, `test.sh`) in `waos-dev/ports` under `<id>/` (e.g. `waos.app/ripgrep/`) and verify it in one command with `./verify.sh <id>`. Ideal for batch-porting tools like `ripgrep`, `jaq`, `fd`, `bat`, and network utilities.
 - **[Ruffle (winit + egui + WebGPU + Audio + HTTP)](/docs/porting/ruffle)** — Full desktop emulator running on WaOS4 via the 9 WaOS4 Rust ecosystem forks (`winit`, `egui`, `reqwest`, `rfd`, `arboard`, `fontdb`, `dirs-rs`, `sys-locale`, `webbrowser-rs`) plus `wasdk` and `wasdk-wgpu`.
 - **[Zed (GPUI + PTY + File Watcher)](/docs/porting/zed)** — High-performance code editor with native IME, syntax highlighting, recursive file watching, and embedded virtual PTY running `brush`.
-- **[Publishing & Official Catalog (`list.waos.app`)](/docs/porting/publishing)** — Package source conventions, GitHub Releases publishing workflow, namespace rules, and how to submit packages to `waos-dev/apps`.
+- **[Publishing & Official Catalog (`list.waos.app`)](/docs/porting/publishing)** — Package source conventions, GitHub Releases publishing workflow, namespace rules, and how to submit packages to `waos-dev/index`.
 
 ## Quick Overview for Autonomous Porting Agents
 
 Point your coding agent directly at **`/agents.md`** (or `docs/porting-apps.md` in the repository). Every port follows three invariants:
 1. **Go-style publisher-path ID** (e.g. `waos.app/ripgrep` or `github.com/<owner>/<repo>`) with named `[components.<cmd>]` tables so `/bin/<cmd>` and `waos install <slug>` stay short and collision-free.
 2. **Reproducible `wasm32-wasip3` build** using `nightly-2026-11-15`, avoiding C allocators/OpenSSL where pure-Rust or WaOS4 WIT backends exist.
-3. **Automated end-to-end verification** via `./ports/verify.sh <id>` (build → `waos pack` → `waos repo index` → SHA-256 `waos install` → real `waos run` smoke test).
+3. **Automated end-to-end verification** via `./verify.sh <id>` in `waos-dev/ports` (build → `waos pack` → `waos repo index` → SHA-256 `waos install` → link probe + `waos run` smoke test).

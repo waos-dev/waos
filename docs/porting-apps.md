@@ -93,21 +93,21 @@ Rules:
 
 ## 3. Recipe Workflow (`ports/`)
 
-For CLI and TUI programs, add a self-contained recipe under `ports/<id>/` (e.g. `ports/waos.app/<slug>/`):
+For CLI and TUI programs, add a self-contained recipe in [`waos-dev/ports`](https://github.com/waos-dev/ports) under `<id>/` (e.g. `waos.app/<slug>/`):
 
 ```text
-ports/waos.app/<slug>/
+waos.app/<slug>/
 ├── manifest.toml   # Canonical id, metadata & [components.<cmd>]
 ├── build.sh        # Fetches pinned source, builds wasm32-wasip3, copies into $2/bin/
 └── test.sh         # Smoke tests installed pkg://<id> using $1 (waos) and $2 (--packages dir)
 ```
 
 Reference ports in this repository:
-- [`ports/waos.app/brush`](../ports/waos.app/brush/manifest.toml) — Bash-compatible interactive shell (`waos-dev/brush`).
-- [`ports/waos.app/ripgrep`](../ports/waos.app/ripgrep/manifest.toml) — zero-patch Rust CLI.
-- [`ports/waos.app/jaq`](../ports/waos.app/jaq/manifest.toml) — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
-- [`ports/waos.app/lua`](../ports/waos.app/lua/manifest.toml) — pure ANSI C (`lua 5.4.7`) compiled via `wasi-sdk 34+` with standard Wasm EH `setjmp`/`longjmp` (`-mllvm -wasm-use-legacy-eh=false`).
-- [`ports/waos.app/xh`](../ports/waos.app/xh/manifest.toml) — synchronous HTTP/HTTPS CLI using the WaOS4 `reqwest` fork (`reqwest::blocking` + `multipart` over `wasi:http@0.3.0`), `ports/_patches/getrandom-0.2`, and pure-Rust `syntect` (`regex-fancy`).
+- `waos.app/brush` — Bash-compatible interactive shell (`waos-dev/brush`).
+- `waos.app/ripgrep` — zero-patch Rust CLI.
+- `waos.app/jaq` — disables C allocator (`--no-default-features`) and upgrades `getrandom` for `wasm32-wasip3`.
+- `waos.app/lua` — pure ANSI C (`lua 5.4.7`) compiled via `wasi-sdk 34+` with standard Wasm EH `setjmp`/`longjmp` (`-mllvm -wasm-use-legacy-eh=false`).
+- `waos.app/xh` — synchronous HTTP/HTTPS CLI using the WaOS4 `reqwest` fork (`reqwest::blocking` + `multipart` over `wasi:http@0.3.0`), `_patches/getrandom-0.2`, and pure-Rust `syntect` (`regex-fancy`).
 
 ### Getting `waos` (Prebuilt CLI — Recommended for Porting Agents)
 
@@ -133,11 +133,11 @@ export WAOS_BIN="$PWD/target/debug/waos-headless"
 The verification harness builds, packs, indexes, and installs the port in an isolated store with SHA-256 verification. It checks that each installed binary links against the supplied host before running `test.sh`. Window apps still need a graphical host for UI testing.
 
 ```sh
-./ports/verify.sh waos.app/brush "$WAOS_BIN"
-./ports/verify.sh waos.app/ripgrep "$WAOS_BIN"
-./ports/verify.sh waos.app/jaq "$WAOS_BIN"
-./ports/verify.sh waos.app/lua "$WAOS_BIN"
-./ports/verify.sh waos.app/xh "$WAOS_BIN"
+./verify.sh waos.app/brush "$WAOS_BIN"
+./verify.sh waos.app/ripgrep "$WAOS_BIN"
+./verify.sh waos.app/jaq "$WAOS_BIN"
+./verify.sh waos.app/lua "$WAOS_BIN"
+./verify.sh waos.app/xh "$WAOS_BIN"
 ```
 
 ### Direct `.wasm` Smoke Test
@@ -235,11 +235,11 @@ Every `.wapk` fetched from a source is SHA-256 verified against `index.json` bef
    - Upload `index.json`, `*.wapk`, and icon PNG to a GitHub Release marked **Latest** (`github.com/<owner>/<repo>` resolves automatically to `.../releases/latest/download/index.json`).
    - Always bump SemVer `version` in `manifest.toml` on every release (published `.wapk` URLs on `list.waos.app` are immutable).
 2. **Official catalog (`list.waos.app`)**:
-   - Open a PR to [`waos-dev/apps`](https://github.com/waos-dev/apps) adding a `[[package]]` entry (`id` + `source`) to `catalog.toml`.
+   - Open a PR to [`waos-dev/index`](https://github.com/waos-dev/index) adding a `[[package]]` entry (`id` + `source`) to `catalog.toml`.
    - **Namespace rules**: `waos.app/*` is reserved for `github.com/waos-dev/*`; community packages must match their publisher authority (`github.com/<owner>/<name>` or `<domain>/<name>`).
-   - Once merged, `waos-dev/apps` mirrors verified immutable `.wapk` archives and icons into `https://list.waos.app/.well-known/waos/index.json` automatically on its hourly sync (or on manual workflow dispatch).
+   - Once merged, `waos-dev/index` mirrors verified immutable `.wapk` archives and icons into `https://list.waos.app/.well-known/waos/index.json` automatically on its hourly sync (or on manual workflow dispatch).
 3. **Local maintainer layout**:
-   - Keep all `waos-dev` repositories side by side under `~/code/waos-dev/<repo>` (`waos`, `apps`, `zed`, `hummingbird`, `ruffle`, and the Rust ecosystem forks) matching `github.com/waos-dev/<repo>` 1:1.
+   - Keep all `waos-dev` repositories side by side under `~/code/waos-dev/<repo>` (`waos`, `ports`, `index`, `.github`, `zed`, `hummingbird`, `ruffle`, and the Rust ecosystem forks) matching `github.com/waos-dev/<repo>` 1:1.
 
 ### Inspecting & Driving GUI Apps (`waos ext`)
 
@@ -259,7 +259,7 @@ waos ext emulate <app | --view <id>> [--ignore-input true|false] [--focus true|f
 
 Before finishing a port, verify:
 
-1. `ports/waos.app/<slug>/manifest.toml` uses canonical `id = "waos.app/<slug>"`, accurate metadata (`version`/`description`/`homepage`/`repository`/`license`), and named `[components.<cmd>]`.
-2. `./ports/verify.sh waos.app/<slug>` exits with status `0` (covering build, pack, `index.json`, SHA-256 verified install, and `test.sh`).
+1. `waos.app/<slug>/manifest.toml` in `waos-dev/ports` uses canonical `id = "waos.app/<slug>"`, accurate metadata (`version`/`description`/`homepage`/`repository`/`license`), and named `[components.<cmd>]`.
+2. `./verify.sh waos.app/<slug>` exits with status `0` (covering build, pack, `index.json`, SHA-256 verified install, link probe, and `test.sh`).
 3. `test.sh` exercises real functionality (mounted files via `--ro` or piped stdin), not just `--help`.
 4. No build artifacts (`target/`, `_work/`, `_out/`, `.wapk`) are committed to git.

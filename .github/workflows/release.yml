@@ -1,5 +1,5 @@
 # Builds and publishes WaOS 4 release binaries (Linux headless CLI, macOS app + CLI, iOS IPA,
-# Android APK) and verified official CLI `.wapk` ports (`ports/waos.app/*`) + `index.json`.
+# Android APK). Official `.wapk` ports are built and released separately in `waos-dev/ports`.
 #
 # Always trigger on `main` (never on a tag ref) so GitHub Actions shares `rust-cache` and
 # `waft-cli` caches across releases instead of starting cold on every tag:
@@ -252,59 +252,9 @@ jobs:
           cp "$built" "$named"
           gh release upload "$TAG" "$named" --clobber
 
-  ports:
-    name: Official Ports (.wapk + index.json)
-    needs: [create-release, linux-cli]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - name: Activate pinned Rust toolchain
-        run: rustup show active-toolchain
-      - name: Download released Linux waos CLI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-        run: |
-          gh release download "$TAG" -p "WaOS-${VERSION}-linux-x86_64.tar.gz" -D "$RUNNER_TEMP"
-          tar -xzf "$RUNNER_TEMP/WaOS-${VERSION}-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
-          chmod +x "$RUNNER_TEMP/waos"
-          "$RUNNER_TEMP/waos" --help
-      - name: Restore or install wasi-sdk 34 (for C ports like Lua)
-        id: wasi-sdk
-        uses: actions/cache@v4
-        with:
-          path: ~/wasi-sdk
-          key: wasi-sdk-34.0-x86_64-linux
-      - name: Download wasi-sdk 34
-        if: steps.wasi-sdk.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
-            | tar -xz -C "$HOME"
-          mv "$HOME"/wasi-sdk-34.0-* "$HOME/wasi-sdk"
-      - name: Build, pack, and verify every port under ports/waos.app/
-        run: |
-          export WASI_SDK="$HOME/wasi-sdk"
-          for dir in ports/waos.app/*/; do
-            name="$(basename "$dir")"
-            ./ports/verify.sh "waos.app/$name" "$RUNNER_TEMP/waos"
-          done
-          "$RUNNER_TEMP/waos" repo index ports/_out/repo
-          cat ports/_out/repo/index.json
-      - name: Upload .wapk packages and index.json to release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          assets=(ports/_out/repo/*.wapk ports/_out/repo/*.png ports/_out/repo/index.json)
-          gh release upload "$TAG" "${assets[@]}" --clobber
-
   mirror:
     name: Mirror release to download.waos.app
-    needs: [linux-cli, macos-app, ios-app, android-app, ports]
+    needs: [linux-cli, macos-app, ios-app, android-app]
     uses: ./.github/workflows/mirror-release.yml
     with:
       tag: ${{ inputs.tag }}
