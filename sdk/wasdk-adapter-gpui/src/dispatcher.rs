@@ -68,6 +68,16 @@ impl WasdkDispatcher {
             .map(|Reverse(timer)| timer.deadline)
     }
 
+    pub(crate) fn has_runnable_work(&self, now: Instant) -> bool {
+        let queues = self.lock();
+        !queues.main.is_empty()
+            || !queues.background.is_empty()
+            || queues
+                .timers
+                .peek()
+                .is_some_and(|Reverse(timer)| timer.deadline <= now)
+    }
+
     pub(crate) fn take_wake(&self) {
         self.wake_sent.store(false, Ordering::Relaxed);
     }

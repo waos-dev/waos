@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::future::{self, Either};
-use futures::stream::{self, SelectAll, Stream};
+use futures::stream::{SelectAll, Stream};
 use futures::{FutureExt, StreamExt};
 use waft_embedder::{
     EmbedderClient, Frame, FrameVsync, PointerReport, RequestId, ViewFocusDirection,
@@ -45,11 +45,8 @@ pub(crate) enum Event {
 
 type EventStream = Pin<Box<dyn Stream<Item = Event>>>;
 
-fn into_stream<T: 'static>(reader: StreamReader<T>) -> impl Stream<Item = T> {
-    stream::unfold(reader, |mut reader| async move {
-        reader.next().await.map(|item| (item, reader))
-    })
-}
+const MAX_EVENTS_PER_TURN: usize = 64;
+const WATCH_BATCH_CAPACITY: usize = 8;
 
 pub(crate) struct EventLoop {
     platform: Rc<WasdkPlatform>,
@@ -102,11 +99,19 @@ impl EventLoop {
     /// Registers global `wasdk` watch streams opened prior to `Shell::new` into this loop's owned
     /// [`SelectAll`], avoiding detached `wasdk::spawn` tasks.
     pub(crate) fn attach_global_watchers(&mut self, streams: GlobalStreams) {
-        self.push_stream(streams.views, Event::ViewChange);
-        self.push_stream(streams.screens, |()| Event::ScreensChanged);
-        self.push_stream(streams.system, |()| Event::SystemChanged);
-        self.push_stream(streams.lifecycle, |()| Event::LifecycleChanged);
-        self.push_stream(streams.clipboard, |()| Event::ClipboardChanged);
+        self.push_stream(streams.views, WATCH_BATCH_CAPACITY, Event::ViewChange);
+        self.push_stream(streams.screens, WATCH_BATCH_CAPACITY, |()| {
+            Event::ScreensChanged
+        });
+        self.push_stream(streams.system, WATCH_BATCH_CAPACITY, |()| {
+            Event::SystemChanged
+        });
+        self.push_stream(streams.lifecycle, WATCH_BATCH_CAPACITY, |()| {
+            Event::LifecycleChanged
+        });
+        self.push_stream(streams.clipboard, WATCH_BATCH_CAPACITY, |()| {
+            Event::ClipboardChanged
+        });
     }
 
     pub(crate) fn attach_view_watcher(&mut self, view: &WasdkView) {
@@ -114,20 +119,33 @@ impl EventLoop {
         let Some(stream) = view.platform_view().events() else {
             return;
         };
-        self.push_stream(stream, move |ev| Event::View(id, ev));
+        self.push_stream(stream, wasdk::stream::DEFAULT_BATCH_CAPACITY, move |ev| {
+            Event::View(id, ev)
+        });
     }
 
     fn push_stream<T: 'static>(
         &mut self,
         reader: StreamReader<T>,
+        batch_capacity: usize,
         map: impl Fn(T) -> Event + 'static,
     ) {
-        self.streams.push(Box::pin(into_stream(reader).map(map)));
+        self.streams.push(Box::pin(
+            wasdk::stream::into_stream_with_capacity(reader, batch_capacity).map(map),
+        ));
     }
 
     pub(crate) async fn run(mut self) {
         let mut pending_pointers: Vec<PointerReport> = Vec::new();
         loop {
+            if self.fire_expired_timer() {
+                if self.drain_ready_events(&mut pending_pointers).is_break() {
+                    return;
+                }
+                wasdk::yield_blocking();
+                wasdk::yield_async().await;
+                continue;
+            }
             let deadline = self.platform.wake().timer_wakeup();
             let wakeup =
                 match future::select(pin!(self.next_event()), pin!(wait_until(deadline))).await {
@@ -135,18 +153,7 @@ impl EventLoop {
                     Either::Right(((), _)) => Either::Right(()),
                 };
             let flow = match wakeup {
-                Either::Left(Some(first)) => {
-                    let mut flow = self.handle_event_batched(first, &mut pending_pointers);
-                    while flow.is_continue() {
-                        if let Some(next) = self.try_next_event() {
-                            flow = self.handle_event_batched(next, &mut pending_pointers);
-                        } else {
-                            break;
-                        }
-                    }
-                    self.flush_pointers(&mut pending_pointers);
-                    flow
-                }
+                Either::Left(Some(first)) => self.process_turn(first, &mut pending_pointers),
                 Either::Left(None) => ControlFlow::Break(()),
                 Either::Right(()) => {
                     self.platform.wake().clear_timer_wakeup();
@@ -157,8 +164,60 @@ impl EventLoop {
             if flow.is_break() {
                 return;
             }
+            wasdk::yield_blocking();
             wasdk::yield_async().await;
         }
+    }
+
+    fn fire_expired_timer(&mut self) -> bool {
+        let Some(deadline) = self.platform.wake().timer_wakeup() else {
+            return false;
+        };
+        if deadline > web_time::Instant::now() {
+            return false;
+        }
+        self.platform.wake().clear_timer_wakeup();
+        self.client.wake(elapsed_now());
+        true
+    }
+
+    fn process_turn(
+        &mut self,
+        first: Event,
+        pending_pointers: &mut Vec<PointerReport>,
+    ) -> ControlFlow<()> {
+        let is_frame = matches!(first, Event::View(_, ViewEvent::Frame(_)));
+        let mut flow = self.handle_event_batched(first, pending_pointers);
+        if flow.is_continue() && !is_frame {
+            flow = self.drain_ready_events_inner(pending_pointers, MAX_EVENTS_PER_TURN - 1);
+        }
+        self.flush_pointers(pending_pointers);
+        flow
+    }
+
+    fn drain_ready_events(&mut self, pending_pointers: &mut Vec<PointerReport>) -> ControlFlow<()> {
+        let flow = self.drain_ready_events_inner(pending_pointers, MAX_EVENTS_PER_TURN);
+        self.flush_pointers(pending_pointers);
+        flow
+    }
+
+    fn drain_ready_events_inner(
+        &mut self,
+        pending_pointers: &mut Vec<PointerReport>,
+        budget: usize,
+    ) -> ControlFlow<()> {
+        let mut flow = ControlFlow::Continue(());
+        for _ in 0..budget {
+            let Some(next) = self.try_next_event() else {
+                break;
+            };
+            let is_frame = matches!(next, Event::View(_, ViewEvent::Frame(_)));
+            flow = self.handle_event_batched(next, pending_pointers);
+            if flow.is_break() || is_frame {
+                break;
+            }
+        }
+        flow
     }
 
     async fn next_event(&mut self) -> Option<Event> {

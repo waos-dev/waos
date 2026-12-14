@@ -11,6 +11,7 @@
 
 pub mod keys;
 pub mod process;
+pub mod stream;
 pub mod views;
 
 wit_bindgen::generate!({

@@ -17,6 +17,10 @@ use wasdk::views::{PointerPhase, View, ViewChange, ViewEvent};
 
 use crate::platform::WasdkPlatform;
 
+const MAX_WORK_PER_TURN: usize = 64;
+const MAX_EVENTS_PER_TURN: usize = 64;
+const WATCH_BATCH_CAPACITY: usize = 8;
+
 pub(crate) enum Notice {
     Wake,
     Realtime(Box<dyn FnOnce() + Send>),
@@ -55,33 +59,45 @@ impl EventLoop {
     }
 
     pub(crate) fn watch_views(&mut self, reader: StreamReader<ViewChange>) {
-        let s = into_stream(reader)
+        let s = wasdk::stream::into_stream_with_capacity(reader, WATCH_BATCH_CAPACITY)
             .map(StreamEvent::ViewChange)
             .chain(stream::once(async { StreamEvent::ViewChangesEnded }));
         self.streams.push(Box::pin(s));
     }
 
     pub(crate) fn watch_screens(&mut self, reader: StreamReader<()>) {
-        self.push_stream(reader, |()| StreamEvent::ScreensChanged);
+        self.push_watch_stream(reader, |()| StreamEvent::ScreensChanged);
     }
 
     pub(crate) fn watch_system(&mut self, reader: StreamReader<()>) {
-        self.push_stream(reader, |()| StreamEvent::SystemChanged);
+        self.push_watch_stream(reader, |()| StreamEvent::SystemChanged);
     }
 
-    fn push_stream<T: 'static>(
+    fn push_watch_stream<T: 'static>(
         &mut self,
         reader: StreamReader<T>,
         map: impl Fn(T) -> StreamEvent + 'static,
     ) {
-        self.streams.push(Box::pin(into_stream(reader).map(map)));
+        self.streams.push(Box::pin(
+            wasdk::stream::into_stream_with_capacity(reader, WATCH_BATCH_CAPACITY).map(map),
+        ));
     }
 
     pub(crate) async fn run(mut self) {
         while !self.quitting {
-            self.drain_work();
+            let has_more_work = self.drain_work();
             if self.quitting {
                 break;
+            }
+            if has_more_work {
+                self.drain_notices();
+                self.drain_ready_streams();
+                // Inside `wasdk::block_on`, `yield_async()` alone only yields to local Rust
+                // tasks without reaching Wasmtime; `yield_blocking()` gives the host a turn to
+                // progress pending stream reads before we continue draining local work.
+                wasdk::yield_blocking();
+                wasdk::yield_async().await;
+                continue;
             }
             let mut timer = match self.platform.dispatcher.next_deadline() {
                 Some(deadline) => Either::Left(
@@ -101,22 +117,54 @@ impl EventLoop {
                     None => break,
                 },
                 event = self.streams.select_next_some() => {
+                    let is_frame = matches!(event, StreamEvent::ViewEvent(_, ViewEvent::Frame(_)));
                     self.handle_stream_event(event);
+                    if !is_frame {
+                        self.drain_ready_streams();
+                    }
                 }
                 () = timer => {}
             }
         }
     }
 
-    fn drain_work(&mut self) {
+    /// Runs up to [`MAX_WORK_PER_TURN`] ready runnables/expired timers and reports whether more
+    /// runnable work remains so the loop yields fairly instead of sleeping on a consumed wake.
+    fn drain_work(&mut self) -> bool {
         self.platform.dispatcher.take_wake();
-        while let Some(runnable) = self.platform.dispatcher.next_work(Instant::now()) {
+        for _ in 0..MAX_WORK_PER_TURN {
+            if self.quitting {
+                return false;
+            }
+            let Some(runnable) = self.platform.dispatcher.next_work(Instant::now()) else {
+                return false;
+            };
             runnable.run();
+        }
+        !self.quitting && self.platform.dispatcher.has_runnable_work(Instant::now())
+    }
+
+    fn drain_ready_streams(&mut self) {
+        for _ in 0..MAX_EVENTS_PER_TURN {
+            if self.quitting || self.streams.is_empty() {
+                break;
+            }
+            let Some(event) = self.streams.next().now_or_never().flatten() else {
+                break;
+            };
+            let is_frame = matches!(event, StreamEvent::ViewEvent(_, ViewEvent::Frame(_)));
+            self.handle_stream_event(event);
+            if is_frame {
+                break;
+            }
         }
     }
 
     fn drain_notices(&mut self) {
-        while !self.quitting {
+        for _ in 0..MAX_WORK_PER_TURN {
+            if self.quitting {
+                break;
+            }
             match self.notices.try_recv() {
                 Ok(next) => self.handle_notice(next),
                 Err(_) => break,
@@ -189,7 +237,7 @@ impl EventLoop {
                 self.platform.set_active_window(Some(shared.handle()));
                 self.platform.windows.borrow_mut().insert(id, shared);
                 if let Some(reader) = events {
-                    let s = into_stream(reader)
+                    let s = wasdk::stream::into_stream(reader)
                         .map(move |ev| StreamEvent::ViewEvent(id, ev))
                         .chain(stream::once(async move { StreamEvent::ViewEnded(id) }));
                     self.streams.push(Box::pin(s));
@@ -221,10 +269,4 @@ impl EventLoop {
             self.quitting = true;
         }
     }
-}
-
-fn into_stream<T: 'static>(reader: StreamReader<T>) -> impl Stream<Item = T> {
-    stream::unfold(reader, |mut r| async move {
-        r.next().await.map(|item| (item, r))
-    })
 }

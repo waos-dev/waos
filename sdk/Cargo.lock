@@ -5533,6 +5533,7 @@ dependencies = [
 name = "wasdk"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "raw-window-handle",
  "wasdk-macros",
  "wit-bindgen 0.63.0",
