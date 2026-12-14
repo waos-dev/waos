@@ -644,3 +644,5 @@ fn hal_uses(usage: TextureUsages) -> TextureUses {
     .filter(|(flag, _)| usage.contains(*flag))
     .fold(TextureUses::empty(), |all, (_, hal)| all | hal)
 }
+
+pub(super) fn activate_application() {}

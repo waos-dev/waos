@@ -55,6 +55,38 @@ waos repo index <repo-dir>
 waos repo serve <repo-dir> [--port 8080] [--bind 0.0.0.0]
 ```
 
+## Live Inspection & Automation (`waos ext`)
+
+Connect to a running `waos` GUI process over its local service extension bus to inspect guest state, capture WebGPU frames, read logs, or inject input:
+
+```sh
+# Discover running WaOS instances and available extensions
+waos ext list [--json]
+
+# Inspect running apps, lifecycle state, view geometry, focus/visibility, and queue depth
+waos ext ps [--app <id>] [--pid <pid>] [--json]
+
+# Read a guest app's captured stdout/stderr ring buffer
+waos ext logs <app> [--tail <bytes>] [--pid <pid>] [--json]
+
+# Save a guest view's currently presented WebGPU frame as a PNG
+waos ext screenshot <app | --view <id>> --out frame.png [--pid <pid>]
+
+# Inject synthetic pointer, scroll, key, text, focus, or close events into a guest view
+waos ext input <app | --view <id>> click <x> <y>
+waos ext input <app | --view <id>> move <x> <y>
+waos ext input <app | --view <id>> scroll <x> <y> <dx> <dy>
+waos ext input <app | --view <id>> key <logical>
+waos ext input <app | --view <id>> type <text>
+waos ext input <app | --view <id>> focus
+waos ext input <app | --view <id>> close
+
+# Invoke any registered host or Waft service extension directly
+waos ext call <ext.method> [key=value ...] [--pid <pid>]
+```
+
+`ps`, `logs`, and `screenshot` are strictly read-only and never wake suspended apps. Input coordinates are in logical view points.
+
 ## Port Verification Harness
 
 For recipes under `ports/<id>/`:

@@ -380,3 +380,5 @@ pub(super) fn present_requires_gpu_completion() -> bool {
 }
 
 pub(super) fn wait_until_scheduled(_gpu: &Global, _queue_id: QueueId) {}
+
+pub(super) fn activate_application() {}

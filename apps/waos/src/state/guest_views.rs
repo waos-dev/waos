@@ -388,6 +388,7 @@ impl GuestViews {
             WindowCmd::Activate => {
                 w.show();
                 w.activate();
+                crate::os::activate_application();
                 refresh = true;
             }
         }
@@ -717,6 +718,9 @@ impl GuestViews {
             self.view_tx.clone(),
         ));
         self.hub.state_for(&pending.app_id).add_view(view);
+        if pending.visible {
+            crate::os::activate_application();
+        }
         self.refresh_all_lifecycles(cx);
         cx.notify();
     }
@@ -1006,6 +1010,7 @@ impl GuestViews {
                     w.show();
                     w.activate();
                 }
+                crate::os::activate_application();
                 self.refresh_all_lifecycles(cx);
             }
             ViewPlacement::Embedded => {
@@ -1016,6 +1021,7 @@ impl GuestViews {
                         w.show();
                         w.activate();
                     }
+                    crate::os::activate_application();
                 }
             }
         }

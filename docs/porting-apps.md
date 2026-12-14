@@ -220,6 +220,19 @@ Every `.wapk` fetched from a source is SHA-256 verified against `index.json` bef
 3. **Local maintainer layout**:
    - Keep all `waos-dev` repositories side by side under `~/code/waos-dev/<repo>` (`waos`, `apps`, `zed`, `hummingbird`, `ruffle`, and the Rust ecosystem forks) matching `github.com/waos-dev/<repo>` 1:1.
 
+### Inspecting & Driving GUI Apps (`waos ext`)
+
+When porting or debugging a GUI component, launch it with `waos path/to/app.wasm` (or `waos --open <pkg-id>`) and inspect or automate it from another shell using `waos ext`:
+
+```sh
+waos ext ps                                                 # check lifecycle, metrics, in_sight, queued_input, pending_frame
+waos ext logs <app> [--tail <bytes>]                        # read captured guest stdout/stderr ring buffer
+waos ext screenshot <app | --view <id>> --out frame.png     # capture the currently presented WebGPU frame
+waos ext input <app | --view <id>> <click x y | move x y | scroll x y dx dy | key <logical> | type <text> | focus | close>
+```
+
+`ps`, `logs`, and `screenshot` are strictly read-only and do not wake suspended apps. If `ps` reports `in_sight=false` (for example an occluded desktop window), run `waos ext input <app> focus` to bring it forward.
+
 ## 6. Checklist for Porting Agents
 
 Before finishing a port, verify:

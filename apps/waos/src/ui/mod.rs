@@ -89,6 +89,8 @@ pub fn mount_shell(
                 .request_view(config, Some(LAUNCHER_VIEW_TAG.to_owned()))
             {
                 tracing::error!("failed to open launcher window: {err}");
+            } else {
+                crate::os::activate_application();
             }
             Some(launcher.clone())
         }
@@ -112,6 +114,8 @@ pub fn mount_shell(
                     .request_view(config, Some(DECK_VIEW_TAG.to_owned()))
                 {
                     tracing::error!("failed to open phone deck window: {err}");
+                } else {
+                    crate::os::activate_application();
                 }
             }
             Some(launcher.clone())

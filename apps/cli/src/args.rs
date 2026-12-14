@@ -178,8 +178,8 @@ Usage:
   waos ext list [--json]
   waos ext ps [--app <id>] [--pid <pid>] [--json]
   waos ext logs <app> [--tail <bytes>] [--pid <pid>] [--json]
-  waos ext screenshot [<app>] [--view <id>] --out <file.png> [--pid <pid>]
-  waos ext input [<app>] [--view <id>] <click <x> <y> | move <x> <y> | scroll <x> <y> <dx> <dy> | key <logical> | type <text> | focus | close>
+  waos ext screenshot <app | --view <id>> --out <file.png> [--pid <pid>]
+  waos ext input <app | --view <id>> <click <x> <y> | move <x> <y> | scroll <x> <y> <dx> <dy> | key <logical> | type <text> | focus | close>
   waos ext call <ext.method> [key=value ...] [--pid <pid>]
 
 Options (run):

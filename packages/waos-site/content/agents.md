@@ -7,7 +7,7 @@ Follow this playbook step by step. Ask the user only when installing host toolin
 WaOS runs **WebAssembly Components** targeting **WASI 0.3.0** (`wasm32-wasip3`) on Wasmtime 51.
 
 - **Rust guest toolchain:** pin `nightly-2026-11-15` with target `wasm32-wasip3` in `rust-toolchain.toml` (or invoke `rustup run nightly-2026-11-15 cargo build --release --target wasm32-wasip3`).
-- **`waos` unified binary:** one executable serves both the desktop GUI shell and the headless CLI (`waos run`, `waos pack`, `waos install`, `waos list`, `waos source`, `waos repo index`, `waos repo serve`). Build from source with `cargo build -p waos-app --bin waos` (or headless Linux CLI with `cargo build -p waos-cli --bin waos-headless`).
+- **`waos` unified binary:** one executable serves both the desktop GUI shell and the headless CLI (`waos run`, `waos ext`, `waos pack`, `waos install`, `waos list`, `waos source`, `waos repo index`, `waos repo serve`). Build from source with `cargo build -p waos-app --bin waos` (or headless Linux CLI with `cargo build -p waos-cli --bin waos-headless`).
 
 ## 2. Package Identity & Layout (`.wapk`)
 
@@ -67,6 +67,14 @@ For Rust GUI apps using `winit` / `egui` / `wgpu` / `reqwest` / `rfd` / `arboard
 ```sh
 # Direct .wasm test (http & sockets enabled by default; mount files explicitly with --ro/--rw)
 waos run target/wasm32-wasip3/release/my-tool.wasm --ro /work=. -- --version
+
+# Direct GUI .wasm test + live inspection / automation via `waos ext`
+waos target/wasm32-wasip3/release/my-gui-app.wasm &
+waos ext ps                                                 # lifecycle, view size/scale, in_sight, queued input, pending_frame
+waos ext logs my-gui-app                                    # captured stdout/stderr ring buffer (read-only)
+waos ext screenshot my-gui-app --out frame.png              # capture presented WebGPU frame (read-only)
+waos ext input my-gui-app click 320 240                     # click / move / scroll / key / type / focus / close
+waos ext input my-gui-app close                             # graceful close
 
 # Pack, index, serve over LAN, and install
 waos pack ./my-app -o dist/github.com-alice-notes-0.1.0.wapk

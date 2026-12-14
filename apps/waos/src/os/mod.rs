@@ -187,3 +187,9 @@ pub fn present_requires_gpu_completion() -> bool {
 pub fn wait_until_scheduled(gpu: &Global, queue_id: QueueId) {
     current::wait_until_scheduled(gpu, queue_id);
 }
+
+/// Brings the WaOS host application to the foreground on desktop OSes where bare CLI launches
+/// otherwise start behind the invoking terminal (macOS `NSApplication`).
+pub fn activate_application() {
+    current::activate_application();
+}

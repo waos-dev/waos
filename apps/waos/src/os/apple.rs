@@ -334,3 +334,24 @@ fn build_metal_descriptor(
     desc.setUsage(metal_usage);
     desc
 }
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(super) fn activate_application() {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+    use objc2_foundation::MainThreadMarker;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    } else {
+        #[allow(deprecated)]
+        NSRunningApplication::currentApplication().activateWithOptions(
+            NSApplicationActivationOptions::ActivateAllWindows
+                | NSApplicationActivationOptions::ActivateIgnoringOtherApps,
+        );
+    }
+}
+
+#[cfg(not(all(target_os = "macos", not(test))))]
+pub(super) fn activate_application() {}

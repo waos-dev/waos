@@ -53,7 +53,16 @@ For all work in `apps/waos/src/ui/` and `apps/waos/src/host/`, follow [docs/ui-d
 
 1. **Essential UI only.** Zero decorative chrome; express each state once (never repeat the same status across dots, text labels, toolbar counters, and filter chips).
 2. **Unified Cupertino foundation.** Follow system Light/Dark dynamically via `WaosTheme::from_context` and prefer native Waft / `waft-cupertino` widgets and platform scroll/windowing physics over custom approximations.
-3. **Visual verification.** Alongside `WidgetTester` tests, inspect live UI changes with `cargo waft ext --app <PID> screenshot` and `tree`.
+3. **Visual verification & live inspection.** Alongside `WidgetTester` tests, inspect live host UI and running guest apps with `waos ext`:
+   ```sh
+   waos ext list                                               # discover running WaOS processes and extensions
+   waos ext ps                                                 # inspect app lifecycles, view metrics, in_sight, queued input, pending_frame
+   waos ext logs <app> [--tail <bytes>]                        # read captured guest stdout/stderr ring buffer
+   waos ext screenshot <app | --view <id>> --out frame.png     # capture guest WebGPU frame (read-only, does not wake suspended apps)
+   waos ext input <app | --view <id>> <click x y | move x y | scroll x y dx dy | key <logical> | type <text> | focus | close>
+   waos ext call ext.waft.debugDumpApp                         # call any underlying Waft inspector extension
+   ```
+   `ps`, `logs`, and `screenshot` are strictly read-only and never wake suspended apps. On macOS, if `ps` shows `in_sight=false` (window occluded), call `waos ext input <app> focus` to bring it forward before capturing a frame.
 
 ## Testing & Verification
 
