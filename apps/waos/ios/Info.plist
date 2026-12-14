@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the Info.plist Waft writes. UIApplicationSupportsMultipleScenes: on an iPad each
+     app's window is a UIWindowScene of its own beside WaOS's (`logic::placement`). -->
 <plist version="1.0">
 <dict>
 	<key>UIFileSharingEnabled</key>
@@ -17,6 +19,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>altstore-classic</string>

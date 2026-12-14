@@ -227,6 +227,8 @@ pub(super) fn is_hardware_buffer_busy(buffer: &Arc<dyn HardwareBuffer>) -> bool 
         .is_some_and(|sb| sb.surface().is_in_use())
 }
 
+/// No-op: iPadOS connects each restored `UIWindowScene` at launch, so `GuestViews` reopens or
+/// closes it as it arrives (`PlacementPolicy::restored_window`); macOS restores none.
 pub(super) fn prune_stale_restorable_tasks(_platform: &PlatformRef) {}
 
 pub(super) fn import_hardware_buffer_texture(

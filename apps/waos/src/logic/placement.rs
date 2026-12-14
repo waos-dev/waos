@@ -1,5 +1,10 @@
 //! View placement policy deciding whether an app opens in its own OS window or an embedded
-//! tab inside the Deck shell.
+//! tab inside the Deck shell, and what WaOS does with a view the platform adds without WaOS asking
+//! for it in this run ([`ViewArrival`]).
+//!
+//! Where an app opens follows the deck's own view: in a window WaOS manages (desktop, Android task,
+//! iPadOS `UIWindowScene`), apps may open in windows; in none (iPhone), every app opens in a tab,
+//! as the platform makes no window on request there ([`PlacementPolicy::follow_deck_window`]).
 //!
 //! Invariant: an app's subsequent views follow the container its first view opened in until all
 //! views of that app are closed, even if the user switches default container meanwhile.
@@ -9,10 +14,10 @@ use std::collections::HashMap;
 /// Where a guest app's views are hosted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LaunchContainer {
-    /// Each guest view opens in its own native OS window (desktop & iPadOS default).
+    /// Each guest view opens in its own native OS window (desktop, Android & iPadOS default).
     #[default]
     Window,
-    /// Each guest view opens as an embedded tab inside the Safari-style Deck (iOS & `--phone`).
+    /// Each guest view opens as an embedded tab inside the Safari-style Deck (iPhone & `--phone`).
     Tab,
 }
 
@@ -25,8 +30,8 @@ pub struct PlacementPolicy {
 }
 
 impl PlacementPolicy {
-    /// Creates a policy with an optional platform-forced container (`Some(Tab)` on iOS / `--phone`)
-    /// and a user-selectable default container otherwise.
+    /// Creates a policy with an optional platform-forced container (`Some(Tab)` on iPhone /
+    /// `--phone`) and a user-selectable default container otherwise.
     pub fn new(system_container: Option<LaunchContainer>, chosen: LaunchContainer) -> Self {
         Self {
             system_container,
@@ -39,7 +44,8 @@ impl PlacementPolicy {
         Self::new(None, LaunchContainer::Window)
     }
 
-    pub fn android_multitask() -> Self {
+    /// Each app in a window of its own: an Android task, an iPadOS `UIWindowScene`.
+    pub fn mobile_multitask() -> Self {
         Self::new(None, LaunchContainer::Window)
     }
 
@@ -61,6 +67,26 @@ impl PlacementPolicy {
         container
     }
 
+    /// Follows whether the deck's own view is in a window WaOS manages (`View::window().is_some()`):
+    /// where it is not, as on an iPhone, the platform makes no window on request, so every app
+    /// opens in a tab; where it is, apps open in the chosen container.
+    pub fn follow_deck_window(&mut self, deck_in_window: bool) {
+        self.system_container = (!deck_in_window).then_some(LaunchContainer::Tab);
+    }
+
+    /// What WaOS does with `restored`, an app's window the system restored to a WaOS started
+    /// afresh (Android Recents, iPadOS scene restoration), where `app_runs` says whether the app
+    /// has views or a window waiting already.
+    pub fn restored_window(&self, restored: &WindowRestoration, app_runs: bool) -> RestoredWindow {
+        if !restored.is_primary {
+            return RestoredWindow::Close;
+        }
+        if app_runs || self.effective_default() == LaunchContainer::Tab {
+            return RestoredWindow::CloseAndOpen;
+        }
+        RestoredWindow::Reopen
+    }
+
     /// Updates the user's preferred container for future app launches (ignored when forced by OS).
     pub fn set_chosen(&mut self, container: LaunchContainer) {
         self.chosen = container;
@@ -72,10 +98,71 @@ impl PlacementPolicy {
     }
 }
 
+/// What WaOS does with an app's window the system restored (`PlacementPolicy::restored_window`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoredWindow {
+    /// The app starts again, its first view in the restored window.
+    Reopen,
+    /// The window closes and the app opens as any app opens: in a tab, or brought forward where it
+    /// runs.
+    CloseAndOpen,
+    /// The window closes: an app's extra window, which has no state behind it.
+    Close,
+}
+
+/// Initial data of the deck's view where WaOS asks for it (desktop `--phone`).
+pub const DECK_VIEW_TAG: &str = "waos:deck";
+
+/// Whether the deck shell runs, and whether its view is bound yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeckHost {
+    /// No deck: desktop launcher or direct mode.
+    Absent,
+    /// The deck runs; its view has not arrived.
+    Unbound,
+    /// The deck is shown in its view.
+    Bound,
+}
+
+/// What a view added to WaOS is, by what it carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewArrival {
+    /// The deck's view: tagged [`DECK_VIEW_TAG`], or the implicit view while no deck is shown.
+    Deck,
+    /// A view WaOS asked for in this run.
+    Requested,
+    /// A view carrying nothing once the deck is shown: another window of WaOS's own, as iPadOS's
+    /// New Window opens, which WaOS does not use.
+    UnusedWaosWindow,
+    /// An app's window the system restored ([`WindowRestoration`]).
+    RestoredApp(WindowRestoration),
+    /// Anything else: the launcher's window, a prompt's.
+    Other,
+}
+
+impl ViewArrival {
+    /// Classifies a view carrying `initial_data`, `requested` in this run, with the deck `deck`.
+    pub fn classify(initial_data: Option<&str>, requested: bool, deck: DeckHost) -> Self {
+        if deck != DeckHost::Absent && initial_data == Some(DECK_VIEW_TAG) {
+            return Self::Deck;
+        }
+        if requested {
+            return Self::Requested;
+        }
+        match (initial_data, deck) {
+            (None, DeckHost::Unbound) => Self::Deck,
+            (None, DeckHost::Bound) => Self::UnusedWaosWindow,
+            (None, DeckHost::Absent) => Self::Other,
+            (Some(tag), _) => WindowRestoration::parse(tag).map_or(Self::Other, Self::RestoredApp),
+        }
+    }
+}
+
 const TASK_TAG_PREFIX: &str = "waos:task:";
 
-/// Metadata encoded into a native window/task's `initial_data` so Android can identify and
-/// restore an app's primary Recents card after process death while pruning stale extra cards.
+/// Metadata encoded into a native window/task's `initial_data` so Android (Recents card) and
+/// iPadOS (scene session) can identify and restore an app's primary window after process death
+/// while closing stale extra windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowRestoration {
     pub app_id: String,

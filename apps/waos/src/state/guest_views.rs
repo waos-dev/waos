@@ -6,6 +6,16 @@
 //! placement (mapping logical `ViewId`s to Waft native `WaftViewId` windows or embedded Deck tabs),
 //! pushes authoritative visibility/occlusion/screen changes into each [`ViewRecord`], and drives
 //! [`AppLifecycleCoordinator`].
+//!
+//! A view the platform adds is handled by what it carries ([`ViewArrival`]): the deck's view, which
+//! the placement policy follows ([`PlacementPolicy::follow_deck_window`]); a view an app asked for;
+//! an app's window Android or iPadOS restored, reopened or closed by
+//! [`PlacementPolicy::restored_window`]; or another window of WaOS's own carrying nothing, as
+//! iPadOS's New Window opens, which closes.
+//!
+//! Invariant: a window WaOS closes because it does not use it brings the deck's window forward
+//! first, while the closing window is still in sight, so the user lands in WaOS rather than where
+//! the system puts them (`close_behind_deck`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -16,6 +26,7 @@ use tokio::sync::mpsc;
 use waft::{
     App, AppLifecycleState, CompositionLayer, Context, Entity, FrameCallback, SchedulerBinding,
     ViewFocusEvent, ViewId as WaftViewId, ViewRef, WidgetsBinding, WidgetsBindingObserver,
+    WindowRef,
 };
 use waft_embedder::{
     RequestId as WaftRequestId, ScreenId as WaftScreenId, ViewError as WaftViewError,
@@ -38,13 +49,12 @@ use crate::host::{
 };
 
 use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_padding};
-use crate::logic::placement::{LaunchContainer, PlacementPolicy, WindowRestoration};
+use crate::logic::placement::{
+    DeckHost, LaunchContainer, PlacementPolicy, RestoredWindow, ViewArrival, WindowRestoration,
+};
 use crate::state::deck::DeckState;
 use crate::state::launcher::LauncherState;
 use crate::state::lifecycle::AppLifecycleCoordinator;
-
-/// View tag identifying the single Safari-style Deck window in `--phone` / iOS mode.
-pub const DECK_VIEW_TAG: &str = "waos:deck";
 
 /// Grace window given to a mobile app to exit cleanly after the user dismisses its last tab/card.
 const MOBILE_CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -105,8 +115,8 @@ pub struct GuestViews {
     pending: HashMap<WaftRequestId, PendingGuestView>,
     waft_to_logical: HashMap<WaftViewId, ViewId>,
     active: HashMap<ViewId, ActiveGuestView>,
-    /// Android Recents task views restored by the OS waiting for their relaunched app's first
-    /// `request_view` call.
+    /// App windows restored by the OS (Android Recents task, iPadOS scene) waiting for their
+    /// relaunched app's first `request_view` call.
     restored_views: HashMap<String, ViewRef>,
     /// Emulation overrides applied automatically to every newly opened guest view (`--automate`).
     default_emulation: ViewEmulation,
@@ -249,13 +259,35 @@ impl GuestViews {
     }
 
     /// Attaches [`LauncherState`] so native window/task requests carry app titles & icons and
-    /// Android Recents-restored task cards automatically relaunch their apps.
+    /// app windows the OS restored (Android Recents, iPadOS scenes) relaunch their apps.
     pub fn attach_launcher(&mut self, launcher: Entity<LauncherState>, cx: &mut Context<Self>) {
         self.launcher = Some(launcher);
         let existing: Vec<ViewRef> = cx.platform().views();
         for view in existing {
-            self.handle_restored_task_view(&view, cx);
+            if view.request_id().is_none()
+                && !self.waft_to_logical.contains_key(&view.id())
+                && let Some(restored) = view
+                    .initial_data()
+                    .as_deref()
+                    .and_then(WindowRestoration::parse)
+            {
+                self.open_restored_window(&view, restored, cx);
+            }
         }
+    }
+
+    /// Shows the deck in `view` and makes the placement policy follow whether `view` is in a window
+    /// WaOS manages: `None` on an iPhone, so apps open in tabs; `Some` on an iPad, Android and a
+    /// desktop, so apps open in windows of their own.
+    pub fn bind_deck_host(&mut self, view: &ViewRef, cx: &mut Context<Self>) {
+        let Some(deck) = self.deck.clone() else {
+            return;
+        };
+        let page_metrics = deck_metrics_from_waft(view);
+        deck.update(cx, |d, _| d.set_host_view(view.id(), page_metrics));
+        self.policy.follow_deck_window(view.window().is_some());
+        self.push_embedded_metrics(page_metrics);
+        self.refresh_all_lifecycles(cx);
     }
 
     /// Returns the app ID owning native Waft window `waft_view_id` if active.
@@ -554,30 +586,58 @@ impl GuestViews {
         self.launcher.as_ref()?.read(cx).display_name_for(app_id)
     }
 
-    fn handle_restored_task_view(&mut self, waft_view: &ViewRef, cx: &mut Context<Self>) -> bool {
-        if waft_view.request_id().is_some() || self.waft_to_logical.contains_key(&waft_view.id()) {
-            return false;
-        }
-        let Some(restored) = waft_view
-            .initial_data()
-            .as_deref()
-            .and_then(WindowRestoration::parse)
-        else {
-            return false;
+    /// Reopens or closes `waft_view`, an app's window the OS restored, as the placement policy
+    /// says; waits for [`Self::attach_launcher`] where no launcher is attached yet.
+    fn open_restored_window(
+        &mut self,
+        waft_view: &ViewRef,
+        restored: WindowRestoration,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(launcher) = self.launcher.clone() else {
+            return;
         };
-        if !restored.is_primary {
-            if let Some(window) = waft_view.window() {
-                window.close();
+        let app_runs = self.has_views_or_requests_for(&restored.app_id);
+        let outcome = self.policy.restored_window(&restored, app_runs);
+        let app_id = restored.app_id;
+        match outcome {
+            RestoredWindow::Reopen => {
+                self.restored_views
+                    .insert(app_id.clone(), Rc::clone(waft_view));
             }
-            return true;
+            RestoredWindow::CloseAndOpen | RestoredWindow::Close => {
+                self.close_unused_window(waft_view, cx);
+            }
         }
-        if let Some(launcher) = self.launcher.clone() {
-            let app_id = restored.app_id;
-            self.restored_views
-                .insert(app_id.clone(), Rc::clone(waft_view));
+        if outcome != RestoredWindow::Close {
             launcher.update(cx, |s, cx| s.launch_or_focus(app_id, cx));
         }
-        true
+    }
+
+    /// Closes the window of `view`, which WaOS does not use, behind the deck's window.
+    fn close_unused_window(&self, view: &ViewRef, cx: &Context<Self>) {
+        tracing::info!(view = view.id().0, "closing a window WaOS does not use");
+        close_behind_deck(self.deck_window(cx), view);
+    }
+
+    /// The window the deck is shown in, where it has one WaOS manages.
+    fn deck_window(&self, cx: &Context<Self>) -> Option<WindowRef> {
+        let host = self.deck.as_ref()?.read(cx).host_view_id()?;
+        cx.platform().view(host)?.window()
+    }
+
+    fn deck_host(&self, cx: &Context<Self>) -> DeckHost {
+        match &self.deck {
+            None => DeckHost::Absent,
+            Some(deck) if deck.read(cx).host_view_id().is_some() => DeckHost::Bound,
+            Some(_) => DeckHost::Unbound,
+        }
+    }
+
+    fn is_deck_host(&self, waft_id: WaftViewId, cx: &Context<Self>) -> bool {
+        self.deck
+            .as_ref()
+            .is_some_and(|deck| deck.read(cx).host_view_id() == Some(waft_id))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -668,29 +728,34 @@ impl GuestViews {
     }
 
     fn on_view_added(&mut self, waft_view: &ViewRef, cx: &mut Context<Self>) {
-        if let Some(deck) = self.deck.clone() {
-            let is_tagged_deck = waft_view.initial_data().as_deref() == Some(DECK_VIEW_TAG);
-            let is_implicit_primary = waft_view.initial_data().is_none()
-                && waft_view.request_id().is_none()
-                && deck.read(cx).host_view_id().is_none();
-            if is_tagged_deck || is_implicit_primary {
-                let page_metrics = deck_metrics_from_waft(waft_view);
-                deck.update(cx, |d, _| d.set_host_view(waft_view.id(), page_metrics));
-                self.push_embedded_metrics(page_metrics);
-                self.refresh_all_lifecycles(cx);
-                return;
-            }
+        if self.is_deck_host(waft_view.id(), cx) {
+            return;
         }
+        let arrival = ViewArrival::classify(
+            waft_view.initial_data().as_deref(),
+            waft_view.request_id().is_some(),
+            self.deck_host(cx),
+        );
+        match arrival {
+            ViewArrival::Deck => self.bind_deck_host(waft_view, cx),
+            ViewArrival::Requested => self.bind_requested_view(waft_view, cx),
+            ViewArrival::UnusedWaosWindow => self.close_unused_window(waft_view, cx),
+            ViewArrival::RestoredApp(restored) => {
+                self.open_restored_window(waft_view, restored, cx);
+            }
+            ViewArrival::Other => {}
+        }
+    }
 
-        let Some(pending) = waft_view
+    /// Binds `waft_view` to the app request it answers; a view requested by WaOS itself (the
+    /// launcher's, a prompt's) is not a guest view.
+    fn bind_requested_view(&mut self, waft_view: &ViewRef, cx: &mut Context<Self>) {
+        if let Some(pending) = waft_view
             .request_id()
             .and_then(|req| self.pending.remove(&req))
-        else {
-            self.handle_restored_task_view(waft_view, cx);
-            return;
-        };
-
-        self.bind_native_view(waft_view, pending, cx);
+        {
+            self.bind_native_view(waft_view, pending, cx);
+        }
     }
 
     fn bind_native_view(
@@ -803,7 +868,7 @@ impl GuestViews {
                 self.pointer_allocators.remove(&app_id);
                 self.policy.release_app(&app_id);
                 self.lifecycle.notify_views_cleared(&app_id);
-                if cfg!(target_os = "android")
+                if cfg!(any(target_os = "android", target_os = "ios"))
                     && let Some(launcher) = &self.launcher
                 {
                     launcher
@@ -1163,6 +1228,23 @@ impl GuestViews {
     fn has_views_for(&self, app_id: &str) -> bool {
         self.active.values().any(|v| v.record.app_id == app_id)
     }
+
+    fn has_views_or_requests_for(&self, app_id: &str) -> bool {
+        self.has_views_for(app_id)
+            || self.pending.values().any(|p| p.app_id == app_id)
+            || self.restored_views.contains_key(app_id)
+    }
+}
+
+/// Activates `deck_window`, then closes `unused`'s window: activated first, while the closing
+/// window is still in sight, as Android requires of an app that brings its own task forward.
+fn close_behind_deck(deck_window: Option<WindowRef>, unused: &ViewRef) {
+    if let Some(deck) = deck_window {
+        deck.activate();
+    }
+    if let Some(window) = unused.window() {
+        window.close();
+    }
 }
 
 struct GuestViewsObserver {
@@ -1266,4 +1348,44 @@ fn refresh_window_caches(waft_view: &ViewRef, caches: &WindowCaches) -> bool {
         caches.update(next_frame, next_max, next_full);
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use waft::{ViewId as WaftViewId, ViewRef, WindowConfig, WindowRef};
+    use waft_test::{TestView, TestWindow};
+
+    use super::close_behind_deck;
+
+    fn window_with_view(id: u64) -> Rc<TestWindow> {
+        TestWindow::around(
+            TestView::new(800.0, 600.0).with_id(WaftViewId(id)),
+            WindowConfig::default(),
+        )
+    }
+
+    #[test]
+    fn an_unused_window_closes_after_the_deck_window_comes_forward() {
+        let deck = window_with_view(1);
+        let unused = window_with_view(2);
+        let unused_view: ViewRef = unused.test_view().clone();
+
+        close_behind_deck(Some(deck.clone() as WindowRef), &unused_view);
+
+        assert_eq!(deck.activations(), 1, "the deck's window came forward");
+        assert_eq!(deck.closes(), 0);
+        assert_eq!(unused.closes(), 1, "the unused window closed");
+    }
+
+    #[test]
+    fn an_unused_window_closes_where_the_deck_has_no_window() {
+        let unused = window_with_view(2);
+        let unused_view: ViewRef = unused.test_view().clone();
+
+        close_behind_deck(None, &unused_view);
+
+        assert_eq!(unused.closes(), 1);
+    }
 }

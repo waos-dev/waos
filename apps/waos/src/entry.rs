@@ -6,7 +6,9 @@
 //!   - Desktop direct single-app launch: `waos [--packages <dir>] <app.wasm>`
 //!   - Desktop headless CLI (`run`, `pack`, `install`, `uninstall`, `list`, `source`, `repo`):
 //!     dispatched in `src/main.rs` before Waft initializes.
-//!   - iOS: boots directly into the Safari-style Deck on UIKit's implicit primary view.
+//!   - iOS: boots directly into the Safari-style Deck on UIKit's implicit primary view; on an iPad
+//!     (the deck's view in a `UIWindowScene` WaOS manages) each app opens in a window scene of its
+//!     own, on an iPhone in a Deck tab (`PlacementPolicy::follow_deck_window`).
 //! - Android: `android_main` captures `internal_data_path()` (`filesDir`) for WaOS's persistent
 //!   state root and boots in multi-task mode (each app in its own Recents `WaftDocumentActivity`),
 //!   while keeping Deck tab mode one `LaunchContainer` switch away (`--tabs`).
@@ -77,13 +79,10 @@ fn resolve_state_root() -> PathBuf {
 }
 
 fn resolve_launch_config() -> LaunchConfig {
-    #[cfg(target_os = "android")]
+    // iPhone forces tabs once the deck's view arrives without a window.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         LaunchConfig::from_mobile_args(std::env::args().skip(1), LaunchContainer::Window)
-    }
-    #[cfg(target_os = "ios")]
-    {
-        LaunchConfig::from_mobile_args(std::env::args().skip(1), LaunchContainer::Tab)
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
@@ -148,7 +147,7 @@ fn start_shell(app: &mut waft::App) {
     let policy = match config.mode {
         LaunchMode::Phone => match config.phone_container {
             LaunchContainer::Tab => PlacementPolicy::phone(),
-            LaunchContainer::Window => PlacementPolicy::android_multitask(),
+            LaunchContainer::Window => PlacementPolicy::mobile_multitask(),
         },
         LaunchMode::Launcher | LaunchMode::Direct { .. } => PlacementPolicy::desktop(),
     };

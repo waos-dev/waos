@@ -23,8 +23,9 @@ use waos_cap_permissions::Decision;
 
 use crate::host::{EmulationPatch, PromptOverlay, WaftPrompter};
 use crate::logic::deck::PHONE_WINDOW_SIZE;
+use crate::logic::placement::DECK_VIEW_TAG;
 use crate::state::deck::DeckState;
-use crate::state::guest_views::{DECK_VIEW_TAG, GuestViews, deck_metrics_from_waft};
+use crate::state::guest_views::GuestViews;
 use crate::state::ios_signing::IosSigningState;
 use crate::state::launcher::LauncherState;
 use crate::state::sources::SourcesState;
@@ -94,15 +95,14 @@ pub fn mount_shell(
             }
             Some(launcher.clone())
         }
-        ShellSurface::Phone { launcher, deck, .. } => {
+        ShellSurface::Phone { launcher, .. } => {
             if let Some(primary) = app
                 .platform()
                 .views()
                 .into_iter()
                 .find(|v| v.initial_data().is_none() && v.request_id().is_none())
             {
-                let metrics = deck_metrics_from_waft(&primary);
-                deck.update(app, |d, _| d.set_host_view(primary.id(), metrics));
+                guest_views.update(app, |views, cx| views.bind_deck_host(&primary, cx));
             } else if cfg!(not(any(target_os = "ios", target_os = "android"))) {
                 let config = WindowConfig {
                     title: "WaOS".to_owned(),
@@ -154,10 +154,17 @@ pub fn mount_shell(
             ));
         }
 
+        // An untagged view is the deck's unless the deck is shown in another: a duplicate WaOS
+        // window (iPadOS New Window), which `GuestViews` closes, shows nothing.
         let is_deck_view = view.initial_data().as_deref() == Some(DECK_VIEW_TAG)
-            || (phone_bundle.is_some()
-                && view.initial_data().is_none()
-                && view.request_id().is_none());
+            || phone_bundle.as_ref().is_some_and(|(_, _, deck, _, _)| {
+                view.initial_data().is_none()
+                    && view.request_id().is_none()
+                    && deck
+                        .read(app)
+                        .host_view_id()
+                        .is_none_or(|host| host == view.id())
+            });
         if is_deck_view {
             let (launcher, sources, deck, prompt_overlay, ios_signing) = phone_bundle.as_ref()?;
             return Some(themed_root(
@@ -201,7 +208,9 @@ pub fn mount_shell(
         }
 
         if guest_views.read(app).is_guest_view(view.id()) {
-            let mobile_overlay = if cfg!(target_os = "android") {
+            // Android tasks and iPadOS scenes show their app's permission prompts over its view.
+            let is_mobile_window = cfg!(any(target_os = "android", target_os = "ios"));
+            let mobile_overlay = if is_mobile_window {
                 phone_bundle
                     .as_ref()
                     .map(|(launcher, _, _, prompt_overlay, _)| {
@@ -216,7 +225,7 @@ pub fn mount_shell(
                 mobile_overlay,
             }
             .into_widget();
-            return Some(if cfg!(target_os = "android") {
+            return Some(if is_mobile_window {
                 themed_root(reader)
             } else {
                 reader
@@ -337,9 +346,9 @@ impl StatelessWidget for LauncherReader {
 
 /// Thin reactive bridge reading `Entity<GuestViews>` so cursor updates rebuild `ProgramCanvas`.
 ///
-/// On Android multi-task activities, renders the guest canvas edge-to-edge (forwarding real
-/// `padding`/`view_insets` in `ViewMetrics`, matching iOS Deck tabs) and overlays any active
-/// mobile permission prompt directly above the requesting app's Activity.
+/// On Android multi-task activities and iPadOS window scenes, renders the guest canvas
+/// edge-to-edge (forwarding real `padding`/`view_insets` in `ViewMetrics`, matching Deck tabs) and
+/// overlays any active mobile permission prompt directly above the requesting app's window.
 struct GuestCanvasReader {
     guest_views: Entity<GuestViews>,
     view_id: ViewId,
