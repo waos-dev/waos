@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 use waos_bridge_waos_kernel::HandleRep;
-use waos_cap_files::{DirHandle, FileError, FileHandle, FsHandle};
+use waos_cap_files::{DirHandle, DirRights, FileError, FileHandle, FileRights, FsHandle};
 use waos_kernel::{ByteReader, ByteWriter, HandleId, ProcessEnv, ProcessHandle};
 use waos_runner_wasm::{Interface, WasmProcess};
 use wasmtime::component::{
@@ -117,6 +117,22 @@ impl fs_handles::Host for FsView<'_> {
             .handles()
             .clone_object(HandleId::from_raw(descriptor.rep()))?;
         let dup = self.0.handles().add(obj)?;
+        Ok(Resource::new_own(dup.raw()))
+    }
+
+    fn export_readonly_descriptor(
+        &mut self,
+        descriptor: Resource<DescriptorObject>,
+    ) -> wasmtime::Result<Resource<HandleRep>> {
+        let node = self
+            .0
+            .handles()
+            .get::<FsHandle>(HandleId::from_raw(descriptor.rep()))?;
+        let narrowed = match node.as_ref() {
+            FsHandle::Dir(dir) => FsHandle::Dir(dir.restrict(DirRights::READ_ONLY)),
+            FsHandle::File(file) => FsHandle::File(file.restrict(FileRights::READ_ONLY)),
+        };
+        let dup = self.0.handles().add(Arc::new(narrowed))?;
         Ok(Resource::new_own(dup.raw()))
     }
 
@@ -401,13 +417,32 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
         open_flags: OpenFlags,
         flags: DescriptorFlags,
     ) -> FsResult<Resource<DescriptorObject>> {
+        if open_flags.contains(OpenFlags::DIRECTORY)
+            && (open_flags.contains(OpenFlags::CREATE)
+                || open_flags.contains(OpenFlags::EXCLUSIVE)
+                || open_flags.contains(OpenFlags::TRUNCATE))
+        {
+            return Ok(Err(ErrorCode::Invalid));
+        }
         let parent = node_of(program, &descriptor)?;
         let dir = match parent.as_dir() {
             Ok(dir) => dir,
             Err(err) => return Ok(Err(to_error_code(err))),
         };
-        let (options, rights) = to_open_request(path_flags, open_flags, flags);
-        let opened = match dir.open(&path, options, rights).await {
+        let opened = if let Some(ns_root) = dir.downcast_inner::<root::NamespaceRootDir>() {
+            match dir.check_alive() {
+                Ok(()) => {
+                    ns_root
+                        .open_handle(dir.rights(), path_flags, &path, open_flags, flags)
+                        .await
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            let (options, rights) = to_open_request(dir.rights(), path_flags, open_flags, flags);
+            dir.open(&path, options, rights).await
+        };
+        let opened = match opened {
             Ok(node) => Arc::new(node),
             Err(err) => return Ok(Err(to_error_code(err))),
         };
@@ -436,13 +471,11 @@ impl<T: Send + 'static> types::HostDescriptorWithStore<T> for FsHost {
     ) -> FsResult<()> {
         let from_node = node_of(program, &descriptor)?;
         let to_node = node_of(program, &to_descriptor)?;
-        Ok(match (from_node.as_dir(), to_node.as_dir()) {
-            (Ok(from_dir), Ok(to_dir)) => from_dir
-                .rename_to(&from, to_dir, &to)
-                .await
-                .map_err(to_error_code),
-            (Err(err), _) | (_, Err(err)) => Err(to_error_code(err)),
-        })
+        let result = match (from_node.as_dir(), to_node.as_dir()) {
+            (Ok(from_dir), Ok(to_dir)) => resolve_and_rename(from_dir, &from, to_dir, &to).await,
+            (Err(err), _) | (_, Err(err)) => Err(err),
+        };
+        Ok(result.map_err(to_error_code))
     }
 
     async fn unlink_file_at(
@@ -561,6 +594,41 @@ async fn sync_node(node: Arc<FsHandle>) -> FsResult<()> {
         FsHandle::File(f) => f.sync().await.map_err(to_error_code),
         FsHandle::Dir(_) => Ok(()),
     })
+}
+
+async fn resolve_and_rename(
+    from_dir: &DirHandle,
+    from: &str,
+    to_dir: &DirHandle,
+    to: &str,
+) -> Result<(), FileError> {
+    let (from_mount, resolved_from_dir, resolved_from) =
+        if let Some(ns) = from_dir.downcast_inner::<root::NamespaceRootDir>() {
+            from_dir.check_alive()?;
+            let (mount, dir, rest) = ns.resolve_rename_target(from_dir.rights(), from)?;
+            (Some(mount), dir, rest)
+        } else {
+            (None, from_dir.clone(), from.to_owned())
+        };
+
+    let (to_mount, resolved_to_dir, resolved_to) =
+        if let Some(ns) = to_dir.downcast_inner::<root::NamespaceRootDir>() {
+            to_dir.check_alive()?;
+            let (mount, dir, rest) = ns.resolve_rename_target(to_dir.rights(), to)?;
+            (Some(mount), dir, rest)
+        } else {
+            (None, to_dir.clone(), to.to_owned())
+        };
+
+    if let (Some(a), Some(b)) = (&from_mount, &to_mount)
+        && a != b
+    {
+        return Err(FileError::CrossDevice);
+    }
+
+    resolved_from_dir
+        .rename_to(&resolved_from, &resolved_to_dir, &resolved_to)
+        .await
 }
 
 fn node_of<T: Send + 'static>(

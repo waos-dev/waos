@@ -11,6 +11,20 @@ fn main() {
     {
         std::process::exit(code);
     }
+    if let Some(pos) = args.iter().position(|a| a == "--remove-dir-all")
+        && let Some(target) = args.get(pos + 1)
+    {
+        match std::fs::remove_dir_all(target) {
+            Ok(()) => {
+                println!("remove_dir_all=ok");
+                return;
+            }
+            Err(err) => {
+                eprintln!("remove_dir_all_err={err}");
+                std::process::exit(1);
+            }
+        }
+    }
     println!("args={args:?}");
 
     if let Ok(val) = std::env::var("WAOS_GREETING") {

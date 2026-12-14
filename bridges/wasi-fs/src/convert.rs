@@ -9,15 +9,28 @@ use crate::bindings::wasi::filesystem::types::{
     DescriptorFlags, DescriptorStat, DescriptorType, ErrorCode, OpenFlags, PathFlags,
 };
 
+/// Translates WASI `open-at` flags into capability `OpenOptions` and requested `DirRights`.
+///
+/// Upstream `wasi-libc` (preview 2/3 `openat.c`) only sets `MUTATE_DIRECTORY` alongside
+/// `O_WRONLY`, which POSIX forbids on directories (`EISDIR`). Consequently, standard POSIX
+/// routines such as Rust's `std::fs::remove_dir_all` open subdirectories with
+/// `O_RDONLY | O_DIRECTORY` (without `MUTATE_DIRECTORY`) before calling `unlinkat`/`rmdir`.
+/// To stay compatible with standard WASI guests (matching `wasmtime-wasi`) while keeping
+/// `capabilities/files`'s `DirHandle::open` strictly monotonic, we inherit `parent_rights.mutate`
+/// here unless the caller explicitly asked for `MUTATE_DIRECTORY` on a read-only parent (which
+/// still fails immediately with `ReadOnly`). Regular files are unaffected because
+/// `FileRights::write` depends solely on `requested.write`.
 pub(crate) fn to_open_request(
+    parent_rights: DirRights,
     path_flags: PathFlags,
     open_flags: OpenFlags,
     flags: DescriptorFlags,
 ) -> (OpenOptions, DirRights) {
+    let explicit_mutate = flags.contains(DescriptorFlags::MUTATE_DIRECTORY);
     let rights = DirRights {
         read: flags.contains(DescriptorFlags::READ),
         write: flags.contains(DescriptorFlags::WRITE),
-        mutate: flags.contains(DescriptorFlags::MUTATE_DIRECTORY),
+        mutate: explicit_mutate || parent_rights.mutate,
     };
     let options = OpenOptions {
         read: rights.read,

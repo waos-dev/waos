@@ -64,9 +64,7 @@ impl exports::wasi::cli::run::Guest for DemoApp {
                     PathFlags::empty(),
                     "home".to_owned(),
                     OpenFlags::DIRECTORY,
-                    DescriptorFlags::READ
-                        | DescriptorFlags::WRITE
-                        | DescriptorFlags::MUTATE_DIRECTORY,
+                    DescriptorFlags::READ,
                 )
                 .await
             {

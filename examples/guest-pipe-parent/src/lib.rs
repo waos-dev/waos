@@ -61,7 +61,7 @@ impl exports::wasi::cli::run::Guest for PipeParent {
             )
             .await
             .map_err(|_| ())?;
-        let child_home = fs_handles::export_descriptor(&ro_sub);
+        let child_home = fs_handles::export_readonly_descriptor(&ro_sub);
         drop(ro_sub);
 
         let mut forwarded: Vec<(String, Handle)> = vec![

@@ -119,3 +119,74 @@ async fn wasm32_wasip3_process_exit_maps_to_exit_status() {
 
     assert_eq!(spawned.wait().await, ExitStatus::Exited(42));
 }
+
+#[tokio::test]
+async fn wasm32_wasip3_remove_dir_all_succeeds_on_rw_and_fails_on_ro_mount() {
+    let clock = Arc::new(SimulatedClock::new(UNIX_EPOCH));
+    let system = System::builder(tokio::runtime::Handle::current())
+        .with_clocks(clock.clone(), clock)
+        .with_random(Arc::new(SeededRandom::new(1)))
+        .build()
+        .unwrap();
+
+    let rw_dir = tempfile::tempdir().unwrap();
+    let rw_nested = rw_dir.path().join("tree/sub/deep");
+    std::fs::create_dir_all(&rw_nested).unwrap();
+    std::fs::write(rw_nested.join("leaf.txt"), "hello").unwrap();
+
+    let ro_dir = tempfile::tempdir().unwrap();
+    let ro_nested = ro_dir.path().join("tree/sub");
+    std::fs::create_dir_all(&ro_nested).unwrap();
+    std::fs::write(ro_nested.join("keep.txt"), "locked").unwrap();
+
+    let rw_gate = RevokeGate::new();
+    let ro_gate = RevokeGate::new();
+    let rw_cap = DirHandle::new(
+        Arc::new(HostDirectory::open(rw_dir.path()).unwrap()),
+        DirRights::READ_WRITE,
+        rw_gate.token(),
+    );
+    let ro_cap = DirHandle::new(
+        Arc::new(HostDirectory::open(ro_dir.path()).unwrap()),
+        DirRights::READ_ONLY,
+        ro_gate.token(),
+    );
+
+    // Writable mount: recursive std::fs::remove_dir_all must succeed.
+    let stdout = BufferSink::new();
+    let stderr = BufferSink::new();
+    let spec = LaunchSpec::new("guest-std")
+        .with_stdio(Stdio::with_sinks(stdout.clone(), stderr.clone()))
+        .with_mount("/data", rw_cap)
+        .with_arg("--remove-dir-all")
+        .with_arg("/data/tree");
+    let spawned = system
+        .launch(waos_test_programs::STD_GUEST, spec)
+        .await
+        .unwrap();
+    assert_eq!(
+        spawned.wait().await,
+        ExitStatus::Exited(0),
+        "stdout:\n{}\nstderr:\n{}",
+        stdout.text(),
+        stderr.text()
+    );
+    assert!(stdout.text().contains("remove_dir_all=ok"));
+    assert!(!rw_dir.path().join("tree").exists());
+
+    // Read-only mount: recursive std::fs::remove_dir_all must fail and preserve files.
+    let stdout = BufferSink::new();
+    let stderr = BufferSink::new();
+    let spec = LaunchSpec::new("guest-std")
+        .with_stdio(Stdio::with_sinks(stdout.clone(), stderr.clone()))
+        .with_mount("/ro", ro_cap)
+        .with_arg("--remove-dir-all")
+        .with_arg("/ro/tree");
+    let spawned = system
+        .launch(waos_test_programs::STD_GUEST, spec)
+        .await
+        .unwrap();
+    assert_eq!(spawned.wait().await, ExitStatus::Exited(1));
+    assert!(stderr.text().contains("remove_dir_all_err="));
+    assert!(ro_nested.join("keep.txt").exists());
+}

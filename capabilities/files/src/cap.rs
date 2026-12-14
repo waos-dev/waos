@@ -91,6 +91,11 @@ impl DirHandle {
         &self.revoke
     }
 
+    /// Downcasts the underlying [`Directory`] implementation when its concrete type is known.
+    pub fn downcast_inner<T: 'static>(&self) -> Option<&T> {
+        self.inner.as_any().downcast_ref::<T>()
+    }
+
     /// Produces a strictly equal-or-weaker capability inheriting the same revocation token.
     pub fn restrict(&self, rights: DirRights) -> Self {
         Self {
@@ -100,7 +105,7 @@ impl DirHandle {
         }
     }
 
-    fn check_alive(&self) -> Result<(), FileError> {
+    pub fn check_alive(&self) -> Result<(), FileError> {
         if self.revoke.is_revoked() {
             Err(FileError::Revoked)
         } else {
@@ -134,8 +139,11 @@ impl DirHandle {
         if requested.read && !self.rights.read {
             return Err(FileError::AccessDenied);
         }
-        let needs_mutate =
-            requested.write || requested.mutate || options.create || options.truncate;
+        let needs_mutate = requested.write
+            || requested.mutate
+            || options.write
+            || options.create
+            || options.truncate;
         if needs_mutate && !self.rights.mutate {
             return Err(FileError::ReadOnlyFileSystem);
         }
@@ -233,7 +241,16 @@ impl FileHandle {
         self.rights
     }
 
-    fn check_alive(&self) -> Result<(), FileError> {
+    /// Produces a strictly equal-or-weaker file capability inheriting the same revocation token.
+    pub fn restrict(&self, rights: FileRights) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            rights: self.rights.intersect(rights),
+            revoke: self.revoke.clone(),
+        }
+    }
+
+    pub fn check_alive(&self) -> Result<(), FileError> {
         if self.revoke.is_revoked() {
             Err(FileError::Revoked)
         } else {
