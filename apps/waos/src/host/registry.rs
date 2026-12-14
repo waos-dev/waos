@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use waft_embedder::{CompositionLayer, ScreenId as WaftScreenId, VsyncObserver, VsyncWaiter};
 use waos_cap_clocks::{HostClock, MonotonicClock};
@@ -74,8 +74,7 @@ pub struct ViewSnapshot {
     pub pending_frame: bool,
 }
 
-/// Host-owned per-view frame scheduler enforcing level-triggered demand, visibility gating,
-/// screen-migration generation safety, and at-most-one queued `ViewEvent::Frame`.
+/// Keeps frame demand until a visible, running view receives a tick.
 #[derive(Clone)]
 pub struct FrameScheduler(Arc<SchedulerCore>);
 
@@ -93,9 +92,6 @@ struct SchedulerState {
     in_sight_override: Option<bool>,
     host_suspended: bool,
     screen_id: Option<WaftScreenId>,
-    active_ticket: Option<Arc<VsyncTicket>>,
-    fallback_armed: bool,
-    generation: u64,
     closed: bool,
 }
 
@@ -103,28 +99,31 @@ impl SchedulerState {
     fn effective_in_sight(&self) -> bool {
         self.in_sight_override.unwrap_or(self.physical_in_sight)
     }
+
+    fn can_deliver(&self) -> bool {
+        !self.closed && self.wants_frame && self.effective_in_sight() && !self.host_suspended
+    }
 }
 
-/// One armed vsync registration tied to a specific scheduler generation.
-///
-/// Dropping this ticket invalidates the `Weak<dyn VsyncObserver>` handed to
-/// `VsyncWaiter::next_vsync`, preventing stale ticks from a closed view or previous screen.
-struct VsyncTicket {
-    core: Weak<SchedulerCore>,
-    generation: u64,
-}
-
-impl VsyncObserver for VsyncTicket {
-    fn vsync(&self, at: web_time::Instant, display_time: web_time::Instant) {
-        let Some(core) = self.core.upgrade() else {
+impl SchedulerCore {
+    fn deliver_tick(&self, timestamp_ns: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if !state.can_deliver() {
             return;
-        };
+        }
+        state.wants_frame = false;
+        let _ = self.events_tx.send(ViewEvent::Frame { timestamp_ns });
+    }
+}
+
+impl VsyncObserver for SchedulerCore {
+    fn vsync(&self, at: web_time::Instant, display_time: web_time::Instant) {
         let lead = display_time.saturating_duration_since(at);
-        let target_ns = core
+        let target_ns = self
             .clock
             .now_nanos()
             .saturating_add(lead.as_nanos().min(u128::from(u64::MAX)) as u64);
-        FrameScheduler(core).deliver_tick(self.generation, target_ns);
+        self.deliver_tick(target_ns);
     }
 }
 
@@ -144,9 +143,6 @@ impl FrameScheduler {
                 in_sight_override: None,
                 host_suspended: false,
                 screen_id: initial_screen,
-                active_ticket: None,
-                fallback_armed: false,
-                generation: 0,
                 closed: false,
             }),
             events_tx,
@@ -161,14 +157,7 @@ impl FrameScheduler {
     /// If an unread `ViewEvent::Frame` is already waiting in the view's queue, it will wake the
     /// guest after the current invalidation, so no duplicate vsync is armed.
     pub fn request_frame(&self) {
-        {
-            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            if st.closed || self.0.events_tx.has_pending_frame() {
-                return;
-            }
-            st.wants_frame = true;
-        }
-        self.maybe_arm();
+        self.update_and_arm(|state| state.wants_frame = true);
     }
 
     /// Pushes authoritative visibility, host suspension, and screen assignment from the placement
@@ -179,36 +168,17 @@ impl FrameScheduler {
         host_suspended: bool,
         screen_id: Option<WaftScreenId>,
     ) {
-        {
-            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            if st.closed {
-                return;
-            }
-            let screen_changed = screen_id.is_some() && st.screen_id != screen_id;
-            st.physical_in_sight = in_sight;
-            st.host_suspended = host_suspended;
-            if let Some(sid) = screen_id {
-                st.screen_id = Some(sid);
-            }
-            if screen_changed && st.active_ticket.is_some() {
-                st.generation = st.generation.wrapping_add(1);
-                st.active_ticket = None;
-            }
-        }
-        self.maybe_arm();
+        self.update_and_arm(|state| {
+            state.physical_in_sight = in_sight;
+            state.host_suspended = host_suspended;
+            state.screen_id = screen_id.or(state.screen_id);
+        });
     }
 
     /// Overrides the visibility gate (`None` follows host occlusion/minimization; `Some(true)`
     /// keeps vsync ticks flowing even while occluded), re-evaluating vsync eligibility immediately.
     pub fn set_in_sight_override(&self, override_in_sight: Option<bool>) {
-        {
-            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            if st.closed {
-                return;
-            }
-            st.in_sight_override = override_in_sight;
-        }
-        self.maybe_arm();
+        self.update_and_arm(|state| state.in_sight_override = override_in_sight);
     }
 
     pub fn in_sight_override(&self) -> Option<bool> {
@@ -219,14 +189,11 @@ impl FrameScheduler {
             .in_sight_override
     }
 
-    /// Stops all future vsync deliveries and cancels any armed ticket.
+    /// Stops delivery even if a tick is already on its way.
     pub fn close(&self) {
         let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
         st.closed = true;
         st.wants_frame = false;
-        st.active_ticket = None;
-        st.fallback_armed = false;
-        st.generation = st.generation.wrapping_add(1);
     }
 
     pub fn is_in_sight(&self) -> bool {
@@ -239,84 +206,33 @@ impl FrameScheduler {
 
     /// Fires one frame delivery using the current clock (fallback ticker on headless hosts).
     pub fn fire_fallback_tick(&self) {
-        let generation = {
-            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            st.fallback_armed = false;
-            st.generation
-        };
-        self.deliver_tick(generation, self.0.clock.now_nanos());
+        self.0.deliver_tick(self.0.clock.now_nanos());
     }
 
-    fn maybe_arm(&self) {
-        enum ArmAction {
-            None,
-            Vsync {
-                screen: WaftScreenId,
-                observer: Weak<dyn VsyncObserver>,
-            },
-            Fallback,
-        }
-
-        let action = {
-            let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            if st.closed
-                || !st.wants_frame
-                || !st.effective_in_sight()
-                || st.host_suspended
-                || st.active_ticket.is_some()
-                || st.fallback_armed
-                || self.0.events_tx.has_pending_frame()
-            {
+    fn update_and_arm(&self, update: impl FnOnce(&mut SchedulerState)) {
+        let screen = {
+            let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+            if state.closed {
                 return;
             }
-            if self.0.vsync_waiter.is_some()
-                && let Some(screen) = st.screen_id
-            {
-                st.generation = st.generation.wrapping_add(1);
-                let ticket = Arc::new(VsyncTicket {
-                    core: Arc::downgrade(&self.0),
-                    generation: st.generation,
-                });
-                let observer: Weak<dyn VsyncObserver> =
-                    Arc::downgrade(&ticket) as Weak<dyn VsyncObserver>;
-                st.active_ticket = Some(ticket);
-                ArmAction::Vsync { screen, observer }
-            } else if self.0.fallback_ticker.is_some() {
-                st.fallback_armed = true;
-                ArmAction::Fallback
-            } else {
-                ArmAction::None
+            update(&mut state);
+            if state.wants_frame && self.0.events_tx.has_pending_frame() {
+                state.wants_frame = false;
             }
+            if !state.can_deliver() {
+                return;
+            }
+            state.screen_id
         };
 
-        match action {
-            ArmAction::None => {}
-            ArmAction::Vsync { screen, observer } => {
-                if let Some(waiter) = &self.0.vsync_waiter {
-                    waiter.next_vsync(screen, observer);
-                }
-            }
-            ArmAction::Fallback => {
-                if let Some(fallback) = &self.0.fallback_ticker {
-                    fallback(self.clone());
-                }
-            }
+        // Waft coalesces waits for the same observer, but may drop a wait on disconnect.
+        // Register again on every eligible update, outside the scheduler lock.
+        if let (Some(waiter), Some(screen)) = (&self.0.vsync_waiter, screen) {
+            let observer = Arc::downgrade(&self.0);
+            waiter.next_vsync(screen, observer);
+        } else if let Some(ticker) = &self.0.fallback_ticker {
+            ticker(self.clone());
         }
-    }
-
-    fn deliver_tick(&self, generation: u64, target_display_time_ns: u64) {
-        let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-        if st.generation != generation {
-            return;
-        }
-        st.active_ticket = None;
-        if st.closed || !st.wants_frame || !st.effective_in_sight() || st.host_suspended {
-            return;
-        }
-        st.wants_frame = false;
-        let _ = self.0.events_tx.send(ViewEvent::Frame {
-            timestamp_ns: target_display_time_ns,
-        });
     }
 }
 
@@ -575,6 +491,7 @@ impl ViewRegistry {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
@@ -611,19 +528,62 @@ mod tests {
         }
     }
 
-    #[test]
-    fn frame_scheduler_holds_demand_while_hidden_and_limits_to_one_queued_frame() {
+    fn scheduler(in_sight: bool) -> (FrameScheduler, Arc<TestVsyncWaiter>, ViewEventReceiver) {
         let waiter = TestVsyncWaiter::new();
-        let clock = Arc::new(HostClock::new());
-        let (tx, mut rx) = view_event_channel();
-        let sched = FrameScheduler::new(
+        let (tx, rx) = view_event_channel();
+        let scheduler = FrameScheduler::new(
             tx,
-            clock,
+            Arc::new(HostClock::new()),
             Some(waiter.clone()),
             None,
-            false,
+            in_sight,
             Some(WaftScreenId(1)),
         );
+        (scheduler, waiter, rx)
+    }
+
+    #[test]
+    fn another_request_recovers_a_dropped_wait() {
+        let (scheduler, waiter, mut rx) = scheduler(true);
+        scheduler.request_frame();
+        assert!(waiter.pending.lock().unwrap().pop().is_some());
+
+        scheduler.request_frame();
+        waiter.fire_all();
+
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+    }
+
+    #[test]
+    fn visibility_update_recovers_a_dropped_wait_without_another_request() {
+        let (scheduler, waiter, mut rx) = scheduler(true);
+        scheduler.request_frame();
+        assert!(waiter.pending.lock().unwrap().pop().is_some());
+
+        scheduler.set_visibility(true, false, None);
+        waiter.fire_all();
+
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+    }
+
+    #[test]
+    fn duplicate_requests_share_one_observer_and_deliver_one_frame() {
+        let (scheduler, waiter, mut rx) = scheduler(true);
+        scheduler.request_frame();
+        scheduler.request_frame();
+        let (_, duplicate) = waiter.pending.lock().unwrap().pop().unwrap();
+        assert!(duplicate.ptr_eq(&waiter.pending.lock().unwrap()[0].1));
+
+        waiter.fire_all();
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+        let now = web_time::Instant::now();
+        duplicate.upgrade().unwrap().vsync(now, now);
+        assert!(rx.try_recv().is_none());
+    }
+
+    #[test]
+    fn frame_scheduler_holds_demand_while_hidden_and_limits_to_one_queued_frame() {
+        let (sched, waiter, mut rx) = scheduler(false);
 
         // Request while occluded: must NOT arm vsync yet, and must NOT lose demand.
         sched.request_frame();
@@ -649,17 +609,7 @@ mod tests {
 
     #[test]
     fn in_sight_override_delivers_frames_while_occluded_and_restores_on_clear() {
-        let waiter = TestVsyncWaiter::new();
-        let clock = Arc::new(HostClock::new());
-        let (tx, mut rx) = view_event_channel();
-        let sched = FrameScheduler::new(
-            tx,
-            clock,
-            Some(waiter.clone()),
-            None,
-            false,
-            Some(WaftScreenId(1)),
-        );
+        let (sched, waiter, mut rx) = scheduler(false);
 
         sched.request_frame();
         assert_eq!(waiter.arms.load(Ordering::Acquire), 0);

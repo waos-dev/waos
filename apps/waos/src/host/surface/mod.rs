@@ -1,8 +1,8 @@
 //! Platform-agnostic bounded FIFO `SurfaceTarget` presenting guest `wgpu-core` frames onto a Waft
-//! [`CompositionLayer`] via a fixed ring of [`HardwareBuffer`]s.
+//! [`CompositionLayer`] via a pool of [`HardwareBuffer`]s.
 //!
 //! Responsibilities are split across three focused pieces:
-//! - [`pool`]: strictly bounded [`HardwareBuffer`] ring (`SwapchainSlot` + `BufferPool`).
+//! - [`pool`]: reusable [`HardwareBuffer`] slots (`SwapchainSlot` + `BufferPool`).
 //! - [`presenter`]: compositor handover (`FramePresenter`: direct on Apple, bounded worker else).
 //! - This module: `SurfaceTarget` orchestration, FIFO frame-latency backpressure, and safe
 //!   retirement of unpresented frames.
@@ -312,23 +312,7 @@ impl CompositionSurfaceTarget {
         }
     }
 
-    fn acquire_slot_with_backpressure(
-        &self,
-        cfg: &SwapchainConfig,
-    ) -> Result<Option<(u64, AcquireGuard)>, String> {
-        if let Some(pair) = self.try_acquire_slot(cfg)? {
-            return Ok(Some(pair));
-        }
-        if !self.wait_for_oldest_submission(cfg.device_id) {
-            return Ok(None);
-        }
-        self.try_acquire_slot(cfg)
-    }
-
-    fn try_acquire_slot(
-        &self,
-        cfg: &SwapchainConfig,
-    ) -> Result<Option<(u64, AcquireGuard)>, String> {
+    fn acquire_slot(&self, cfg: &SwapchainConfig) -> Result<(u64, AcquireGuard), String> {
         let mut state = self.lock_state();
         let slot = state.pool.acquire(
             &*self.allocator,
@@ -337,7 +321,7 @@ impl CompositionSurfaceTarget {
             cfg.pool_cap,
             os::is_hardware_buffer_busy,
         )?;
-        Ok(slot.map(|s| (state.generation, AcquireGuard::new(s))))
+        Ok((state.generation, AcquireGuard::new(slot)))
     }
 
     fn import_and_commit(
@@ -516,9 +500,7 @@ impl SurfaceTarget for CompositionSurfaceTarget {
         if !self.wait_for_frame_latency(&cfg) {
             return Ok(Ok(empty_frame(SurfaceStatus::Timeout)));
         }
-        let Some((generation, guard)) = self.acquire_slot_with_backpressure(&cfg)? else {
-            return Ok(Ok(empty_frame(SurfaceStatus::Timeout)));
-        };
+        let (generation, guard) = self.acquire_slot(&cfg)?;
         self.import_and_commit(&cfg, generation, guard)
     }
 

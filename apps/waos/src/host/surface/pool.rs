@@ -1,4 +1,4 @@
-//! Strictly bounded pool of [`HardwareBuffer`] swapchain slots.
+//! Pool of [`HardwareBuffer`] swapchain slots.
 //!
 //! Each [`SwapchainSlot`] tracks its three independent busy owners — active guest acquire,
 //! in-flight GPU work, and compositor scanout — so a buffer is reused only once all three
@@ -40,7 +40,7 @@ impl SwapchainSlot {
             && !is_buffer_busy(&self.buffer)
     }
 
-    pub(super) fn mark_acquired(&self) {
+    fn mark_acquired(&self) {
         self.acquired.store(true, Ordering::Release);
     }
 
@@ -94,7 +94,8 @@ impl Drop for AcquireGuard {
     }
 }
 
-/// Strictly bounded ring of [`SwapchainSlot`]s that never allocates past `pool_cap`.
+/// On Apple the next present can release earlier buffers, so the cap limits retention
+/// without making a new frame wait for the compositor.
 #[derive(Default)]
 pub(super) struct BufferPool {
     slots: Vec<Arc<SwapchainSlot>>,
@@ -112,13 +113,12 @@ impl BufferPool {
         height: u32,
         pool_cap: usize,
         is_buffer_busy: impl Fn(&Arc<dyn HardwareBuffer>) -> bool,
-    ) -> Result<Option<Arc<SwapchainSlot>>, String> {
+    ) -> Result<Arc<SwapchainSlot>, String> {
         if let Some(slot) = self.slots.iter().find(|s| s.is_reusable(&is_buffer_busy)) {
+            let slot = Arc::clone(slot);
             slot.mark_acquired();
-            return Ok(Some(Arc::clone(slot)));
-        }
-        if self.slots.len() >= pool_cap {
-            return Ok(None);
+            self.trim_idle(pool_cap, is_buffer_busy);
+            return Ok(slot);
         }
         let buffer = allocator
             .allocate(
@@ -130,7 +130,19 @@ impl BufferPool {
             .map_err(|e| e.to_string())?;
         let slot = SwapchainSlot::new_acquired(buffer);
         self.slots.push(Arc::clone(&slot));
-        Ok(Some(slot))
+        Ok(slot)
+    }
+
+    fn trim_idle(
+        &mut self,
+        pool_cap: usize,
+        is_buffer_busy: impl Fn(&Arc<dyn HardwareBuffer>) -> bool,
+    ) {
+        let excess = self.slots.len().saturating_sub(pool_cap);
+        self.slots
+            .extract_if(.., |slot| slot.is_reusable(&is_buffer_busy))
+            .take(excess)
+            .for_each(drop);
     }
 }
 
@@ -167,6 +179,7 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
     struct CountingAllocator {
         allocations: AtomicUsize,
     }
@@ -184,57 +197,77 @@ mod tests {
         }
     }
 
+    const POOL_CAP: usize = 4;
+
+    fn hold_for_compositor(
+        pool: &mut BufferPool,
+        allocator: &CountingAllocator,
+    ) -> Arc<SwapchainSlot> {
+        let slot = pool
+            .acquire(allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
+        slot.mark_compositor_held();
+        slot.release_acquired();
+        slot
+    }
+
     #[test]
-    fn bounded_pool_never_exceeds_cap_and_reuses_released_slots() {
-        let alloc = CountingAllocator {
-            allocations: AtomicUsize::new(0),
-        };
+    fn allocates_when_the_compositor_holds_every_slot() {
+        let allocator = CountingAllocator::default();
         let mut pool = BufferPool::default();
-        let cap = 3;
-
-        let mut held = Vec::new();
-        for _ in 0..cap {
-            let slot = pool
-                .acquire(&alloc, 64, 64, cap, |_| false)
-                .unwrap()
-                .expect("slot available");
-            held.push(slot);
+        for _ in 0..POOL_CAP {
+            hold_for_compositor(&mut pool, &allocator);
         }
-        assert_eq!(alloc.allocations.load(Ordering::Acquire), cap);
 
-        // Pool full: returns None (Timeout), never allocates past cap.
-        assert!(
-            pool.acquire(&alloc, 64, 64, cap, |_| false)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(alloc.allocations.load(Ordering::Acquire), cap);
+        pool.acquire(&allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
 
-        // Slot stays un-reusable while GPU or compositor still holds it.
-        let slot0 = held.remove(0);
-        slot0.mark_gpu_busy();
-        slot0.mark_compositor_held();
-        slot0.release_acquired();
-        assert!(
-            pool.acquire(&alloc, 64, 64, cap, |_| false)
-                .unwrap()
-                .is_none()
-        );
+        assert_eq!(allocator.allocations.load(Ordering::Acquire), POOL_CAP + 1);
+    }
 
-        slot0.mark_gpu_done();
-        assert!(
-            pool.acquire(&alloc, 64, 64, cap, |_| false)
-                .unwrap()
-                .is_none()
-        );
+    #[test]
+    fn trims_excess_idle_slots_on_the_next_acquire() {
+        let allocator = CountingAllocator::default();
+        let mut pool = BufferPool::default();
+        let held: Vec<_> = (0..POOL_CAP + 2)
+            .map(|_| hold_for_compositor(&mut pool, &allocator))
+            .collect();
+        for slot in &held {
+            slot.release_compositor();
+        }
 
-        // Once both GPU and compositor finish, slot 0 is reused with zero new allocation.
-        slot0.release_compositor();
         let reused = pool
-            .acquire(&alloc, 64, 64, cap, |_| false)
-            .unwrap()
-            .expect("reused slot 0");
-        assert!(Arc::ptr_eq(&reused, &slot0));
-        assert_eq!(alloc.allocations.load(Ordering::Acquire), cap);
+            .acquire(&allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
+
+        assert_eq!(pool.slots.len(), POOL_CAP);
+        assert!(pool.slots.iter().any(|slot| Arc::ptr_eq(slot, &reused)));
+        assert_eq!(allocator.allocations.load(Ordering::Acquire), held.len());
+    }
+
+    #[test]
+    fn reuse_waits_for_both_gpu_and_os_release() {
+        let allocator = CountingAllocator::default();
+        let mut pool = BufferPool::default();
+        let slot = pool
+            .acquire(&allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
+        slot.mark_gpu_busy();
+        slot.release_acquired();
+
+        let gpu_busy = pool
+            .acquire(&allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
+        assert!(!Arc::ptr_eq(&gpu_busy, &slot));
+        slot.mark_gpu_done();
+        let os_busy = pool
+            .acquire(&allocator, 64, 64, POOL_CAP, |_| true)
+            .unwrap();
+        assert!(!Arc::ptr_eq(&os_busy, &slot));
+
+        let reused = pool
+            .acquire(&allocator, 64, 64, POOL_CAP, |_| false)
+            .unwrap();
+        assert!(Arc::ptr_eq(&reused, &slot));
     }
 }

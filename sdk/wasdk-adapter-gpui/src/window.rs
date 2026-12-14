@@ -36,8 +36,6 @@ pub(crate) struct WindowShared {
     view: RefCell<Option<AttachedView>>,
     state: RefCell<WindowState>,
     callbacks: Callbacks,
-    frame_requested: Cell<bool>,
-    frame_wanted: Cell<bool>,
     force_render: Cell<bool>,
 }
 
@@ -115,8 +113,6 @@ impl WasdkWindow {
                 text_input_configuration: TextInputConfiguration::default(),
             }),
             callbacks: Callbacks::default(),
-            frame_requested: Cell::new(false),
-            frame_wanted: Cell::new(false),
             force_render: Cell::new(true),
         });
         Self { shared }
@@ -436,19 +432,12 @@ impl WindowShared {
     }
 
     pub(crate) fn request_frame(&self) {
-        let view = self.view.borrow();
-        let Some(attached) = view.as_ref() else {
-            self.frame_wanted.set(true);
-            return;
-        };
-        if !self.frame_requested.replace(true) {
-            attached.view.request_frame();
+        if let Some(view) = self.view() {
+            view.request_frame();
         }
     }
 
     fn frame_arrived(&self) {
-        self.frame_requested.set(false);
-        self.frame_wanted.set(false);
         let force_render = self.force_render.replace(false);
         let _ = self.callbacks.request_frame.call(|cb| {
             cb(RequestFrameOptions {
