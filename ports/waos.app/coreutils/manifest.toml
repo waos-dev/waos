@@ -1,7 +1,7 @@
 id = "waos.app/coreutils"
 slug = "coreutils"
 name = "Coreutils"
-version = "0.13.0"
+version = "0.13.1"
 description = "Cross-platform GNU coreutils multicall binary (ls, cat, cp, mv, rm, mkdir, and 60+ more)"
 homepage = "https://uutils.github.io/coreutils/"
 repository = "https://github.com/waos-dev/coreutils"
@@ -81,6 +81,10 @@ entry = "bin/coreutils.wasm"
 presentation = "terminal"
 
 [components.echo]
+entry = "bin/coreutils.wasm"
+presentation = "terminal"
+
+[components.env]
 entry = "bin/coreutils.wasm"
 presentation = "terminal"
 

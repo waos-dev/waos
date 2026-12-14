@@ -26,7 +26,7 @@ fi
     --release \
     --target wasm32-wasip3 \
     --no-default-features \
-    --features feat_common_core
+    --features feat_common_core,env
 )
 
 mkdir -p "$STAGE_DIR/bin"

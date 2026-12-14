@@ -130,7 +130,7 @@ cargo build -p waos-cli --bin waos-headless
 export WAOS_BIN="$PWD/target/debug/waos-headless"
 ```
 
-Run the single-command verification harness (builds, packs `.wapk`, indexes `index.json`, installs with SHA-256 verification into an isolated temp store, and executes `test.sh`):
+The verification harness builds, packs, indexes, and installs the port in an isolated store with SHA-256 verification. It checks that each installed binary links against the supplied host before running `test.sh`. Window apps still need a graphical host for UI testing.
 
 ```sh
 ./ports/verify.sh waos.app/brush "$WAOS_BIN"
@@ -159,9 +159,30 @@ waos run target/wasm32-wasip3/release/my-tool.wasm \
 | `openssl-sys` / `native-tls` or HTTP client needs host TLS | Guest cannot use native OpenSSL directly | Patch `reqwest` to the WaOS4 fork (`waos4` branch — supports both async and `reqwest::blocking` + `multipart` over `wasi:http@0.3.0` with host TLS & proxy). Reject native-only flags (`--proxy`, `--verify=no`, `--cert`) explicitly rather than silently ignoring them |
 | `WaOS refuses the header connection: HeaderError::Forbidden` | `wasi:http` rejects hop-by-hop headers (`connection`, `keep-alive`, `transfer-encoding`, `host`) | Do not inject default `Connection: keep-alive` headers on `target_os = "wasi"` |
 | C port fails with `legacy_exceptions feature required for try instruction` | `clang -fwasm-exceptions` defaults to legacy Wasm EH | Compile C with `wasi-sdk 34+` (`--target=wasm32-wasip3 -fwasm-exceptions -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`) and link `-lsetjmp -lwasi-emulated-signal -lwasi-emulated-process-clocks` |
-| `std::thread::spawn` panics at runtime | Single-threaded WASI component | Configure single-threaded mode (e.g. `--threads 1` / disable `rayon`) |
+| `std::thread::spawn` panics at runtime | Rust’s default WASI libc lacks thread support | Enable [cooperative threads](#cooperative-threads) for required workers, or disable optional workers (e.g. `--threads 1`) |
 | `rg: I/O error (os error 29)` when piped into `grep -q` | Downstream reader closed pipe early (`EPIPE`) | Capture output first (`OUT="$(waos run ...)"`) before piping to `grep -q` |
 | GUI / HTTP / Clipboard / File Dialog crates need WaOS4 backends | Standard crates lack `target_os = "wasi"` backends | Patch `[patch.crates-io]` to the WaOS4 forks (`waos4` branch): `winit`, `egui`, `reqwest`, `rfd`, `arboard`, `fontdb`, `dirs-rs`, `sys-locale`, `webbrowser-rs`, plus `wasdk` and `wasdk-wgpu` |
+
+### Cooperative threads
+
+Apps such as Hummingbird and Zed can use `std::thread::spawn` for workers that run Tokio, SQLite, or `tiny_http`. Threads take turns on one core. A CPU-bound worker must yield for other threads to make progress. [WaOS already enables `wasm_component_model_threading(true)`](../crates/runner-wasm/src/lib.rs).
+
+Set `WASI_SDK` to the wasi-sdk 34 installation directory. Build native dependencies and link the Rust app against the same bundled `experimental-coop-threads` sysroot.
+
+```sh
+coop_sysroot="$WASI_SDK/share/wasi-sysroot/experimental-coop-threads"
+coop_libs="$coop_sysroot/lib/wasm32-wasip3"
+
+export CC_wasm32_wasip3="$WASI_SDK/bin/clang"
+export CXX_wasm32_wasip3="$WASI_SDK/bin/clang++"
+export AR_wasm32_wasip3="$WASI_SDK/bin/llvm-ar"
+export CFLAGS_wasm32_wasip3="--sysroot=$coop_sysroot"
+export CXXFLAGS_wasm32_wasip3="--sysroot=$coop_sysroot"
+export CARGO_TARGET_WASM32_WASIP3_RUSTFLAGS="-C link-self-contained=no -L native=$coop_libs -C link-arg=$coop_libs/crt1-command.o"
+cargo build --release --target wasm32-wasip3
+```
+
+Keep any other target flags your app needs, such as `--cfg tokio_unstable` for Hummingbird’s Tokio features.
 
 ## 5. Static Package Sources & Unified `waos install`
 

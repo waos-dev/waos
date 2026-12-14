@@ -1,7 +1,7 @@
 id = "waos.app/brush"
 slug = "brush"
 name = "Brush"
-version = "0.1.1"
+version = "0.1.2"
 description = "Bash-compatible interactive shell for WaOS"
 homepage = "https://github.com/waos-dev/brush"
 repository = "https://github.com/waos-dev/waos"

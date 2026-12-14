@@ -9,7 +9,7 @@
 #   2. Copies ports/<id>/manifest.toml into <stage-dir> and packs <out-dir>/<id>-<version>.wapk
 #   3. Generates <out-dir>/index.json via `waos repo index`
 #   4. Installs <id> from <out-dir> into a clean temporary package store (SHA-256 verified)
-#   5. Runs ports/<id>/test.sh <waos-bin> <tmp-packages-dir>
+#   5. Checks each installed binary against this host, then runs ports/<id>/test.sh <waos-bin> <tmp-packages-dir>
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
@@ -20,7 +20,7 @@ fi
 PORT_ID="$1"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PORT_DIR="$ROOT_DIR/ports/$PORT_ID"
-WAOS_BIN="${2:-${WAOS_BIN:-$ROOT_DIR/target/debug/waos}}"
+WAOS_BIN="${2:-${WAOS_BIN:-$ROOT_DIR/target/debug/waos-headless}}"
 
 if [ ! -d "$PORT_DIR" ]; then
   echo "error: port directory not found: $PORT_DIR" >&2
@@ -28,7 +28,7 @@ if [ ! -d "$PORT_DIR" ]; then
 fi
 if [ ! -x "$WAOS_BIN" ]; then
   echo "error: waos binary not found or not executable: $WAOS_BIN" >&2
-  echo "build it first with: cargo build -p waos-app --bin waos" >&2
+  echo "build it first with: cargo build -p waos-cli --bin waos-headless" >&2
   exit 1
 fi
 
@@ -61,7 +61,27 @@ echo "==> [4/5] Installing $PORT_ID from local source into isolated store"
 "$WAOS_BIN" install "$PORT_ID" --source "$OUT_DIR" --packages "$TEST_PKGS"
 "$WAOS_BIN" list --packages "$TEST_PKGS"
 
-echo "==> [5/5] Running smoke tests for $PORT_ID"
+echo "==> [5/5] Checking imports and running smoke tests for $PORT_ID"
+# Probe each binary once, even when several commands share it or test.sh only checks assets.
+# A guest exit (including unsupported --help) proves linking succeeded. Window apps can
+# also trap when they request a GPU on a headless host. Link failures have no guest status.
+for binary in "$STAGE_DIR"/bin/*.wasm; do
+  installed="$TEST_PKGS/$PORT_ID/bin/${binary##*/}"
+  cmp "$binary" "$installed"
+  if ! "$WAOS_BIN" run --verbose --packages "$TEST_PKGS" "$installed" -- --help \
+      </dev/null >/dev/null 2>"$STAGE_DIR/run.log"; then
+    if grep -q '^\[waos\] `.*` exited with code ' "$STAGE_DIR/run.log"; then
+      continue
+    fi
+    if grep -q '^presentation *= *"window"' "$STAGE_DIR/manifest.toml" &&
+        grep -q '^\[waos\] `.*` crashed:' "$STAGE_DIR/run.log"; then
+      echo "warning: ${binary##*/} linked but crashed on the headless host" >&2
+      continue
+    fi
+    cat "$STAGE_DIR/run.log" >&2
+    exit 1
+  fi
+done
 bash "$PORT_DIR/test.sh" "$WAOS_BIN" "$TEST_PKGS"
 
 echo "OK: $PORT_ID verified -> $OUT_DIR/$WAPK_NAME"

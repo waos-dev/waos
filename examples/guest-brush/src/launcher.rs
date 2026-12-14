@@ -164,7 +164,7 @@ fn stream_to_handle(stream: &dyn Any, fd: ShellFd) -> io::Result<Option<Handle>>
 }
 
 fn spawn_error(msg: String) -> io::Error {
-    if msg.contains("not found") {
+    if msg.starts_with("program not found: ") {
         io::Error::new(io::ErrorKind::NotFound, msg)
     } else {
         io::Error::other(msg)

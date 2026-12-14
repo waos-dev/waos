@@ -22,12 +22,13 @@ pub const BIN_MOUNT_PATH: &str = "/bin";
 const BIN_DEV_ID: u64 = 0x7761_6f73_6269_6e00; // "waosbin\0"
 
 /// Collects all launchable package commands from `store` as `command_name -> "pkg://..."`.
-/// Deterministic ordering: packages are processed in `id` order; first registration wins.
+/// Namespaced IDs take precedence over legacy bare IDs. Within each group, the first ID
+/// in alphabetical order wins.
 pub async fn list_commands(
     store: &dyn PackageStore,
 ) -> Result<BTreeMap<String, String>, PackageError> {
     let mut manifests = store.list().await?;
-    manifests.sort_by(|a, b| a.id.cmp(&b.id));
+    manifests.sort_by(|a, b| (!a.id.contains('/'), &a.id).cmp(&(!b.id.contains('/'), &b.id)));
 
     let mut commands = BTreeMap::new();
     for pkg in manifests {
@@ -245,4 +246,37 @@ fn stable_hash(name: &str) -> u64 {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash.max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DirPackageStore;
+    use waos_cap_files::HostDirectory;
+
+    #[tokio::test]
+    async fn namespaced_command_takes_precedence_over_legacy_package() {
+        let root = tempfile::tempdir().unwrap();
+        for id in ["brush", "waos.app/brush"] {
+            let dir = root.path().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("manifest.toml"),
+                format!(
+                    r#"
+id = "{id}"
+name = "Brush"
+[components.brush]
+entry = "bin/brush.wasm"
+"#
+                ),
+            )
+            .unwrap();
+        }
+        let store = DirPackageStore::new(Arc::new(HostDirectory::open(root.path()).unwrap()));
+
+        let commands = list_commands(&store).await.unwrap();
+
+        assert_eq!(commands["brush"], "pkg://waos.app/brush#brush");
+    }
 }
