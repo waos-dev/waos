@@ -627,6 +627,16 @@ fn handed_state(usage: TextureUsages) -> TextureUses {
     }
 }
 
+pub(super) fn surface_pool_capacity(max_frame_latency: usize) -> usize {
+    max_frame_latency + 1
+}
+
+pub(super) fn present_requires_gpu_completion() -> bool {
+    true
+}
+
+pub(super) fn wait_until_scheduled(_gpu: &Global, _queue_id: QueueId) {}
+
 fn hal_uses(usage: TextureUsages) -> TextureUses {
     [
         (TextureUsages::COPY_SRC, TextureUses::COPY_SRC),

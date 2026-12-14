@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use objc2_metal::{
-    MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType,
-    MTLTextureUsage,
+    MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLPixelFormat, MTLStorageMode,
+    MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
 use waft_embedder_apple::hardware_buffers::SurfaceBuffer;
@@ -198,6 +198,27 @@ pub(super) fn release_surface_texture(
     _usage: TextureUsages,
 ) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
     Ok(None)
+}
+
+pub(super) fn surface_pool_capacity(max_frame_latency: usize) -> usize {
+    // Waft's Apple compositor reclaims replaced `IOSurface`s via `IOSurfaceIsInUse` on the *next*
+    // `layer.present()`, so keeping `L + 2` slots ensures 1 scanout + `L` in-flight + 1 acquire
+    // slot without deadlocking or ever allocating unbounded throwaway surfaces.
+    max_frame_latency + 2
+}
+
+pub(super) fn present_requires_gpu_completion() -> bool {
+    false
+}
+
+pub(super) fn wait_until_scheduled(gpu: &Global, queue_id: QueueId) {
+    let Some(hal_queue) = (unsafe { gpu.queue_as_hal::<wgpu_core::api::Metal>(queue_id) }) else {
+        return;
+    };
+    if let Some(cmd) = hal_queue.as_raw().commandBuffer() {
+        cmd.commit();
+        cmd.waitUntilScheduled();
+    }
 }
 
 pub(super) fn is_hardware_buffer_busy(buffer: &Arc<dyn HardwareBuffer>) -> bool {

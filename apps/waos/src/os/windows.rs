@@ -370,3 +370,13 @@ pub(super) fn release_surface_texture(
     gpu.command_buffer_drop(cmd);
     res.map(Some)
 }
+
+pub(super) fn surface_pool_capacity(max_frame_latency: usize) -> usize {
+    max_frame_latency + 1
+}
+
+pub(super) fn present_requires_gpu_completion() -> bool {
+    true
+}
+
+pub(super) fn wait_until_scheduled(_gpu: &Global, _queue_id: QueueId) {}

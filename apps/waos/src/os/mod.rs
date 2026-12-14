@@ -170,3 +170,20 @@ pub fn release_surface_texture(
 ) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
     current::release_surface_texture(gpu, device_id, queue_id, texture_id, usage)
 }
+
+/// Bounded swapchain buffer pool capacity for a given `desired_maximum_frame_latency`.
+pub fn surface_pool_capacity(max_frame_latency: usize) -> usize {
+    current::surface_pool_capacity(max_frame_latency)
+}
+
+/// Whether `CompositionLayer::present` requires full GPU completion before handover (true where
+/// the compositor takes no explicit fence, false on Apple where `waitUntilScheduled` suffices).
+pub fn present_requires_gpu_completion() -> bool {
+    current::present_requires_gpu_completion()
+}
+
+/// Ensures all GPU work submitted on `queue_id` is scheduled with the kernel driver before
+/// handing the backing surface to the OS compositor (Apple `MTLCommandBuffer::waitUntilScheduled`).
+pub fn wait_until_scheduled(gpu: &Global, queue_id: QueueId) {
+    current::wait_until_scheduled(gpu, queue_id);
+}
