@@ -115,7 +115,7 @@ impl gpu::HostSurface for GpuCtx<'_> {
         match surface
             .0
             .target
-            .configure(device.device_id(), device.queue_id(), &configuration)
+            .configure(device.raw_device(), device.raw_queue(), &configuration)
             .map_err(|err| wasmtime::format_err!("{err}"))?
         {
             Ok(()) => {

@@ -226,6 +226,14 @@ fn print_ps_table(value: &Value) {
                     .get("pending_frame")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
+                let presented_frames = v
+                    .get("presented_frames")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let skipped_acquires = v
+                    .get("skipped_acquires")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 let ignore_input = v
                     .get("ignore_input")
                     .and_then(Value::as_bool)
@@ -248,7 +256,7 @@ fn print_ps_table(value: &Value) {
                     format!("  [{}]", tags.join(" "))
                 };
                 println!(
-                    "  view#{vid}  {w}x{h}@{scale:.2}x  focused={focused}  in_sight={in_sight}  queued={queued}  pending_frame={pending_frame}  title={title:?}{suffix}"
+                    "  view#{vid}  {w}x{h}@{scale:.2}x  focused={focused}  in_sight={in_sight}  queued={queued}  pending_frame={pending_frame}  presented_frames={presented_frames}  skipped_acquires={skipped_acquires}  title={title:?}{suffix}"
                 );
             }
         }

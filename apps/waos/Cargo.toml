@@ -133,7 +133,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplic
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-io-surface = "0.3"
-objc2-metal = { version = "0.3", features = ["MTLCommandBuffer", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
+objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
 waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "009f59676c9b6a57f4cdf1763a2dc754567ff87d" }
 
 [target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]

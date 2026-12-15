@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use waft_embedder::{CompositionLayer, ScreenId as WaftScreenId, VsyncObserver, VsyncWaiter};
 use waos_cap_clocks::{HostClock, MonotonicClock};
@@ -25,6 +25,11 @@ use super::surface::CompositionSurfaceTarget;
 /// Fallback main-thread frame ticker used only on headless/test platforms that expose no
 /// [`VsyncWaiter`].
 pub type FallbackFrameTicker = Arc<dyn Fn(FrameScheduler) + Send + Sync>;
+
+/// Maximum number of frames in flight between presentation and compositor handover (matching
+/// Flutter's `FramePipeline(2)`). Vsync delivery pauses while this limit is reached so slow GPU
+/// workloads pace the app instead of queueing unbounded frames.
+pub(super) const MAX_FRAMES_IN_FLIGHT: usize = 2;
 
 /// Orthogonal CDP-style emulation overrides active on one guest view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,11 +77,20 @@ pub struct ViewSnapshot {
     pub metrics: ViewMetrics,
     pub queued_input: usize,
     pub pending_frame: bool,
+    /// Frames the view's surface handed to the compositor.
+    pub presented_frames: u64,
+    /// Times the app asked the view's surface for a frame and got none.
+    pub skipped_acquires: u64,
 }
 
-/// Keeps frame demand until a visible, running view receives a tick.
+/// Keeps frame demand until a visible, running view with room for another frame in flight
+/// receives a tick.
 #[derive(Clone)]
 pub struct FrameScheduler(Arc<SchedulerCore>);
+
+/// Guard for a presented frame in flight; dropping it releases the slot and re-arms vsync if a
+/// frame is wanted.
+pub struct FrameInFlight(Weak<SchedulerCore>);
 
 struct SchedulerCore {
     state: Mutex<SchedulerState>,
@@ -93,6 +107,7 @@ struct SchedulerState {
     host_suspended: bool,
     screen_id: Option<WaftScreenId>,
     closed: bool,
+    frames_in_flight: usize,
 }
 
 impl SchedulerState {
@@ -101,13 +116,21 @@ impl SchedulerState {
     }
 
     fn can_deliver(&self) -> bool {
-        !self.closed && self.wants_frame && self.effective_in_sight() && !self.host_suspended
+        !self.closed
+            && self.wants_frame
+            && self.effective_in_sight()
+            && !self.host_suspended
+            && self.frames_in_flight < MAX_FRAMES_IN_FLIGHT
     }
 }
 
 impl SchedulerCore {
+    fn lock_state(&self) -> MutexGuard<'_, SchedulerState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     fn deliver_tick(&self, timestamp_ns: u64) {
-        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = self.lock_state();
         if !state.can_deliver() {
             return;
         }
@@ -144,6 +167,7 @@ impl FrameScheduler {
                 host_suspended: false,
                 screen_id: initial_screen,
                 closed: false,
+                frames_in_flight: 0,
             }),
             events_tx,
             clock,
@@ -182,26 +206,24 @@ impl FrameScheduler {
     }
 
     pub fn in_sight_override(&self) -> Option<bool> {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .in_sight_override
+        self.0.lock_state().in_sight_override
     }
 
     /// Stops delivery even if a tick is already on its way.
     pub fn close(&self) {
-        let mut st = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut st = self.0.lock_state();
         st.closed = true;
         st.wants_frame = false;
     }
 
     pub fn is_in_sight(&self) -> bool {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .effective_in_sight()
+        self.0.lock_state().effective_in_sight()
+    }
+
+    /// Tracks a presented frame as in flight until the returned guard is dropped.
+    pub fn begin_frame(&self) -> FrameInFlight {
+        self.0.lock_state().frames_in_flight += 1;
+        FrameInFlight(Arc::downgrade(&self.0))
     }
 
     /// Fires one frame delivery using the current clock (fallback ticker on headless hosts).
@@ -211,10 +233,7 @@ impl FrameScheduler {
 
     fn update_and_arm(&self, update: impl FnOnce(&mut SchedulerState)) {
         let screen = {
-            let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.closed {
-                return;
-            }
+            let mut state = self.0.lock_state();
             update(&mut state);
             if state.wants_frame && self.0.events_tx.has_pending_frame() {
                 state.wants_frame = false;
@@ -232,6 +251,14 @@ impl FrameScheduler {
             waiter.next_vsync(screen, observer);
         } else if let Some(ticker) = &self.0.fallback_ticker {
             ticker(self.clone());
+        }
+    }
+}
+
+impl Drop for FrameInFlight {
+    fn drop(&mut self) {
+        if let Some(core) = self.0.upgrade() {
+            FrameScheduler(core).update_and_arm(|state| state.frames_in_flight -= 1);
         }
     }
 }
@@ -368,6 +395,14 @@ impl ViewRecord {
             metrics: *self.metrics.lock().unwrap_or_else(|p| p.into_inner()),
             queued_input: self.events_tx.queued_len(),
             pending_frame: self.events_tx.has_pending_frame(),
+            presented_frames: self
+                .surface
+                .as_ref()
+                .map_or(0, |surface| surface.presented_frames()),
+            skipped_acquires: self
+                .surface
+                .as_ref()
+                .map_or(0, |surface| surface.skipped_acquires()),
         }
     }
 }
@@ -491,7 +526,6 @@ impl ViewRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Weak;
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
@@ -626,5 +660,57 @@ mod tests {
         assert!(!sched.is_in_sight());
         sched.request_frame();
         assert_eq!(waiter.arms.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn holds_tick_at_max_frames_in_flight() {
+        let (scheduler, waiter, mut rx) = scheduler(true);
+        scheduler.request_frame();
+        let _in_flight: Vec<_> = (0..MAX_FRAMES_IN_FLIGHT)
+            .map(|_| scheduler.begin_frame())
+            .collect();
+
+        waiter.fire_all();
+
+        assert!(rx.try_recv().is_none());
+    }
+
+    #[test]
+    fn completing_frame_arms_pending_tick() {
+        let (scheduler, waiter, mut rx) = scheduler(true);
+        let mut in_flight: Vec<_> = (0..MAX_FRAMES_IN_FLIGHT)
+            .map(|_| scheduler.begin_frame())
+            .collect();
+        scheduler.request_frame();
+
+        in_flight.pop();
+        waiter.fire_all();
+
+        assert!(matches!(rx.try_recv(), Some(ViewEvent::Frame { .. })));
+    }
+
+    #[test]
+    fn completing_frame_after_close_does_not_arm() {
+        let (scheduler, waiter, _rx) = scheduler(true);
+        let mut in_flight: Vec<_> = (0..MAX_FRAMES_IN_FLIGHT)
+            .map(|_| scheduler.begin_frame())
+            .collect();
+        scheduler.request_frame();
+        scheduler.close();
+
+        in_flight.pop();
+
+        assert_eq!(waiter.arms.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn frame_in_flight_drops_cleanly_after_scheduler_drop() {
+        let (scheduler, waiter, _rx) = scheduler(true);
+        let in_flight = scheduler.begin_frame();
+        drop(scheduler);
+
+        drop(in_flight);
+
+        assert_eq!(waiter.arms.load(Ordering::Acquire), 0);
     }
 }

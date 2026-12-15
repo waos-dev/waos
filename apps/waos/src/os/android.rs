@@ -142,10 +142,6 @@ pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTa
     ))
 }
 
-pub(super) fn is_hardware_buffer_busy(_buffer: &Arc<dyn HardwareBuffer>) -> bool {
-    false
-}
-
 /// Removes stale non-primary Android Recents task cards left over from an earlier process run.
 pub(super) fn prune_stale_restorable_tasks(platform: &PlatformRef) {
     let Some(android) = platform.downcast_ref::<AndroidPlatform>() else {
@@ -627,15 +623,9 @@ fn handed_state(usage: TextureUsages) -> TextureUses {
     }
 }
 
-pub(super) fn surface_pool_capacity(max_frame_latency: usize) -> usize {
-    max_frame_latency + 1
+pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
+    work()
 }
-
-pub(super) fn present_requires_gpu_completion() -> bool {
-    true
-}
-
-pub(super) fn wait_until_scheduled(_gpu: &Global, _queue_id: QueueId) {}
 
 fn hal_uses(usage: TextureUsages) -> TextureUses {
     [

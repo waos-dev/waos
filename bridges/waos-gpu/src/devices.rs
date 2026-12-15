@@ -82,6 +82,10 @@ impl Device {
         &self.device
     }
 
+    pub(crate) fn raw_queue(&self) -> &Arc<GpuObject<QueueId>> {
+        &self.queue
+    }
+
     /// The adapter the device was requested from, which names its GPU.
     pub fn adapter_id(&self) -> AdapterId {
         self.adapter.id()

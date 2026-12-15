@@ -118,7 +118,7 @@ impl View for WaftView {
 
     fn present(&self) {
         if let Some(surface) = &self.surface {
-            surface.present();
+            surface.present(self.frame_scheduler.begin_frame());
         }
     }
 

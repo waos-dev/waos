@@ -135,6 +135,8 @@ fn handle_ps(
                         "scale": v.metrics.scale,
                         "queued_input": v.queued_input,
                         "pending_frame": v.pending_frame,
+                        "presented_frames": v.presented_frames,
+                        "skipped_acquires": v.skipped_acquires,
                     })
                 })
                 .collect();

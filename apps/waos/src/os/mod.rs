@@ -133,11 +133,6 @@ pub fn prune_stale_restorable_tasks(platform: &PlatformRef) {
     current::prune_stale_restorable_tasks(platform);
 }
 
-/// Reports whether the OS compositor is still actively reading `buffer`.
-pub fn is_hardware_buffer_busy(buffer: &Arc<dyn HardwareBuffer>) -> bool {
-    current::is_hardware_buffer_busy(buffer)
-}
-
 /// Imports `buffer` onto `device_id` as a zero-copy `wgpu-core` texture whose drop callback holds
 /// `buffer` alive until the GPU finishes with it.
 pub fn import_hardware_buffer_texture(
@@ -171,21 +166,11 @@ pub fn release_surface_texture(
     current::release_surface_texture(gpu, device_id, queue_id, texture_id, usage)
 }
 
-/// Bounded swapchain buffer pool capacity for a given `desired_maximum_frame_latency`.
-pub fn surface_pool_capacity(max_frame_latency: usize) -> usize {
-    current::surface_pool_capacity(max_frame_latency)
-}
-
-/// Whether `CompositionLayer::present` requires full GPU completion before handover (true where
-/// the compositor takes no explicit fence, false on Apple where `waitUntilScheduled` suffices).
-pub fn present_requires_gpu_completion() -> bool {
-    current::present_requires_gpu_completion()
-}
-
-/// Ensures all GPU work submitted on `queue_id` is scheduled with the kernel driver before
-/// handing the backing surface to the OS compositor (Apple `MTLCommandBuffer::waitUntilScheduled`).
-pub fn wait_until_scheduled(gpu: &Global, queue_id: QueueId) {
-    current::wait_until_scheduled(gpu, queue_id);
+/// Runs `work` in an autorelease pool where the OS has them (Apple's `@autoreleasepool`), so
+/// Objective-C objects it autoreleases on a thread of WaOS's own go when it returns, not when the
+/// thread ends.
+pub fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
+    current::autoreleasepool(work)
 }
 
 /// Brings the WaOS host application to the foreground on desktop OSes where bare CLI launches

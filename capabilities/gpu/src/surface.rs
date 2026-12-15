@@ -24,11 +24,12 @@ pub trait SurfaceTarget: Send + Sync {
         adapter: AdapterId,
     ) -> wgpu_types::SurfaceCapabilities;
 
-    /// Configures this target to hand out frames drawn on `(device_id, queue_id)`.
+    /// Configures this target to hand out frames drawn on `device` and `queue`, retaining
+    /// references while frames are in flight.
     fn configure(
         &self,
-        device_id: DeviceId,
-        queue_id: QueueId,
+        device: &Arc<GpuObject<DeviceId>>,
+        queue: &Arc<GpuObject<QueueId>>,
         configuration: &wgpu_types::SurfaceConfiguration<Vec<wgpu_types::TextureFormat>>,
     ) -> Result<Result<(), ConfigureSurfaceError>, String>;
 

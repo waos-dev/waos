@@ -52,10 +52,6 @@ pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTa
     ))
 }
 
-pub(super) fn is_hardware_buffer_busy(_buffer: &Arc<dyn HardwareBuffer>) -> bool {
-    false
-}
-
 pub(super) fn prune_stale_restorable_tasks(_platform: &PlatformRef) {}
 
 pub(super) fn import_hardware_buffer_texture(
@@ -87,15 +83,9 @@ pub(super) fn release_surface_texture(
     Ok(None)
 }
 
-pub(super) fn surface_pool_capacity(max_frame_latency: usize) -> usize {
-    max_frame_latency + 1
+pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
+    work()
 }
-
-pub(super) fn present_requires_gpu_completion() -> bool {
-    true
-}
-
-pub(super) fn wait_until_scheduled(_gpu: &Global, _queue_id: QueueId) {}
 
 pub(super) fn activate_application() {}
 
