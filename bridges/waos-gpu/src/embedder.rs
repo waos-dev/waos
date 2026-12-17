@@ -10,20 +10,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-/// How an embedder chooses the adapter a program's `request-adapter` gives, as WebGPU and wgpu
-/// leave a platform to: an embedder whose frames the system's compositor shows puts programs on the
-/// GPU it shows from.
-pub trait AdapterChooser: Send + Sync {
-    /// The adapter of `instance` a program asking with `options` gets; none where there is none
-    /// to give, which the program is answered as none.
-    fn choose(
-        &self,
-        instance: &wgpu_core::global::Global,
-        options: &wgpu_types::RequestAdapterOptions<wgpu_core::id::SurfaceId>,
-    ) -> Option<wgpu_core::id::AdapterId>;
-}
-
-pub use waos_cap_gpu::DeviceOpener;
+pub use waos_cap_gpu::{AdapterChooser, DeviceOpener};
 
 /// When a program may submit GPU work. A platform that refuses GPU work from an app in the
 /// background has its embedder hold a program's submissions while the program is held there;

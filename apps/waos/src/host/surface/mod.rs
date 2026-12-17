@@ -4,6 +4,9 @@
 //! - [`pool`]: hardware buffer pool tracked by `BufferLease` lifetimes.
 //! - [`presenter`]: per-surface thread that waits for GPU completion and presents to the layer.
 //!
+//! A frame's buffer is GPU memory the compositor imports with no copy where the configured device
+//! imports it, and shared memory the frame is read back into otherwise ([`FrameAllocators`]).
+//!
 //! Invariant: `current_texture` never blocks on the GPU or compositor. It reuses an idle buffer or
 //! allocates a new one, while `FrameScheduler` paces the app by gating frame ticks at
 //! `MAX_FRAMES_IN_FLIGHT`; `SurfaceConfiguration::desired_maximum_frame_latency` is ignored.
@@ -17,10 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use waft_embedder::{
-    CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferUsage,
+    CompositionLayer, HardwareBuffer, HardwareBufferAllocator, HardwareBufferUsage, PlatformRef,
 };
 use waos_cap_gpu::{Gpu, GpuObject, SurfaceFrame, SurfaceTarget};
-use wgpu_core::SubmissionIndex;
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
 use wgpu_core::present::{ConfigureSurfaceError, SurfaceError};
@@ -32,12 +34,12 @@ use wgpu_types::{
 use self::pool::{BufferLease, BufferPool};
 use self::presenter::{FramePresenter, PendingFrame};
 use super::registry::FrameInFlight;
-use crate::os::{self, SurfaceTextureSpec};
+use crate::os::{self, SurfaceRelease, SurfaceTextureSpec};
 
 /// GPU swapchain target backed by a Waft [`CompositionLayer`] and [`HardwareBufferAllocator`].
 pub struct CompositionSurfaceTarget {
     gpu: Arc<Gpu>,
-    allocator: Arc<dyn HardwareBufferAllocator>,
+    allocators: FrameAllocators,
     presenter: FramePresenter,
     counts: Arc<FrameCounts>,
     occluded: AtomicBool,
@@ -51,11 +53,46 @@ struct SwapchainState {
     acquired: Option<AcquiredFrame>,
 }
 
+/// What a surface's frames are allocated from on this platform: GPU memory the compositor imports
+/// with no copy, and shared memory it maps, which a frame is read back into from a device that
+/// imports no GPU memory.
+pub struct FrameAllocators {
+    gpu_memory: Option<Arc<dyn HardwareBufferAllocator>>,
+    shared_memory: Option<Arc<dyn HardwareBufferAllocator>>,
+}
+
+impl FrameAllocators {
+    /// The platform's allocators; `None` where it allocates no buffer its compositor shows.
+    pub fn of(platform: &PlatformRef) -> Option<Self> {
+        let allocators = Self {
+            gpu_memory: os::hardware_buffer_allocator(platform),
+            shared_memory: os::shared_memory_allocator(platform),
+        };
+        (allocators.gpu_memory.is_some() || allocators.shared_memory.is_some())
+            .then_some(allocators)
+    }
+
+    /// The allocator of frames drawn on `device`: GPU memory where the device imports it, shared
+    /// memory otherwise; `None` where neither is offered.
+    fn for_device(
+        &self,
+        gpu: &Global,
+        device: DeviceId,
+    ) -> Option<Arc<dyn HardwareBufferAllocator>> {
+        self.gpu_memory
+            .as_ref()
+            .filter(|_| os::device_imports_gpu_memory(gpu, device))
+            .or(self.shared_memory.as_ref())
+            .cloned()
+    }
+}
+
 /// Active surface configuration, retaining device and queue references while frames are in flight.
 #[derive(Clone)]
 struct SwapchainConfig {
     device: Arc<GpuObject<DeviceId>>,
     queue: Arc<GpuObject<QueueId>>,
+    allocator: Arc<dyn HardwareBufferAllocator>,
     width: u32,
     height: u32,
     format: TextureFormat,
@@ -94,12 +131,12 @@ impl CompositionSurfaceTarget {
     pub fn new(
         gpu: Arc<Gpu>,
         layer: Arc<dyn CompositionLayer>,
-        allocator: Arc<dyn HardwareBufferAllocator>,
+        allocators: FrameAllocators,
     ) -> Self {
         let counts = Arc::new(FrameCounts::default());
         Self {
             gpu,
-            allocator,
+            allocators,
             presenter: FramePresenter::start(layer, Arc::clone(&counts)),
             counts,
             occluded: AtomicBool::new(false),
@@ -137,13 +174,14 @@ impl CompositionSurfaceTarget {
             buffer,
             lease,
         } = frame;
-        let Ok(submission) = self.submit_for_compositor(&texture, &config) else {
+        let Ok(release) = self.submit_for_compositor(&texture, &buffer, &config) else {
             return;
         };
         drop(texture);
         self.presenter.present(PendingFrame {
             device: config.device,
-            submission,
+            submission: release.submission,
+            readback: release.readback,
             buffer,
             lease,
             frame_in_flight,
@@ -158,17 +196,19 @@ impl CompositionSurfaceTarget {
     fn submit_for_compositor(
         &self,
         texture: &GpuObject<TextureId>,
+        buffer: &Arc<dyn HardwareBuffer>,
         config: &SwapchainConfig,
-    ) -> Result<Option<SubmissionIndex>, GpuSuspended> {
-        let mut submission = None;
-        let allowed = self.gpu.while_allowed(&mut || {
-            submission = release_or_flush(self.gpu.instance(), config, texture.id());
+    ) -> Result<SurfaceRelease, GpuSuspended> {
+        let mut release = None;
+        self.gpu.while_allowed(&mut || {
+            release = Some(release_or_flush(
+                self.gpu.instance(),
+                config,
+                texture.id(),
+                buffer,
+            ));
         });
-        if allowed {
-            Ok(submission)
-        } else {
-            Err(GpuSuspended)
-        }
+        release.ok_or(GpuSuspended)
     }
 
     /// Acquires an idle or newly allocated hardware buffer and imports it as the active frame.
@@ -195,7 +235,8 @@ impl CompositionSurfaceTarget {
     }
 
     fn allocate(&self, config: &SwapchainConfig) -> Result<Arc<dyn HardwareBuffer>, String> {
-        self.allocator
+        config
+            .allocator
             .allocate(
                 config.width,
                 config.height,
@@ -227,6 +268,7 @@ impl CompositionSurfaceTarget {
                 config.device.id(),
                 config.queue.id(),
                 texture_id,
+                buffer,
                 config.usage,
             );
         });
@@ -264,11 +306,13 @@ impl SwapchainConfig {
     fn new(
         device: &Arc<GpuObject<DeviceId>>,
         queue: &Arc<GpuObject<QueueId>>,
+        allocator: Arc<dyn HardwareBufferAllocator>,
         configuration: &SurfaceConfiguration<Vec<TextureFormat>>,
     ) -> Self {
         Self {
             device: Arc::clone(device),
             queue: Arc::clone(queue),
+            allocator,
             width: configuration.width,
             height: configuration.height,
             format: configuration.format,
@@ -277,9 +321,11 @@ impl SwapchainConfig {
         }
     }
 
-    /// Hardware buffers use a fixed OS pixel format, so size alone determines pool compatibility.
-    fn matches_size(&self, other: &Self) -> bool {
-        (self.width, self.height) == (other.width, other.height)
+    /// Hardware buffers use a fixed OS pixel format, so their allocator and size alone determine
+    /// whether pooled buffers serve another configuration.
+    fn shares_buffers_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.allocator, &other.allocator)
+            && (self.width, self.height) == (other.width, other.height)
     }
 
     fn texture_spec(&self) -> SurfaceTextureSpec<'_> {
@@ -332,17 +378,25 @@ fn empty_frame(status: SurfaceStatus) -> SurfaceFrame {
 }
 
 fn release_or_flush(
-    instance: &Global,
+    instance: &Arc<Global>,
     config: &SwapchainConfig,
     texture: TextureId,
-) -> Option<SubmissionIndex> {
+    buffer: &Arc<dyn HardwareBuffer>,
+) -> SurfaceRelease {
     let (device, queue) = (config.device.id(), config.queue.id());
-    match os::release_surface_texture(instance, device, queue, texture, config.usage) {
-        Ok(Some(submission)) => Some(submission),
-        Ok(None) => instance.queue_submit(queue, &[]).ok(),
+    let flush = || SurfaceRelease {
+        submission: instance.queue_submit(queue, &[]).ok(),
+        readback: None,
+    };
+    match os::release_surface_texture(instance, device, queue, texture, buffer, config.usage) {
+        Ok(SurfaceRelease {
+            submission: None,
+            readback: None,
+        }) => flush(),
+        Ok(release) => release,
         Err(err) => {
             tracing::warn!("surface texture handover release failed: {err}");
-            instance.queue_submit(queue, &[]).ok()
+            flush()
         }
     }
 }
@@ -370,16 +424,16 @@ impl SurfaceTarget for CompositionSurfaceTarget {
         queue: &Arc<GpuObject<QueueId>>,
         configuration: &SurfaceConfiguration<Vec<TextureFormat>>,
     ) -> Result<Result<(), ConfigureSurfaceError>, String> {
-        if configuration.width == 0 || configuration.height == 0 {
-            return Ok(Err(ConfigureSurfaceError::ZeroArea));
-        }
-        let next = SwapchainConfig::new(device, queue, configuration);
+        let Some(allocator) = self.allocators.for_device(self.gpu.instance(), device.id()) else {
+            return Ok(Err(ConfigureSurfaceError::UnsupportedQueueFamily));
+        };
+        let next = SwapchainConfig::new(device, queue, allocator, configuration);
         let mut state = self.lock_state();
         self.retire_acquired(&mut state);
         if !state
             .config
             .as_ref()
-            .is_some_and(|config| config.matches_size(&next))
+            .is_some_and(|config| config.shares_buffers_with(&next))
         {
             state.pool = BufferPool::default();
         }

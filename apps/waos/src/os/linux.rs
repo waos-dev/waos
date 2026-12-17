@@ -1,10 +1,17 @@
 //! Linux OS integration: zero-copy GBM DMA-BUF <-> Vulkan `wgpu-core` texture import,
 //! `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` implicit fence synchronization, and
-//! `VK_QUEUE_FAMILY_FOREIGN_EXT` Wayland compositor handover.
+//! `VK_QUEUE_FAMILY_FOREIGN_EXT` Wayland compositor handover; and, for a device that imports no
+//! dmabuf, frames read back into shared memory ([`shared_memory`]).
+//!
+//! A frame is a dmabuf where the compositor imports a linear BGRA one and the app's device was
+//! opened with [`IMPORT_EXTENSIONS`]; shared memory otherwise, where the compositor maps it. The
+//! dmabuf's image is made `MUTABLE_FORMAT` whenever the app draws through an sRGB view of it.
 
-// Importing DMA-BUF fds into Vulkan, polling sync-file ioctls, and recording raw queue barriers
-// require `unsafe`.
+// Importing DMA-BUF fds into Vulkan, polling sync-file ioctls, mapping shared memory, and
+// recording raw queue barriers require `unsafe`.
 #![allow(unsafe_code)]
+
+mod shared_memory;
 
 use std::borrow::Cow;
 use std::ffi::CStr;
@@ -13,8 +20,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ash::vk;
-use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
-use waft_embedder_winit::DmabufBuffer;
+use waft_embedder::AcceptedBuffers;
+use waft_embedder::{
+    GpuId, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef,
+};
+use waft_embedder_winit::{DmabufBuffer, ShmBuffer};
 use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
@@ -23,7 +33,9 @@ use wgpu_core::instance::RequestDeviceError;
 use wgpu_hal::api::Vulkan;
 use wgpu_types::{TextureFormat, TextureUsages, TextureUses};
 
-use super::SurfaceTextureSpec;
+use super::{SurfaceRelease, SurfaceTextureSpec};
+pub(super) use shared_memory::Readback;
+use shared_memory::SharedMemoryAllocator;
 
 /// Vulkan 1.1+ extensions required to import Linux DMA-BUF memory with explicit DRM format
 /// modifiers and transfer queue-family ownership to/from the Wayland compositor.
@@ -37,6 +49,14 @@ const IMPORT_EXTENSIONS: [&CStr; 4] = [
 const SURFACE_FORMATS: &[TextureFormat] =
     &[TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb];
 
+/// The Vulkan formats a dmabuf frame's image is viewed in: its memory's, and its sRGB view's.
+const VIEW_FORMATS: [vk::Format; 2] = [vk::Format::B8G8R8A8_UNORM, vk::Format::B8G8R8A8_SRGB];
+
+/// `DRM_FORMAT_MOD_LINEAR`, the layout Waft's GBM allocator makes dmabufs in.
+const MOD_LINEAR: u64 = 0;
+/// `DRM_FORMAT_MOD_INVALID`, the driver's implicit layout, which Waft announces a linear buffer in.
+const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
+
 #[repr(C)]
 struct ExportSyncFile {
     flags: u32,
@@ -46,6 +66,8 @@ struct ExportSyncFile {
 const DMA_BUF_SYNC_WRITE: u32 = 2;
 const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: u64 =
     (3u64 << 30) | ((size_of::<ExportSyncFile>() as u64) << 16) | ((b'b' as u64) << 8) | 2;
+
+pub(super) const GPU_BACKENDS: wgpu_types::Backends = wgpu_types::Backends::VULKAN;
 
 pub(super) fn init_logging() {}
 
@@ -64,9 +86,79 @@ pub(super) fn gpu_device_opener() -> Option<Arc<dyn DeviceOpener>> {
 pub(super) fn hardware_buffer_allocator(
     platform: &PlatformRef,
 ) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    let compositor = platform.compositor()?;
+    if !imports_linear_bgra(&compositor.accepted_buffers()) {
+        return None;
+    }
     platform
         .gpu(None)
         .and_then(|gpu| gpu.hardware_buffer_allocator())
+}
+
+/// Whether the compositor imports BGRA8 dmabufs in the linear layout Waft's GBM allocator makes:
+/// as `DRM_FORMAT_MOD_LINEAR`, or as the driver's implicit layout offered alone.
+fn imports_linear_bgra(accepted: &AcceptedBuffers) -> bool {
+    accepted
+        .gpu_memory
+        .iter()
+        .flat_map(|memory| &memory.formats)
+        .any(|accepted| {
+            accepted.format == HardwareBufferFormat::Bgra8
+                && (accepted.modifiers.contains(&MOD_LINEAR)
+                    || accepted.modifiers.contains(&MOD_INVALID))
+        })
+}
+
+pub(super) fn shared_memory_allocator(
+    platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    let compositor = platform.compositor()?;
+    compositor
+        .accepted_buffers()
+        .shared_memory
+        .then(|| Arc::new(SharedMemoryAllocator) as Arc<dyn HardwareBufferAllocator>)
+}
+
+pub(super) fn device_imports_gpu_memory(gpu: &Global, device_id: DeviceId) -> bool {
+    unsafe { gpu.device_as_hal::<Vulkan>(device_id) }
+        .is_some_and(|hal| device_supports_import(&hal))
+}
+
+/// Whether `device` was opened with the extensions that import a dmabuf and hand it over.
+fn device_supports_import(device: &wgpu_hal::vulkan::Device) -> bool {
+    let enabled = device.enabled_device_extensions();
+    IMPORT_EXTENSIONS.iter().all(|ext| enabled.contains(ext))
+}
+
+/// Whether the fence the dmabuf's readers left, the compositor's among them, is still pending:
+/// the sync file `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` (Linux 6.0+) exports, polled without waiting.
+/// A compositor may send `wl_buffer.release` once its reads are queued, before they are done.
+pub(super) fn has_pending_reads(buffer: &dyn HardwareBuffer) -> bool {
+    let any: &dyn std::any::Any = buffer;
+    let Some(dmabuf) = any.downcast_ref::<DmabufBuffer>() else {
+        return false;
+    };
+    let mut export = ExportSyncFile {
+        flags: DMA_BUF_SYNC_WRITE,
+        fd: -1,
+    };
+    let rc = unsafe {
+        libc::ioctl(
+            dmabuf.fd().as_raw_fd(),
+            DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _,
+            &mut export,
+        )
+    };
+    if rc != 0 || export.fd < 0 {
+        return false;
+    }
+    let sync_fd = unsafe { OwnedFd::from_raw_fd(export.fd) };
+    let mut pfd = libc::pollfd {
+        fd: sync_fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    unsafe { libc::poll(&mut pfd, 1, 0) == 0 }
 }
 
 pub(super) fn attach_persistent_mount(
@@ -86,6 +178,30 @@ pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTa
 
 pub(super) fn prune_stale_restorable_tasks(_platform: &PlatformRef) {}
 
+/// The DRM render node `adapter` is, where it is Vulkan's and offers `VK_EXT_physical_device_drm`.
+pub(super) fn adapter_gpu(instance: &Global, adapter: AdapterId) -> Option<GpuId> {
+    let hal = unsafe { instance.adapter_as_hal::<Vulkan>(adapter) }?;
+    if !hal
+        .physical_device_capabilities()
+        .supports_extension(ash::ext::physical_device_drm::NAME)
+    {
+        return None;
+    }
+    let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+    let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+    // SAFETY: the adapter's own physical device, on the instance it was enumerated from, which
+    // offers the extension whose properties are chained.
+    unsafe {
+        hal.shared_instance()
+            .raw_instance()
+            .get_physical_device_properties2(hal.raw_physical_device(), &mut properties);
+    }
+    (drm.has_render == vk::TRUE).then_some(GpuId::DrmRenderNode {
+        major: drm.render_major as u32,
+        minor: drm.render_minor as u32,
+    })
+}
+
 /// Opens guest Vulkan devices with Linux DMA-BUF external-memory import extensions enabled when
 /// supported by the physical device.
 struct LinuxVulkanDeviceOpener;
@@ -97,106 +213,52 @@ impl DeviceOpener for LinuxVulkanDeviceOpener {
         adapter: AdapterId,
         descriptor: &wgpu_types::DeviceDescriptor<wgpu_core::Label<'static>>,
     ) -> Result<(DeviceId, QueueId), RequestDeviceError> {
-        let Some(hal_adapter) = (unsafe { instance.adapter_as_hal::<Vulkan>(adapter) }) else {
+        let missing = descriptor.required_features - instance.adapter_features(adapter);
+        if !missing.is_empty() {
+            return Err(RequestDeviceError::UnsupportedFeature(missing));
+        }
+        let Some(hal) = (unsafe { instance.adapter_as_hal::<Vulkan>(adapter) }) else {
             return instance.adapter_request_device(adapter, descriptor, None, None);
         };
-        if !adapter_supports_import(&hal_adapter) {
+        if !adapter_supports_import(&hal) {
+            drop(hal);
             return instance.adapter_request_device(adapter, descriptor, None, None);
         }
-
-        let adapter_limits = instance
-            .adapter_limits(adapter)
-            .unwrap_or_else(|_| wgpu_types::Limits::default());
-        let adapter_features = instance
-            .adapter_features(adapter)
-            .unwrap_or_else(|_| wgpu_types::Features::empty());
-        let memory_hints = descriptor.memory_hints.clone();
-        let mut features = descriptor.required_features;
-        if features.is_empty() {
-            features = wgpu_types::Features::empty();
-        }
-        let open = unsafe {
-            hal_adapter.open_with_callback(
-                features & adapter_features,
+        let opened = unsafe {
+            hal.open_with_callback(
+                descriptor.required_features,
                 &descriptor.required_limits,
-                &memory_hints,
-                Some(Box::new(|args| {
-                    for ext in IMPORT_EXTENSIONS {
-                        if !args.extensions.contains(&ext) {
-                            args.extensions.push(ext);
+                &descriptor.memory_hints,
+                Some(Box::new(|arguments| {
+                    for extension in IMPORT_EXTENSIONS {
+                        if !arguments.extensions.contains(&extension) {
+                            arguments.extensions.push(extension);
                         }
                     }
                 })),
             )
         };
-        let open = match open {
-            Ok(open) => open,
-            Err(err) => {
+        drop(hal);
+        match opened {
+            Ok(opened) => unsafe {
+                instance.create_device_from_hal(adapter, opened.into(), descriptor, None, None)
+            },
+            Err(error) => {
                 tracing::warn!(
-                    "failed to open Vulkan device with DMA-BUF extensions ({err}); falling back"
+                    "opening a Vulkan device with dmabuf import failed ({error}); opening one without"
                 );
-                return instance.adapter_request_device(adapter, descriptor, None, None);
+                instance.adapter_request_device(adapter, descriptor, None, None)
             }
-        };
-        let mut adjusted = descriptor.clone();
-        adjusted.required_limits = adjusted
-            .required_limits
-            .or_better_values_from(&adapter_limits);
-        unsafe { instance.create_device_from_hal(adapter, Box::new(open), &adjusted, None, None) }
+        }
     }
 }
 
 fn adapter_supports_import(adapter: &wgpu_hal::vulkan::Adapter) -> bool {
-    let props = unsafe {
-        adapter
-            .shared_instance()
-            .raw_instance()
-            .get_physical_device_properties(adapter.raw_physical_device())
-    };
-    if props.api_version < vk::API_VERSION_1_1 {
-        return false;
-    }
-    let available = unsafe {
-        adapter
-            .shared_instance()
-            .raw_instance()
-            .enumerate_device_extension_properties(adapter.raw_physical_device())
-    }
-    .unwrap_or_default();
-    IMPORT_EXTENSIONS.iter().all(|needed| {
-        available.iter().any(|ext| {
-            let name = unsafe { CStr::from_ptr(ext.extension_name.as_ptr()) };
-            name == *needed
-        })
-    })
-}
-
-/// Waits on the DMA-BUF's implicit read/write fences via `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` (Linux
-/// 6.0+) so a Wayland compositor that sent `wl_buffer.release` early finishes reading first.
-fn wait_dmabuf_writers_fence(fd: &OwnedFd) {
-    let mut export = ExportSyncFile {
-        flags: DMA_BUF_SYNC_WRITE,
-        fd: -1,
-    };
-    let rc = unsafe {
-        libc::ioctl(
-            fd.as_raw_fd(),
-            DMA_BUF_IOCTL_EXPORT_SYNC_FILE as _,
-            &mut export,
-        )
-    };
-    if rc != 0 || export.fd < 0 {
-        return;
-    }
-    let sync_fd = unsafe { OwnedFd::from_raw_fd(export.fd) };
-    let mut pfd = libc::pollfd {
-        fd: sync_fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    unsafe {
-        libc::poll(&mut pfd, 1, 2000);
-    }
+    let capabilities = adapter.physical_device_capabilities();
+    capabilities.properties().api_version >= vk::API_VERSION_1_1
+        && IMPORT_EXTENSIONS
+            .iter()
+            .all(|extension| capabilities.supports_extension(extension))
 }
 
 struct ImportedDmabufImage {
@@ -222,19 +284,24 @@ pub(super) fn import_hardware_buffer_texture(
     spec: &SurfaceTextureSpec<'_>,
 ) -> Result<TextureId, String> {
     let any: &dyn std::any::Any = &**buffer;
+    if any.is::<ShmBuffer>() {
+        return shared_memory::texture(gpu, device_id, spec);
+    }
     let dmabuf = any
         .downcast_ref::<DmabufBuffer>()
-        .ok_or_else(|| "hardware buffer is not a Linux DmabufBuffer".to_owned())?;
-
-    wait_dmabuf_writers_fence(dmabuf.fd());
+        .ok_or_else(|| "hardware buffer is neither a dmabuf nor shared memory".to_owned())?;
 
     let hal_texture = {
         let hal = unsafe { gpu.device_as_hal::<Vulkan>(device_id) }
             .ok_or_else(|| "wgpu device is not backed by Vulkan".to_owned())?;
-        let mutable = spec
-            .view_formats
-            .iter()
-            .any(|format| *format != TextureFormat::Bgra8Unorm);
+        if !device_supports_import(&hal) {
+            return Err("Vulkan device was opened without dmabuf import extensions".to_owned());
+        }
+        let mutable = spec.format != TextureFormat::Bgra8Unorm
+            || spec
+                .view_formats
+                .iter()
+                .any(|format| *format != TextureFormat::Bgra8Unorm);
         let imported = import_dmabuf_image(&hal, dmabuf, buffer, spec, mutable)?;
         let raw_image = imported.image;
         let hal_desc = wgpu_hal::TextureDescriptor {
@@ -247,7 +314,7 @@ pub(super) fn import_hardware_buffer_texture(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu_types::TextureDimension::D2,
-            format: TextureFormat::Bgra8Unorm,
+            format: spec.format,
             usage: hal_uses(spec.usage),
             memory_flags: wgpu_hal::MemoryFlags::empty(),
             view_formats: spec.view_formats.to_vec(),
@@ -312,15 +379,16 @@ fn import_dmabuf_image(
         .plane_layouts(&plane);
     let mut external = vk::ExternalMemoryImageCreateInfo::default()
         .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
-    let flags = if mutable {
-        vk::ImageCreateFlags::MUTABLE_FORMAT
-    } else {
-        vk::ImageCreateFlags::empty()
-    };
-    let create = vk::ImageCreateInfo::default()
+    let mut format_list = vk::ImageFormatListCreateInfo::default().view_formats(&VIEW_FORMATS);
+    let mut create = vk::ImageCreateInfo::default()
         .push_next(&mut external)
-        .push_next(&mut modifier_info)
-        .flags(flags)
+        .push_next(&mut modifier_info);
+    if mutable {
+        create = create
+            .push_next(&mut format_list)
+            .flags(vk::ImageCreateFlags::MUTABLE_FORMAT);
+    }
+    let create = create
         .image_type(vk::ImageType::TYPE_2D)
         .format(vk::Format::B8G8R8A8_UNORM)
         .extent(vk::Extent3D {
@@ -404,8 +472,13 @@ pub(super) fn acquire_surface_texture(
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
 ) -> Result<(), String> {
+    let any: &dyn std::any::Any = &**buffer;
+    if any.is::<ShmBuffer>() {
+        return Ok(());
+    }
     submit_handover(
         gpu,
         device_id,
@@ -418,12 +491,17 @@ pub(super) fn acquire_surface_texture(
 }
 
 pub(super) fn release_surface_texture(
-    gpu: &Global,
+    gpu: &Arc<Global>,
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
-) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
+) -> Result<SurfaceRelease, String> {
+    let any: &dyn std::any::Any = &**buffer;
+    if any.is::<ShmBuffer>() {
+        return shared_memory::copy_out(gpu, device_id, queue_id, texture_id, buffer);
+    }
     let idx = submit_handover(
         gpu,
         device_id,
@@ -432,7 +510,10 @@ pub(super) fn release_surface_texture(
         handed_state(usage),
         HandoverDirection::Release,
     )?;
-    Ok(Some(idx))
+    Ok(SurfaceRelease {
+        submission: Some(idx),
+        readback: None,
+    })
 }
 
 fn submit_handover(
@@ -617,6 +698,10 @@ fn handed_state(usage: TextureUsages) -> TextureUses {
     } else {
         TextureUses::COPY_SRC
     }
+}
+
+pub(super) fn finish_readback(readback: Readback) -> Result<(), String> {
+    readback.finish()
 }
 
 pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {

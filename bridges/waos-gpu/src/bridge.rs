@@ -44,6 +44,7 @@ impl SubmissionGate for HandleSubmissionGate {
 struct GpuSession {
     table: ResourceTable,
     instance: Option<Arc<Global>>,
+    adapter_chooser: Option<Arc<dyn AdapterChooser>>,
     device_opener: Option<Arc<dyn DeviceOpener>>,
     device_tracker: Option<HandleDeviceTracker>,
     submission_gate: Option<HandleSubmissionGate>,
@@ -84,13 +85,15 @@ fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
 
     let resolved = gpu_handle.and_then(|h| {
         let inst = h.instance().ok()?.clone();
+        let chooser = h.adapter_chooser().ok()?.cloned();
         let opener = h.device_opener().ok()?.cloned();
-        Some((h, inst, opener))
+        Some((h, inst, chooser, opener))
     });
 
     match resolved {
-        Some((handle, inst, opener)) => {
+        Some((handle, inst, chooser, opener)) => {
             let instance = session.instance.insert(inst);
+            session.adapter_chooser = chooser;
             session.device_opener = opener;
             let tracker = session
                 .device_tracker
@@ -99,7 +102,7 @@ fn gpu_ctx_for(wp: &mut WasmProcess) -> GpuCtx<'_> {
             GpuCtx {
                 instance,
                 table: &mut session.table,
-                adapters: None,
+                adapters: session.adapter_chooser.as_deref(),
                 device_opener: session.device_opener.as_deref(),
                 submissions: Some(gate),
                 devices: Some(tracker),

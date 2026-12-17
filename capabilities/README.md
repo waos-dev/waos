@@ -38,7 +38,7 @@ Runner-agnostic host capability crates (`waos-cap-*`). Together with [sdk/wasdk/
 | Crate | Permission ID / Namespace Path | Core Traits & Handles | Built-in Implementations | WIT Bridge(s) |
 | --- | --- | --- | --- | --- |
 | `waos-cap-views` (`views`) | `views.display` → `/svc/views.display` | `Display`, `DisplayFactory`, `DisplayHandle`, `View`, `ViewHandle`, `Window`, `WindowHandle`, `ManagedWindow`, text input (`IME`) & pointer/key events | `SimulatedDisplay`, `SimulatedViewControl` (host impl in `apps/waos`) | `waos-bridge-waos-views` |
-| `waos-cap-gpu` (`gpu`) | `gpu` → `/svc/gpu` | `Gpu`, `GpuHandle`, `DeviceOpener` (backed by `wgpu-core`) | `Gpu::host()` (Metal/Vulkan/DX12), `Gpu::simulated()` (`noop`) | `waos-bridge-waos-gpu` |
+| `waos-cap-gpu` (`gpu`) | `gpu` → `/svc/gpu` | `Gpu`, `GpuHandle`, `AdapterChooser`, `DeviceOpener` (backed by `wgpu-core`) | `Gpu::host(backends)` (Metal/Vulkan/DX12), `Gpu::simulated()` (`noop`) | `waos-bridge-waos-gpu` |
 | `waos-cap-fonts` (`fonts`) | `fonts` → `/svc/fonts` | `FontStore`, `FontFace`, `FontsHandle` | `SimulatedFontStore` (host impl via `valo-fontmgr` in `apps/waos`) | `waos-bridge-waos-fonts` |
 | `waos-cap-audio` (`audio`) | `audio` → `/svc/audio`<br>`microphone` → `/svc/microphone` | `AudioDevices`, `AudioHandle`, `MicrophoneHandle`, `AudioOutput` | `LocalAudio` (`feature = "local"`), `SimulatedAudio` | `waos-bridge-waos-audio` |
 

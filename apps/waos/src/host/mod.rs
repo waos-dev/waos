@@ -3,6 +3,7 @@
 //! Each capability (`WaftClipboard`, `WaftFilePicker`, `WaftSystem`, `WaftDisplayHub`) is
 //! self-contained with zero cross-capability coupling and zero Waft `Entity` dependencies.
 
+mod adapter_chooser;
 mod clipboard;
 mod convert;
 mod display;
@@ -25,6 +26,7 @@ use tokio::sync::mpsc;
 use waft::App;
 use waos_cap_clocks::HostClock;
 
+pub use adapter_chooser::CompositorAdapterChooser;
 pub use clipboard::WaftClipboard;
 pub use convert::{EventClock, from_gesture_pointer, from_waft_key};
 pub(crate) use convert::{
@@ -43,7 +45,7 @@ pub use registry::{
     EmulationPatch, FallbackFrameTicker, FrameScheduler, ViewEmulation, ViewRecord, ViewRecordSpec,
     ViewRegistry, ViewSnapshot,
 };
-pub use surface::CompositionSurfaceTarget;
+pub use surface::{CompositionSurfaceTarget, FrameAllocators};
 pub use system::WaftSystem;
 pub use text_input::{TextInputCmd, WaftTextInput};
 pub(crate) use text_input::{

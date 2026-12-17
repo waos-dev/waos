@@ -22,7 +22,7 @@ use wgpu_types::PollType;
 use super::FrameCounts;
 use super::pool::BufferLease;
 use crate::host::registry::{FrameInFlight, MAX_FRAMES_IN_FLIGHT};
-use crate::os;
+use crate::os::{self, Readback};
 
 /// Upper bound on waiting for a frame's GPU submission before skipping the frame so a hung or lost
 /// GPU cannot stall the view forever.
@@ -39,6 +39,8 @@ pub(super) struct PendingFrame {
     pub(super) device: Arc<GpuObject<DeviceId>>,
     /// Submission that produced this frame; `None` waits for all submitted work on `device`.
     pub(super) submission: Option<SubmissionIndex>,
+    /// The frame's pixels to write into its shared memory once `submission` is done.
+    pub(super) readback: Option<Readback>,
     pub(super) buffer: Arc<dyn HardwareBuffer>,
     /// Buffer lease transferred to the compositor layer's `released` callback.
     pub(super) lease: Arc<BufferLease>,
@@ -84,18 +86,22 @@ fn present_frame(layer: &dyn CompositionLayer, counts: &FrameCounts, frame: Pend
     let PendingFrame {
         device,
         submission,
+        readback,
         buffer,
         lease,
         frame_in_flight,
     } = frame;
-    match wait_for_gpu(&device, submission) {
+    let ready = wait_for_gpu(&device, submission)
+        .map_err(|err| format!("GPU wait failed: {err}"))
+        .and_then(|()| readback.map_or(Ok(()), Readback::finish));
+    match ready {
         Ok(()) => {
             layer.present(buffer, Vec::new(), Box::new(move || drop(lease)));
             counts.presented_frames.fetch_add(1, Ordering::Relaxed);
         }
         Err(err) => {
             drop(lease);
-            tracing::warn!("skipped frame after GPU wait failed: {err}");
+            tracing::warn!("skipped frame: {err}");
         }
     }
     drop(frame_in_flight);
@@ -226,6 +232,7 @@ mod tests {
         PendingFrame {
             device: Arc::clone(device),
             submission: None,
+            readback: None,
             buffer: Arc::new(MockHardwareBuffer {
                 width: 64,
                 height: 64,
