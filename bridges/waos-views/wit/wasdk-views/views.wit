@@ -264,7 +264,11 @@ interface views {
   }
 
   record text-input-configuration {
+    /// Field kind (e.g. single-line text, multiline, numeric, email).
     input-type: text-input-type,
+    /// Configured Return/action key behavior and label hint. Only `multiline` paired with
+    /// `newline` lets the host insert `"\n"` into the editing buffer; every other combination
+    /// delivers Return solely as `view-event.text-input-action` without mutating the buffer.
     input-action: text-input-action,
     obscure-text: bool,
     autocorrect: bool,
