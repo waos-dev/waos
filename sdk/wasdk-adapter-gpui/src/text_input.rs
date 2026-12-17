@@ -13,7 +13,10 @@
 
 use std::ops::Range;
 
-use gpui::{Autocapitalize, Bounds, Pixels, PlatformInputHandler, UTF16Selection};
+use gpui::{
+    Autocapitalize, Bounds, FocusId, Pixels, PlatformInputHandler, TextInputStateChange,
+    UTF16Selection,
+};
 use wasdk::views::{
     PixelRect, TextAffinity, TextCapitalization, TextEditingValue, TextInput,
     TextInputAction as PlatformAction, TextInputConfiguration, TextInputType, TextRange,
@@ -27,7 +30,7 @@ const BACKSPACE: &str = "backspace";
 pub(crate) const ENTER: &str = "enter";
 
 #[derive(Clone)]
-struct DocumentCopy {
+pub(crate) struct DocumentCopy {
     start: usize,
     value: TextEditingValue,
 }
@@ -36,6 +39,150 @@ impl DocumentCopy {
     fn same_as(&self, other: &DocumentCopy) -> bool {
         self.start == other.start && same_value(&self.value, &other.value)
     }
+}
+
+/// Snapshot of the focused `PlatformInputHandler`, gathered before borrowing [`TextInputBridge`]
+/// so bridge mutations never re-enter GPUI while borrowed.
+pub(crate) enum SyncSnapshot {
+    Inactive,
+    Scratch {
+        field: Option<FocusId>,
+        caret: Option<Bounds<Pixels>>,
+    },
+    Document {
+        field: Option<FocusId>,
+        copy: Option<DocumentCopy>,
+        caret: Option<Bounds<Pixels>>,
+    },
+}
+
+pub(crate) fn snapshot_input_handler(handler: Option<&mut PlatformInputHandler>) -> SyncSnapshot {
+    let Some(handler) = handler else {
+        return SyncSnapshot::Inactive;
+    };
+    if !handler.query_accepts_text_input() {
+        return SyncSnapshot::Inactive;
+    }
+    let field = handler.focus_id();
+    if !has_document(handler) {
+        let caret = handler.bounds_for_range(0..0);
+        return SyncSnapshot::Scratch { field, caret };
+    }
+    let copy = copy_of(handler);
+    let caret = copy.as_ref().and_then(|copy| {
+        let offset = copy
+            .value
+            .selection
+            .as_ref()
+            .map(|s| copy.start + s.extent_offset as usize)?;
+        handler.bounds_for_range(offset..offset)
+    });
+    SyncSnapshot::Document { field, copy, caret }
+}
+
+/// Pure state machine separating logical input focus from soft-keyboard session visibility.
+///
+/// Generic over field identity `F` (always [`FocusId`] in production) so transitions can be unit
+/// tested directly without constructing a GPUI window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeyboardSession<F = FocusId> {
+    focused_field: Option<F>,
+    keyboard_desired: bool,
+    connected: bool,
+}
+
+impl<F> Default for KeyboardSession<F> {
+    fn default() -> Self {
+        Self {
+            focused_field: None,
+            keyboard_desired: false,
+            connected: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionTransition {
+    None,
+    Connect,
+    KeepConnected,
+    Disconnect,
+}
+
+impl<F: Copy + Eq> KeyboardSession<F> {
+    /// Reconciles the current focused field and desired visibility into a platform transition.
+    /// Returns `(field_changed, transition)`.
+    fn sync_field(&mut self, field: Option<F>) -> (bool, SessionTransition) {
+        let Some(field) = field else {
+            let changed = self.focused_field.take().is_some();
+            self.keyboard_desired = false;
+            let transition = if std::mem::replace(&mut self.connected, false) {
+                SessionTransition::Disconnect
+            } else {
+                SessionTransition::None
+            };
+            return (changed, transition);
+        };
+
+        let field_changed = self.focused_field != Some(field);
+        if field_changed {
+            self.focused_field = Some(field);
+            self.keyboard_desired = true;
+        }
+
+        let transition = if self.keyboard_desired {
+            if self.connected {
+                SessionTransition::KeepConnected
+            } else {
+                self.connected = true;
+                SessionTransition::Connect
+            }
+        } else if std::mem::replace(&mut self.connected, false) {
+            SessionTransition::Disconnect
+        } else {
+            SessionTransition::None
+        };
+        (field_changed, transition)
+    }
+
+    fn request_show(&mut self) {
+        self.keyboard_desired = true;
+    }
+
+    /// Requests hiding the soft keyboard while keeping `focused_field` intact so repaints do not
+    /// re-open it. Returns `true` if an active platform connection should be disconnected.
+    fn request_hide(&mut self) -> bool {
+        self.keyboard_desired = false;
+        std::mem::replace(&mut self.connected, false)
+    }
+
+    fn on_focus_gained(&mut self) {
+        self.keyboard_desired = true;
+    }
+
+    /// Clears logical focus and keyboard desire. Returns `true` if an active platform connection
+    /// should be disconnected.
+    fn on_focus_lost(&mut self) -> bool {
+        self.focused_field = None;
+        self.keyboard_desired = false;
+        std::mem::replace(&mut self.connected, false)
+    }
+
+    /// Records platform/user dismissal (`TextInputClosed`) while keeping `focused_field` intact.
+    fn on_platform_closed(&mut self) {
+        self.connected = false;
+        self.keyboard_desired = false;
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
+}
+
+/// Output of applying an incoming host `TextEditingValue` update.
+pub(crate) enum AppliedEdit {
+    Calls(Vec<InputHandlerCall>),
+    Typing(Vec<Typing>),
 }
 
 /// Ordered edit steps produced from a `Scratch` buffer update (inputs without a document).
@@ -106,7 +253,7 @@ impl Scratch {
 
 pub(crate) struct TextInputBridge {
     platform: TextInput,
-    started: bool,
+    session: KeyboardSession,
     configuration: gpui::TextInputConfiguration,
     copy: Option<DocumentCopy>,
     scratch: Option<Scratch>,
@@ -117,7 +264,7 @@ impl TextInputBridge {
     pub(crate) fn new(platform: TextInput) -> Self {
         Self {
             platform,
-            started: false,
+            session: KeyboardSession::default(),
             configuration: gpui::TextInputConfiguration::default(),
             copy: None,
             scratch: None,
@@ -125,47 +272,81 @@ impl TextInputBridge {
         }
     }
 
+    /// Handles GPUI lifecycle notifications. Returns `true` when a frame should be scheduled to
+    /// reconcile the platform keyboard state.
+    pub(crate) fn state_changed(&mut self, change: TextInputStateChange) -> bool {
+        match change {
+            TextInputStateChange::FocusGained => {
+                self.session.on_focus_gained();
+                true
+            }
+            TextInputStateChange::FocusLost => {
+                if self.session.on_focus_lost() {
+                    self.send_disconnect();
+                }
+                self.clear_cached_state();
+                false
+            }
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => false,
+        }
+    }
+
+    pub(crate) fn show_keyboard(&mut self) {
+        self.session.request_show();
+    }
+
+    pub(crate) fn hide_keyboard(&mut self) {
+        if self.session.request_hide() {
+            self.send_disconnect();
+        }
+        self.clear_cached_state();
+    }
+
     pub(crate) fn sync(
         &mut self,
-        handler: Option<&mut PlatformInputHandler>,
+        snapshot: SyncSnapshot,
         configuration: &gpui::TextInputConfiguration,
         scale: f32,
     ) {
-        let Some(handler) = handler else {
-            self.stop();
-            return;
-        };
-        if !handler.query_accepts_text_input() {
-            self.stop();
-            return;
-        }
-        self.sync_configuration(configuration);
-        if !has_document(handler) {
-            self.copy = None;
-            self.sync_scratch();
-            self.sync_caret(handler, 0, scale);
-            return;
-        }
-        self.scratch = None;
-        let Some(copy) = copy_of(handler) else {
-            return;
-        };
-        if !self.copy.as_ref().is_some_and(|prev| prev.same_as(&copy)) {
-            self.platform.set_editing_state(&copy.value);
-            self.copy = Some(copy.clone());
-        }
-        if let Some(caret) = copy
-            .value
-            .selection
-            .as_ref()
-            .map(|s| copy.start + s.extent_offset as usize)
-        {
-            self.sync_caret(handler, caret, scale);
+        match snapshot {
+            SyncSnapshot::Inactive => {
+                let (_, transition) = self.session.sync_field(None);
+                if transition == SessionTransition::Disconnect {
+                    self.send_disconnect();
+                }
+                self.clear_cached_state();
+            }
+            SyncSnapshot::Scratch { field, caret } => {
+                if !self.reconcile_session(field, configuration) {
+                    return;
+                }
+                self.copy = None;
+                self.sync_scratch();
+                if let Some(bounds) = caret {
+                    self.update_caret_bounds(bounds, scale);
+                }
+            }
+            SyncSnapshot::Document { field, copy, caret } => {
+                if !self.reconcile_session(field, configuration) {
+                    return;
+                }
+                self.scratch = None;
+                let Some(copy) = copy else {
+                    return;
+                };
+                if !self.copy.as_ref().is_some_and(|prev| prev.same_as(&copy)) {
+                    self.platform.set_editing_state(&copy.value);
+                    self.copy = Some(copy);
+                }
+                if let Some(bounds) = caret {
+                    self.update_caret_bounds(bounds, scale);
+                }
+            }
         }
     }
 
     pub(crate) fn update_caret_bounds(&mut self, bounds: Bounds<Pixels>, scale: f32) {
-        if !self.started {
+        if !self.session.is_connected() {
             return;
         }
         let rect = pixel_rect_of(bounds, scale);
@@ -176,19 +357,38 @@ impl TextInputBridge {
         }
     }
 
-    fn sync_configuration(&mut self, configuration: &gpui::TextInputConfiguration) {
-        if !self.started {
-            self.platform
-                .set_client(platform_configuration(configuration));
-            self.platform.show();
-            self.started = true;
-        } else if &self.configuration != configuration {
-            self.platform
-                .update_config(platform_configuration(configuration));
-        } else {
-            return;
+    fn reconcile_session(
+        &mut self,
+        field: Option<FocusId>,
+        configuration: &gpui::TextInputConfiguration,
+    ) -> bool {
+        let (field_changed, transition) = self.session.sync_field(field);
+        if field_changed {
+            self.clear_cached_state();
         }
-        self.configuration = configuration.clone();
+        match transition {
+            SessionTransition::None => false,
+            SessionTransition::Disconnect => {
+                self.send_disconnect();
+                self.clear_cached_state();
+                false
+            }
+            SessionTransition::Connect => {
+                self.platform
+                    .set_client(platform_configuration(configuration));
+                self.platform.show();
+                self.configuration = configuration.clone();
+                true
+            }
+            SessionTransition::KeepConnected => {
+                if &self.configuration != configuration {
+                    self.platform
+                        .update_config(platform_configuration(configuration));
+                    self.configuration = configuration.clone();
+                }
+                true
+            }
+        }
     }
 
     fn sync_scratch(&mut self) {
@@ -204,64 +404,50 @@ impl TextInputBridge {
         self.scratch = Some(scratch);
     }
 
-    fn sync_caret(&mut self, handler: &mut PlatformInputHandler, caret: usize, scale: f32) {
-        if let Some(bounds) = handler.bounds_for_range(caret..caret) {
-            self.update_caret_bounds(bounds, scale);
-        }
-    }
-
     pub(crate) fn apply(
         &mut self,
         value: TextEditingValue,
-        handler: &mut PlatformInputHandler,
-    ) -> Vec<Typing> {
+        marked_text_range: Option<Range<usize>>,
+    ) -> AppliedEdit {
         if let Some(scratch) = &mut self.scratch {
-            return scratch.edit(value);
+            return AppliedEdit::Typing(scratch.edit(value));
         }
         let Some(old) = self.copy.take() else {
-            return Vec::new();
+            return AppliedEdit::Typing(Vec::new());
         };
-        for call in input_handler_calls(&old, handler.marked_text_range(), &value) {
-            call.perform(handler);
-        }
+        let calls = input_handler_calls(&old, marked_text_range, &value);
         self.copy = Some(DocumentCopy {
             start: old.start,
             value,
         });
-        Vec::new()
+        AppliedEdit::Calls(calls)
     }
 
-    pub(crate) fn closed(&mut self, handler: Option<&mut PlatformInputHandler>) {
-        if let Some(handler) = handler {
-            handler.unmark_text();
-        }
-        self.started = false;
+    pub(crate) fn closed(&mut self) {
+        self.session.on_platform_closed();
+        self.clear_cached_state();
+    }
+
+    fn send_disconnect(&self) {
+        self.platform.clear_client();
+        self.platform.hide();
+    }
+
+    fn clear_cached_state(&mut self) {
         self.copy = None;
         self.scratch = None;
         self.caret = None;
     }
-
-    fn stop(&mut self) {
-        if self.started {
-            self.platform.clear_client();
-            self.platform.hide();
-            self.started = false;
-            self.copy = None;
-            self.scratch = None;
-            self.caret = None;
-        }
-    }
 }
 
 fn platform_configuration(configuration: &gpui::TextInputConfiguration) -> TextInputConfiguration {
-    let input_action = platform_action(configuration.input_action);
-    let input_type = match input_action {
-        PlatformAction::Newline => TextInputType::Multiline,
-        _ => TextInputType::Text,
-    };
+    // Keep multiline text semantics while never requesting `PlatformAction::Newline`: under the
+    // `wasdk:views` Return contract, only `Multiline + Newline` mutates the native buffer, whereas
+    // `Multiline + Unspecified` (and explicit hints like `Send`/`Done`/`Search`) delivers Return
+    // solely as `TextInputAction` so GPUI's keymap decides between submit, confirm, and newline.
     TextInputConfiguration {
-        input_type,
-        input_action,
+        input_type: TextInputType::Multiline,
+        input_action: platform_action(configuration.input_action),
         obscure_text: false,
         autocorrect: configuration.autocorrect,
         enable_suggestions: configuration.suggestions,
@@ -278,7 +464,7 @@ fn platform_configuration(configuration: &gpui::TextInputConfiguration) -> TextI
 fn platform_action(action: gpui::TextInputAction) -> PlatformAction {
     match action {
         gpui::TextInputAction::Unspecified | gpui::TextInputAction::Enter => {
-            PlatformAction::Newline
+            PlatformAction::Unspecified
         }
         gpui::TextInputAction::Done => PlatformAction::Done,
         gpui::TextInputAction::Go => PlatformAction::Go,
@@ -413,7 +599,7 @@ impl ChangedSpan {
 
 /// One `PlatformInputHandler` call, its ranges in UTF-16 document offsets.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum InputHandlerCall {
+pub(crate) enum InputHandlerCall {
     ReplaceTextInRange {
         range: Option<Range<usize>>,
         text: String,
@@ -427,7 +613,7 @@ enum InputHandlerCall {
 }
 
 impl InputHandlerCall {
-    fn perform(self, handler: &mut PlatformInputHandler) {
+    pub(crate) fn perform(self, handler: &mut PlatformInputHandler) {
         match self {
             InputHandlerCall::ReplaceTextInRange { range, text } => {
                 handler.replace_text_in_range(range, &text)
@@ -794,5 +980,87 @@ mod tests {
         document.receive(committed(&format!("{window}萨达撒的")));
         assert_eq!(document.text(), format!("{earlier}萨达撒的"));
         assert_eq!(document.marked_text_range, None);
+    }
+
+    #[test]
+    fn platform_configuration_keeps_multiline_without_newline_action() {
+        let default = platform_configuration(&gpui::TextInputConfiguration::default());
+        assert!(matches!(default.input_type, TextInputType::Multiline));
+        assert!(matches!(default.input_action, PlatformAction::Unspecified));
+
+        let enter = platform_configuration(&gpui::TextInputConfiguration {
+            input_action: gpui::TextInputAction::Enter,
+            ..Default::default()
+        });
+        assert!(matches!(enter.input_type, TextInputType::Multiline));
+        assert!(matches!(enter.input_action, PlatformAction::Unspecified));
+
+        let send = platform_configuration(&gpui::TextInputConfiguration {
+            input_action: gpui::TextInputAction::Send,
+            ..Default::default()
+        });
+        assert!(matches!(send.input_type, TextInputType::Multiline));
+        assert!(matches!(send.input_action, PlatformAction::Send));
+    }
+
+    #[test]
+    fn keyboard_session_preserves_dismissal_across_repaints_and_reopens_on_field_switch_or_show() {
+        let mut session = KeyboardSession::<u32>::default();
+
+        // Focusing field 1 connects and shows the keyboard.
+        assert_eq!(
+            session.sync_field(Some(1)),
+            (true, SessionTransition::Connect)
+        );
+        assert!(session.is_connected());
+
+        // Subsequent repaint on field 1 stays connected with no field change.
+        assert_eq!(
+            session.sync_field(Some(1)),
+            (false, SessionTransition::KeepConnected)
+        );
+
+        // User dismisses soft keyboard (`TextInputClosed`): disconnects and clears desire,
+        // keeping `focused_field = Some(1)`.
+        session.on_platform_closed();
+        assert!(!session.is_connected());
+
+        // Repaint on the same field must NOT re-open the dismissed keyboard.
+        assert_eq!(
+            session.sync_field(Some(1)),
+            (false, SessionTransition::None)
+        );
+        assert!(!session.is_connected());
+
+        // Explicit `show_soft_keyboard()` reconnects on the next sync.
+        session.request_show();
+        assert_eq!(
+            session.sync_field(Some(1)),
+            (false, SessionTransition::Connect)
+        );
+        assert!(session.is_connected());
+
+        // App-requested `hide_soft_keyboard()` disconnects and stays hidden across repaints.
+        assert!(session.request_hide());
+        assert!(!session.is_connected());
+        assert_eq!(
+            session.sync_field(Some(1)),
+            (false, SessionTransition::None)
+        );
+
+        // Switching directly to a different field (1 -> 2) re-enables and connects the keyboard.
+        assert_eq!(
+            session.sync_field(Some(2)),
+            (true, SessionTransition::Connect)
+        );
+        assert!(session.is_connected());
+
+        // Losing focus disconnects and resets `focused_field` so re-focusing field 2 opens again.
+        assert!(session.on_focus_lost());
+        assert!(!session.is_connected());
+        assert_eq!(
+            session.sync_field(Some(2)),
+            (true, SessionTransition::Connect)
+        );
     }
 }

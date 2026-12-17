@@ -429,4 +429,77 @@ mod tests {
         assert_eq!(t.id, TouchId(7));
         assert_eq!(t.force, Some(0.5));
     }
+
+    #[test]
+    fn mouse_up_reports_the_released_button_for_right_middle_and_chords() {
+        let mut state = PointerState::default();
+        let make_mouse = |phase, buttons| PointerEvent {
+            phase,
+            device_kind: PointerDeviceKind::Mouse,
+            device_id: 0,
+            pointer_id: 0,
+            x: 10.0,
+            y: 20.0,
+            buttons,
+            contact: default_contact(),
+            samples: Vec::new(),
+            timestamp_ns: 1_000,
+        };
+
+        // Right-button down and up.
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Down, 2), Modifiers::none()),
+            Some(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Right,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Up, 0), Modifiers::none()),
+            Some(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Right,
+                ..
+            }))
+        ));
+
+        // Middle-button down and up.
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Down, 4), Modifiers::none()),
+            Some(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Middle,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Up, 0), Modifiers::none()),
+            Some(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Middle,
+                ..
+            }))
+        ));
+
+        // Chord: left held (1), right pressed (3), right released (1), left released (0).
+        state.pointer(&make_mouse(PointerPhase::Down, 1), Modifiers::none());
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Down, 3), Modifiers::none()),
+            Some(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Right,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Up, 1), Modifiers::none()),
+            Some(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Right,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            state.pointer(&make_mouse(PointerPhase::Up, 0), Modifiers::none()),
+            Some(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                ..
+            }))
+        ));
+    }
 }

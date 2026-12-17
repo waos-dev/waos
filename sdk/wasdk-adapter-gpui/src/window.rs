@@ -8,20 +8,20 @@ use gpui::{
     AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, Edges, GpuSpecs,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
-    PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
-    WindowVisibility, px, size,
+    PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
+    WindowParams, WindowVisibility, px, size,
 };
 use gpui_wgpu::{WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
-use wasdk::views::{Insets, KeyKind, Metrics, PointerPhase, TextInputAction, View, ViewEvent};
+use wasdk::views::{Insets, KeyKind, Metrics, PointerPhase, View, ViewEvent};
 use wasdk::windows::Window as SystemWindow;
 
 use crate::display::bounds_of;
 use crate::input::PointerState;
 use crate::keys::{HeldModifiers, KeyMeaning};
 use crate::slot::Slot;
-use crate::text_input::{ENTER, TextInputBridge, Typing};
+use crate::text_input::{AppliedEdit, ENTER, TextInputBridge, Typing, snapshot_input_handler};
 
 pub(crate) struct WasdkWindow {
     shared: Rc<WindowShared>,
@@ -298,20 +298,32 @@ impl WindowShared {
                 let _ = self.callbacks.active_status_change.call(|cb| cb(focused));
             }
             ViewEvent::TextInputEditingValue(value) => {
-                let mut typing = Vec::new();
-                self.with_text_input(|bridge, handler| {
-                    if let Some(handler) = handler {
-                        typing = bridge.apply(value, handler);
+                let marked = self
+                    .with_input_handler(|handler| handler.marked_text_range())
+                    .flatten();
+                let Some(edit) = self.with_text_input_bridge(|bridge| bridge.apply(value, marked))
+                else {
+                    return;
+                };
+                match edit {
+                    AppliedEdit::Calls(calls) => {
+                        self.with_input_handler(|handler| {
+                            for call in calls {
+                                call.perform(handler);
+                            }
+                        });
                     }
-                });
-                for step in typing {
-                    self.type_step(step);
+                    AppliedEdit::Typing(typing) => {
+                        for step in typing {
+                            self.type_step(step);
+                        }
+                    }
                 }
             }
-            ViewEvent::TextInputAction(TextInputAction::Newline) => {}
             ViewEvent::TextInputAction(_) => self.type_step(Typing::Key(ENTER)),
             ViewEvent::TextInputClosed => {
-                self.with_text_input(|bridge, handler| bridge.closed(handler));
+                self.with_text_input_bridge(|bridge| bridge.closed());
+                self.with_input_handler(|handler| handler.unmark_text());
             }
             ViewEvent::CloseRequested => {
                 let should_close = self.callbacks.should_close.call(|cb| cb()).unwrap_or(true);
@@ -365,30 +377,21 @@ impl WindowShared {
         Some(out)
     }
 
-    fn with_text_input(
-        &self,
-        f: impl FnOnce(&mut TextInputBridge, Option<&mut PlatformInputHandler>),
-    ) {
+    fn with_text_input_bridge<R>(&self, f: impl FnOnce(&mut TextInputBridge) -> R) -> Option<R> {
         let view = self.view.borrow();
-        let Some(bridge) = view.as_ref().and_then(|a| a.text_input.as_ref()) else {
-            return;
-        };
-        let mut handler = self.state.borrow_mut().input_handler.take();
-        f(&mut bridge.borrow_mut(), handler.as_mut());
-        if let Some(handler) = handler {
-            let mut st = self.state.borrow_mut();
-            if st.input_handler.is_none() {
-                st.input_handler = Some(handler);
-            }
-        }
+        let bridge = view.as_ref().and_then(|a| a.text_input.as_ref())?;
+        Some(f(&mut bridge.borrow_mut()))
     }
 
     fn sync_text_input(&self) {
+        let snapshot = self
+            .with_input_handler(|handler| snapshot_input_handler(Some(handler)))
+            .unwrap_or_else(|| snapshot_input_handler(None));
         let (scale, configuration) = {
             let st = self.state.borrow();
             (st.scale, st.text_input_configuration.clone())
         };
-        self.with_text_input(|bridge, handler| bridge.sync(handler, &configuration, scale));
+        self.with_text_input_bridge(|bridge| bridge.sync(snapshot, &configuration, scale));
     }
 
     fn type_step(&self, step: Typing) {
@@ -577,6 +580,29 @@ impl PlatformWindow for WasdkWindow {
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
         self.shared.state.borrow_mut().text_input_configuration = configuration;
+    }
+
+    fn show_soft_keyboard(&self) {
+        self.shared
+            .with_text_input_bridge(|bridge| bridge.show_keyboard());
+        // Defer reconciliation to the end of the next frame so calling `request_virtual_keyboard`
+        // from inside a GPUI event handler never queries `PlatformInputHandler` re-entrantly.
+        self.shared.request_frame();
+    }
+
+    fn hide_soft_keyboard(&self) {
+        self.shared
+            .with_text_input_bridge(|bridge| bridge.hide_keyboard());
+    }
+
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        let needs_sync = self
+            .shared
+            .with_text_input_bridge(|bridge| bridge.state_changed(change))
+            .unwrap_or(false);
+        if needs_sync {
+            self.shared.request_frame();
+        }
     }
 
     fn prompt(
