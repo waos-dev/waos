@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Waft Cupertino Gallery running natively on WaOS4 via wasdk-adapter-waft"
 
 [dependencies]
-cupertino-gallery = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+cupertino-gallery = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 wasdk.workspace = true
 wasdk-adapter-waft.workspace = true
 

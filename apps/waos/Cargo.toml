@@ -57,12 +57,12 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tracing.workspace = true
 valo-fontmgr = "0.27"
 web-time = "1"
-waft = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-services = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+waft = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-scheduler = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-services = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 waos-boot.workspace = true
 waos-cap-audio = { workspace = true, features = ["local"] }
 waos-cap-clipboard.workspace = true
@@ -89,8 +89,8 @@ wgpu-types.workspace = true
 plist = "1.10"
 tempfile = "3"
 toml = "1"
-waft-test = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd", features = ["test-support"] }
+waft-test = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796", features = ["test-support"] }
 
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 waos-cli = { path = "../cli" }
@@ -102,17 +102,17 @@ features = ["wgsl", "spirv", "glsl", "vulkan", "noop"]
 [target.'cfg(target_os = "android")'.dependencies]
 ash = "0.38"
 ndk-sys = "0.6"
-waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+waft-embedder-android = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 wgpu-hal = { version = "30", features = ["vulkan"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = "0.38"
 libc = "0.2"
-waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 wgpu-hal = { version = "30", features = ["vulkan"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 wgpu-hal = { version = "30", features = ["dx12"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -134,7 +134,7 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "NSURL"] }
 objc2-io-surface = "0.3"
 objc2-metal = { version = "0.3", features = ["MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture"] }
-waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "9f9d98dc73d5e085851a7445828d24cb6a4e07bd" }
+waft-embedder-apple = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
 
 [target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
 apple-codesign = { version = "0.29.0", default-features = false }
