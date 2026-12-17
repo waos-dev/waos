@@ -63,7 +63,7 @@ jobs:
           apt_net="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5"
           sudo apt-get $apt_net update
           sudo apt-get $apt_net install -y --no-install-recommends \
-            libxcb1-dev libx11-dev libxkbcommon-dev libwayland-dev \
+            libasound2-dev libxcb1-dev libx11-dev libxkbcommon-dev libwayland-dev \
             libdbus-1-dev libfontconfig1-dev \
             libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
