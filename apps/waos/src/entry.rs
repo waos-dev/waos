@@ -35,7 +35,8 @@ use waos_cap_sockets::HostSockets;
 use waos_kernel::ExitStatus;
 
 use crate::host::{
-    HostFontStore, PromptOverlay, WaftDisplayHub, WaftHost, start_host_capabilities,
+    CompositorAdapterChooser, HostFontStore, PromptOverlay, WaftDisplayHub, WaftHost,
+    start_host_capabilities,
 };
 use crate::logic::launch::{LaunchConfig, LaunchMode, default_state_root};
 use crate::logic::placement::{LaunchContainer, PlacementPolicy};
@@ -115,16 +116,29 @@ fn android_main(android_app: waft::AndroidApp) {
         .run(|platform| waft::Shell::new(platform, start_shell));
 }
 
+/// The GPU apps draw with: on the API the compositor shares memory with, apps' adapters on the GPU
+/// it shows from where it names one, and devices opened as this OS imports buffers into them.
+fn host_gpu(app: &waft::App) -> Gpu {
+    let mut gpu = Gpu::host(os::GPU_BACKENDS);
+    let compositor_gpu = app
+        .platform()
+        .compositor()
+        .and_then(|compositor| compositor.accepted_buffers().gpu());
+    if let Some(compositor_gpu) = compositor_gpu {
+        gpu = gpu.with_adapter_chooser(Arc::new(CompositorAdapterChooser::new(compositor_gpu)));
+    }
+    if let Some(opener) = os::gpu_device_opener() {
+        gpu = gpu.with_device_opener(opener);
+    }
+    gpu
+}
+
 fn start_shell(app: &mut waft::App) {
     let config = resolve_launch_config();
     let state_root = resolve_state_root();
     let packages_dir = config.resolve_packages_dir(&state_root);
 
-    let mut host_gpu = Gpu::host();
-    if let Some(opener) = os::gpu_device_opener() {
-        host_gpu = host_gpu.with_device_opener(opener);
-    }
-    let gpu = Arc::new(host_gpu);
+    let gpu = Arc::new(host_gpu(app));
     let rt_handle = tokio_handle();
 
     let (host, view_tx, view_rx) = start_host_capabilities(app);

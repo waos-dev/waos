@@ -1,7 +1,12 @@
 //! Windows OS integration: zero-copy D3D12 shared NT handle <-> DirectComposition `SharedTexture`
 //! allocation, `wgpu-core` DX12 texture import, and `COMMON` (`TextureUses::PRESENT`) handover.
+//!
+//! A shared texture is made `B8G8R8A8_TYPELESS`, as wgpu makes a texture with view formats, so an
+//! app draws into it through a UNORM or an sRGB view and the compositor copies it as UNORM.
+//! A texture opened from its NT handle holds the memory itself, so nothing else keeps the buffer
+//! alive for it.
 
-// Calling Win32 D3D12 APIs, COM `SetPrivateDataInterface`, and `wgpu_hal::dx12` requires `unsafe`.
+// Calling Win32 D3D12 APIs and `wgpu_hal::dx12` requires `unsafe`.
 #![allow(unsafe_code)]
 
 use std::borrow::Cow;
@@ -10,9 +15,10 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use waft_embedder::image_codecs::{ImageError, ImageErrorKind};
 use waft_embedder::{
     GpuId, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, HardwareBufferUsage,
-    ImageError, ImageErrorKind, PlatformRef,
+    PlatformRef,
 };
 use waft_embedder_winit::SharedTexture;
 use waos_cap_files::{ExternalTarget, StoredMount};
@@ -27,17 +33,20 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
     D3D12_RESOURCE_STATE_COMMON, D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12Device, ID3D12Resource,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::System::Com::{IAgileObject, IAgileObject_Impl};
-use windows::core::{GUID, IUnknown, PCWSTR, implement};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_SAMPLE_DESC};
+use windows::Win32::Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType};
+use windows::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
+    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+};
+use windows::core::PCWSTR;
 
-use super::SurfaceTextureSpec;
+use super::{SurfaceRelease, SurfaceTextureSpec};
 
 const SURFACE_FORMATS: &[TextureFormat] =
     &[TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb];
 
-/// Private-data GUID attaching a [`ReleaseOnDrop`] COM holder to an imported `ID3D12Resource`.
-const RELEASE_DATA: GUID = GUID::from_u128(0x5a8f3c41_0b7e_4d2a_9c61_3e7f1d2b8a90);
+pub(super) const GPU_BACKENDS: wgpu_types::Backends = wgpu_types::Backends::DX12;
 
 pub(super) fn init_logging() {}
 
@@ -68,6 +77,27 @@ pub(super) fn hardware_buffer_allocator(
     Some(Arc::new(D3D12SharedTextureAllocator {
         gpu: compositor_gpu,
     }))
+}
+
+pub(super) fn shared_memory_allocator(
+    _platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    None
+}
+
+pub(super) fn device_imports_gpu_memory(_gpu: &Global, _device_id: DeviceId) -> bool {
+    true
+}
+
+pub(super) fn has_pending_reads(_buffer: &dyn HardwareBuffer) -> bool {
+    false
+}
+
+/// No frame is read back on this OS: the compositor imports every buffer.
+pub(super) enum Readback {}
+
+pub(super) fn finish_readback(readback: Readback) -> Result<(), String> {
+    match readback {}
 }
 
 pub(super) fn attach_persistent_mount(
@@ -117,15 +147,19 @@ impl HardwareBufferAllocator for D3D12SharedTextureAllocator {
     }
 }
 
-struct Maker(ID3D12Device);
+/// The D3D12 device shared textures are made on, one per GPU the compositor names.
+struct SharedTextureDevice(ID3D12Device);
 
 // SAFETY: D3D12 `ID3D12Device` methods are documented free-threaded.
-unsafe impl Send for Maker {}
+unsafe impl Send for SharedTextureDevice {}
 
-static MAKERS: LazyLock<Mutex<HashMap<Option<GpuId>, Result<Maker, String>>>> =
+/// Each GPU's shared-texture device, or why it could not be opened, made at its first texture.
+type SharedTextureDevices = HashMap<Option<GpuId>, Result<SharedTextureDevice, String>>;
+
+static SHARED_TEXTURE_DEVICES: LazyLock<Mutex<SharedTextureDevices>> =
     LazyLock::new(Mutex::default);
 
-fn create_maker(gpu: Option<GpuId>) -> Result<Maker, String> {
+fn open_shared_texture_device(gpu: Option<GpuId>) -> Result<SharedTextureDevice, String> {
     let mut descriptor = wgpu_types::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu_types::Backends::DX12;
     let instance = Global::new("waos-win-shared-textures", descriptor, None);
@@ -146,13 +180,13 @@ fn create_maker(gpu: Option<GpuId>) -> Result<Maker, String> {
     };
     let (device, _queue) = instance
         .adapter_request_device(adapter, &Default::default(), None, None)
-        .map_err(|e| format!("failed to open D3D12 maker device: {e}"))?;
+        .map_err(|e| format!("failed to open the D3D12 shared-texture device: {e}"))?;
     let raw = unsafe { instance.device_as_hal::<Dx12>(device) }
         .map(|hal| hal.raw_device().clone())
-        .ok_or_else(|| "maker device is not backed by D3D12".to_owned())?;
+        .ok_or_else(|| "the shared-texture device is not backed by D3D12".to_owned())?;
     // Keep the process-wide Global alive so the cloned `ID3D12Device` stays valid.
     std::mem::forget(instance);
-    Ok(Maker(raw))
+    Ok(SharedTextureDevice(raw))
 }
 
 fn find_adapter_by_gpu(instance: &Global, target: GpuId) -> Option<AdapterId> {
@@ -160,14 +194,15 @@ fn find_adapter_by_gpu(instance: &Global, target: GpuId) -> Option<AdapterId> {
     let found = adapters
         .iter()
         .copied()
-        .find(|&id| adapter_gpu_id(instance, id) == Some(target));
+        .find(|&id| adapter_gpu(instance, id) == Some(target));
     for &id in adapters.iter().filter(|&&id| Some(id) != found) {
         instance.adapter_drop(id);
     }
     found
 }
 
-fn adapter_gpu_id(instance: &Global, adapter: AdapterId) -> Option<GpuId> {
+/// The adapter's LUID, as DXGI names it to DirectComposition and to every other device.
+pub(super) fn adapter_gpu(instance: &Global, adapter: AdapterId) -> Option<GpuId> {
     let hal = unsafe { instance.adapter_as_hal::<Dx12>(adapter) }?;
     let desc = unsafe { hal.raw_adapter().GetDesc1() }.ok()?;
     let luid = desc.AdapterLuid;
@@ -178,10 +213,12 @@ fn adapter_gpu_id(instance: &Global, adapter: AdapterId) -> Option<GpuId> {
 }
 
 fn create_shared_texture_handle(size: [u32; 2], gpu: Option<GpuId>) -> Result<OwnedHandle, String> {
-    let mut makers = MAKERS.lock().unwrap_or_else(|p| p.into_inner());
-    let maker = makers
+    let mut devices = SHARED_TEXTURE_DEVICES
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let device = devices
         .entry(gpu)
-        .or_insert_with(|| create_maker(gpu))
+        .or_insert_with(|| open_shared_texture_device(gpu))
         .as_ref()
         .map_err(Clone::clone)?;
 
@@ -195,7 +232,7 @@ fn create_shared_texture_handle(size: [u32; 2], gpu: Option<GpuId>) -> Result<Ow
         Height: size[1],
         DepthOrArraySize: 1,
         MipLevels: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format: DXGI_FORMAT_B8G8R8A8_TYPELESS,
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -206,7 +243,7 @@ fn create_shared_texture_handle(size: [u32; 2], gpu: Option<GpuId>) -> Result<Ow
     };
     let mut resource: Option<ID3D12Resource> = None;
     unsafe {
-        maker.0.CreateCommittedResource(
+        device.0.CreateCommittedResource(
             &heap,
             D3D12_HEAP_FLAG_SHARED,
             &desc,
@@ -218,26 +255,12 @@ fn create_shared_texture_handle(size: [u32; 2], gpu: Option<GpuId>) -> Result<Ow
     .map_err(|e| format!("D3D12 CreateCommittedResource failed: {e}"))?;
     let resource = resource.ok_or_else(|| "D3D12 returned null shared resource".to_owned())?;
     let handle = unsafe {
-        maker
+        device
             .0
             .CreateSharedHandle(&resource, None, GENERIC_ALL.0, PCWSTR::null())
     }
     .map_err(|e| format!("D3D12 CreateSharedHandle failed: {e}"))?;
     Ok(unsafe { OwnedHandle::from_raw_handle(handle.0) })
-}
-
-/// COM holder keeping the `HardwareBuffer` alive until D3D12 destroys the imported resource.
-#[implement(IAgileObject)]
-struct ReleaseOnDrop(Mutex<Option<Arc<dyn HardwareBuffer>>>);
-
-impl IAgileObject_Impl for ReleaseOnDrop_Impl {}
-
-impl Drop for ReleaseOnDrop {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.0.lock() {
-            let _ = guard.take();
-        }
-    }
 }
 
 pub(super) fn import_hardware_buffer_texture(
@@ -262,10 +285,6 @@ pub(super) fn import_hardware_buffer_texture(
         .map_err(|e| format!("D3D12 OpenSharedHandle failed: {e}"))?;
         resource.ok_or_else(|| "D3D12 OpenSharedHandle returned null resource".to_owned())?
     };
-
-    let holder: IUnknown = ReleaseOnDrop(Mutex::new(Some(buffer.clone()))).into();
-    unsafe { resource.SetPrivateDataInterface(&RELEASE_DATA, &holder) }
-        .map_err(|e| format!("D3D12 SetPrivateDataInterface failed: {e}"))?;
 
     let size = wgpu_types::Extent3d {
         width: spec.width,
@@ -313,6 +332,7 @@ pub(super) fn acquire_surface_texture(
     _device_id: DeviceId,
     _queue_id: QueueId,
     _texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     _usage: TextureUsages,
 ) -> Result<(), String> {
     Ok(())
@@ -323,8 +343,9 @@ pub(super) fn release_surface_texture(
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     _usage: TextureUsages,
-) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
+) -> Result<SurfaceRelease, String> {
     let label = Some(Cow::Borrowed("waos-win-surface-release"));
     let (encoder, err) = gpu.device_create_command_encoder(
         device_id,
@@ -364,7 +385,10 @@ pub(super) fn release_surface_texture(
         .queue_submit(queue_id, &[cmd])
         .map_err(|(_, e)| format!("release queue_submit failed: {e}"));
     gpu.command_buffer_drop(cmd);
-    res.map(Some)
+    res.map(|submission| SurfaceRelease {
+        submission: Some(submission),
+        readback: None,
+    })
 }
 
 pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
@@ -372,6 +396,38 @@ pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
 }
 
 pub(super) fn activate_application() {}
+
+/// Attaches the process to its parent's console, where the parent has one, for the standard
+/// streams the parent left without a file or a pipe, as Waft attaches the GUI (Flutter's Windows
+/// runner does the same). A stream the parent redirected stays redirected: attaching points all
+/// three standard handles at the console, so each that was usable is set back; with both output
+/// and error redirected the process is not attached at all. Started from Explorer, it stays with
+/// no console, opening no window.
+pub(super) fn attach_to_parent_console() {
+    let streams = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE];
+    let given = streams.map(|stream| (stream, usable_handle(stream)));
+    if given[1].1.is_some() && given[2].1.is_some() {
+        return;
+    }
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
+        return;
+    }
+    for (stream, handle) in given {
+        if let Some(handle) = handle {
+            let _ = unsafe { SetStdHandle(stream, handle) };
+        }
+    }
+}
+
+/// The handle of the standard stream `stream`, where the process was given one that is open: a
+/// file, a pipe or a console's.
+fn usable_handle(stream: STD_HANDLE) -> Option<HANDLE> {
+    let handle = unsafe { GetStdHandle(stream) }.ok()?;
+    if handle.is_invalid() || handle.0.is_null() {
+        return None;
+    }
+    (unsafe { GetFileType(handle) } != FILE_TYPE_UNKNOWN).then_some(handle)
+}
 
 pub(super) struct ActivityGuard;
 

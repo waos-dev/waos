@@ -4,13 +4,17 @@
 //! unpresented; presenting is the view's, which owns the frame's timing and its layers.
 //!
 //! The invariant: a frame's texture is handed to the program on the device the surface was last
-//! configured with, its errors, a frame refused among them, that device's.
+//! configured with, its errors, a frame refused among them, that device's; and a target is
+//! configured only as its capabilities allow on that device's adapter, checked here as wgpu-core
+//! checks a surface's configuration, so no target checks it again.
 
 use std::sync::{Arc, Mutex, Weak};
 
 use waos_cap_gpu::{GpuObject, SurfaceTarget};
 use wasmtime::component::Resource;
 use wgpu_core::id::TextureId;
+use wgpu_core::present::ConfigureSurfaceError;
+use wgpu_types::{TextureUsages, TextureUses};
 
 use crate::GpuCtx;
 use crate::adapters::Adapter;
@@ -112,12 +116,15 @@ impl gpu::HostSurface for GpuCtx<'_> {
         let device = self.table.get(&device)?.clone();
         let configuration = configuration.into();
         let surface = self.table.get(&surface)?;
-        match surface
-            .0
-            .target
-            .configure(device.raw_device(), device.raw_queue(), &configuration)
-            .map_err(|err| wasmtime::format_err!("{err}"))?
-        {
+        let target = &surface.0.target;
+        let capabilities = target.capabilities(self.instance, device.adapter_id());
+        let configured = match check_configuration(&configuration, &capabilities) {
+            Ok(()) => target
+                .configure(device.raw_device(), device.raw_queue(), &configuration)
+                .map_err(|err| wasmtime::format_err!("{err}"))?,
+            Err(error) => Err(error),
+        };
+        match configured {
             Ok(()) => {
                 *surface.0.configured.lock().unwrap() = Some(Configured {
                     device,
@@ -207,5 +214,138 @@ impl gpu::HostSurface for GpuCtx<'_> {
     fn drop(&mut self, surface: Resource<Surface>) -> wasmtime::Result<()> {
         self.table.delete(surface)?;
         Ok(())
+    }
+}
+
+/// Whether `configuration` is one a target with `capabilities` takes, as wgpu-core checks a
+/// surface's: an area, a format it offers, view formats that change only the format's sRGB-ness,
+/// and usages it offers.
+fn check_configuration(
+    configuration: &wgpu_types::SurfaceConfiguration<Vec<wgpu_types::TextureFormat>>,
+    capabilities: &wgpu_types::SurfaceCapabilities,
+) -> Result<(), ConfigureSurfaceError> {
+    let format = configuration.format;
+    if configuration.width == 0 || configuration.height == 0 {
+        return Err(ConfigureSurfaceError::ZeroArea);
+    }
+    if !capabilities.formats.contains(&format) {
+        return Err(ConfigureSurfaceError::UnsupportedFormat {
+            requested: format,
+            available: capabilities.formats.clone(),
+        });
+    }
+    if let Some(&view_format) = configuration
+        .view_formats
+        .iter()
+        .find(|view_format| view_format.remove_srgb_suffix() != format.remove_srgb_suffix())
+    {
+        return Err(ConfigureSurfaceError::InvalidViewFormat(
+            view_format,
+            format,
+        ));
+    }
+    if !capabilities.usages.contains(configuration.usage) {
+        return Err(ConfigureSurfaceError::UnsupportedUsage {
+            requested: texture_uses(configuration.usage),
+            available: texture_uses(capabilities.usages),
+        });
+    }
+    Ok(())
+}
+
+/// `usages` as wgpu-core's surface errors name them.
+fn texture_uses(usages: TextureUsages) -> TextureUses {
+    [
+        (TextureUsages::COPY_SRC, TextureUses::COPY_SRC),
+        (TextureUsages::COPY_DST, TextureUses::COPY_DST),
+        (TextureUsages::TEXTURE_BINDING, TextureUses::RESOURCE),
+        (
+            TextureUsages::STORAGE_BINDING,
+            TextureUses::STORAGE_READ_WRITE,
+        ),
+        (TextureUsages::RENDER_ATTACHMENT, TextureUses::COLOR_TARGET),
+    ]
+    .into_iter()
+    .filter(|(usage, _)| usages.contains(*usage))
+    .fold(TextureUses::empty(), |uses, (_, used_as)| uses | used_as)
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu_types::{SurfaceCapabilities, SurfaceConfiguration, TextureFormat};
+
+    use super::*;
+
+    fn capabilities() -> SurfaceCapabilities {
+        SurfaceCapabilities {
+            formats: vec![TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb],
+            usages: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            ..SurfaceCapabilities::default()
+        }
+    }
+
+    fn configuration(format: TextureFormat) -> SurfaceConfiguration<Vec<TextureFormat>> {
+        SurfaceConfiguration {
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: 64,
+            height: 64,
+            present_mode: wgpu_types::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu_types::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+            color_space: wgpu_types::SurfaceColorSpace::Auto,
+        }
+    }
+
+    #[test]
+    fn a_format_the_target_offers_with_its_srgb_view_is_taken() {
+        let mut srgb_view = configuration(TextureFormat::Bgra8Unorm);
+        srgb_view.view_formats = vec![TextureFormat::Bgra8UnormSrgb];
+
+        assert!(check_configuration(&srgb_view, &capabilities()).is_ok());
+    }
+
+    #[test]
+    fn a_format_the_target_does_not_offer_is_refused() {
+        let rgba = configuration(TextureFormat::Rgba8Unorm);
+
+        assert!(matches!(
+            check_configuration(&rgba, &capabilities()),
+            Err(ConfigureSurfaceError::UnsupportedFormat { .. })
+        ));
+    }
+
+    #[test]
+    fn a_view_format_of_another_layout_is_refused() {
+        let mut rgba_view = configuration(TextureFormat::Bgra8Unorm);
+        rgba_view.view_formats = vec![TextureFormat::Rgba8Unorm];
+
+        assert!(matches!(
+            check_configuration(&rgba_view, &capabilities()),
+            Err(ConfigureSurfaceError::InvalidViewFormat(..))
+        ));
+    }
+
+    #[test]
+    fn a_usage_the_target_does_not_offer_is_refused() {
+        let mut storage = configuration(TextureFormat::Bgra8Unorm);
+        storage.usage |= TextureUsages::STORAGE_BINDING;
+
+        assert!(matches!(
+            check_configuration(&storage, &capabilities()),
+            Err(ConfigureSurfaceError::UnsupportedUsage { .. })
+        ));
+    }
+
+    #[test]
+    fn a_configuration_of_no_area_is_refused() {
+        let mut empty = configuration(TextureFormat::Bgra8Unorm);
+        empty.width = 0;
+
+        assert!(matches!(
+            check_configuration(&empty, &capabilities()),
+            Err(ConfigureSurfaceError::ZeroArea)
+        ));
     }
 }

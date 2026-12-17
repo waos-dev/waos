@@ -119,7 +119,8 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
-    "Win32_System_Com",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies.wgpu-core]

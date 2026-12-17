@@ -1,15 +1,17 @@
 //! Hardware buffer pool for a guest surface.
 //!
-//! Invariant: a buffer is acquired only when no [`BufferLease`] is alive for it. Each consumer
-//! (acquired frame, GPU completion callback, or compositor `released` callback) owns an
-//! `Arc<BufferLease>`; the pool keeps only a `Weak<BufferLease>`, so the buffer becomes reusable
-//! as soon as its last lease drops on any thread.
+//! Invariant: a buffer is acquired only when no [`BufferLease`] is alive for it and no reader
+//! outside the app's device still reads it ([`os::has_pending_reads`]). Each consumer (acquired
+//! frame, GPU completion callback, or compositor `released` callback) owns an `Arc<BufferLease>`;
+//! the pool keeps only a `Weak<BufferLease>`, so the buffer becomes reusable as soon as its last
+//! lease drops on any thread and the compositor's reads are done.
 
 use std::sync::{Arc, Weak};
 
 use waft_embedder::HardwareBuffer;
 
 use crate::host::registry::MAX_FRAMES_IN_FLIGHT;
+use crate::os;
 
 /// Maximum buffers retained in the pool while idle: one active draw target, `MAX_FRAMES_IN_FLIGHT`
 /// frames in flight, and one buffer on screen. Extra buffers are allocated if all are leased and
@@ -66,7 +68,7 @@ impl BufferPool {
 
 impl PooledBuffer {
     fn is_idle(&self) -> bool {
-        self.lease.strong_count() == 0
+        self.lease.strong_count() == 0 && !os::has_pending_reads(&*self.buffer)
     }
 }
 

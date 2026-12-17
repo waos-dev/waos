@@ -1,8 +1,8 @@
 //! OS-specific platform integration isolated behind one `#[cfg]` dispatch point.
 //!
 //! All `unsafe` GPU/OS interop lives inside the active platform module (`apple` on macOS/iOS,
-//! `android` on Android, future `linux` / `windows` modules beside them), keeping `host/` and
-//! `state/` 100% platform-agnostic and `unsafe`-free.
+//! `android` on Android, `linux` on Linux, `windows` on Windows), keeping `host/` and `state/`
+//! 100% platform-agnostic and `unsafe`-free.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -43,13 +43,15 @@ use windows as current;
 use std::path::Path;
 use std::sync::Arc;
 
-use waft_embedder::{HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef};
+use waft_embedder::{
+    GpuId, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef,
+};
 use waos_boot::SignedCodeLoader;
 use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
-use wgpu_core::id::{DeviceId, QueueId, TextureId};
-use wgpu_types::{TextureFormat, TextureUsages};
+use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
+use wgpu_types::{Backends, TextureFormat, TextureUsages};
 
 use crate::logic::ios_signing::{SigningCertInfo, SigningStatus};
 
@@ -91,6 +93,15 @@ pub fn init_logging() {
     current::init_logging();
 }
 
+/// The GPU API this OS's compositor shares memory with, which every app's device is opened on.
+pub const GPU_BACKENDS: Backends = current::GPU_BACKENDS;
+
+/// The GPU `adapter` of `instance` is on, as the system names it to its compositor; `None` where
+/// the system names none (Apple's systems and Android, whose compositors take any GPU's memory).
+pub fn adapter_gpu(instance: &Global, adapter: AdapterId) -> Option<GpuId> {
+    current::adapter_gpu(instance, adapter)
+}
+
 /// Hardware buffer pixel format allocated for guest swapchains on this OS.
 pub fn surface_hardware_buffer_format() -> HardwareBufferFormat {
     current::surface_hardware_buffer_format()
@@ -106,11 +117,31 @@ pub fn gpu_device_opener() -> Option<Arc<dyn DeviceOpener>> {
     current::gpu_device_opener()
 }
 
-/// Returns the [`HardwareBufferAllocator`] used for guest composition swapchains on this OS.
+/// Returns the [`HardwareBufferAllocator`] of GPU memory the compositor imports with no copy, for
+/// guest composition swapchains on this OS; `None` where the compositor imports none it makes.
 pub fn hardware_buffer_allocator(
     platform: &PlatformRef,
 ) -> Option<Arc<dyn HardwareBufferAllocator>> {
     current::hardware_buffer_allocator(platform)
+}
+
+/// Returns the [`HardwareBufferAllocator`] of shared memory the compositor maps (Wayland's
+/// `wl_shm`), which a frame is read back into from a device that imports no GPU memory; `None`
+/// where the compositor maps none.
+pub fn shared_memory_allocator(platform: &PlatformRef) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    current::shared_memory_allocator(platform)
+}
+
+/// Whether `device` imports the buffers of [`hardware_buffer_allocator`]: on Linux, whether it was
+/// opened with the Vulkan extensions that import a dmabuf; everywhere else, always.
+pub fn device_imports_gpu_memory(gpu: &Global, device_id: DeviceId) -> bool {
+    current::device_imports_gpu_memory(gpu, device_id)
+}
+
+/// Whether the compositor or another reader outside the app's device may still be reading
+/// `buffer`, so that drawing into it now would show a frame half drawn. Never blocks.
+pub fn has_pending_reads(buffer: &dyn HardwareBuffer) -> bool {
+    current::has_pending_reads(buffer)
 }
 
 /// Attaches platform-specific persistent authorization (e.g. an iOS security-scoped bookmark) to
@@ -144,26 +175,52 @@ pub fn import_hardware_buffer_texture(
     current::import_hardware_buffer_texture(gpu, device_id, buffer, spec)
 }
 
-/// Acquires queue ownership of a newly imported surface texture before guest rendering begins.
+/// Acquires queue ownership of a newly imported surface texture over `buffer` before guest
+/// rendering begins.
 pub fn acquire_surface_texture(
     gpu: &Global,
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
 ) -> Result<(), String> {
-    current::acquire_surface_texture(gpu, device_id, queue_id, texture_id, usage)
+    current::acquire_surface_texture(gpu, device_id, queue_id, texture_id, buffer, usage)
 }
 
-/// Releases queue ownership of a rendered surface texture to the OS compositor prior to `present`.
+/// Hands a rendered surface texture over `buffer` to the OS compositor prior to `present`:
+/// releases queue ownership where the compositor imports its memory, or copies its pixels out
+/// where `buffer` is shared memory.
 pub fn release_surface_texture(
-    gpu: &Global,
+    gpu: &Arc<Global>,
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
-) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
-    current::release_surface_texture(gpu, device_id, queue_id, texture_id, usage)
+) -> Result<SurfaceRelease, String> {
+    current::release_surface_texture(gpu, device_id, queue_id, texture_id, buffer, usage)
+}
+
+/// What handing a frame to the compositor submitted, and what is left to do once that GPU work
+/// is done.
+pub struct SurfaceRelease {
+    /// The submission the frame's buffer waits for; `None` waits for all work on the device.
+    pub submission: Option<wgpu_core::SubmissionIndex>,
+    /// The frame's pixels to write into its shared memory once `submission` is done.
+    pub readback: Option<Readback>,
+}
+
+/// A frame's pixels on their way from the GPU into the shared memory the compositor maps: the GPU
+/// has copied them into a buffer it maps, and [`finish`](Readback::finish) writes them into the
+/// frame's memory once that copy is done.
+pub struct Readback(current::Readback);
+
+impl Readback {
+    /// Writes the pixels into the frame's memory; called once the copy's submission is done.
+    pub fn finish(self) -> Result<(), String> {
+        current::finish_readback(self.0)
+    }
 }
 
 /// Runs `work` in an autorelease pool where the OS has them (Apple's `@autoreleasepool`), so
@@ -177,6 +234,13 @@ pub fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {
 /// otherwise start behind the invoking terminal (macOS `NSApplication`).
 pub fn activate_application() {
     current::activate_application();
+}
+
+/// Attaches a CLI run of the GUI-subsystem `waos` binary to the console of the terminal that
+/// started it, so its output shows there; started from Explorer it opens no console window.
+#[cfg(target_os = "windows")]
+pub fn attach_to_parent_console() {
+    windows::attach_to_parent_console();
 }
 
 /// RAII token preventing OS background throttling (such as macOS App Nap) while automation keeps

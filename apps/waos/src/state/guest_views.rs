@@ -41,9 +41,9 @@ use waos_cap_views::{
 };
 
 use crate::host::{
-    CompositionSurfaceTarget, EmulationPatch, FallbackFrameTicker, FrameScheduler, GuestViewCmd,
-    InputClocks, InputRouter, PointerIdAllocator, TextInputCmd, ViewEmulation, ViewRecord,
-    ViewRecordSpec, WaftDisplayHub, WaftView, WaftWindow, WindowCaches, WindowCmd,
+    CompositionSurfaceTarget, EmulationPatch, FallbackFrameTicker, FrameAllocators, FrameScheduler,
+    GuestViewCmd, InputClocks, InputRouter, PointerIdAllocator, TextInputCmd, ViewEmulation,
+    ViewRecord, ViewRecordSpec, WaftDisplayHub, WaftView, WaftWindow, WindowCaches, WindowCmd,
     decode_icon_image, from_waft_metrics, from_waft_rect, snapshot_screens, to_waft_rect,
     to_waft_size, to_waft_window_config,
 };
@@ -490,11 +490,11 @@ impl GuestViews {
         };
 
         let layer = compositor.make_layer(false);
-        let surface = crate::os::hardware_buffer_allocator(&platform).map(|allocator| {
+        let surface = FrameAllocators::of(&platform).map(|allocators| {
             Arc::new(CompositionSurfaceTarget::new(
                 self.gpu.clone(),
                 layer.clone(),
-                allocator,
+                allocators,
             ))
         });
 

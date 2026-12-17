@@ -10,10 +10,19 @@ use wgpu_core::global::Global;
 use wgpu_core::id::{DeviceId, QueueId, TextureId};
 use wgpu_types::{TextureFormat, TextureUsages};
 
-use super::SurfaceTextureSpec;
+use super::{SurfaceRelease, SurfaceTextureSpec};
 
 const SURFACE_FORMATS: &[TextureFormat] =
     &[TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb];
+
+pub(super) const GPU_BACKENDS: wgpu_types::Backends = wgpu_types::Backends::PRIMARY;
+
+pub(super) fn adapter_gpu(
+    _instance: &Global,
+    _adapter: wgpu_core::id::AdapterId,
+) -> Option<waft_embedder::GpuId> {
+    None
+}
 
 pub(super) fn init_logging() {}
 
@@ -35,6 +44,27 @@ pub(super) fn hardware_buffer_allocator(
     platform
         .gpu(None)
         .and_then(|gpu| gpu.hardware_buffer_allocator())
+}
+
+pub(super) fn shared_memory_allocator(
+    _platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    None
+}
+
+pub(super) fn device_imports_gpu_memory(_gpu: &Global, _device_id: DeviceId) -> bool {
+    true
+}
+
+pub(super) fn has_pending_reads(_buffer: &dyn HardwareBuffer) -> bool {
+    false
+}
+
+/// No frame is read back on this OS: the compositor imports every buffer.
+pub(super) enum Readback {}
+
+pub(super) fn finish_readback(readback: Readback) -> Result<(), String> {
+    match readback {}
 }
 
 pub(super) fn attach_persistent_mount(
@@ -68,6 +98,7 @@ pub(super) fn acquire_surface_texture(
     _device_id: DeviceId,
     _queue_id: QueueId,
     _texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     _usage: TextureUsages,
 ) -> Result<(), String> {
     Ok(())
@@ -78,9 +109,13 @@ pub(super) fn release_surface_texture(
     _device_id: DeviceId,
     _queue_id: QueueId,
     _texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     _usage: TextureUsages,
-) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
-    Ok(None)
+) -> Result<SurfaceRelease, String> {
+    Ok(SurfaceRelease {
+        submission: None,
+        readback: None,
+    })
 }
 
 pub(super) fn autoreleasepool<R>(work: impl FnOnce() -> R) -> R {

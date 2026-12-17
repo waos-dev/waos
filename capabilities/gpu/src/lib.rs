@@ -1,8 +1,8 @@
 //! Runner-agnostic WebGPU capability (`waos-cap-gpu`) backed by `wgpu-core`.
 //!
 //! Zero Wasmtime or WIT dependencies:
-//! - `Gpu`: holds a `wgpu_core::global::Global` instance (`Gpu::host()` for Metal/Vulkan/DX12,
-//!   `Gpu::simulated()` for the headless `noop` backend).
+//! - `Gpu`: holds a `wgpu_core::global::Global` instance (`Gpu::host(backends)` on the host's
+//!   native API, `Gpu::simulated()` for the headless `noop` backend).
 //! - `GpuHandle`: live-revocable capability handle bound at `/svc/gpu` that tracks opened devices
 //!   and destroys them immediately on revocation.
 //! - `GpuObject` / `SurfaceTarget`: runner-agnostic GPU resource ownership and presentation target.
@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use waos_cap_permissions::{CapabilityProvider, Grant, PermissionError, PermissionRequest};
 use waos_kernel::{Namespace, RevokeGate, RevokeToken, SuspendGate};
 use wgpu_core::global::Global;
-use wgpu_core::id::{AdapterId, DeviceId, QueueId};
+use wgpu_core::id::{AdapterId, DeviceId, QueueId, SurfaceId};
 use wgpu_core::instance::RequestDeviceError;
 
 pub use gpu_object::{GpuObject, GpuObjectId};
@@ -32,6 +32,19 @@ pub use surface::{SurfaceFrame, SurfaceTarget, surface_target_object};
 pub mod reexports {
     pub use wgpu_core;
     pub use wgpu_types;
+}
+
+/// How an embedder chooses the adapter an app's `request-adapter` gives, as WebGPU and wgpu
+/// leave a platform to: an embedder whose frames the system's compositor shows puts apps on the
+/// GPU it shows from.
+pub trait AdapterChooser: Send + Sync {
+    /// The adapter of `instance` an app asking with `options` gets; none where there is none to
+    /// give, which the app is answered as none.
+    fn choose(
+        &self,
+        instance: &Global,
+        options: &wgpu_types::RequestAdapterOptions<SurfaceId>,
+    ) -> Option<AdapterId>;
 }
 
 /// Platform hook opening a guest's `wgpu-core` device with OS-specific backend extensions
@@ -54,16 +67,19 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 /// the host is backgrounded (e.g. iOS `didEnterBackground`, where Metal kills background GPU work).
 pub struct Gpu {
     instance: Arc<Global>,
+    adapter_chooser: Option<Arc<dyn AdapterChooser>>,
     device_opener: Option<Arc<dyn DeviceOpener>>,
     suspend: SuspendGate,
     all_devices: Mutex<Vec<Weak<GpuObject<DeviceId>>>>,
 }
 
 impl Gpu {
-    /// Opens a native host GPU instance (Metal on Apple, Vulkan on Linux/Android, DX12 on Windows).
-    pub fn host() -> Self {
+    /// Opens a host GPU instance on `backends`: the API the host's compositor shares GPU memory
+    /// with (Metal on Apple, Vulkan on Linux and Android, D3D12 on Windows), so no app is handed
+    /// an adapter whose frames the compositor cannot show.
+    pub fn host(backends: wgpu_types::Backends) -> Self {
         let mut descriptor = wgpu_types::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = wgpu_types::Backends::PRIMARY;
+        descriptor.backends = backends;
         Self::from_global(Arc::new(Global::new("waos-host-gpu", descriptor, None)))
     }
 
@@ -83,10 +99,18 @@ impl Gpu {
     pub fn from_global(instance: Arc<Global>) -> Self {
         Self {
             instance,
+            adapter_chooser: None,
             device_opener: None,
             suspend: SuspendGate::new(),
             all_devices: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Attaches the platform's [`AdapterChooser`], asked whenever a guest requests an adapter on
+    /// this GPU; without one, wgpu-core's `request_adapter` chooses.
+    pub fn with_adapter_chooser(mut self, chooser: Arc<dyn AdapterChooser>) -> Self {
+        self.adapter_chooser = Some(chooser);
+        self
     }
 
     /// Attaches a platform [`DeviceOpener`] used whenever a guest requests a device on this GPU.
@@ -97,6 +121,10 @@ impl Gpu {
 
     pub fn instance(&self) -> &Arc<Global> {
         &self.instance
+    }
+
+    pub fn adapter_chooser(&self) -> Option<&Arc<dyn AdapterChooser>> {
+        self.adapter_chooser.as_ref()
     }
 
     pub fn device_opener(&self) -> Option<&Arc<dyn DeviceOpener>> {
@@ -199,6 +227,15 @@ impl GpuHandle {
             Err(GpuError::Revoked)
         } else {
             Ok(self.inner.instance())
+        }
+    }
+
+    /// Returns the optional platform [`AdapterChooser`] unless this handle has been revoked.
+    pub fn adapter_chooser(&self) -> Result<Option<&Arc<dyn AdapterChooser>>, GpuError> {
+        if self.revoke.is_revoked() {
+            Err(GpuError::Revoked)
+        } else {
+            Ok(self.inner.adapter_chooser())
         }
     }
 

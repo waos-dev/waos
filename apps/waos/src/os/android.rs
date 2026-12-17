@@ -23,7 +23,7 @@ use wgpu_types::{TextureFormat, TextureUsages, TextureUses};
 
 use crate::logic::placement::WindowRestoration;
 
-use super::SurfaceTextureSpec;
+use super::{SurfaceRelease, SurfaceTextureSpec};
 
 /// Vulkan extensions required to import `AHardwareBuffer` memory and transfer ownership to/from
 /// SurfaceFlinger (`VK_QUEUE_FAMILY_FOREIGN_EXT`).
@@ -34,6 +34,15 @@ const IMPORT_EXTENSIONS: [&CStr; 2] = [
 
 const SURFACE_FORMATS: &[TextureFormat] =
     &[TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb];
+
+pub(super) const GPU_BACKENDS: wgpu_types::Backends = wgpu_types::Backends::VULKAN;
+
+pub(super) fn adapter_gpu(
+    _instance: &Global,
+    _adapter: wgpu_core::id::AdapterId,
+) -> Option<waft_embedder::GpuId> {
+    None
+}
 
 pub(super) fn init_logging() {
     let _ = tracing::subscriber::set_global_default(AndroidLogcatSubscriber);
@@ -125,6 +134,27 @@ pub(super) fn hardware_buffer_allocator(
     platform
         .gpu(None)
         .and_then(|gpu| gpu.hardware_buffer_allocator())
+}
+
+pub(super) fn shared_memory_allocator(
+    _platform: &PlatformRef,
+) -> Option<Arc<dyn HardwareBufferAllocator>> {
+    None
+}
+
+pub(super) fn device_imports_gpu_memory(_gpu: &Global, _device_id: DeviceId) -> bool {
+    true
+}
+
+pub(super) fn has_pending_reads(_buffer: &dyn HardwareBuffer) -> bool {
+    false
+}
+
+/// No frame is read back on this OS: the compositor imports every buffer.
+pub(super) enum Readback {}
+
+pub(super) fn finish_readback(readback: Readback) -> Result<(), String> {
+    match readback {}
 }
 
 pub(super) fn attach_persistent_mount(
@@ -428,6 +458,7 @@ pub(super) fn acquire_surface_texture(
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
 ) -> Result<(), String> {
     submit_handover(
@@ -446,8 +477,9 @@ pub(super) fn release_surface_texture(
     device_id: DeviceId,
     queue_id: QueueId,
     texture_id: TextureId,
+    _buffer: &Arc<dyn HardwareBuffer>,
     usage: TextureUsages,
-) -> Result<Option<wgpu_core::SubmissionIndex>, String> {
+) -> Result<SurfaceRelease, String> {
     let idx = submit_handover(
         gpu,
         device_id,
@@ -456,7 +488,10 @@ pub(super) fn release_surface_texture(
         handed_state(usage),
         HandoverDirection::Release,
     )?;
-    Ok(Some(idx))
+    Ok(SurfaceRelease {
+        submission: Some(idx),
+        readback: None,
+    })
 }
 
 fn submit_handover(
