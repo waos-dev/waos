@@ -49,6 +49,46 @@ jobs:
       - name: Check iOS target (waos-app)
         run: cargo check --locked -p waos-app --target aarch64-apple-ios
 
+  rust-linux-app:
+    name: Rust (Linux GUI shell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+      # What Waft's winit host links or probes for at build time, as Waft's own CI installs them;
+      # `mesa-vulkan-drivers` is the software Vulkan device the tests may open.
+      - name: System packages
+        run: |
+          apt_net="-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=5"
+          sudo apt-get $apt_net update
+          sudo apt-get $apt_net install -y --no-install-recommends \
+            libxcb1-dev libx11-dev libxkbcommon-dev libwayland-dev \
+            libdbus-1-dev libfontconfig1-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-app
+      - name: Clippy (waos-app)
+        run: cargo clippy --locked -p waos-app --all-targets -- -D warnings
+      - name: Tests (waos-app)
+        run: cargo test --locked -p waos-app
+
+  rust-windows-app:
+    name: Rust (Windows GUI shell)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-app
+      - name: Clippy (waos-app)
+        run: cargo clippy --locked -p waos-app --all-targets -- -D warnings
+      - name: Tests (waos-app)
+        run: cargo test --locked -p waos-app
+
   site:
     name: Website & Docs
     runs-on: ubuntu-latest
