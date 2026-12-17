@@ -4,13 +4,15 @@
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 use waft_embedder::{
-    FileDialogError as WaftDialogError, FileType as WaftFileType,
-    FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions,
-    SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
+    Bookmark, FileDialogError as WaftDialogError, FileType as WaftFileType,
+    FolderOptions as WaftFolderOptions, OpenOptions as WaftOpenOptions, PickedFile, PickedFolder,
+    PickedItem, PickedRef, Reopened, SaveOptions as WaftSaveOptions, ViewId as WaftViewId,
 };
+use waos_boot::MountReopener;
 use waos_cap_file_picker::{
     ExternalTarget, FilePicker, FileType, FolderOptions, OpenOptions, PickerError, SaveOptions,
 };
+use waos_cap_files::{PersistRef, StoredMount};
 use waos_cap_views::ViewId;
 
 use super::main_thread::MainThread;
@@ -46,10 +48,13 @@ impl FilePicker for WaftFilePicker {
             let fut = dialogs.open_file(parent, waft_opts);
             app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(file)) => picked_file_to_target(cx, file, writable)
-                        .await
-                        .map(Some)
-                        .map_err(PickerError::Failed),
+                    Ok(Some(file)) => {
+                        let persist = bookmark_file(cx, &file);
+                        picked_file_to_target(cx, file, writable)
+                            .await
+                            .map(|target| Some(target.with_persist(persist)))
+                            .map_err(PickerError::Failed)
+                    }
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
@@ -80,8 +85,9 @@ impl FilePicker for WaftFilePicker {
                         let mut targets = Vec::with_capacity(files.len());
                         let mut failed = None;
                         for file in files {
+                            let persist = bookmark_file(cx, &file);
                             match picked_file_to_target(cx, file, writable).await {
-                                Ok(target) => targets.push(target),
+                                Ok(target) => targets.push(target.with_persist(persist)),
                                 Err(msg) => {
                                     failed = Some(PickerError::Failed(msg));
                                     break;
@@ -118,9 +124,12 @@ impl FilePicker for WaftFilePicker {
             let fut = dialogs.open_folder(parent, waft_opts);
             app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(folder)) => picked_folder_to_target(cx, folder, writable)
-                        .map(Some)
-                        .map_err(PickerError::Failed),
+                    Ok(Some(folder)) => {
+                        let persist = bookmark_folder(cx, &folder);
+                        picked_folder_to_target(cx, folder, writable)
+                            .map(|target| Some(target.with_persist(persist)))
+                            .map_err(PickerError::Failed)
+                    }
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
@@ -146,10 +155,13 @@ impl FilePicker for WaftFilePicker {
             let fut = dialogs.save_file(parent, waft_opts);
             app.spawn(async move |cx| {
                 let res = match fut.await {
-                    Ok(Some(file)) => picked_file_to_target(cx, file, true)
-                        .await
-                        .map(Some)
-                        .map_err(PickerError::Failed),
+                    Ok(Some(file)) => {
+                        let persist = bookmark_file(cx, &file);
+                        picked_file_to_target(cx, file, true)
+                            .await
+                            .map(|target| Some(target.with_persist(persist)))
+                            .map_err(PickerError::Failed)
+                    }
                     Ok(None) => Ok(None),
                     Err(err) => Err(from_waft_error(err)),
                 };
@@ -158,6 +170,153 @@ impl FilePicker for WaftFilePicker {
         })
         .await
     }
+}
+
+#[async_trait]
+impl MountReopener for WaftFilePicker {
+    async fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String> {
+        let writable = stored.rights.write;
+        let identity = stored.persist.identity.clone();
+        let token = stored.persist.token.clone();
+        let (reply, rx) = oneshot::channel();
+        let dispatched = self.main.dispatch(move |app| {
+            let platform = app.platform();
+            let Some(dialogs) = platform.file_dialogs() else {
+                let _ = reply.send(Err("host platform has no file dialogs".to_owned()));
+                return;
+            };
+            let fut = dialogs.reopen(&Bookmark::from_bytes(token.clone()), writable);
+            app.spawn(async move |cx| {
+                let res = match fut.await {
+                    Ok(Reopened { item, refreshed }) => {
+                        let next_token = refreshed.map(Bookmark::into_bytes).unwrap_or(token);
+                        let persist = PersistRef::new(identity, next_token);
+                        picked_item_to_target(cx, item, writable)
+                            .await
+                            .map(|target| target.with_persist(Some(persist)))
+                    }
+                    Err(err) => reopen_legacy_desktop_path(cx, &identity, &token, writable)
+                        .unwrap_or_else(|| Err(err.to_string())),
+                };
+                let _ = reply.send(res);
+            });
+        });
+        if !dispatched {
+            return Err("desktop host closed".to_owned());
+        }
+        rx.await
+            .unwrap_or_else(|_| Err("desktop host closed".to_owned()))
+    }
+
+    fn revoke(&self, stored: &StoredMount) {
+        let token = stored.persist.token.clone();
+        self.main.dispatch(move |app| {
+            let platform = app.platform();
+            if let Some(dialogs) = platform.file_dialogs() {
+                dialogs.revoke_bookmark(&Bookmark::from_bytes(token));
+            }
+        });
+    }
+}
+
+fn bookmark_file(cx: &waft::AsyncApp, file: &PickedFile) -> Option<PersistRef> {
+    let identity = file.url();
+    let bookmark = cx.update(|app| {
+        let platform = app.platform();
+        platform
+            .file_dialogs()
+            .and_then(|dialogs| dialogs.bookmark(PickedRef::File(file)))
+    })?;
+    Some(PersistRef::new(identity, bookmark.into_bytes()))
+}
+
+fn bookmark_folder(cx: &waft::AsyncApp, folder: &PickedFolder) -> Option<PersistRef> {
+    let identity = folder.url()?;
+    let bookmark = cx.update(|app| {
+        let platform = app.platform();
+        platform
+            .file_dialogs()
+            .and_then(|dialogs| dialogs.bookmark(PickedRef::Folder(folder)))
+    })?;
+    Some(PersistRef::new(identity, bookmark.into_bytes()))
+}
+
+async fn picked_item_to_target(
+    cx: &waft::AsyncApp,
+    item: PickedItem,
+    writable: bool,
+) -> Result<ExternalTarget, String> {
+    match item {
+        PickedItem::File(file) => picked_file_to_target(cx, file, writable).await,
+        PickedItem::Folder(folder) => picked_folder_to_target(cx, folder, writable),
+    }
+}
+
+/// Seamless upgrade for pre-Bookmark v0.1.x desktop `mounts.json` records whose token was raw
+/// UTF-8 path bytes (`identity = "host:<path>"`), migrating them to Waft bookmarks on reopen.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn reopen_legacy_desktop_path(
+    cx: &waft::AsyncApp,
+    identity: &str,
+    token: &[u8],
+    writable: bool,
+) -> Option<Result<ExternalTarget, String>> {
+    if !identity.starts_with("host:") {
+        return None;
+    }
+    let path_str = std::str::from_utf8(token).ok()?;
+    let path = std::path::PathBuf::from(path_str);
+    let metadata = std::fs::metadata(&path).ok()?;
+    let target = if metadata.is_dir() {
+        let pick = PickedFolder::Path(path.clone());
+        let migrated = cx.update(|app| {
+            let platform = app.platform();
+            platform
+                .file_dialogs()
+                .and_then(|d| d.bookmark(PickedRef::Folder(&pick)))
+        });
+        ExternalTarget::host_dir(&path, writable)
+            .map(|t| {
+                t.with_persist(Some(PersistRef::new(
+                    identity,
+                    migrated
+                        .map(Bookmark::into_bytes)
+                        .unwrap_or_else(|| token.to_vec()),
+                )))
+            })
+            .map_err(|e| format!("failed to reopen legacy folder {}: {e}", path.display()))
+    } else if metadata.is_file() {
+        let pick = PickedFile::Path(path.clone());
+        let migrated = cx.update(|app| {
+            let platform = app.platform();
+            platform
+                .file_dialogs()
+                .and_then(|d| d.bookmark(PickedRef::File(&pick)))
+        });
+        ExternalTarget::host_file(&path, writable)
+            .map(|t| {
+                t.with_persist(Some(PersistRef::new(
+                    identity,
+                    migrated
+                        .map(Bookmark::into_bytes)
+                        .unwrap_or_else(|| token.to_vec()),
+                )))
+            })
+            .map_err(|e| format!("failed to reopen legacy file {}: {e}", path.display()))
+    } else {
+        return None;
+    };
+    Some(target)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn reopen_legacy_desktop_path(
+    _cx: &waft::AsyncApp,
+    _identity: &str,
+    _token: &[u8],
+    _writable: bool,
+) -> Option<Result<ExternalTarget, String>> {
+    None
 }
 
 async fn run_dialog<T: Send + 'static>(

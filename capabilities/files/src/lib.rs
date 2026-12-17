@@ -27,7 +27,7 @@ pub use cap::{DirHandle, DirRights, FileHandle, FileRights, FsHandle};
 pub use host::{HostDirectory, resolve_host_path};
 pub use mounts::{
     ExternalTarget, MountRecord, MountStore, MountTable, MountedEntry, PersistRef, SERVICE_MOUNTS,
-    ScopedDirectory, StoredMount,
+    StoredMount,
 };
 pub use null_file::NullFile;
 pub use single_file::SingleFileDir;

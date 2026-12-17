@@ -43,7 +43,7 @@ use waos_cap_spawn::{Executable, SpawnError};
 pub use waos_runner_wasm::SignedCodeLoader;
 use waos_runner_wasm::{Program, Runner};
 
-pub use app::{AppContainer, AppLaunch, AppSession, AppStorage, JsonMountStore};
+pub use app::{AppContainer, AppLaunch, AppSession, AppStorage, JsonMountStore, MountReopener};
 pub use logs::{DEFAULT_APP_LOG_CAPACITY, LogRegistry};
 pub use manager::{
     AppCatalog, AppEntry, AppManager, AppRunState, AppSource, AppStatus, CatalogStore,

@@ -350,7 +350,7 @@ fn build_system(
     let mut builder = System::builder(runtime)
         .with_app_storage(AppStorage::host_root_with_reopener(
             state_root.join("apps"),
-            os::reopen_persistent_mount,
+            host.file_picker.clone(),
         ))
         .with_code_cache(state_root.join("code-cache"))
         .with_packages(packages)

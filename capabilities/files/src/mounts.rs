@@ -7,124 +7,51 @@
 //! attaching per-mount `RevokeGate`s for inspector revocation, and delegating persistence to an
 //! optional [`MountStore`].
 
-use std::any::Any;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use waos_kernel::{Namespace, ProcessEnv, RevokeGate};
 
-use crate::{
-    DirHandle, DirRights, DirWatch, Directory, Entry, File, FileError, FsHandle, HostDirectory,
-    Metadata, Node, OpenOptions, SingleFileDir,
-};
+use crate::{DirHandle, DirRights, Directory, File, FsHandle, HostDirectory, SingleFileDir};
 
 /// Internal host service path where a process's [`MountTable`] is bound in its `Namespace`.
 pub const SERVICE_MOUNTS: &str = "fs.mounts";
 
-/// Platform-level locator used to deduplicate and reopen a persisted external mount across runs.
+/// Unified persistent credential for reopening an external mount across runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PersistRef {
-    HostPath {
-        path: PathBuf,
-        is_directory: bool,
-    },
-    /// Platform-specific persistent authorization token (e.g. iOS Security-Scoped Bookmark or
-    /// Android persistable SAF URI), reopened by the host OS's [`MountStore`].
-    Opaque {
-        scheme: String,
-        id: String,
-        data: Vec<u8>,
-        is_directory: bool,
-    },
+pub struct PersistRef {
+    /// Stable logical resource identity used for deduplication and deterministic `/mounts/<id>`
+    /// paths (e.g. `file:///...` or `content://...`). Kept separate from `token` because some
+    /// platforms (such as iOS bookmarks) emit different bytes on every creation.
+    pub identity: String,
+    /// Opaque platform token passed back to the reopener (Waft `Bookmark` bytes, or UTF-8 host
+    /// path bytes for headless CLI mounts).
+    pub token: Vec<u8>,
 }
 
 impl PersistRef {
-    /// Deterministic canonical key used for deduplication and stable mount ID generation.
-    pub fn canonical_key(&self) -> String {
-        match self {
-            PersistRef::HostPath { path, is_directory } => {
-                let kind = if *is_directory { "dir" } else { "file" };
-                format!("host:{kind}:{}", path.to_string_lossy())
-            }
-            PersistRef::Opaque {
-                scheme,
-                id,
-                is_directory,
-                ..
-            } => {
-                let kind = if *is_directory { "dir" } else { "file" };
-                format!("{scheme}:{kind}:{id}")
-            }
-        }
-    }
-}
-
-/// Wraps any [`Directory`] with an RAII resource guard (e.g. an iOS
-/// `stopAccessingSecurityScopedResource` handle) that drops automatically when the mount is
-/// revoked or the app exits.
-pub struct ScopedDirectory<G: Send + Sync + 'static> {
-    inner: Arc<dyn Directory>,
-    _guard: G,
-}
-
-impl<G: Send + Sync + 'static> ScopedDirectory<G> {
-    pub fn new(inner: Arc<dyn Directory>, guard: G) -> Self {
+    pub fn new(identity: impl Into<String>, token: Vec<u8>) -> Self {
         Self {
-            inner,
-            _guard: guard,
+            identity: identity.into(),
+            token,
         }
     }
-}
 
-#[async_trait]
-impl<G: Send + Sync + 'static> Directory for ScopedDirectory<G> {
-    fn as_any(&self) -> &dyn Any {
-        self.inner.as_any()
+    /// Host-path persistence reference used by headless CLI and tests without Waft.
+    pub fn host_path(path: &Path) -> Self {
+        let text = path.to_string_lossy().into_owned();
+        Self {
+            identity: format!("host:{text}"),
+            token: text.into_bytes(),
+        }
     }
 
-    async fn open(&self, path: &str, options: OpenOptions) -> Result<Node, FileError> {
-        self.inner.open(path, options).await
-    }
-
-    async fn entries(&self) -> Result<Vec<Entry>, FileError> {
-        self.inner.entries().await
-    }
-
-    async fn stat(&self, path: &str, follow_links: bool) -> Result<Metadata, FileError> {
-        self.inner.stat(path, follow_links).await
-    }
-
-    async fn create_directory(&self, path: &str) -> Result<(), FileError> {
-        self.inner.create_directory(path).await
-    }
-
-    async fn remove_directory(&self, path: &str) -> Result<(), FileError> {
-        self.inner.remove_directory(path).await
-    }
-
-    async fn remove_file(&self, path: &str) -> Result<(), FileError> {
-        self.inner.remove_file(path).await
-    }
-
-    async fn rename_to(
-        &self,
-        from: &str,
-        to_dir: &dyn Directory,
-        to: &str,
-    ) -> Result<(), FileError> {
-        self.inner.rename_to(from, to_dir, to).await
-    }
-
-    async fn read_link(&self, path: &str) -> Result<String, FileError> {
-        self.inner.read_link(path).await
-    }
-
-    async fn watch(&self, recursive: bool, latency: Duration) -> Result<DirWatch, FileError> {
-        self.inner.watch(recursive, latency).await
+    /// Deterministic canonical key used for deduplication and stable mount ID generation.
+    pub fn canonical_key(&self) -> &str {
+        &self.identity
     }
 }
 
@@ -155,10 +82,7 @@ impl ExternalTarget {
             file_name: None,
             display_name,
             rights: rights_for(writable),
-            persist: Some(PersistRef::HostPath {
-                path: canonical,
-                is_directory: true,
-            }),
+            persist: Some(PersistRef::host_path(&canonical)),
         })
     }
 
@@ -173,10 +97,7 @@ impl ExternalTarget {
             file_name: Some(display_name.clone()),
             display_name,
             rights: rights_for(writable),
-            persist: Some(PersistRef::HostPath {
-                path: canonical,
-                is_directory: false,
-            }),
+            persist: Some(PersistRef::host_path(&canonical)),
         })
     }
 
@@ -212,17 +133,9 @@ impl ExternalTarget {
         self.file_name.is_none()
     }
 
-    /// Overrides the persistence locator attached to this target (e.g. attaching an iOS
-    /// security-scoped bookmark while keeping the opened `Directory`).
-    pub fn with_persist(mut self, persist: PersistRef) -> Self {
-        self.persist = Some(persist);
-        self
-    }
-
-    /// Ties an RAII guard's lifetime to this target's [`Directory`] so revoking the mount
-    /// automatically releases platform sandbox resources.
-    pub fn with_guard<G: Send + Sync + 'static>(mut self, guard: G) -> Self {
-        self.dir = Arc::new(ScopedDirectory::new(self.dir, guard));
+    /// Overrides or clears the persistence credential attached to this target.
+    pub fn with_persist(mut self, persist: Option<PersistRef>) -> Self {
+        self.persist = persist;
         self
     }
 }
@@ -257,11 +170,14 @@ pub struct StoredMount {
 }
 
 /// Persistence and reopen backend for [`MountTable`] (in-memory for tests, JSON file on desktop,
-/// or security-scoped bookmarks / SAF URIs on sandboxed mobile platforms).
+/// or Waft bookmarks across desktop, iOS, and Android).
+#[async_trait]
 pub trait MountStore: Send + Sync + 'static {
     fn load(&self) -> Vec<StoredMount>;
     fn save(&self, mounts: &[StoredMount]) -> Result<(), String>;
-    fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String>;
+    async fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String>;
+    /// Optional hook called when a persisted mount is revoked (e.g. releasing OS permissions).
+    fn revoke(&self, _stored: &StoredMount) {}
 }
 
 struct ActiveMount {
@@ -332,10 +248,11 @@ impl MountTable {
     }
 
     /// Restores all persisted mounts into `env` at their original `/mounts/<id>/...` paths.
-    /// Entries whose backing host path is currently unavailable are logged and skipped without
-    /// deleting their persisted record.
-    pub fn restore_into(&self, mut env: ProcessEnv) -> ProcessEnv {
-        let Some(store) = &self.store else {
+    /// Entries whose backing target is currently unavailable are logged and skipped without
+    /// deleting their persisted record. If reopening refreshes a stale token, the updated record
+    /// is saved back to the store.
+    pub async fn restore_into(&self, mut env: ProcessEnv) -> ProcessEnv {
+        let Some(store) = self.store.clone() else {
             return env;
         };
         let stored_list = self
@@ -343,12 +260,19 @@ impl MountTable {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let mut active = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+
+        let mut refreshed_any = false;
         for stored in stored_list {
-            if active.iter().any(|e| e.id == stored.id) {
+            let already_active = self
+                .entries
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .iter()
+                .any(|e| e.id == stored.id);
+            if already_active {
                 continue;
             }
-            match store.reopen(&stored) {
+            match store.reopen(&stored).await {
                 Ok(target) => {
                     let is_directory = target.is_directory();
                     let (mount_point, guest_path) = mount_paths(
@@ -356,9 +280,19 @@ impl MountTable {
                         &stored.display_name,
                         target.file_name.as_deref(),
                     );
+                    let final_persist = target.persist.unwrap_or_else(|| stored.persist.clone());
+                    if final_persist != stored.persist {
+                        let mut persisted =
+                            self.persisted.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(record) = persisted.iter_mut().find(|s| s.id == stored.id) {
+                            record.persist = final_persist.clone();
+                            refreshed_any = true;
+                        }
+                    }
                     let gate = RevokeGate::new();
                     let handle = DirHandle::new(target.dir.clone(), stored.rights, gate.token());
                     env = env.bind(&mount_point, Arc::new(FsHandle::Dir(handle)));
+                    let mut active = self.entries.lock().unwrap_or_else(|p| p.into_inner());
                     active.push(ActiveMount {
                         id: stored.id,
                         mount_point,
@@ -368,7 +302,7 @@ impl MountTable {
                         rights: stored.rights,
                         dir: target.dir,
                         gate,
-                        persist: Some(stored.persist),
+                        persist: Some(final_persist),
                     });
                 }
                 Err(err) => {
@@ -380,6 +314,16 @@ impl MountTable {
                 }
             }
         }
+        if refreshed_any {
+            let snapshot = self
+                .persisted
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            if let Err(err) = store.save(&snapshot) {
+                tracing::warn!("failed to persist refreshed mount tokens: {err}");
+            }
+        }
         env
     }
 
@@ -389,17 +333,24 @@ impl MountTable {
     /// upgrades its rights (union) if the new grant is broader.
     pub fn mount(&self, ns: &Namespace, target: ExternalTarget) -> Result<MountedEntry, String> {
         let mut active = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        let persist_key = target.persist.as_ref().map(PersistRef::canonical_key);
+        let persist_key = target
+            .persist
+            .as_ref()
+            .map(|p| p.canonical_key().to_owned());
 
         if let Some(key) = &persist_key
             && let Some(existing) = active
                 .iter_mut()
-                .find(|e| e.persist.as_ref().map(PersistRef::canonical_key).as_deref() == Some(key))
+                .find(|e| e.persist.as_ref().map(PersistRef::canonical_key) == Some(key.as_str()))
         {
             let upgraded = union_rights(existing.rights, target.rights);
-            if upgraded != existing.rights {
+            let token_changed = target.persist.as_ref() != existing.persist.as_ref();
+            if upgraded != existing.rights || token_changed {
                 existing.rights = upgraded;
                 existing.dir = target.dir;
+                if let Some(persist) = target.persist {
+                    existing.persist = Some(persist);
+                }
                 let handle =
                     DirHandle::new(existing.dir.clone(), existing.rights, existing.gate.token());
                 ns.bind(&existing.mount_point, Arc::new(FsHandle::Dir(handle)))
@@ -462,7 +413,8 @@ impl MountTable {
     }
 
     /// Immediately revokes mount `id`: triggers its `RevokeGate` (invalidating all open file
-    /// handles under it), unbinds it from `ns`, and removes it from persisted storage.
+    /// handles under it), unbinds it from `ns`, removes it from persisted storage, and notifies
+    /// the store to release OS-level permissions.
     pub fn revoke(&self, ns: &Namespace, id: &str) -> bool {
         let removed = {
             let mut active = self.entries.lock().unwrap_or_else(|p| p.into_inner());
@@ -477,10 +429,19 @@ impl MountTable {
         entry.gate.revoke();
         ns.unbind(&entry.mount_point);
         if entry.persist.is_some() {
-            let mut persisted = self.persisted.lock().unwrap_or_else(|p| p.into_inner());
-            persisted.retain(|s| s.id != id);
-            if let Some(store) = &self.store {
-                let _ = store.save(&persisted);
+            let removed_stored = {
+                let mut persisted = self.persisted.lock().unwrap_or_else(|p| p.into_inner());
+                let removed = persisted
+                    .iter()
+                    .position(|s| s.id == id)
+                    .map(|idx| persisted.remove(idx));
+                if let Some(store) = &self.store {
+                    let _ = store.save(&persisted);
+                }
+                removed
+            };
+            if let (Some(store), Some(stored)) = (&self.store, removed_stored) {
+                store.revoke(&stored);
             }
         }
         true
@@ -564,8 +525,11 @@ mod tests {
     #[derive(Default)]
     struct MemoryMountStore {
         saved: Mutex<Vec<StoredMount>>,
+        revoked: Mutex<Vec<String>>,
+        refresh_token: Mutex<Option<Vec<u8>>>,
     }
 
+    #[async_trait]
     impl MountStore for MemoryMountStore {
         fn load(&self) -> Vec<StoredMount> {
             self.saved.lock().unwrap().clone()
@@ -576,22 +540,26 @@ mod tests {
             Ok(())
         }
 
-        fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String> {
-            match &stored.persist {
-                PersistRef::HostPath {
-                    path,
-                    is_directory: true,
-                } => ExternalTarget::host_dir(path, stored.rights.write).map_err(|e| e.to_string()),
-                PersistRef::HostPath {
-                    path,
-                    is_directory: false,
-                } => {
-                    ExternalTarget::host_file(path, stored.rights.write).map_err(|e| e.to_string())
-                }
-                PersistRef::Opaque { scheme, id, .. } => {
-                    Err(format!("opaque persist ref `{scheme}:{id}` unsupported"))
-                }
+        async fn reopen(&self, stored: &StoredMount) -> Result<ExternalTarget, String> {
+            let path_str = std::str::from_utf8(&stored.persist.token)
+                .map_err(|e| format!("invalid utf-8 path token: {e}"))?;
+            let path = Path::new(path_str);
+            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            let target = if meta.is_dir() {
+                ExternalTarget::host_dir(path, stored.rights.write)
+            } else {
+                ExternalTarget::host_file(path, stored.rights.write)
             }
+            .map_err(|e| e.to_string())?;
+            let next_persist = match self.refresh_token.lock().unwrap().clone() {
+                Some(refreshed) => PersistRef::new(stored.persist.identity.clone(), refreshed),
+                None => stored.persist.clone(),
+            };
+            Ok(target.with_persist(Some(next_persist)))
+        }
+
+        fn revoke(&self, stored: &StoredMount) {
+            self.revoked.lock().unwrap().push(stored.id.clone());
         }
     }
 
@@ -637,7 +605,7 @@ mod tests {
 
         // Session 2 (restart): fresh MountTable + ProcessEnv restores the exact same path.
         let table2 = MountTable::with_store(store.clone());
-        let env2 = table2.restore_into(ProcessEnv::new());
+        let env2 = table2.restore_into(ProcessEnv::new()).await;
         let proc2 = kernel.root_job().create_process("app-2", env2).unwrap();
 
         let restored = proc2
@@ -664,14 +632,48 @@ mod tests {
         };
         assert_eq!(open_song.read(0, 32).await.unwrap(), b"audio-bytes");
 
-        // Revoking immediately invalidates already-open files, unbinds namespace, and clears store.
+        // Revoking immediately invalidates already-open files, unbinds namespace, clears store,
+        // and notifies the store's revoke hook.
         assert!(table2.revoke(proc2.namespace(), &rw_entry.id));
         assert!(open_song.read(0, 32).await.is_err());
         assert!(proc2.namespace().get::<FsHandle>(&rw_entry.path).is_none());
         assert!(table2.list().is_empty());
         assert!(store.load().is_empty());
+        assert_eq!(*store.revoked.lock().unwrap(), vec![rw_entry.id.clone()]);
 
         let _ = proc1.kill();
         let _ = proc2.kill();
+    }
+
+    #[tokio::test]
+    async fn restore_persists_refreshed_token_back_to_store() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("Docs");
+        std::fs::create_dir_all(&docs).unwrap();
+
+        let store = Arc::new(MemoryMountStore::default());
+        let kernel = Kernel::new(tokio::runtime::Handle::current());
+
+        let table1 = MountTable::with_store(store.clone());
+        let proc1 = kernel
+            .root_job()
+            .create_process("notes-1", ProcessEnv::new())
+            .unwrap();
+        table1
+            .mount(
+                proc1.namespace(),
+                ExternalTarget::host_dir(&docs, true).unwrap(),
+            )
+            .unwrap();
+
+        *store.refresh_token.lock().unwrap() = Some(b"refreshed-bookmark".to_vec());
+
+        let table2 = MountTable::with_store(store.clone());
+        let _env2 = table2.restore_into(ProcessEnv::new()).await;
+        let saved = store.load();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].persist.token, b"refreshed-bookmark");
+
+        let _ = proc1.kill();
     }
 }

@@ -16,7 +16,6 @@ mod shared_memory;
 use std::borrow::Cow;
 use std::ffi::CStr;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
-use std::path::Path;
 use std::sync::Arc;
 
 use ash::vk;
@@ -25,7 +24,6 @@ use waft_embedder::{
     GpuId, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef,
 };
 use waft_embedder_winit::{DmabufBuffer, ShmBuffer};
-use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
@@ -159,21 +157,6 @@ pub(super) fn has_pending_reads(buffer: &dyn HardwareBuffer) -> bool {
         revents: 0,
     };
     unsafe { libc::poll(&mut pfd, 1, 0) == 0 }
-}
-
-pub(super) fn attach_persistent_mount(
-    target: ExternalTarget,
-    _path: &Path,
-    _is_directory: bool,
-) -> ExternalTarget {
-    target
-}
-
-pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
-    Err(format!(
-        "opaque persistent mount `{}` is not supported on Linux",
-        stored.id
-    ))
 }
 
 pub(super) fn prune_stale_restorable_tasks(_platform: &PlatformRef) {}
