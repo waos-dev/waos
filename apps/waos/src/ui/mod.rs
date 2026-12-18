@@ -36,7 +36,7 @@ use crate::ui::launcher::{LauncherPage, UNIFIED_TOOLBAR_HEIGHT};
 use crate::ui::packages::{StoreRouteContext, push_packages_page};
 use crate::ui::permission_dialog::{PermissionDialog, PermissionPresentation};
 
-const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
+pub(crate) const LAUNCHER_VIEW_TAG: &str = "waos:launcher";
 
 /// Which top-level shell window `mount_shell` opens alongside guest windows.
 pub enum ShellSurface {

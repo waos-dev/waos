@@ -4,12 +4,13 @@
 //! `android` on Android, `linux` on Linux, `windows` on Windows), keeping `host/` and `state/`
 //! 100% platform-agnostic and `unsafe`-free.
 
+pub mod desktop;
+pub use desktop::{Desktop, SecondaryLaunches};
+
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
-#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
-mod ios_signing;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(not(any(
@@ -69,7 +70,7 @@ pub trait NativeSigningController: Send + Sync {
 pub fn native_signing_controller() -> Option<Arc<dyn NativeSigningController>> {
     #[cfg(all(target_os = "ios", not(target_abi = "sim")))]
     {
-        Some(ios_signing::IosSignedCodeLoader::new())
+        Some(apple::ios_signing::IosSignedCodeLoader::new())
     }
     #[cfg(not(all(target_os = "ios", not(target_abi = "sim"))))]
     {

@@ -40,7 +40,7 @@ use crate::host::{
 };
 use crate::logic::launch::{LaunchConfig, LaunchMode, default_state_root};
 use crate::logic::placement::{LaunchContainer, PlacementPolicy};
-use crate::os;
+use crate::os::{self, Desktop, SecondaryLaunches};
 use crate::state::deck::DeckState;
 use crate::state::guest_views::{GuestViews, GuestViewsConfig};
 use crate::state::ios_signing::IosSigningState;
@@ -137,35 +137,19 @@ fn start_shell(app: &mut waft::App) {
     let config = resolve_launch_config();
     let state_root = resolve_state_root();
     let packages_dir = config.resolve_packages_dir(&state_root);
+    let (desktop, secondary_launches) = match Desktop::claim(&config, &state_root) {
+        Some((desktop, secondary)) => (Some(desktop), secondary),
+        None => (None, None),
+    };
 
     let gpu = Arc::new(host_gpu(app));
     let rt_handle = tokio_handle();
-
     let (host, view_tx, view_rx) = start_host_capabilities(app);
-    let lifecycle_registry = Arc::new(LifecycleRegistry::new(host.clock.clone()));
-    let freeze_policy = FreezePolicy::current_platform();
-    if freeze_policy.freeze_hidden_after.is_some() {
-        let registry = lifecycle_registry.clone();
-        rt_handle.spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(500));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                ticker.tick().await;
-                registry.apply_freeze_policy(&freeze_policy);
-            }
-        });
-    }
+    let lifecycle_registry = start_lifecycle_registry(&host, &rt_handle);
     let display_hub = host.display_hub.clone();
     let prompter = host.prompter.clone();
-    let is_phone = matches!(config.mode, LaunchMode::Phone);
-    let policy = match config.mode {
-        LaunchMode::Phone => match config.phone_container {
-            LaunchContainer::Tab => PlacementPolicy::phone(),
-            LaunchContainer::Window => PlacementPolicy::mobile_multitask(),
-        },
-        LaunchMode::Launcher | LaunchMode::Direct { .. } => PlacementPolicy::desktop(),
-    };
-    let deck_state = is_phone.then(|| app.new_entity(|_| DeckState::new()));
+    let deck_state =
+        matches!(config.mode, LaunchMode::Phone).then(|| app.new_entity(|_| DeckState::new()));
     let guest_views = GuestViews::start(
         app,
         GuestViewsConfig {
@@ -176,35 +160,15 @@ fn start_shell(app: &mut waft::App) {
             hub: display_hub.clone(),
             view_tx,
             view_rx,
-            policy,
+            policy: placement_policy(&config),
             deck: deck_state.clone(),
+            desktop: desktop.clone(),
             default_emulation: config.emulation,
         },
     );
-    let http = Arc::new(HostHttp::new());
-    let _ = SourcesConfig::seed_default_if_missing(&state_root, &[DEFAULT_OFFICIAL_SOURCE]);
-    let package_manager: Arc<dyn PackageManager> = Arc::new(HostPackageManager::new(
-        &state_root,
-        &packages_dir,
-        http.clone(),
-    ));
-    let signing_controller = os::native_signing_controller();
-    let signed_code_loader = signing_controller
-        .as_ref()
-        .map(|controller| controller.clone().code_loader());
-    let ios_signing =
-        signing_controller.map(|controller| app.new_entity(|_| IosSigningState::new(controller)));
-    if let Some(signing_entity) = ios_signing.clone() {
-        app.set_open_requested_handler(Some(std::rc::Rc::new(move |app, request| {
-            for link in &request.links {
-                let handled =
-                    signing_entity.update(app, |state, cx| state.handle_callback_link(link, cx));
-                if !handled {
-                    tracing::info!(%link, "unhandled open-url link");
-                }
-            }
-        })));
-    }
+
+    let (package_manager, http) = init_package_manager(&state_root, &packages_dir);
+    let (signed_code_loader, ios_signing) = init_ios_signing(app);
     let system = match build_system(
         rt_handle.clone(),
         host,
@@ -238,44 +202,173 @@ fn start_shell(app: &mut waft::App) {
             ui::mount_shell(app, ShellSurface::Direct, guest_views, prompter);
             rt_handle.spawn(run_direct_guest(app_id, target, system, display_hub));
         }
-        LaunchMode::Launcher => {
-            let (launcher, sources) =
-                create_shell_states(app, system, display_hub, &state_root, rt_handle.clone());
-            guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
-            let open_after = config.open_app.map(|id| (launcher.clone(), id));
-            ui::mount_shell(
-                app,
-                ShellSurface::Desktop { launcher, sources },
-                guest_views,
-                prompter,
-            );
-            if let Some((launcher, app_id)) = open_after {
-                schedule_auto_open(app, launcher, app_id);
+        LaunchMode::Launcher => start_launcher(
+            app,
+            system,
+            display_hub,
+            guest_views,
+            prompter,
+            &state_root,
+            rt_handle,
+            desktop,
+            secondary_launches,
+            config.open_app,
+        ),
+        LaunchMode::Phone => start_phone(
+            app,
+            system,
+            display_hub,
+            guest_views,
+            prompter,
+            deck_state.expect("phone mode initializes DeckState"),
+            ios_signing,
+            &state_root,
+            rt_handle,
+            config.open_app,
+        ),
+    }
+}
+
+fn placement_policy(config: &LaunchConfig) -> PlacementPolicy {
+    match config.mode {
+        LaunchMode::Phone => match config.phone_container {
+            LaunchContainer::Tab => PlacementPolicy::phone(),
+            LaunchContainer::Window => PlacementPolicy::mobile_multitask(),
+        },
+        LaunchMode::Launcher | LaunchMode::Direct { .. } => PlacementPolicy::desktop(),
+    }
+}
+
+fn start_lifecycle_registry(
+    host: &WaftHost,
+    rt_handle: &tokio::runtime::Handle,
+) -> Arc<LifecycleRegistry> {
+    let lifecycle_registry = Arc::new(LifecycleRegistry::new(host.clock.clone()));
+    let freeze_policy = FreezePolicy::current_platform();
+    if freeze_policy.freeze_hidden_after.is_some() {
+        let registry = lifecycle_registry.clone();
+        rt_handle.spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(500));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                registry.apply_freeze_policy(&freeze_policy);
             }
-        }
-        LaunchMode::Phone => {
-            let prompt_overlay = PromptOverlay::start(app, &prompter);
-            let (launcher, sources) =
-                create_shell_states(app, system, display_hub, &state_root, rt_handle.clone());
-            guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
-            let open_after = config.open_app.map(|id| (launcher.clone(), id));
-            ui::mount_shell(
-                app,
-                ShellSurface::Phone {
-                    launcher,
-                    sources,
-                    deck: deck_state.expect("phone mode initializes DeckState"),
-                    prompt_overlay,
-                    ios_signing,
-                },
-                guest_views,
-                prompter,
-            );
-            os::prune_stale_restorable_tasks(&app.platform());
-            if let Some((launcher, app_id)) = open_after {
-                schedule_auto_open(app, launcher, app_id);
+        });
+    }
+    lifecycle_registry
+}
+
+fn init_package_manager(
+    state_root: &Path,
+    packages_dir: &Path,
+) -> (Arc<dyn PackageManager>, Arc<HostHttp>) {
+    let http = Arc::new(HostHttp::new());
+    let _ = SourcesConfig::seed_default_if_missing(state_root, &[DEFAULT_OFFICIAL_SOURCE]);
+    let package_manager: Arc<dyn PackageManager> = Arc::new(HostPackageManager::new(
+        state_root,
+        packages_dir,
+        http.clone(),
+    ));
+    (package_manager, http)
+}
+
+fn init_ios_signing(
+    app: &mut waft::App,
+) -> (
+    Option<Arc<dyn SignedCodeLoader>>,
+    Option<waft::Entity<IosSigningState>>,
+) {
+    let signing_controller = os::native_signing_controller();
+    let signed_code_loader = signing_controller
+        .as_ref()
+        .map(|controller| controller.clone().code_loader());
+    let ios_signing =
+        signing_controller.map(|controller| app.new_entity(|_| IosSigningState::new(controller)));
+    if let Some(signing_entity) = ios_signing.clone() {
+        app.set_open_requested_handler(Some(std::rc::Rc::new(move |app, request| {
+            for link in &request.links {
+                let handled =
+                    signing_entity.update(app, |state, cx| state.handle_callback_link(link, cx));
+                if !handled {
+                    tracing::info!(%link, "unhandled open-url link");
+                }
             }
+        })));
+    }
+    (signed_code_loader, ios_signing)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_launcher(
+    app: &mut waft::App,
+    system: Arc<System>,
+    display_hub: Arc<WaftDisplayHub>,
+    guest_views: waft::Entity<GuestViews>,
+    prompter: Arc<crate::host::WaftPrompter>,
+    state_root: &Path,
+    rt_handle: tokio::runtime::Handle,
+    desktop: Option<Desktop>,
+    secondary_launches: Option<SecondaryLaunches>,
+    open_app: Option<String>,
+) {
+    let (manager, launcher, sources) =
+        create_shell_states(app, system, display_hub, state_root, rt_handle.clone());
+    if let Some(desktop) = desktop {
+        desktop.keep_entries_synced(manager, &rt_handle);
+    }
+    guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
+    if let Some(launches) = secondary_launches {
+        Desktop::listen_secondary_launches(app, launches, launcher.clone(), guest_views.clone());
+    }
+    let open_after = open_app.map(|id| (launcher.clone(), guest_views.clone(), id));
+    ui::mount_shell(
+        app,
+        ShellSurface::Desktop { launcher, sources },
+        guest_views,
+        prompter,
+    );
+    if let Some((launcher, guest_views, app_id)) = open_after {
+        if let Some(token) = Desktop::initial_activation_token() {
+            guest_views.update(app, |g, _| g.set_activation_token(app_id.clone(), token));
         }
+        schedule_auto_open(app, launcher, app_id);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_phone(
+    app: &mut waft::App,
+    system: Arc<System>,
+    display_hub: Arc<WaftDisplayHub>,
+    guest_views: waft::Entity<GuestViews>,
+    prompter: Arc<crate::host::WaftPrompter>,
+    deck: waft::Entity<DeckState>,
+    ios_signing: Option<waft::Entity<IosSigningState>>,
+    state_root: &Path,
+    rt_handle: tokio::runtime::Handle,
+    open_app: Option<String>,
+) {
+    let prompt_overlay = PromptOverlay::start(app, &prompter);
+    let (_manager, launcher, sources) =
+        create_shell_states(app, system, display_hub, state_root, rt_handle);
+    guest_views.update(app, |g, cx| g.attach_launcher(launcher.clone(), cx));
+    let open_after = open_app.map(|id| (launcher.clone(), id));
+    ui::mount_shell(
+        app,
+        ShellSurface::Phone {
+            launcher,
+            sources,
+            deck,
+            prompt_overlay,
+            ios_signing,
+        },
+        guest_views,
+        prompter,
+    );
+    os::prune_stale_restorable_tasks(&app.platform());
+    if let Some((launcher, app_id)) = open_after {
+        schedule_auto_open(app, launcher, app_id);
     }
 }
 
@@ -295,7 +388,11 @@ fn create_shell_states(
     display_hub: Arc<WaftDisplayHub>,
     state_root: &Path,
     rt_handle: tokio::runtime::Handle,
-) -> (waft::Entity<LauncherState>, waft::Entity<SourcesState>) {
+) -> (
+    Arc<AppManager>,
+    waft::Entity<LauncherState>,
+    waft::Entity<SourcesState>,
+) {
     let package_manager = system
         .package_manager()
         .expect("build_system configures PackageManager")
@@ -310,13 +407,13 @@ fn create_shell_states(
     let sources = app.new_entity(|cx| {
         SourcesState::with_cache_dir(
             package_manager,
-            manager,
+            manager.clone(),
             rt_handle,
             state_root.join("store-cache"),
             cx,
         )
     });
-    (launcher, sources)
+    (manager, launcher, sources)
 }
 
 #[allow(clippy::too_many_arguments)]

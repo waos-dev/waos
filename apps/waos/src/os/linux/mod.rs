@@ -11,6 +11,7 @@
 // recording raw queue barriers require `unsafe`.
 #![allow(unsafe_code)]
 
+pub(super) mod desktop;
 mod shared_memory;
 
 use std::borrow::Cow;
