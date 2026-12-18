@@ -828,7 +828,7 @@ impl System {
         let mount_table = spec
             .mount_table
             .unwrap_or_else(|| Arc::new(MountTable::in_memory()));
-        env = mount_table.restore_into(env);
+        env = mount_table.restore_into(env).await;
         env = env.bind(Namespace::service_path(SERVICE_MOUNTS), mount_table);
         let has_shell = spec.env_vars.iter().any(|(k, _)| k == "SHELL");
         if self.pkg_resolver.is_some() && !has_shell {

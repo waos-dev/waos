@@ -12,7 +12,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use waft_embedder::image_codecs::{ImageError, ImageErrorKind};
@@ -21,7 +20,6 @@ use waft_embedder::{
     PlatformRef,
 };
 use waft_embedder_winit::SharedTexture;
-use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
@@ -98,21 +96,6 @@ pub(super) enum Readback {}
 
 pub(super) fn finish_readback(readback: Readback) -> Result<(), String> {
     match readback {}
-}
-
-pub(super) fn attach_persistent_mount(
-    target: ExternalTarget,
-    _path: &Path,
-    _is_directory: bool,
-) -> ExternalTarget {
-    target
-}
-
-pub(super) fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
-    Err(format!(
-        "opaque persistent mount `{}` is not supported on Windows",
-        stored.id
-    ))
 }
 
 pub(super) fn prune_stale_restorable_tasks(_platform: &PlatformRef) {}

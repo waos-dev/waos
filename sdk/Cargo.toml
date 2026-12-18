@@ -32,12 +32,12 @@ uuid = "1"
 valo = "0.27.0"
 valo-codec = "0.27.0"
 valo-codec-software = "0.27.0"
-waft = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
-waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
-waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
-waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
-waft-shell = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
-waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "5f21cf4a770025d20ee22d5d805fd88993db2796" }
+waft = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+waft-cupertino = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+waft-embedder = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+waft-foundation = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+waft-shell = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
 web-time = "1"
 wgpu = "30"
 wit-bindgen = { version = "=0.64.1", features = ["async", "async-spawn", "inter-task-wakeup"] }

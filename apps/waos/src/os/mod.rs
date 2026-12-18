@@ -40,14 +40,12 @@ use unsupported as current;
 #[cfg(target_os = "windows")]
 use windows as current;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use waft_embedder::{
     GpuId, HardwareBuffer, HardwareBufferAllocator, HardwareBufferFormat, PlatformRef,
 };
 use waos_boot::SignedCodeLoader;
-use waos_cap_files::{ExternalTarget, StoredMount};
 use waos_cap_gpu::DeviceOpener;
 use wgpu_core::global::Global;
 use wgpu_core::id::{AdapterId, DeviceId, QueueId, TextureId};
@@ -142,21 +140,6 @@ pub fn device_imports_gpu_memory(gpu: &Global, device_id: DeviceId) -> bool {
 /// `buffer`, so that drawing into it now would show a frame half drawn. Never blocks.
 pub fn has_pending_reads(buffer: &dyn HardwareBuffer) -> bool {
     current::has_pending_reads(buffer)
-}
-
-/// Attaches platform-specific persistent authorization (e.g. an iOS security-scoped bookmark) to
-/// a picked host-path [`ExternalTarget`] so it can be reopened across app restarts.
-pub fn attach_persistent_mount(
-    target: ExternalTarget,
-    path: &Path,
-    is_directory: bool,
-) -> ExternalTarget {
-    current::attach_persistent_mount(target, path, is_directory)
-}
-
-/// Reopens a persisted [`waos_cap_files::PersistRef::Opaque`] mount created by this OS.
-pub fn reopen_persistent_mount(stored: &StoredMount) -> Result<ExternalTarget, String> {
-    current::reopen_persistent_mount(stored)
 }
 
 /// Removes stale non-primary task cards left over from an earlier process run (Android Recents).
