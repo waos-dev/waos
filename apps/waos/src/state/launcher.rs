@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use waft::{Context, FileType, OpenOptions, PickedFile, ViewId};
 use waft_embedder::{FileHandle, FileStream};
-use waos_boot::{AppEntry, AppManager};
+use waos_boot::{AppEntry, AppManager, AppStatus};
 use waos_cap_packages::WAPK_EXTENSION;
 
 use crate::logic::launcher::{LauncherError, LauncherModel, project_launcher};
@@ -63,6 +63,14 @@ impl LauncherState {
     pub fn model(&self) -> LauncherModel {
         let apps = self.manager.apps();
         project_launcher(&apps, &self.launching, self.error.as_ref())
+    }
+
+    /// Looks up the full [`AppStatus`] snapshot for an app ID.
+    pub fn app_status(&self, app_id: &str) -> Option<AppStatus> {
+        self.manager
+            .apps()
+            .into_iter()
+            .find(|a| a.entry.id == app_id)
     }
 
     /// Looks up cached icon artwork bytes for an app ID (used by permission prompts, tabs & tasks).

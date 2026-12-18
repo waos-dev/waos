@@ -95,6 +95,9 @@ waft-widgets = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b0
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 waos-cli = { path = "../cli" }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+waft-single-instance = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
+
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.wgpu-core]
 workspace = true
 features = ["wgsl", "spirv", "glsl", "vulkan", "noop"]
@@ -112,6 +115,7 @@ waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "56ba4f1
 wgpu-hal = { version = "30", features = ["vulkan"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["ico"] }
 waft-embedder-winit = { git = "https://github.com/waos-dev/waft", rev = "56ba4f153d54b087d0ad6a6f0dc6f366e4b067f9" }
 wgpu-hal = { version = "30", features = ["dx12"] }
 windows = { version = "0.62", features = [
@@ -119,8 +123,14 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies.wgpu-core]

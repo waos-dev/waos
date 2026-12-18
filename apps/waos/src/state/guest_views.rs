@@ -52,9 +52,11 @@ use crate::logic::deck::{DeckMode, DeckPage, TabEntry, tab_page_metrics_with_pad
 use crate::logic::placement::{
     DeckHost, LaunchContainer, PlacementPolicy, RestoredWindow, ViewArrival, WindowRestoration,
 };
+use crate::os::Desktop;
 use crate::state::deck::DeckState;
 use crate::state::launcher::LauncherState;
 use crate::state::lifecycle::AppLifecycleCoordinator;
+use crate::ui::LAUNCHER_VIEW_TAG;
 
 /// Grace window given to a mobile app to exit cleanly after the user dismisses its last tab/card.
 const MOBILE_CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -118,6 +120,10 @@ pub struct GuestViews {
     /// App windows restored by the OS (Android Recents task, iPadOS scene) waiting for their
     /// relaunched app's first `request_view` call.
     restored_views: HashMap<String, ViewRef>,
+    /// Desktop OS integration owner (Windows/Linux default launcher only).
+    desktop: Option<Desktop>,
+    /// Queued Wayland `XDG_ACTIVATION_TOKEN` per app ID, consumed on window open or focus.
+    activation_tokens: HashMap<String, String>,
     /// Emulation overrides applied automatically to every newly opened guest view (`--automate`).
     default_emulation: ViewEmulation,
     /// OS activity assertion preventing background throttling (macOS App Nap) while any view has
@@ -136,6 +142,7 @@ pub struct GuestViewsConfig {
     pub view_rx: mpsc::UnboundedReceiver<GuestViewCmd>,
     pub policy: PlacementPolicy,
     pub deck: Option<Entity<DeckState>>,
+    pub desktop: Option<Desktop>,
     pub default_emulation: ViewEmulation,
 }
 
@@ -153,6 +160,7 @@ impl GuestViews {
             mut view_rx,
             policy,
             deck,
+            desktop,
             default_emulation,
         } = config;
         let (fallback_tx, mut fallback_rx) =
@@ -183,6 +191,8 @@ impl GuestViews {
                 waft_to_logical: HashMap::new(),
                 active: HashMap::new(),
                 restored_views: HashMap::new(),
+                desktop,
+                activation_tokens: HashMap::new(),
                 default_emulation,
                 automation_activity: None,
             }
@@ -545,15 +555,7 @@ impl GuestViews {
             return;
         }
 
-        let mut waft_cfg = to_waft_window_config(config.window);
-        if waft_cfg.title.is_empty()
-            && let Some(name) = self.resolve_app_name(&app_id, cx)
-        {
-            waft_cfg.title = name;
-        }
-        if waft_cfg.icon.is_none() {
-            waft_cfg.icon = self.resolve_app_icon(&app_id, cx);
-        }
+        let waft_cfg = self.window_config(&app_id, config.window, cx);
 
         let is_first =
             !self.has_views_for(&app_id) && !self.pending.values().any(|p| p.app_id == app_id);
@@ -573,6 +575,34 @@ impl GuestViews {
         }
     }
 
+    fn window_config(
+        &mut self,
+        app_id: &str,
+        window: Option<waos_cap_views::WindowConfig>,
+        cx: &Context<Self>,
+    ) -> waft_embedder::WindowConfig {
+        let mut waft_cfg = to_waft_window_config(window);
+        let app = self
+            .launcher
+            .as_ref()
+            .and_then(|l| l.read(cx).app_status(app_id));
+        if waft_cfg.title.is_empty()
+            && let Some(app) = &app
+        {
+            waft_cfg.title = app.entry.name.clone();
+        }
+        if waft_cfg.icon.is_none()
+            && let Some(bytes) = app.as_ref().and_then(|a| a.icon_bytes.as_deref())
+        {
+            waft_cfg.icon = decode_icon_image(bytes);
+        }
+        let token = self.activation_tokens.remove(app_id);
+        if let Some(desktop) = &self.desktop {
+            desktop.configure_window(&mut waft_cfg, app_id, app.as_ref(), token);
+        }
+        waft_cfg
+    }
+
     fn resolve_app_icon(
         &self,
         app_id: &str,
@@ -580,10 +610,6 @@ impl GuestViews {
     ) -> Option<waft_embedder::IconImage> {
         let bytes = self.launcher.as_ref()?.read(cx).icon_for(app_id)?;
         decode_icon_image(&bytes)
-    }
-
-    fn resolve_app_name(&self, app_id: &str, cx: &Context<Self>) -> Option<String> {
-        self.launcher.as_ref()?.read(cx).display_name_for(app_id)
     }
 
     /// Reopens or closes `waft_view`, an app's window the OS restored, as the placement policy
@@ -1138,28 +1164,56 @@ impl GuestViews {
         false
     }
 
+    /// Stores a Wayland `XDG_ACTIVATION_TOKEN` for `app_id` to consume when its window opens or
+    /// comes forward.
+    pub fn set_activation_token(&mut self, app_id: String, token: String) {
+        self.activation_tokens.insert(app_id, token);
+    }
+
+    /// Brings the desktop Launcher window forward, honoring `activation_token` on Linux Wayland.
+    pub fn focus_launcher(&self, activation_token: Option<&str>, cx: &Context<Self>) {
+        let platform = cx.platform();
+        if let Some(window) = platform
+            .views()
+            .into_iter()
+            .find(|v| v.initial_data().as_deref() == Some(LAUNCHER_VIEW_TAG))
+            .and_then(|v| v.window())
+        {
+            window.show();
+            Desktop::activate_window(&platform, &window, activation_token);
+        }
+    }
+
     fn focus_view(&mut self, id: ViewId, cx: &mut Context<Self>) {
-        let Some(placement) = self.active.get(&id).map(|v| v.placement) else {
+        let Some((placement, app_id)) = self
+            .active
+            .get(&id)
+            .map(|v| (v.placement, v.record.app_id.clone()))
+        else {
             return;
         };
+        let token = self.activation_tokens.remove(&app_id);
+        let platform = cx.platform();
         match placement {
             ViewPlacement::Window(waft_id) => {
-                if let Some(w) = cx.platform().view(waft_id).and_then(|v| v.window()) {
+                if let Some(w) = platform.view(waft_id).and_then(|v| v.window()) {
                     w.show();
-                    w.activate();
+                    Desktop::activate_window(&platform, &w, token.as_deref());
+                } else {
+                    crate::os::activate_application();
                 }
-                crate::os::activate_application();
                 self.refresh_all_lifecycles(cx);
             }
             ViewPlacement::Embedded => {
                 if let Some(deck) = self.deck.clone() {
                     let host_id = deck.read(cx).host_view_id();
                     deck.update(cx, |d, cx| d.focus_tab(id, cx));
-                    if let Some(w) = host_id.and_then(|hid| cx.platform().view(hid)?.window()) {
+                    if let Some(w) = host_id.and_then(|hid| platform.view(hid)?.window()) {
                         w.show();
-                        w.activate();
+                        Desktop::activate_window(&platform, &w, token.as_deref());
+                    } else {
+                        crate::os::activate_application();
                     }
-                    crate::os::activate_application();
                 }
             }
         }

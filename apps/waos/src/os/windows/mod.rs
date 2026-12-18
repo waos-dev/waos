@@ -9,6 +9,8 @@
 // Calling Win32 D3D12 APIs and `wgpu_hal::dx12` requires `unsafe`.
 #![allow(unsafe_code)]
 
+pub(super) mod desktop;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};

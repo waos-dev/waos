@@ -3,6 +3,9 @@
 // Wrapping an `IOSurface` in a Metal texture and importing it into `wgpu-core` requires `unsafe`.
 #![allow(unsafe_code)]
 
+#[cfg(all(target_os = "ios", not(target_abi = "sim")))]
+pub(super) mod ios_signing;
+
 use std::sync::Arc;
 
 use objc2_metal::{
